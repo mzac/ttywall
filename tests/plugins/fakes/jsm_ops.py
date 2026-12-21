@@ -35,6 +35,7 @@ class FakeJsmOps(FakeBase):
         self.sizes: list[str] = []
         self.schedules: dict[str, list[str]] = {}  # schedule name -> people on call
         self.teams: dict[str, str] = {"team-1": "NetOps", "team-2": "Service Desk"}
+        self.denied: set[str] = set()  # paths answered 403 ("/v1/teams", "/v1/schedules", "/on-calls")
 
     def allowed(self, method: str, path: str) -> bool:
         if method != "GET":
@@ -50,6 +51,8 @@ class FakeJsmOps(FakeBase):
         if self.limited:
             return web.json_response({}, status=429, headers={"Retry-After": "30"})
         path = request.path[len(CLOUD) + 1:]
+        if path in self.denied or (path.endswith("/on-calls") and "/on-calls" in self.denied):
+            return web.json_response({"message": "forbidden"}, status=403)
         if path == "/v1/teams":
             return web.json_response({"values": [{"id": i, "name": n} for i, n in self.teams.items()]})
         if path == "/v1/schedules":

@@ -11,12 +11,11 @@ import time
 from dataclasses import replace
 from typing import Any, Mapping
 
-from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView,
-                                TermProfile)
+from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot,
+                                SourceView, TermProfile)
 import ttywall.plugins._tickets as T
 from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, draw_table, notice, parse_iso,
                                      parse_options, read_capped)
-from ttywall.plugin_api import Column
 
 MAX_BODY = 4 * 1024 * 1024
 MAX_ROWS = 100
@@ -154,6 +153,8 @@ class JsmOpsPlugin(Plugin):
         self._teams: tuple[float, dict[str, str]] | None = None
         self._schedules: tuple[float, dict[str, str]] | None = None  # lower-case name -> id
         self._oncalls: dict[str, tuple[float, int, list[str]]] = {}  # schedule id -> (read at, count, names)
+        self._denied = False  # the schedule list answered 403
+        self._teams_denied = False  # the team list answered 403
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
@@ -199,6 +200,8 @@ class JsmOpsPlugin(Plugin):
         base = str(ctx.config.get("api_url") or API_BASE).rstrip("/")
         url = f"{base}/{ctx.config.get('cloud_id')}{path}"
         async with ctx.http().get(url, params=params, headers=headers) as r:
+            if r.status in soft:  # e.g. 403 on the team or schedule list: that part only, not the whole source
+                return r.status, None
             if r.status in (401, 403):
                 raise AuthError(f"Jira Service Management rejected the credentials (HTTP {r.status})")
             if r.status == 429:
@@ -206,8 +209,6 @@ class JsmOpsPlugin(Plugin):
                 wait = float(ra) if ra.isdigit() else 60.0
                 self._not_before = self.now() + min(3600.0, max(5.0, wait))
                 raise RateLimited(self._not_before)
-            if r.status in soft:
-                return r.status, None
             if r.status != 200:
                 raise ConnectionError(f"Jira Service Management answered HTTP {r.status}")
             raw = await read_capped(r, MAX_BODY, "the Jira Service Management answer")
@@ -246,7 +247,9 @@ class JsmOpsPlugin(Plugin):
         now = self.now()
         if cache is not None and now - cache[0] < LOOKUP_TTL:
             return cache
-        status, body = await self._get(ctx, path)
+        status, body = await self._get(ctx, path, soft=(400, 403))
+        if status == 403:  # the account may view alerts but not this list: degrade that part, keep the alerts
+            raise PermissionError("no permission")
         if status != 200:
             raise ConnectionError(f"Jira Service Management refused {path}")
         rows = body.get("values", body.get("data")) if isinstance(body, dict) else None
@@ -265,7 +268,19 @@ class JsmOpsPlugin(Plugin):
     async def _oncall(self, ctx: Context, names: list[str], show_names: bool, sev: Severity) -> tuple[list[Item], dict[str, Any]]:
         items: list[Item] = []
         facts: dict[str, Any] = {}
-        self._schedules = await self._lookup(ctx, "/v1/schedules", self._schedules, True)
+        try:
+            fresh = await self._lookup(ctx, "/v1/schedules", self._schedules, True)
+            if fresh is not self._schedules:
+                self._denied = False
+            self._schedules = fresh
+        except PermissionError:
+            self._schedules = (self.now(), {})  # asked again after LOOKUP_TTL, not on every poll
+            self._denied = True
+        if self._denied:
+            for name in names:
+                items.append(Item(f"oncall/{slug(name)}", name, Severity.UNKNOWN, "no permission to read schedules",
+                                  labels={"kind": "oncall", "error": "no permission"}))
+            return items, facts
         seen: set[str] = set()
         for name in names:
             key = slug(name)
@@ -278,21 +293,30 @@ class JsmOpsPlugin(Plugin):
             if cached is not None and self.now() - cached[0] < ONCALL_TTL:
                 _, n, who = cached
             else:
-                status, body = await self._get(ctx, f"/v1/schedules/{sid}/on-calls", {"flat": "true"}, soft=(404,))
-                if status == 404:  # removed since the schedule list was read: read the list again next time
+                status, body = await self._get(ctx, f"/v1/schedules/{sid}/on-calls", {"flat": "true"},
+                                               soft=(403, 404))
+                if status == 403:  # remembered like an answer (count -1): asked again after ONCALL_TTL
+                    n, who = -1, []
+                    self._oncalls[sid] = (self.now(), n, who)
+                elif status == 404:  # removed since the schedule list was read: read the list again next time
                     self._schedules = (0.0, self._schedules[1])
                     self._oncalls.pop(sid, None)
                     items.append(Item(f"oncall/{key}", name, Severity.UNKNOWN, "schedule not found",
                                       labels={"kind": "oncall", "error": "not found"}))
                     continue
-                data = body.get("data", body) if isinstance(body, dict) else None
-                rec = data.get("onCallRecipients") if isinstance(data, dict) else None
-                if not isinstance(rec, list):
-                    raise ValueError("unexpected answer from Jira Service Management (on-calls)")
-                n = len(rec)
-                who = [T.clean(r, 60) for r in rec if isinstance(r, str)][:MAX_ONCALL_NAMES]
-                self._oncalls[sid] = (self.now(), n, who)
+                else:
+                    data = body.get("data", body) if isinstance(body, dict) else None
+                    rec = data.get("onCallRecipients") if isinstance(data, dict) else None
+                    if not isinstance(rec, list):
+                        raise ValueError("unexpected answer from Jira Service Management (on-calls)")
+                    n = len(rec)
+                    who = [T.clean(r, 60) for r in rec if isinstance(r, str)][:MAX_ONCALL_NAMES]
+                    self._oncalls[sid] = (self.now(), n, who)
             seen.add(sid)
+            if n < 0:
+                items.append(Item(f"oncall/{key}", name, Severity.UNKNOWN, "no permission to read this schedule",
+                                  labels={"kind": "oncall", "error": "no permission"}))
+                continue
             labels = {"kind": "oncall", "count": str(n)}
             if show_names and who:
                 labels["names"] = ", ".join(who)
@@ -345,7 +369,16 @@ class JsmOpsPlugin(Plugin):
         taken: set[str] = set()
         teams: Mapping[str, str] | None = None
         if ctx.config.get("group_by_team"):
-            self._teams = await self._lookup(ctx, "/v1/teams", self._teams, False)
+            try:
+                fresh = await self._lookup(ctx, "/v1/teams", self._teams, False)
+                if fresh is not self._teams:
+                    self._teams_denied = False
+                self._teams = fresh
+            except PermissionError:
+                self._teams = (now, {})  # no group, asked again after LOOKUP_TTL
+                self._teams_denied = True
+            if self._teams_denied:
+                facts["teams_denied"] = 1
             teams = self._teams[1]
         for q in queues:
             res, capped = await self._queue(ctx, q, o, teams)

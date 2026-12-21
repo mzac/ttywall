@@ -95,6 +95,10 @@ a minute per schedule).
 `group_by_team` reads `GET /v1/teams` (every 10 minutes) and shows the first team of an alert (the alert's `teams`
 field) as its group; team names only, never people. Off by default.
 
+An account that may view alerts but not the team or schedule lists keeps its alerts: a refused (HTTP 403) team list
+leaves the group empty (fact `teams_denied`), a refused schedule list or on-call request shows the schedule as unknown
+("no permission"). A refusal is asked again only after the cache time above, not on every poll.
+
 Not yet checked against a real site (VERIFY): the paths and answer fields of the schedule and team lists and of
 `on-calls` (`onCallRecipients`), and the `teams` field of an alert, are taken from the Opsgenie API this one inherits.
 

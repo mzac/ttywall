@@ -316,3 +316,38 @@ def test_schedule_names_must_give_distinct_keys():
     msg = JsmOpsPlugin.check_config({"queues": QUEUES, "schedules": ["Net Ops", "net-ops"]})
     assert msg and msg[0] == ["schedules"]
     assert JsmOpsPlugin.check_config({"queues": QUEUES, "schedules": ["Net Ops", "Desk"]}) is None
+
+
+async def test_forbidden_lists_degrade_only_their_part(ops):
+    """An account that may view alerts but not teams or schedules keeps its alerts; only that part is unknown."""
+    ops.schedules = {"NetOps primary": ["ann@example.com"]}
+    ops.denied = {"/v1/teams", "/v1/schedules"}
+    p = plugin()
+    t = [NOW]
+    p.now = lambda: t[0]
+    cfg = {"queues": QUEUES, "schedules": ["NetOps primary"], "group_by_team": True}
+    snap = await poll(p, ops, **cfg)
+    it = by_key(snap)
+    assert it["alert/101"].labels["group"] == "" and snap.facts["teams_denied"] == 1
+    assert it["oncall/netops_primary"].severity == Severity.UNKNOWN
+    assert it["oncall/netops_primary"].labels["error"] == "no permission"
+    lists = sum(1 for _, path in ops.requests if path.endswith(("/v1/teams", "/v1/schedules")))
+    t[0] += 30  # the refusal is remembered: not asked again on every poll
+    snap = await poll(p, ops, **cfg)
+    assert sum(1 for _, path in ops.requests if path.endswith(("/v1/teams", "/v1/schedules"))) == lists
+    assert snap.facts["teams_denied"] == 1
+    ops.denied = {"/on-calls"}
+    t[0] += 700  # after the lookup TTL: the lists are read again, the on-call request is refused
+    snap = await poll(p, ops, **cfg)
+    it = by_key(snap)
+    assert it["alert/101"].labels["group"] == "NetOps" and "teams_denied" not in snap.facts
+    assert it["oncall/netops_primary"].severity == Severity.UNKNOWN
+    assert "permission" in it["oncall/netops_primary"].detail
+    calls = sum(1 for _, path in ops.requests if "/on-calls" in path)
+    t[0] += 30  # the refused on-call request is not repeated inside its TTL either
+    await poll(p, ops, **cfg)
+    assert sum(1 for _, path in ops.requests if "/on-calls" in path) == calls
+    ops.denied = set()
+    t[0] += 700
+    snap = await poll(p, ops, **cfg)
+    assert by_key(snap)["oncall/netops_primary"].severity == Severity.OK
