@@ -35,7 +35,7 @@ ADAPT_EVERY = 2.0                 # seconds between rate decisions
 MOTION_CALM = 60.0                # seconds without overload before animation steps back up (#562)
 BUDGET = 0.4                      # share of one core the pump may use (render + diff + encode)
 FAST_LEVEL = 1                    # zlib level of delta pictures while the server is short of CPU (#174)
-SLOW_LOAD = 0.5 * BUDGET          # above this share of the budget the deltas use FAST_LEVEL
+SLOW_LOAD = 0.5 * BUDGET          # above this share of one core (a fifth) the deltas use FAST_LEVEL
 
 _pool: ThreadPoolExecutor | None = None
 
@@ -126,7 +126,7 @@ class GfxPump:
         self._calm_since = clock()
         self._motion_calm_since = clock()
         self._capped_seen = 0
-        self._hinted = False                 # the "sweep: false" hint is logged once
+        self._hinted = False                 # the "turn the sweep off" hint is logged once (and shown as stats "slow")
         self.motion = 1.0                    # animation step the pump allows (the scene's motion_scale)
         self._set_motion(1.0, log_it=False)
 
@@ -364,10 +364,11 @@ class GfxPump:
             self._calm_since = now
             cost = self._load / self.fps                     # smoothed seconds of work per picture
             self.fps = max(floor, self.fps / 2)
-            if self.fps < self.base_fps and not self._hinted and getattr(self.scene, "sweeping", False):
-                self._hinted = True
+            if self.fps < self.base_fps and not self._hinted and self._load > BUDGET and getattr(self.scene, "sweeping", False):
+                self._hinted = True          # only for CPU: a slow link is not helped by turning the sweep off
                 log.warning("graphics of display %s: the server needs %.0f ms per picture, the sweep runs at %.1f fps; "
-                            "'sweep: false' for this display (or a lower fps) saves CPU", getattr(getattr(self.session, "row", None), "id", "?"),
+                            "turning the sweep off ('s' on the display, or 'sweep: false' on the radar page) or a lower fps "
+                            "for the display saves CPU", getattr(getattr(self.session, "row", None), "id", "?"),
                             cost * 1000.0, self.fps)
         elif now - self._calm_since > 10.0 and self.fps < self.base_fps and self._load < BUDGET / 2 \
                 and self._rtt < period_ms:
@@ -377,4 +378,5 @@ class GfxPump:
     def stats(self) -> dict[str, Any]:
         return {"fps": round(self.fps, 1), "frames": self.frames, "skipped": self.skipped, "capped": self.capped, "keys": self.keys,
                 "bytes": self.bytes, "render_seconds": round(self.render_seconds, 3),
-                "motion": self.motion, "ack_ms": self.last_ack_ms, "rtt_ms": round(self.last_rtt_ms, 1), "scale": self.scale}
+                "motion": self.motion, "ack_ms": self.last_ack_ms, "rtt_ms": round(self.last_rtt_ms, 1), "scale": self.scale,
+                "slow": self._hinted}

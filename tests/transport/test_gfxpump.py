@@ -452,3 +452,18 @@ async def test_deltas_use_the_fast_zlib_level_only_when_the_server_is_short_of_c
         p._load = load
         p._work(t, False)
     assert seen == [None, 1]
+
+
+def test_a_sweep_slowed_by_cpu_logs_the_hint_once_and_reports_slow(caplog):
+    t = [0.0]
+    p = GfxPump(Session(fps=20), lambda w, h, f: Scene(w, h, f), fps=20, clock=lambda: t[0])
+    p.scene.sweeping = True
+    p._load, p._rtt, p._adapt_at = 0.0, 1000.0, -10.0     # a slow link alone: no hint (turning the sweep off would not help)
+    p._adapt()
+    assert p.fps == 10.0 and not p.stats()["slow"]
+    p._rtt, p._load, t[0] = 0.0, 0.9, 5.0
+    with caplog.at_level("WARNING", logger="ttywall.gfx"):
+        p._adapt()
+        t[0] = 10.0
+        p._adapt()
+    assert p.stats()["slow"] and caplog.text.count("saves CPU") == 1
