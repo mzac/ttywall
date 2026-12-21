@@ -98,7 +98,7 @@ class FroniusPlugin(Plugin):
             v = E.num(site.get(key))
             if v is not None:
                 extra[name] = round(min(100.0, max(0.0, v)), 1)
-        mode = str(site.get("Mode") or "")
+        mode = str(site.get("Mode") or "")[:40]
         if mode:
             extra["mode"] = mode
         return E.build(vals, self._keeper, soc=soc, today=today, extra=extra,

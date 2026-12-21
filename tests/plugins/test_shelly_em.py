@@ -86,3 +86,11 @@ async def test_golden_power(sh):
     finally:
         await h.sessions.close()
     check_golden("shelly_em_power", ShellyEmPlugin.widgets["power"](), view_of(snap))
+
+
+async def test_shelly_gen1_single_channel(sh):
+    # model em sums the phases (3EM); em1 reads the one channel picked (EM with two independent clamps)
+    assert (await poll(ShellyEmPlugin(), sh, generation="1")).facts["grid_w"] == 1250.5
+    assert (await poll(ShellyEmPlugin(), sh, generation="1", model="em1", channel=1)).facts["grid_w"] == 625.2
+    with pytest.raises(ValueError):
+        await poll(ShellyEmPlugin(), sh, generation="1", model="em1", channel=5)

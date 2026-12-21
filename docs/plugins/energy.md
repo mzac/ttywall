@@ -102,7 +102,8 @@ Home Assistant source is fresh again.
   battery turns yellow/red with the severity of the `battery` item, and the grid red on an outage. Arrows are ASCII (`->`, `v`) on a console font without arrows.
 - `energy.today`: bars for solar produced, house consumption, grid import and export today, and the share of the house
   consumption not taken from the grid.
-- `energy.power`: sparklines of solar, house, grid and battery power with the current value.
+- `energy.power`: sparklines of solar, house, grid and battery power with the current value (signed like the facts:
+  grid below 0 = export, battery below 0 = discharging).
 
 ## Facts
 

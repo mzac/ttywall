@@ -26,6 +26,8 @@ sources:
 
 - Several meters (grid and solar) are two sources; the `power` widget shows one source. Use `energy` with a Home
   Assistant source when you need the combined flow diagram.
+- `model: em` sums all phases (Pro 3EM, Generation 1 3EM). A meter with independent channels (Pro EM-50, Generation 1
+  EM, whose two clamps often measure different things) needs `model: em1` and the `channel` to read.
 - Turn the sign with `invert` when a clamp is fitted the other way round.
 - Daily energy is not built: the meter reports lifetime counters, not a day total.
 - The sparkline series are kept in memory (one sample per 30 s, 120 samples) and start empty after a restart.
@@ -37,8 +39,8 @@ sources:
 |---|---|---|---|
 | `url` * | string (uri) |  | **Meter URL.** Base URL of the meter, e.g. http://shelly-em.example.net |
 | `generation` | `2` / `1` | `"2"` | **Generation.** 2 for the Pro EM / Pro 3EM / Gen3 (RPC), 1 for the old EM / 3EM |
-| `model` | `em` / `em1` | `"em"` | **Meter type (Generation 2).** em = three-phase (Pro 3EM, Pro EM-50 as EM), em1 = single-phase channel |
-| `channel` | integer | `0` | **Channel.** Meter id (Generation 2) or emeter index (Generation 1, single-phase use) |
+| `model` | `em` / `em1` | `"em"` | **Meter type.** em = all phases summed (Pro 3EM, Gen1 3EM); em1 = one channel, picked by channel (Pro EM-50, Gen1 EM, a Pro 3EM in monophase mode) |
+| `channel` | integer | `0` | **Channel.** Meter id (Generation 2) or emeter index (Generation 1 with model em1) |
 | `role` | `grid` / `pv` | `"grid"` | **What it measures.** grid: positive = import from the grid; pv: solar production |
 | `invert` | boolean | `false` | **Turn the sign.** For a clamp fitted the other way round |
 | `username` | string | `"admin"` | **User name (Generation 1).** Only used with a password *Advanced.* |
@@ -59,4 +61,4 @@ source (grey), a login error shows `auth_failed`.
 
 ## Widgets
 
-`power`: a sparkline of the measured power with the current value.
+`power`: a sparkline of the measured power with the current value (signed: a grid meter below 0 exports).

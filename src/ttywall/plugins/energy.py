@@ -412,7 +412,7 @@ class TodayWidget:
 
 
 class PowerWidget:
-    """Sparklines of solar, house, grid and battery power over the last samples, with the current value.
+    """Sparklines of solar, house, grid and battery power over the last samples, with the current signed value.
     Rows appear for the series the source has (Home Assistant history, or the samples a direct source keeps)."""
 
     size_hints = SizeHints((30, 3), (60, 8), None, "both")
@@ -428,11 +428,13 @@ class PowerWidget:
         if not f.get("has_data") or not rows:
             notice(canvas, view, "no power history yet")
             return
-        name_w, val_w = 7, 6
+        name_w, val_w = 7, 7
         for y, (name, k, fg) in enumerate(rows[: canvas.h]):
             canvas.text(0, y, name, C_WHITE)
             cur = _num(f.get(f"{k}_w"))
-            canvas.text(max(name_w, canvas.w - val_w), y, fmt_w(cur).rjust(val_w), fg, bold=True)
+            # signed, like the facts: grid below 0 = export, battery below 0 = discharging
+            val = ("-" if cur is not None and round(cur) < 0 else "") + fmt_w(cur)
+            canvas.text(max(name_w, canvas.w - val_w), y, val.rjust(val_w), fg, bold=True)
             sw = canvas.w - name_w - val_w - 2
             if sw >= 3:
                 spark(canvas, name_w + 1, y, sw, f[f"{k}_spark"], fg, unit="W")

@@ -44,3 +44,14 @@ async def test_energy_source_publishes_ha_series():
         await h.sessions.close()
     assert snap.facts["pv_spark"] == [1000.0, 2000.0, 3200.0] and snap.facts["grid_spark"] == [-10.0, -20.0]
     assert "load_spark" not in snap.facts
+
+
+def test_power_widget_shows_sign():
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+    k = E.SeriesKeeper(now=lambda: 0.0, step=0.0)
+    for v in (-100, -200, -300, -400, -2500):
+        snap = E.build({"grid": float(v), "battery": 50.0}, k)
+    out = render(EnergyPlugin.widgets["power"](), view_of(snap), 40, 8, LINUX_BLOCKS).splitlines()
+    assert out[0].startswith("Grid") and out[0].endswith("-2.5kW")  # export
+    assert out[1].startswith("Battery") and out[1].endswith(" 50W") and "-" not in out[1]
