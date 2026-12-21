@@ -505,7 +505,7 @@ class ViewerRegistry:
         if isinstance(status.get("clock_skew"), (int, float)):
             self._m_skew.set(status["clock_skew"], display=v.display_id)
         rtt = status.get("rtt_ms")
-        if isinstance(rtt, (int, float)) and not isinstance(rtt, bool) and 0 <= rtt < 60000:
+        if isinstance(rtt, (int, float)) and not isinstance(rtt, bool) and 0 <= rtt <= 60000:
             self._m_rtt.set(rtt / 1000.0, display=v.display_id)
         extra = status.get("health") if isinstance(status.get("health"), dict) else {}
         for k, g in self._m_health.items():  # the device's own health (#16); a value not reported (any more) is removed

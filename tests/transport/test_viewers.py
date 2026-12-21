@@ -193,6 +193,19 @@ def test_unchanged_page_is_not_rendered_again(keys, clock):
     assert len(renders) == n + 3
 
 
+def test_rtt_gauge_follows_status_and_goes_on_disconnect(keys, clock):  # #427
+    store, cfg, reg = mk(keys, clock)
+    v, out = viewer("d1")
+    reg.add(v)
+    g = reg.metrics.gauge("ttywall_display_rtt_seconds", "", ["display"])
+    reg.set_status(v, {"rtt_ms": 25})
+    assert g.value(display="d1") == 0.025
+    reg.set_status(v, {"rtt_ms": True})       # not a number: the last value stays
+    assert g.value(display="d1") == 0.025
+    reg.remove(v)
+    assert 'ttywall_display_rtt_seconds{display="d1"}' not in reg.metrics.exposition()
+
+
 def test_removed_display_loses_its_metric_series(keys, clock):
     store, cfg, reg = mk(keys, clock)
     v, out = viewer()
