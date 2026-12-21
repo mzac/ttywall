@@ -167,8 +167,12 @@ def _run(br, server) -> None:
     pg.click("#dash-pages tbody tr >> nth=1 >> button:has-text('Up')")
     assert pg.inner_text("#dash-pages tbody tr >> nth=0").startswith("second")
     pg.check("#dash-hold")
+    pg.select_option("#dash-ss", "starfield")  # #556: the dashboard's default saver
     pg.click("#dash-form button[type=submit]")
     pg.wait_for_selector("#dashboards tbody tr:has-text('ops')")
+    dashes = pg.evaluate("fetch('/api/v1/dashboards').then(r => r.json())")
+    ops = [o for o in dashes["dashboards"] if o.get("id") == "ops"]
+    assert ops and ops[0]["doc"]["screensaver"] == "starfield", dashes
     assert "second, main" in pg.inner_text("#dashboards tbody tr:has-text('ops')")
     pg.click("#dash-new"); pg.fill("#dash-id", "bad")
     pg.click("#dash-form button[type=submit]")  # no page in it: refused with a message, nothing stored
