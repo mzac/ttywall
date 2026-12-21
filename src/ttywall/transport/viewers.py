@@ -1236,7 +1236,8 @@ class ViewerRegistry:
             if v.saver is None:
                 name = style if style in ss.SAVERS else ss.pick(cfg, int(now // (cfg.every * 60.0)) if cfg.every > 0 else int(now),
                                frozenset(n for n, c in savers.REGISTRY.items() if c.heavy))
-                v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now))
+                v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now),
+                                      density=savers.density_for(cfg.max_kbytes), label=v.display_id.removeprefix("viewer:"))
                 v.ss_req, v.ss_size, v.ss_next, v.ss_sent = style, (v.cols, v.rows), now, []
                 v.ss_resume, v.ss_started = False, now
                 v.last_grid = None

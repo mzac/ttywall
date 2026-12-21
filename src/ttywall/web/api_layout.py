@@ -933,7 +933,7 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     else:
         theme = _theme_arg(ctx, body)
     profile = T.apply_profile(LINUX, theme)
-    saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7)
+    saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, label=str(body.get("display") or ""))
     for _ in range(SAVER_PREVIEW_TICKS):
         saver.step()
     grid = Grid(cols, rows)

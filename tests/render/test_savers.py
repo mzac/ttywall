@@ -111,7 +111,9 @@ def test_big_screens_fill_and_stay_cheap(name, size):
 
 
 def test_wireframe_solids_have_their_edges():
-    assert [len(savers._solid(n)[1]) for n in savers.Wireframe.SOLIDS] == [12, 12, 30]
+    assert [len(savers._solid(n)[1]) for n in savers.Wireframe.SOLIDS][:3] == [12, 12, 30]
+    verts, edges = savers._solid("wordmark")  # the extruded lettering: every edge joins two vertices, front and back copies
+    assert len(edges) > 60 and all(a < len(verts) and b < len(verts) for a, b in edges)
 
 
 def test_half_block_profiles_get_finer_wireframe_and_ascii_slopes():
@@ -221,3 +223,22 @@ def test_bandwidth_is_pinned(name):
     assert name in KBPS_CEILING
     kb = _kbps(name, LINUX_GLYPHS)
     assert kb < KBPS_CEILING[name], f"{name}: {kb:.1f} kB/s"
+
+
+def test_density_hint_thins_the_busy_savers():
+    for name in ("rain", "starfield", "flyby"):
+        full = savers.make(name, 120, 40, LINUX_GLYPHS, seed=1)
+        thin = savers.make(name, 120, 40, LINUX_GLYPHS, seed=1, density=0.3)
+        n = lambda s: sum(s.active) if name == "rain" else len(s.stars) if name == "starfield" else s.want()
+        assert n(thin) < n(full), name
+    assert savers.density_for(32) == 1.0 and savers.density_for(8) == 0.25 and savers.density_for(1) == 0.2
+
+
+def test_flyby_terminal_shows_the_display_name_and_nothing_else_unsafe():
+    s = savers.make("flyby", 80, 23, LINUX_GLYPHS, seed=1, label="desk\x1b[31m-1")
+    assert "\x1b" not in s.label
+    s._spawn(10.0, "named", 2, 3)
+    g = Grid(80, 24)
+    s.draw(g, 1)
+    text = "".join(chr(c) for c in g.cp)
+    assert s.label in text
