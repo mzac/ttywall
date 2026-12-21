@@ -206,7 +206,7 @@ On the device, as root (the exact commands, with your server's address and certi
 
 Open a pairing window under **Displays**; the screen shows a code, approve it there. The installer sets up the
 console, font, a tty1 service, blanking and a quiet, low-write system; `--uninstall` restores every file it changed.
-Details: [docs/display-device.md](docs/display-device.md).
+Details: [docs/display-device.md](docs/display-device.md). Finding the server by name on the network: [docs/discovery.md](docs/discovery.md).
 
 One Raspberry Pi 4 can also run the server and the display together; measured load and what to expect are in
 [docs/display-device.md](docs/display-device.md#server-and-display-on-the-same-machine).

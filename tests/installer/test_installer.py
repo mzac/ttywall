@@ -710,3 +710,11 @@ def test_overlayroot_off_while_active_writes_the_real_root(script, tmp_path):
     out = sh(script, r, "--overlay", "off").stdout
     assert "overlayroot-chroot" in out  # not the overlay's own /etc (lost at reboot)
     assert 'overlayroot="tmpfs:recurse=0"' in (r / "etc/overlayroot.local.conf").read_text()
+
+
+def test_discover_and_auto_report_nothing_found(script, tmp_path):
+    root = make_root(tmp_path)
+    r = sh(script, root, "--discover", check=False)
+    assert r.returncode in (3, 4) and "ttywall-client-install" in r.stderr
+    r = sh(script, root, "--no-pair", "--no-packages", "--yes", "--server", "auto", "--dry-run", check=False)
+    assert r.returncode in (3, 4)

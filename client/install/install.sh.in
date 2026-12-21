@@ -35,6 +35,8 @@ usage() {
 ttywall-client-install $VERSION
 
   install / repair   sh ttywall-client-install.sh --server https://192.0.2.10:8443 [--pin sha256:HEX] [--name N]
+  find the server    --discover                 list ttywall servers on this network (mDNS), change nothing
+                     --server auto              use the one server found by mDNS (the server must have server.mdns on)
   upgrade            --upgrade                  new client and unit; configuration, key and pin are kept
   pair again         --pair [--pin P]           forget the stored key (and pin), pair again
   status             --status                   what is installed; changes nothing
@@ -225,6 +227,7 @@ parse_args() {
       --video) need_arg "$@"; VIDEO=$2; shift 2 ;;
       --rotate) need_arg "$@"; ROTATE=$2; shift 2 ;;
       --root) need_arg "$@"; ROOT=${2%/}; shift 2 ;;
+      --discover) MODE=discover; shift ;;
       --upgrade) MODE=upgrade; shift ;;
       --pair) MODE=pair; shift ;;
       --status) MODE=status; shift ;;
@@ -291,7 +294,7 @@ validate_args() {
   case "$BLANK" in auto|ioctl|setterm|fb|backlight|black) ;; *) die 2 "--blank-method is auto, ioctl, setterm, fb, backlight or black" ;; esac
   case "$PAIR_TIMEOUT" in ''|*[!0-9]*) die 2 "--pair-timeout wants seconds" ;; esac
   [ -z "$PIN" ] || case "$PIN" in sha256:????????????????????????????????????????????????????????????????) ;; *) die 2 "--pin looks like sha256:<64 hex digits>" ;; esac
-  [ -z "$SERVER" ] || case "$SERVER" in https://*|http://*) ;; *) die 2 "--server wants a URL such as https://192.0.2.10:8443" ;; esac
+  [ -z "$SERVER" ] || case "$SERVER" in auto|https://*|http://*) ;; *) die 2 "--server wants a URL such as https://192.0.2.10:8443" ;; esac
   case "$SERVER" in http://*) [ "$PLAIN" = 1 ] || die 2 "http:// sends the display's key unencrypted: use https://, or add --allow-plaintext if the server allows it" ;; esac
   [ -z "$KEYFILE" ] || [ "$KEYFILE" = - ] || [ -r "$KEYFILE" ] || die 2 "cannot read the key file $KEYFILE"
   case "$SSHFROM" in *[!0-9A-Fa-f:./,]*) die 2 "--ssh-from wants networks such as 192.0.2.0/24 (comma separated)" ;; esac
@@ -1180,6 +1183,28 @@ restore_path() {
 
 # ------------------------------------------------------------------ main
 
+discover_urls() {  # ttywall servers answering mDNS, one URL per line (needs python3; the client is run from the temporary directory)
+  have python3 || die 3 "discovery needs python3"
+  payload_client > "$WORK/ttywall-tty" || die 1 "cannot write to $WORK"
+  python3 "$WORK/ttywall-tty" --discover 2>/dev/null || true
+}
+
+resolve_discovery() {
+  if [ "$MODE" = discover ]; then
+    urls=$(discover_urls)
+    [ -n "$urls" ] || die 4 "no ttywall server answered (the server needs server.mdns enabled, and multicast must reach this host: docs/discovery.md)"
+    printf '%s\n' "$urls"
+    exit 0
+  fi
+  [ "$SERVER" = auto ] || return 0
+  urls=$(discover_urls)
+  n=$(printf '%s' "$urls" | grep -c . || true)
+  [ "$n" = 1 ] || die 4 "--server auto found $n ttywall servers (${urls:-none}): give --server URL"
+  SERVER=$urls
+  say "server found by mDNS: $SERVER"
+  validate_args
+}
+
 ttywall_install_main() {
   set -u
   parse_args "$@"
@@ -1187,6 +1212,7 @@ ttywall_install_main() {
   validate_args
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/ttywall-install.XXXXXX") || die 1 "cannot make a temporary directory"
   trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+  resolve_discovery
   case "$MODE" in
     install|upgrade) do_install ;;
     pair) do_pair ;;
