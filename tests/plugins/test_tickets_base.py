@@ -91,6 +91,14 @@ def test_queue_lines():
         T.parse_queues([f"q{i} | | x" for i in range(T.MAX_QUEUES + 1)])
 
 
+@pytest.mark.parametrize("line", ["Secret-Name | | project = HUSH", "a | bogus=1 | project = HUSH",
+                                  "a | max=0 | project = HUSH", "a | oldest=soon | project = HUSH", "HUSH only"])
+def test_queue_line_errors_name_the_line_never_the_query(line):
+    with pytest.raises(ValueError) as e:
+        T.parse_queues(["ok | | fine", line])
+    assert "line 2" in str(e.value) and "HUSH" not in str(e.value)
+
+
 def test_priority_map():
     m = T.parse_priority_map(["Urgent = p1"], {"high": "p2"})
     assert T.priority_of(["urgent", "high"], m) == "p1" and T.priority_of(["x"], m) == ""
