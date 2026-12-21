@@ -741,6 +741,8 @@ class PluginConfig:
     raw: Mapping[str, Any]  # the whole entry, for the plugin to validate/read
     # (name, updated) of secrets stored for this instance: a change restarts it
     secret_rev: tuple[tuple[str, float], ...] = ()
+    # where the object is declared: "file" (bootstrap file, built-ins, anything not in the database) | "ui"
+    origin: str = "file"
 
 
 @dataclass

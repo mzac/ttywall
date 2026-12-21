@@ -153,7 +153,7 @@ class Scheduler:
             new = wanted.get(sid)
             if new is None or inst.cfg.type != new.type:
                 removed.append(sid)
-            elif inst.cfg.raw != new.raw or inst.cfg.secret_rev != new.secret_rev:
+            elif inst.cfg.raw != new.raw or inst.cfg.secret_rev != new.secret_rev or inst.cfg.origin != new.origin:
                 restarted.append(sid)
             else:
                 continue
@@ -369,6 +369,7 @@ class Scheduler:
             state_save=lambda data: self.store.set_plugin_state(sid, data),
             fact_lookup=self.store.fact,
             source_lookup=source_health_lookup(self.store),
+            origin=cfg.origin,
         )
         inst = self._instances.get(sid)
         if inst is not None:

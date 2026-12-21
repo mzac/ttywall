@@ -1,8 +1,8 @@
 """exec plugin: run a command that prints snapshots as JSON, one per line on stdout (docs/plugins/exec.md,
 docs/snapshot.schema.json). The route for other languages and for what has no API.
 
-This runs commands on the server, so it is **off** unless the administrator sets ``TTYWALL_ALLOW_EXEC=1`` in the
-server's environment (never in the web interface). The command is an argument list, never a shell; the process gets
+This runs commands on the server, so it is **off** unless the administrator sets ``TTYWALL_ALLOW_EXEC=1`` (any source) or ``=file`` (only sources declared in the
+bootstrap file) in the server's environment (never in the web interface). The command is an argument list, never a shell; the process gets
 an almost empty environment, no stdin, its own process group, a timeout (``poll`` mode) and is killed when the source
 stops. stderr is read to a small cap, reduced to printable characters and logged, never shown in the interface.
 """
@@ -34,8 +34,13 @@ def reserved_var(name: str) -> bool:
     return name in RESERVED_VARS or name.startswith(RESERVED_PREFIXES)
 
 
-def exec_enabled(env: Mapping[str, str] | None = None) -> bool:
-    return (os.environ if env is None else env).get(ENV_ALLOW, "").strip().lower() in ("1", "true", "yes")
+def exec_enabled(env: Mapping[str, str] | None = None, origin: str | None = None) -> bool:
+    """``TTYWALL_ALLOW_EXEC=1`` allows every exec source; ``file`` only those declared in the bootstrap file (origin
+    ``file``). With ``file`` and no origin given (a web save) the answer is no."""
+    v = (os.environ if env is None else env).get(ENV_ALLOW, "").strip().lower()
+    if v in ("1", "true", "yes"):
+        return True
+    return v == "file" and origin == "file"
 
 
 class ExecPlugin(Plugin):
@@ -92,6 +97,9 @@ class ExecPlugin(Plugin):
         """Why the web interface may not add or change an exec source here (None: it may)."""
         if exec_enabled():
             return None
+        if os.environ.get(ENV_ALLOW, "").strip().lower() == "file":
+            return (f"{ENV_ALLOW}=file on this server: exec sources run only when declared in the bootstrap file, "
+                    "the web interface cannot add or change one (docs/plugins/exec.md)")
         return (f"exec sources are off on this server: the administrator of the machine sets {ENV_ALLOW}=1 in the "
                 "server's environment (docs/plugins/exec.md)")
 
@@ -113,7 +121,10 @@ class ExecPlugin(Plugin):
         return env
 
     async def _spawn(self, ctx: Context) -> asyncio.subprocess.Process:
-        if not exec_enabled():
+        if not exec_enabled(origin=getattr(ctx, "origin", None)):
+            if os.environ.get(ENV_ALLOW, "").strip().lower() == "file":
+                raise ValueError(f"exec sources added in the web interface do not run: {ENV_ALLOW}=file allows "
+                                 "only sources declared in the bootstrap file")
             raise ValueError(f"exec sources are off: the server's environment does not set {ENV_ALLOW}=1")
         argv = [str(a) for a in ctx.config["command"]]
         try:

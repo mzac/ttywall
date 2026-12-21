@@ -625,7 +625,7 @@ async def plugin_test(request: web.Request) -> web.Response:
     sessions = HttpSessions()
     c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
                 interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup,
-                **_reads(ctx))
+                origin="ui", **_reads(ctx))
     secret_values = _secret_values(plugin, doc, lookup)
     try:
         try:
@@ -693,7 +693,7 @@ async def plugin_choices(request: web.Request) -> web.Response:
     sessions = HttpSessions()
     c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
                 interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup,
-                **_reads(ctx))
+                origin="ui", **_reads(ctx))
     secret_values = _secret_values(plugin, doc, lookup)
     try:
         try:
