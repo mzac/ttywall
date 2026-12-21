@@ -1,6 +1,6 @@
 """The pixel weather widgets (#564, docs/design/weather-graphics.md, docs/weather-widgets.md): ``wind_compass``,
 ``thermometer``, ``wind_sock``, ``barometer``, ``humidity``, ``rain_gauge``, ``uv_meter`` and ``anemometer``; set 2 (#565): ``wind_rose``, ``wind_trace``, ``lightning``, ``sun_arc``
-and ``forecast_strip`` (pictures in ``render/gfx/wxextra.py``).
+and ``forecast_strip``; set 3 (#565): ``light_gauge``, ``sky_strip``, ``precip`` and ``today`` (pictures in ``render/gfx/wxextra.py``).
 
 Each is a core widget (box ``source`` = any weather source) that reads the weather data contract through
 ``plugins/_weather.get`` and is a ``PixelBox``: on a graphics display whose client shows pixel boxes it is a picture
@@ -32,8 +32,24 @@ from ttywall.render.gfx import wxextra as GX
 from ttywall.render.term import TermProfile
 
 KINDS = WX_KINDS
-MOTION_FPS = {"wind_sock": 6.0, "anemometer": 8.0, "rain_gauge": 4.0, "lightning": 2.0}
+MOTION_FPS = {"wind_sock": 6.0, "anemometer": 8.0, "rain_gauge": 4.0, "lightning": 2.0, "precip": 2.0}
 PULSE_S = 8.0          # a new strike pulses (two frames, 2 per second) for this long (#565)
+RAIN_START_S = 8.0     # rain that starts while a precip box is shown flashes for this long (#565)
+LIGHT_WORDS = ((0.0, "Night"), (10.0, "Twilight"), (400.0, "Dim"), (5000.0, "Overcast day"), (25000.0, "Daylight"),
+               (60000.0, "Bright sun"))
+LUX_PER_WM2 = 115.0   # the usual factor for sunlight, used only when a source has radiation but no illuminance
+CLOUD_WORDS = ((0.0, "Clear"), (10.0, "Few clouds"), (30.0, "Scattered"), (55.0, "Broken"), (90.0, "Overcast"))
+VIS_WORDS = ((0.0, "Fog"), (1.0, "Poor"), (5.0, "Moderate"), (10.0, "Good"), (20.0, "Excellent"))
+TO_KM = {"km": 1.0, "m": 0.001, "mi": 1.609344, "miles": 1.609344, "ft": 0.0003048, "nmi": 1.852, "nm": 1.852}
+PRECIP_KINDS = {"drizzle": "drizzle", "rain": "rain", "heavy_rain": "rain", "thunderstorm": "rain", "snow": "snow",
+                "sleet": "sleet", "hail": "hail"}
+PRECIP_WORDS = {"drizzle": "Drizzle", "rain": "Rain", "snow": "Snow", "sleet": "Sleet", "hail": "Hail", "rain+hail": "Rain and hail",
+                "none": "No precipitation"}
+# the observed type (``precip_type``: the Tempest's none/rain/hail/rain+hail, other sources may say snow etc.) wins over
+# the condition, which can come from a forecast
+PRECIP_TYPES = {"none": "none", "rain": "rain", "hail": "hail", "rain+hail": "rain+hail", "drizzle": "drizzle", "snow": "snow",
+                "sleet": "sleet"}
+RAIN_LOOK_S = 120.0    # a dry look older than this (nobody showed the source) does not make a later wet one "starting"
 PULSE_NEW_S = 30.0     # a strike older than this when first seen (a restart, a page change) does not pulse
 KT = 0.514444                         # m/s per knot
 MAX_STEP = 40.0                       # degrees a frame: three cups look like turning backwards from 60
@@ -51,6 +67,10 @@ RAIN_TEXT = {"Light": W.C_CYAN, "Moderate": W.C_BLUE, "Heavy": W.C_AMBER, "Viole
 
 _phase_lock = threading.Lock()
 _phases: dict[tuple[str, str], tuple[float, float, float]] = {}     # (source, kind) -> (time, phase, rate)
+# precip (#565): source -> (pump time of the last look, wet then, pump time rain was seen starting or None). Kept here,
+# not in the box: the page's render pass makes a new box on every data change, which is when rain starts.
+_rain_seen: dict[str, tuple[float, bool, float | None]] = {}
+_rain_seen_lock = threading.Lock()
 
 
 def _f(x: Any) -> float | None:
@@ -130,6 +150,14 @@ class WxBox:
             self._sun(d, f, view)
         elif k == "forecast_strip":
             self._forecast(d, f, view)
+        elif k == "light_gauge":
+            self._light(d, g)
+        elif k == "sky_strip":
+            self._sky(d, f, g)
+        elif k == "precip":
+            self._precip(d, f, g, view)
+        elif k == "today":
+            self._today(d, f, g, view)
         return d
 
     # ---- set 2 (#565) ---------------------------------------------------------------------------------------------
@@ -283,6 +311,76 @@ class WxBox:
         cnt = WW.num(self.o.get("count"))
         d.update(cols=tuple(cols), unit=unit, fahr=unit.upper().startswith("F"), count=int(cnt) if cnt else None)
 
+    # ---- set 3 (#565) ---------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _band(table: tuple, v: float | None) -> str:
+        return "" if v is None else [w for edge, w in table if v >= edge][-1]
+
+    def _light(self, d: dict, g: Any) -> None:
+        lux, solar = g("illuminance"), g("solar")
+        est = lux is None and solar is not None
+        if est:
+            lux = solar * LUX_PER_WM2
+        lux = None if lux is None or lux < 0 else lux
+        d.update(lux=_round(lux, 0), est=est, word=self._band(LIGHT_WORDS, lux), solar=_round(solar, 0))
+
+    def _sky(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
+        cloud, vis = g("cloud_cover"), g("visibility")
+        cloud = None if cloud is None else max(0.0, min(100.0, cloud))
+        unit = str(f.get("dist_unit") or "km")[:6]
+        fac = TO_KM.get(unit.lower())
+        km = vis * fac if vis is not None and fac and vis >= 0 else None
+        d.update(cloud=_round(cloud, 0), cword=self._band(CLOUD_WORDS, cloud), vis=_round(km, 2), vword=self._band(VIS_WORDS, km),
+                 vtext="" if vis is None or km is None else f"{WW.fmt_num(vis, 1 if vis < 100 else 0)} {unit}")
+
+    def _precip(self, d: dict, f: Mapping[str, Any], g: Any, view: SourceView | None) -> None:
+        rate = g("rain_rate")
+        unit = str(f.get("rain_unit") or "mm")[:8]
+        to_mm = 25.4 if unit.lower().startswith("in") else 1.0
+        ptype = str(f.get("precip_type") or "").lower()
+        if ptype in PRECIP_TYPES:
+            kind = PRECIP_TYPES[ptype]
+        else:
+            kind = PRECIP_KINDS.get(str(wx.get(f, "condition_code") or ""), "none")
+        if kind == "none" and ((rate is not None and rate > 0) or f.get("raining") is True):
+            kind = "rain"
+        d.update(kind=kind, rate=_round(rate, 2), unit=unit, band="", bcol=None, next=None)
+        d["word"] = PRECIP_WORDS[kind] if (kind != "none" or rate is not None or f) else ""
+        if rate is not None and rate > 0:
+            band, col = G.rain_band(rate * to_mm)
+            d["band"], d["bcol"] = band, tuple(col)
+        elif kind == "none":
+            hourly = f.get("hourly")
+            for it in (hourly[:12] if isinstance(hourly, list) else ()):
+                if not isinstance(it, Mapping):
+                    continue
+                code = it.get("code")
+                code = wx.condition_from_wmo(code) if isinstance(code, int) and not isinstance(code, bool) else str(code)
+                pop = WW.num(it.get("pop"))
+                if code in PRECIP_KINDS and (pop is None or pop >= 50):
+                    when = WW._zoned(str(it.get("time") or ""), view.tz if view is not None else "UTC")[11:16]
+                    d["next"] = f"next {PRECIP_WORDS[PRECIP_KINDS[code]].lower()} about {when}" + ("" if pop is None else f" ({pop:.0f}%)")
+                    break
+
+    def _today(self, d: dict, f: Mapping[str, Any], g: Any, view: SourceView | None) -> None:
+        from ttywall.render.gfx.weatherdata import ICONS
+
+        unit = str(f.get("temp_unit") or "").replace("°", "").strip()[:4]
+        code = wx.get(f, "condition_code")
+        cond = str(f.get("condition") or wx.CONDITION_LABELS.get(str(code), "") or "")[:40]
+        daily = f.get("daily")
+        first = daily[0] if isinstance(daily, list) and daily and isinstance(daily[0], Mapping) else {}
+        hi = g("temp_high") if g("temp_high") is not None else WW.num(first.get("high"))
+        lo = g("temp_low") if g("temp_low") is not None else WW.num(first.get("low"))
+        rain = g("rain_today")
+        d.update(icon=ICONS.get(str(code)), cond=cond, temp=_round(g("temperature"), 0), hi=_round(hi, 0), lo=_round(lo, 0),
+                 unit=unit, fahr=unit.upper().startswith("F"), pop=_round(WW.num(first.get("pop")), 0), rain=_round(rain, 1),
+                 rain_unit=str(f.get("rain_unit") or "mm")[:8], rise=None, set=None)
+        sun: dict[str, Any] = {}
+        self._sun(sun, f, view)
+        d.update(rise=sun.get("rise"), set=sun.get("set"))
+
     def _wind(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
         unit = str(f.get("wind_unit") or "")[:16]
         factor = WW.TO_MS.get(unit.lower())
@@ -391,10 +489,39 @@ class WxBox:
         if self.kind == "lightning":
             self._asked = now           # motion runs: the pulse may show its bright frame (render_pixels)
             return fps if self._pulsing(view, now) is not None else 0.0
+        if self.kind == "precip":
+            self._asked = now
+            return fps if self._rain_start(view, now) is not None else 0.0
         d = self.values(view)
         if self.kind == "rain_gauge":
             return fps if d.get("drops") else 0.0
         return fps if d.get("speed") and not d.get("calm") and d.get("ms") is not None else 0.0
+
+    def _rain_start(self, view: SourceView | None, now: float) -> int | None:
+        """The frame (0 or 1) of the flash of rain that began while the source was shown: from dry (seen within
+        ``RAIN_LOOK_S``) to wet, where wet is a rate above 0 or the source's ``raining`` (the Tempest's rain-start
+        event). A first look at a wet source never flashes; the flash lasts ``RAIN_START_S`` on the pump's clock."""
+        if view is None or not WW.is_live(view, float(self.o.get("stale") or WW.STALE_OBS)):
+            return None
+        rate = _f(wx.get(view.facts, "rain_rate"))
+        raining = view.facts.get("raining")
+        if rate is None and not isinstance(raining, bool):
+            return None
+        wet = (rate is not None and rate > 0) or raining is True
+        with _rain_seen_lock:
+            if len(_rain_seen) > 64:
+                _rain_seen.clear()
+            last, prev, t = _rain_seen.get(self.source, (None, None, None))
+            if not wet:
+                t = None
+            elif prev is False and last is not None and 0.0 <= now - last <= RAIN_LOOK_S:
+                t = now
+            if last is None or now >= last:          # (several pumps share it: keep the latest look)
+                _rain_seen[self.source] = (now, wet, t)
+        if t is None or not wet:
+            return None
+        age = now - t
+        return int(age * 2) % 2 if 0 <= age < RAIN_START_S else None
 
     def _pulsing(self, view: SourceView | None, now: float) -> int | None:
         """The frame (0 or 1) of the pulse of a new strike, None when there is none: a strike seen for the first time
@@ -422,6 +549,15 @@ class WxBox:
             # still picture drawn on a data change must not keep the pulse's frame
             pulse = self._pulsing(view, now) if 0.0 <= now - self._asked < 1.5 else None
             return GX.lightning(w, h, d, pal, pulse)
+        if k == "precip":
+            pulse = self._rain_start(view, now) if 0.0 <= now - self._asked < 1.5 else None
+            return GX.precip_gauge(w, h, d, pal, pulse)
+        if k == "light_gauge":
+            return GX.light_gauge(w, h, d, pal)
+        if k == "sky_strip":
+            return GX.sky_strip(w, h, d, pal)
+        if k == "today":
+            return GX.today_tile(w, h, d, pal)
         if k == "sun_arc":
             return GX.sun_arc(w, h, d, pal)
         if k == "forecast_strip":
@@ -482,6 +618,7 @@ class WxBox:
             return
         d = self.values(view)
         {"wind_rose": _t_rose, "wind_trace": _t_trace, "lightning": _t_lightning, "thermometer": _t_thermo, "wind_sock": _t_sock, "barometer": _t_baro, "humidity": _t_humid,
+         "light_gauge": _t_light, "sky_strip": _t_sky, "precip": _t_precip, "today": _t_today,
          "rain_gauge": _t_rain, "uv_meter": _t_uv, "anemometer": _t_anemo}[self.kind](canvas, d, caps)
 
 
@@ -764,3 +901,46 @@ def _t_lightning(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> Non
                 x = (i + 1) * cw - len(f"{e:g}")
                 canvas.text(max(0, x), 2, f"{e:g}", W.C_DIM, max_w=max(0, w - max(0, x)))
             canvas.text(len(bands) * cw + 1, 1, unit, W.C_DIM, max_w=max(0, w - len(bands) * cw - 1))
+
+
+def _t_light(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    lux = d["lux"]
+    canvas.text(0, 0, f"{d['word'] or NO}  {'~' if d['est'] else ''}{_s(lux, 0)} lux", W.C_AMBER if lux and lux >= 400 else W.C_CYAN if lux is not None else W.C_DIM,
+                bold=True, max_w=canvas.w)
+    if canvas.h > 1:
+        _bar(canvas, 0, 1, min(canvas.w, 30), None if lux is None else GX.light_frac(lux), W.C_AMBER)
+    if canvas.h > 2:
+        canvas.text(0, 2, f"solar {_s(d['solar'], 0)} W/m2", W.C_GREY, max_w=canvas.w)
+
+
+def _t_sky(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    cloud = d["cloud"]
+    canvas.text(0, 0, f"{d['cword'] or NO} {_s(cloud, 0)}%", W.C_WHITE if cloud is not None else W.C_DIM, bold=True, max_w=canvas.w)
+    if canvas.h > 1:
+        _bar(canvas, 0, 1, min(canvas.w, 24), None if cloud is None else cloud / 100.0, W.C_GREY)
+    if canvas.h > 2:
+        vis = d["vis"]
+        col = W.C_DIM if vis is None else W.C_RED if vis < 1 else W.C_AMBER if vis < 5 else W.C_GREEN
+        canvas.text(0, 2, f"visibility {d['vtext'] or NO} {d['vword']}", col, max_w=canvas.w)
+
+
+def _t_precip(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    wet = d["kind"] != "none"
+    col = RAIN_TEXT.get(d["band"], W.C_BLUE) if wet else W.C_DIM
+    canvas.text(0, 0, f"{d['word'] or NO}" + (f"  {d['rate']:g} {d['unit']}/h {d['band']}" if d["rate"] is not None and wet else ""),
+                col, bold=True, max_w=canvas.w)
+    if canvas.h > 1 and d["next"]:
+        canvas.text(0, 1, d["next"], W.C_CYAN, max_w=canvas.w)
+
+
+def _t_today(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    w = canvas.w
+    canvas.text(0, 0, f"Today {d['cond']}".strip(), W.C_WHITE, bold=True, max_w=w)
+    if canvas.h > 1:
+        t = _s(d["temp"], 0)
+        canvas.text(0, 1, f"now {t}  high {_s(d['hi'], 0)}  low {_s(d['lo'], 0)} {d['unit']}", W.C_AMBER, max_w=w)
+    if canvas.h > 2:
+        bits = ([] if d["pop"] is None else [f"{d['pop']:.0f}%"]) + ([] if d["rain"] is None else [f"{d['rain']:g} {d['rain_unit']}"])
+        canvas.text(0, 2, "rain " + (" ".join(bits) or NO), W.C_BLUE, max_w=w)
+    if canvas.h > 3 and d["rise"] is not None and d["set"] is not None:
+        canvas.text(0, 3, f"sun {d['rise'] // 60 % 24:02d}:{d['rise'] % 60:02d}-{d['set'] // 60 % 24:02d}:{d['set'] % 60:02d}", W.C_DIM, max_w=w)

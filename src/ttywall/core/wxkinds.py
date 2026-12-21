@@ -2,4 +2,4 @@
 without importing the renderer."""
 
 WX_KINDS = ("wind_compass", "thermometer", "wind_sock", "barometer", "humidity", "rain_gauge", "uv_meter", "anemometer",
-            "wind_rose", "wind_trace", "lightning", "sun_arc", "forecast_strip")
+            "wind_rose", "wind_trace", "lightning", "sun_arc", "forecast_strip", "light_gauge", "sky_strip", "precip", "today")
