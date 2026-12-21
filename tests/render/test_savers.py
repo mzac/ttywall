@@ -31,7 +31,8 @@ def allowed(glyphs):
     if glyphs == ASCII_GLYPHS:
         return {chr(c) for c in range(32, 127)}
     # stock linux console: ASCII, Latin-1 and the few symbols of the glyph set
-    return {chr(c) for c in range(32, 127)} | LATIN1_SYMBOLS | {"·", glyphs.bullet}
+    boxes = {c for b in (glyphs.single, glyphs.double) for c in (b.h, b.v, b.tl, b.tr, b.bl, b.br)}
+    return {chr(c) for c in range(32, 127)} | LATIN1_SYMBOLS | {"·", glyphs.bullet} | boxes | set("░▒█")
 
 
 @pytest.mark.parametrize("name", sorted(savers.REGISTRY))
@@ -55,7 +56,7 @@ def test_golden_frames(name, prof, size):
 @pytest.mark.parametrize("name", sorted(savers.REGISTRY))
 @pytest.mark.parametrize("glyphs", [LINUX_GLYPHS, LINUX_BLOCKS_GLYPHS, UNICODE_GLYPHS, ASCII_GLYPHS])
 def test_only_profile_glyphs_and_console_colours(name, glyphs):
-    ok = allowed(glyphs) if glyphs in (LINUX_GLYPHS, ASCII_GLYPHS) else allowed(glyphs) | {"·", "•"}
+    ok = allowed(glyphs) | ({"▀", "▄"} if glyphs.half_blocks else set())
     s = savers.make(name, 80, 23, glyphs, seed=7)
     for _ in range(500):
         s.step()
@@ -102,5 +103,29 @@ def test_big_screens_fill_and_stay_cheap(name, size):
         s.draw(g)
     assert (time.perf_counter() - t0) / n < 0.05
     used = [i for i, c in enumerate(g.cp) if c != ord(" ")]
+    if not s.fills:  # a figure that moves in the area (wireframe, bounce, flyby, pipes): it only has to draw something
+        assert used
+        return
     assert {i % cols for i in used} and max(i % cols for i in used) > cols * 3 // 4
     assert max(i // cols for i in used) > rows // 2
+
+
+def test_wireframe_solids_have_their_edges():
+    assert [len(savers._solid(n)[1]) for n in savers.Wireframe.SOLIDS] == [12, 12, 30]
+
+
+def test_half_block_profiles_get_finer_wireframe_and_ascii_slopes():
+    a = Grid(60, 16)
+    s = savers.make("wireframe", 60, 15, UNICODE_GLYPHS, seed=1)
+    s.draw(a, top=1)
+    assert {chr(c) for c in a.cp} & set("▀▄█")
+    b = Grid(60, 16)
+    s = savers.make("wireframe", 60, 15, ASCII_GLYPHS, seed=1)
+    s.draw(b, top=1)
+    assert {chr(c) for c in b.cp} - {" "} <= set("-|/\\")
+
+
+def test_registry_matches_the_names_in_core():
+    from ttywall.core import screensaver as ss
+
+    assert tuple(savers.REGISTRY) == ss.SAVERS

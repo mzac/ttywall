@@ -940,7 +940,7 @@ async def display_assign(request: web.Request) -> web.Response:
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|rain|starfield|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, allow_heavy, playlist, every}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, allow_heavy, playlist, every}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:

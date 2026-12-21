@@ -424,7 +424,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 | Method | Path | Role | Summary |
 |---|---|---|---|
-| POST | `/screensaver/preview` | admin | A screensaver (style rain or starfield) drawn at a size or a display's size, in a theme |
+| POST | `/screensaver/preview` | admin | A screensaver (a saver style) drawn at a size or a display's size, in a theme |
 
 `POST /screensaver/preview` body: `style` (required), `display`, `theme_doc`, `cols`, `rows`, `theme`
 

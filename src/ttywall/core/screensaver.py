@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-SAVERS = ("rain", "starfield")  # the savers that exist; "random" picks one each time a saver starts
+SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
 STYLES = ("off",) + SAVERS + ("random",)
 DEFAULT_AFTER = 10.0  # minutes without a problem or a key before a configured saver starts
 FORCED_AFTER = 30.0  # seconds without a problem or a key before a saver started by command or schedule shows
@@ -23,7 +23,7 @@ MAX_PLAYLIST = 8
 
 @dataclass(frozen=True)
 class ScreensaverConfig:
-    style: str = "off"  # off | rain | starfield | random
+    style: str = "off"  # off | a saver name | random
     after: float = DEFAULT_AFTER  # minutes of quiet before it starts; 0 = only by command or schedule
     fps: int = DEFAULT_FPS
     max_kbytes: float = DEFAULT_KBYTES

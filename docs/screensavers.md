@@ -12,10 +12,15 @@ differ. The display client does not change and cannot tell a saver from a page; 
 |---|---|
 | `rain` | Digital rain: streams of changing glyphs fall at mixed speeds, bright head, green body, dim tail. Letters, digits, punctuation and a few Latin-1 symbols (no katakana: console fonts do not have it); printable ASCII on a 7-bit terminal. |
 | `starfield` | Stars fly out from the middle; near stars are brighter and faster. `· • *` (`. + *` on a 7-bit terminal). |
+| `wireframe` | Vector art: a rotating wireframe cube, octahedron or icosahedron, perspective projected, nearer edges brighter. Half-block profiles (`xterm`, patched console font) draw it with twice the vertical resolution; others draw lines with `- \| / \` by slope. |
+| `flyby` | Flying objects: home-lab hardware with little wings (a rack unit, a tower, a floppy disk, a terminal, a switch trailing a cable, a UPS that flies lowest and slowest) crosses the screen in three parallax layers over a sparse starfield; LEDs twinkle, now and then a formation of floppies. ASCII art drawn for this project. |
+| `bounce` | The `ttywall` wordmark in a frame bounces off the edges and changes colour at each bounce. Cheap. |
+| `life` | Conway's Game of Life on a torus, new cells bright and old ones dim; a new random start when it settles or repeats. |
+| `pipes` | Three pipes grow in box-drawing glyphs (`- \| +` on a 7-bit terminal), turning at random, each in its own colour; wiped when half full (one full repaint). |
 | `random` | One of the above, picked each time a saver starts. |
 
 Both use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
-A saver needs a display of at least 40x9 characters (one row is the status line).
+`life` and `pipes` change the most cells (a `life` generation every 3 ticks; the byte cap thins it). A saver needs a display of at least 40x9 characters (one row is the status line).
 
 ## Settings
 
@@ -25,7 +30,7 @@ Per display, in the display's settings (Screen > Screensaver), in the YAML file,
 displays:
   desk-1:
     screensaver:
-      style: rain        # off (default) | rain | starfield | random
+      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | random
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128
@@ -43,7 +48,7 @@ the screen off and graphics mode always end it. With `every` set, a random saver
 
 Other ways to start one (a "command"; the saver then shows after 30 seconds without a problem or a key):
 
-- MQTT: the select **Screensaver** of the display (`off`, `rain`, `starfield`, `random`); the state is the style in force.
+- MQTT: the select **Screensaver** of the display (`off`, the savers above, `random`); the state is the style in force.
   `off` switches it off until the setting is set back by another command.
 - A schedule: `set: { screensaver: starfield }` (the Schedules page has a Screensaver field). At the end of the window the
   display goes back to its own setting. The usual rule applies: a boundary acts only if it is later than the last command.
@@ -85,6 +90,7 @@ budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames
 
 ## Not built yet
 
-`wireframe`, `flyby`, `fire`, `plasma`, `life` and the other savers of the proposal, a default saver per dashboard, the
-pixel canvas for half-block pictures, extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
+`fire`, `plasma`, `maze`, `aquarium`, `clock` and the other savers of the proposal (none of the savers is "heavy" yet, so
+`allow_heavy` changes nothing), the extruded wordmark for `wireframe`, the display's name on a `flyby` terminal, savers in
+graphics mode (a display in graphics mode shows its pictures, no saver), a default saver per dashboard, extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.

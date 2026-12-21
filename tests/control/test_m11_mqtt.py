@@ -199,7 +199,7 @@ def test_screensaver_select(world):
     """#89: a select per display with the saver names, off and random; the state is the style in force."""
     cfg, store, reg = world
     e = by_uid(cfg)["ttywall_desk-1_screensaver"]
-    assert e["options"] == ["off", "rain", "starfield", "random"]
+    assert e["options"] == ["off", "rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "random"]
     assert e["command_topic"] == "ttywall/display/desk-1/screensaver/set"
     t = "ttywall/display/desk-1/screensaver/set"
     assert parse_command(cfg, t, "disco") is None
