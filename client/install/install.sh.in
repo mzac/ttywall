@@ -14,7 +14,7 @@
 #
 # Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
 #   --blank-method M  --video MODE  --rotate N  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
-#   --keep-console-keys  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
+#   --keep-console-keys  --keep-sleep  --keep-lid-switch  --firewall [--ssh-from NET]  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
 # Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
 #   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
 # The API key is never taken as an argument (process list, shell history): use --key-file.
@@ -44,7 +44,11 @@ ttywall-client-install $VERSION
   device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --rotate 0|1|2|3  --allow-plaintext
   skip steps         --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
                      --keep-console-keys  (leave SysRq, Ctrl-Alt-Del and the power keys as they are)
+                     --keep-sleep         (do not mask sleep, suspend, hibernate)
+                     --keep-lid-switch    (do not ignore the laptop lid)
                      --no-login-console   (no login prompt on tty2 for recovery)
+  firewall           --firewall  (nftables, own table "ttywall": inbound SSH only, outbound DNS, NTP, DHCP, the server port, 80/443)
+                     --ssh-from NET[,NET]  (limit inbound SSH to these networks; default: any address)
   automation         --yes  --non-interactive  (exit 6 = reboot required)
   testing            --dry-run  --root DIR
 
@@ -64,6 +68,26 @@ TTYWALL_PAYLOAD_END
 payload_unit() {
   cat <<'TTYWALL_PAYLOAD_END'
 @@FILE ttywall-display.service@@
+TTYWALL_PAYLOAD_END
+}
+
+payload_fwunit() {
+  cat <<'TTYWALL_PAYLOAD_END'
+[Unit]
+Description=ttywall display client firewall (nftables table inet ttywall)
+Wants=network-pre.target
+Before=network-pre.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/ttywall-firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/ttywall-firewall.nft
+ExecStop=/usr/sbin/nft delete table inet ttywall
+
+[Install]
+WantedBy=multi-user.target
 TTYWALL_PAYLOAD_END
 }
 
@@ -182,7 +206,7 @@ kv_del() {
 parse_args() {
   MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
   TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
-  PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE=
+  PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE= KEEPSLEEP=0 KEEPLID=0 SSHFROM=
   while [ $# -gt 0 ]; do
     case "$1" in
       --server) need_arg "$@"; SERVER=$2; shift 2 ;;
@@ -213,6 +237,9 @@ parse_args() {
       --no-pair) PAIR=0; shift ;;
       --no-start) START=0; shift ;;
       --firewall) FIREWALL=1; shift ;;
+      --ssh-from) need_arg "$@"; SSHFROM=$2; shift 2 ;;
+      --keep-sleep) KEEPSLEEP=1; shift ;;
+      --keep-lid-switch) KEEPLID=1; shift ;;
       --allow-plaintext) PLAIN=1; shift ;;
       --dry-run) DRY=1; shift ;;
       --version) say "ttywall-client-install $VERSION"; exit 0 ;;
@@ -254,7 +281,17 @@ validate_args() {
   [ -z "$SERVER" ] || case "$SERVER" in https://*|http://*) ;; *) die 2 "--server wants a URL such as https://192.0.2.10:8443" ;; esac
   case "$SERVER" in http://*) [ "$PLAIN" = 1 ] || die 2 "http:// sends the display's key unencrypted: use https://, or add --allow-plaintext if the server allows it" ;; esac
   [ -z "$KEYFILE" ] || [ "$KEYFILE" = - ] || [ -r "$KEYFILE" ] || die 2 "cannot read the key file $KEYFILE"
-  if [ "$FIREWALL" = 1 ]; then die 2 "--firewall is not available in this version"; fi
+  case "$SSHFROM" in *[!0-9A-Fa-f:./,]*) die 2 "--ssh-from wants networks such as 192.0.2.0/24 (comma separated)" ;; esac
+  [ -z "$SSHFROM" ] || [ "$FIREWALL" = 1 ] || die 2 "--ssh-from only makes sense with --firewall"
+  case "$SSHFROM" in ,*|*,|*,,*) die 2 "--ssh-from wants networks such as 192.0.2.0/24 (comma separated)" ;; esac
+  oldifs=$IFS; IFS=,
+  for n in $SSHFROM; do
+    case "$n" in
+      *:*) ;;
+      *[!0-9./]*|*/*/*|/*|*/) IFS=$oldifs; die 2 "--ssh-from: $n is not an IPv4 or IPv6 network" ;;
+    esac
+  done
+  IFS=$oldifs
 }
 
 # ------------------------------------------------------------------ system checks
@@ -306,6 +343,7 @@ step_packages() {
   [ "$PACKAGES" = 1 ] || { note "packages skipped (--no-packages)"; return 0; }
   need=
   have python3 || need="$need python3"
+  [ "$FIREWALL" = 0 ] || have nft || need="$need nftables"
   have setfont || need="$need kbd"
   have setupcon || need="$need console-setup"
   [ -n "$need" ] || { note "packages present"; return 0; }
@@ -496,6 +534,153 @@ step_console_keys() {
   return 0
 }
 
+mask_unit() {  # mask_unit NAME: /etc/systemd/system/NAME -> /dev/null, recorded; an existing non-mask is left alone
+  link="$ROOT/etc/systemd/system/$1"
+  if [ -L "$link" ] && [ "$(readlink "$link")" = /dev/null ]; then
+    note "unchanged  $1 is masked"
+  elif [ -e "$link" ] || [ -L "$link" ]; then
+    warn "$link exists and is not a mask: left alone"
+  elif [ "$DRY" = 1 ]; then
+    note "would mask $1"
+  else
+    ensure_dir "$(dirname "$link")"
+    ln -s /dev/null "$link"
+    manifest_add "$(printf 'link\t%s' "$link")"
+    CHANGED=1
+    note "masked     $1"
+  fi
+}
+
+# A display that suspends looks dead, and a laptop lid must not turn it off (4.9). Each part can be kept.
+step_hardening() {
+  if [ "$KEEPSLEEP" = 1 ]; then note "sleep left as it is (--keep-sleep)"; else
+    for u in sleep.target suspend.target hibernate.target hybrid-sleep.target; do mask_unit "$u"; done
+  fi
+  if [ "$KEEPLID" = 1 ]; then note "lid switch left as it is (--keep-lid-switch)"; else
+    printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\n' | put "$ROOT/etc/systemd/logind.conf.d/ttywall-lid.conf" 0644
+    if [ "$LAST_PUT" = 1 ]; then note "the lid is ignored after the next reboot (or: systemctl restart systemd-logind)"; fi
+  fi
+  return 0
+}
+
+# The host part of the server URL (without port; IPv6 literals keep their brackets).
+server_host() {
+  u=${SERVER:-$(kv_get "$CONF" server)}
+  h=${u#*://}; h=${h%%/*}
+  case "$h" in "["*) h=${h%%]*}] ;; *) h=${h%%:*} ;; esac
+  printf '%s' "$h"
+}
+
+# The TCP port of the server URL (https default 443, http 80; IPv6 literals in brackets).
+server_port() {
+  u=${SERVER:-$(kv_get "$CONF" server)}
+  case "$u" in https://*) d=443 ;; *) d=80 ;; esac
+  h=${u#*://}; h=${h%%/*}
+  case "$h" in "["*"]:"*) p=${h##*]:} ;; "["*) p=$d ;; *:*) p=${h##*:} ;; *) p=$d ;; esac
+  case "$p" in ''|*[!0-9]*) p=$d ;; esac
+  printf '%s' "$p"
+}
+
+# The ports sshd listens on (its Port lines; 22 when there are none), so the firewall does not lock SSH out.
+ssh_ports() {
+  ps=$(cat "$ROOT/etc/ssh/sshd_config" "$ROOT"/etc/ssh/sshd_config.d/*.conf 2>/dev/null \
+    | awk 'tolower($1) == "port" && $2 ~ /^[0-9]+$/ && !seen[$2]++ { printf "%s%s", (n++ ? ", " : ""), $2 }')
+  printf '%s' "${ps:-22}"
+}
+
+render_firewall() {
+  port=$(server_port)
+  sp=$(ssh_ports)
+  case "$sp" in *,*) sp="{ $sp }" ;; esac
+  ssh="tcp dport $sp accept"
+  if [ -n "$SSHFROM" ]; then
+    v4= v6=
+    oldifs=$IFS; IFS=,
+    for n in $SSHFROM; do case "$n" in *:*) v6="$v6${v6:+, }$n" ;; *) v4="$v4${v4:+, }$n" ;; esac; done
+    IFS=$oldifs
+    ssh=
+    [ -z "$v4" ] || ssh="ip saddr { $v4 } tcp dport $sp accept"
+    [ -z "$v6" ] || ssh="$ssh${ssh:+
+    }ip6 saddr { $v6 } tcp dport $sp accept"
+  fi
+  # a server named NAME.local is found by multicast DNS: queries and answers both use udp 5353
+  mdns_in= mdns_out=
+  case "$(server_host)" in *.local|*.local.) mdns_in="udp dport 5353 accept" mdns_out="udp dport 5353 accept" ;; esac
+  cat <<FW_END
+# ttywall display client firewall (written by the installer; own table, other rules are not touched)
+# inbound: SSH only$([ -n "$SSHFROM" ] && printf ' from %s' "$SSHFROM"); outbound: DNS, NTP, DHCP, the ttywall server (tcp $port), package mirrors (tcp 80, 443)
+table inet ttywall
+delete table inet ttywall
+table inet ttywall {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+    ct state invalid drop
+    meta l4proto { icmp, ipv6-icmp } accept
+    udp sport 67 udp dport 68 accept
+    udp sport 547 udp dport 546 accept
+    $ssh
+    $mdns_in
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+  }
+  chain output {
+    type filter hook output priority 0; policy drop;
+    oifname "lo" accept
+    ct state established,related accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    udp dport { 53, 123 } accept
+    tcp dport 53 accept
+    udp sport 68 udp dport 67 accept
+    udp sport 546 udp dport 547 accept
+    tcp dport $port accept
+    tcp dport { 80, 443 } accept
+    $mdns_out
+  }
+}
+FW_END
+}
+
+step_firewall() {
+  if [ "$FIREWALL" = 0 ]; then
+    if [ -f "$ROOT/etc/ttywall-firewall.nft" ]; then
+      note "firewall           rules from an earlier --firewall stay; --uninstall removes them"
+      grep -q "tcp dport $(server_port) accept" "$ROOT/etc/ttywall-firewall.nft" \
+        || warn "the firewall from an earlier --firewall does not allow the server's port $(server_port): run again with --firewall"
+    fi
+    return 0
+  fi
+  render_firewall | put "$ROOT/etc/ttywall-firewall.nft" 0644
+  fw=$LAST_PUT
+  payload_fwunit | put "$ROOT/etc/systemd/system/ttywall-firewall.service" 0644
+  unitnew=$LAST_PUT
+  link="$ROOT/etc/systemd/system/multi-user.target.wants/ttywall-firewall.service"
+  if [ -L "$link" ]; then note "unchanged  ttywall-firewall.service is enabled"
+  elif [ "$DRY" = 1 ]; then note "would enable ttywall-firewall.service"
+  else
+    ensure_dir "$(dirname "$link")"
+    ln -s /etc/systemd/system/ttywall-firewall.service "$link"
+    manifest_add "$(printf 'link\t%s' "$link")"
+    CHANGED=1
+    note "enabled    ttywall-firewall.service"
+  fi
+  if [ "$REAL" = 1 ]; then
+    if have nft && nft -c -f "$ROOT/etc/ttywall-firewall.nft"; then
+      systemctl daemon-reload || true
+      if [ "$fw" = 1 ] || [ "$unitnew" = 1 ] || ! systemctl is-active --quiet ttywall-firewall.service; then
+        systemctl restart ttywall-firewall.service || warn "the firewall rules could not be loaded"
+      fi
+    else
+      warn "the firewall rules were not accepted by nft (is nftables installed?): nothing was loaded"
+    fi
+  else
+    note "firewall not loaded ($( [ "$DRY" = 1 ] && echo dry-run || echo "--root" ))"
+  fi
+  return 0
+}
+
 step_lowwrite() {
   [ "$LOWWRITE" = 1 ] || { note "low-write settings skipped (--no-low-write)"; return 0; }
   printf '[Journal]\nStorage=volatile\n' | put "$ROOT/etc/systemd/journald.conf.d/ttywall.conf" 0644
@@ -587,6 +772,8 @@ do_install() {
   step_boot
   step_blanking
   step_console_keys
+  step_hardening
+  step_firewall
   step_lowwrite
   # reach the server before pairing: a wrong URL or pin is reported now, not as a silent screen
   if [ "$DRY" = 0 ] && [ "$PAIR" = 1 ] && [ -z "$KEYFILE" ] && ! have_key; then
@@ -637,6 +824,16 @@ console_keys_status() {
   if grep -Eqs '^HandlePowerKey=ignore' "$ROOT/etc/systemd/logind.conf.d/ttywall-keys.conf"; then
     note "console keys        power, suspend and reboot keys ignored"
   else note "console keys        power, suspend and reboot keys not ignored by ttywall"; fi
+  if [ -L "$ROOT/etc/systemd/system/suspend.target" ] && [ "$(readlink "$ROOT/etc/systemd/system/suspend.target")" = /dev/null ]; then
+    note "sleep               suspend and hibernate masked"
+  else note "sleep               not masked by ttywall"; fi
+  if grep -Eqs '^HandleLidSwitch=ignore' "$ROOT/etc/systemd/logind.conf.d/ttywall-lid.conf"; then
+    note "lid switch          ignored"
+  else note "lid switch          not ignored by ttywall"; fi
+  if [ -f "$ROOT/etc/ttywall-firewall.nft" ]; then
+    r=; [ "$REAL" = 1 ] && have systemctl && r=" ($(systemctl is-active ttywall-firewall.service 2>/dev/null || true))"
+    note "firewall            nftables rules installed$r"
+  else note "firewall            none (--firewall installs one)"; fi
   lv=$(kv_get "$CONF" lock_vt)
   case "$lv" in
     no|false|0|off) note "console keys        VT switching allowed (lock_vt = $lv in client.conf)" ;;
@@ -688,6 +885,7 @@ do_uninstall() {
   say "removing the ttywall display client${ROOT:+ (under $ROOT)}"
   if [ "$REAL" = 1 ] && have systemctl; then
     systemctl disable --now ttywall-display.service >/dev/null 2>&1 || true
+    [ ! -f "$ROOT/etc/systemd/system/ttywall-firewall.service" ] || systemctl disable --now ttywall-firewall.service >/dev/null 2>&1 || true
   fi
   if [ -f "$MANIFEST" ]; then
     awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$MANIFEST" > "$WORK/manifest.rev"

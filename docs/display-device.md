@@ -528,6 +528,23 @@ The client sends only the keys the server asked for (the `navigate` list has no 
 never forwards bytes. `keys = no` in `client.conf` or `--no-keys` makes a client passive. `--view` uses the same keys
 in a terminal window (`q` and Ctrl-C quit and the terminal is restored).
 
+### Sleep, lid and firewall
+
+The installer also masks `sleep.target`, `suspend.target`, `hibernate.target` and `hybrid-sleep.target` (a display that
+suspends looks dead; `--keep-sleep` skips it) and sets `HandleLidSwitch`, `HandleLidSwitchExternalPower` and
+`HandleLidSwitchDocked` to `ignore` for laptops (`/etc/systemd/logind.conf.d/ttywall-lid.conf`; `--keep-lid-switch`
+skips it). `--status` reports both.
+
+`--firewall` (off by default) installs an nftables table `inet ttywall` of its own (other rules are not touched): inbound
+only SSH (all addresses, or `--ssh-from 192.0.2.0/24,2001:db8::/32`; on the ports in sshd's `Port` lines, else 22) plus
+replies, ping and DHCP; outbound only DNS, NTP, DHCP, TCP to the server's port (from `--server`) and TCP 80/443 for
+package mirrors (multicast DNS too when the server is a `NAME.local` address). The server port is written when the
+installer runs: after moving the server to another port, run the installer again with `--firewall` (an upgrade without
+it warns when the rules no longer allow the server's port). The rules are in
+`/etc/ttywall-firewall.nft` and loaded by the unit `ttywall-firewall.service` at boot, after a syntax check (`nft -c`);
+if nft refuses them nothing is loaded. `--uninstall` stops the unit, deletes the table and removes the files. Everything
+is listed in the install manifest and removed by `--uninstall`.
+
 ### Console keys
 
 Whatever the setting, a keyboard can press keys the kernel or systemd act on. The installer closes them (and
