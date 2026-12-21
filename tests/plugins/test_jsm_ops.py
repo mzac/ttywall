@@ -351,3 +351,14 @@ async def test_forbidden_lists_degrade_only_their_part(ops):
     t[0] += 700
     snap = await poll(p, ops, **cfg)
     assert by_key(snap)["oncall/netops_primary"].severity == Severity.OK
+
+
+async def test_lists_not_offered_keep_the_alerts(ops):
+    """A 404 on the team or schedule list (a path this site does not have) degrades only that part."""
+    ops.schedules = {"NetOps primary": ["ann@example.com"]}
+    ops.missing = {"/v1/teams", "/v1/schedules"}
+    snap = await poll(plugin(), ops, queues=QUEUES, schedules=["NetOps primary"], group_by_team=True)
+    it = by_key(snap)
+    assert it["alert/101"].labels["group"] == "" and snap.facts["teams_denied"] == 1
+    assert it["oncall/netops_primary"].severity == Severity.UNKNOWN
+    assert "HTTP 404" in it["oncall/netops_primary"].detail

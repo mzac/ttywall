@@ -2,8 +2,8 @@
 
 Shows the open alerts of Jira Service Management (JSM) Operations next to the monitoring sources: one queue per alert
 search, the alert priority (P1 to P5) as severity. It is the successor of Opsgenie, which Atlassian ends on
-5 April 2027. Read-only: only `GET` requests to the alert list; it never acknowledges, closes or snoozes an alert and
-never adds a note.
+5 April 2027. Read-only: only `GET` requests to the alert list (and, when configured, the team and schedule lists and who is on
+call); it never acknowledges, closes or snoozes an alert, never adds a note and never changes a schedule.
 
 ## The account to create
 
@@ -14,7 +14,9 @@ A dedicated Atlassian account that can only view alerts. The account's email goe
 
 Not yet tried against a real site (VERIFY before relying on it): users report that this API refuses tokens with
 scopes and service accounts, so use an unscoped token of a minimal account, and check the paths and the answer
-format against the current Atlassian reference. If the account lacks the permission the source shows `auth_failed`.
+format against the current Atlassian reference. If the account lacks the permission the source shows `auth_failed`. For
+`schedules` or `group_by_team` the account must also be allowed to view the schedules or teams; without that only
+those parts show as unknown or empty, the alerts stay.
 
 ## Options
 
@@ -71,7 +73,9 @@ Items `alert/<tiny id>` per listed alert and `queue/<name>` per queue; facts as 
 ## What counts as a problem
 
 A warn or crit alert (by default P1 and P2, not acknowledged or snoozed ones, which only show as upstream-acknowledged),
-plus one unknown item when the source is unreachable or the credentials are refused.
+plus one unknown item when the source is unreachable or the credentials are refused. With `schedules`: a schedule
+with nobody on call (`severity.nobody_on_call`, warn by default), and an unknown item for a schedule that is not found
+or cannot be read.
 
 ## Mapping
 
@@ -97,10 +101,22 @@ field) as its group; team names only, never people. Off by default.
 
 An account that may view alerts but not the team or schedule lists keeps its alerts: a refused (HTTP 403) team list
 leaves the group empty (fact `teams_denied`), a refused schedule list or on-call request shows the schedule as unknown
-("no permission"). A refusal is asked again only after the cache time above, not on every poll.
+("no permission"). A team or schedule list the site does not offer (HTTP 400 or 404) is handled the same way (the
+schedule reads "schedule list not available"). A refusal is asked again only after the cache time above, not on every
+poll.
 
 Not yet checked against a real site (VERIFY): the paths and answer fields of the schedule and team lists and of
 `on-calls` (`onCallRecipients`), and the `teams` field of an alert, are taken from the Opsgenie API this one inherits.
+
+## Widgets
+
+| Widget | Shows |
+|---|---|
+| `tickets` | the listed alerts (tiny id, priority, age, group; the message with `show: titles`) |
+| `queues` | one line per queue: open count, P1, unacknowledged, oldest |
+| `tiles` | one tile per queue |
+| `problems` | the source's problems (alerts and schedules with nobody on call) |
+| `oncall` | one line per schedule: how many are on call and, with `oncall_names`, who (option `max`) |
 
 ## Behaviour
 

@@ -153,8 +153,8 @@ class JsmOpsPlugin(Plugin):
         self._teams: tuple[float, dict[str, str]] | None = None
         self._schedules: tuple[float, dict[str, str]] | None = None  # lower-case name -> id
         self._oncalls: dict[str, tuple[float, int, list[str]]] = {}  # schedule id -> (read at, count, names)
-        self._denied = False  # the schedule list answered 403
-        self._teams_denied = False  # the team list answered 403
+        self._denied = ""  # why the schedule list was refused (403 or not offered); empty: it was read
+        self._teams_denied = False  # the team list was refused (403) or is not offered (400/404)
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
@@ -247,11 +247,10 @@ class JsmOpsPlugin(Plugin):
         now = self.now()
         if cache is not None and now - cache[0] < LOOKUP_TTL:
             return cache
-        status, body = await self._get(ctx, path, soft=(400, 403))
-        if status == 403:  # the account may view alerts but not this list: degrade that part, keep the alerts
-            raise PermissionError("no permission")
-        if status != 200:
-            raise ConnectionError(f"Jira Service Management refused {path}")
+        status, body = await self._get(ctx, path, soft=(400, 403, 404))
+        if status != 200:  # 403: the account may view alerts but not this list; 400/404: the list is not offered.
+            # Either way only that part degrades: the alerts stay (the paths are still to be verified, VERIFY)
+            raise PermissionError("no permission" if status == 403 else f"not available (HTTP {status})")
         rows = body.get("values", body.get("data")) if isinstance(body, dict) else None
         if not isinstance(rows, list):
             raise ValueError(f"unexpected answer from Jira Service Management ({path})")
@@ -271,15 +270,17 @@ class JsmOpsPlugin(Plugin):
         try:
             fresh = await self._lookup(ctx, "/v1/schedules", self._schedules, True)
             if fresh is not self._schedules:
-                self._denied = False
+                self._denied = ""
             self._schedules = fresh
-        except PermissionError:
+        except PermissionError as e:
             self._schedules = (self.now(), {})  # asked again after LOOKUP_TTL, not on every poll
-            self._denied = True
+            self._denied = str(e)
         if self._denied:
+            what = "no permission to read schedules" if self._denied == "no permission" else \
+                f"schedule list {self._denied}"
             for name in names:
-                items.append(Item(f"oncall/{slug(name)}", name, Severity.UNKNOWN, "no permission to read schedules",
-                                  labels={"kind": "oncall", "error": "no permission"}))
+                items.append(Item(f"oncall/{slug(name)}", name, Severity.UNKNOWN, what,
+                                  labels={"kind": "oncall", "error": self._denied}))
             return items, facts
         seen: set[str] = set()
         for name in names:
