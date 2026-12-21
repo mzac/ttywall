@@ -11,6 +11,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/audit` | admin | Audit log |
 
+`GET /audit` returns 200: `audit`
+
 ## auth
 
 | Method | Path | Role | Summary |
@@ -21,7 +23,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/auth/methods` | none | Sign-in methods this instance offers |
 | POST | `/auth/password` | read | Change the signed-in user's password |
 
-`POST /auth/login` body: `username` (string), `password` (string)
+`POST /auth/login` body: `username` (required), `password` (required)
 
 `POST /auth/login` returns 200: `user`, `csrf_token`, `must_change`
 
@@ -31,7 +33,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /auth/methods` returns 200: `local`, `setup_pending`, `host_not_allowed`, `default_admin`
 
-`POST /auth/password` body: `current_password` (string), `new_password` (string)
+`POST /auth/password` body: `current_password` (required), `new_password` (required)
 
 `POST /auth/password` returns 200: `ok`, `csrf_token`
 
@@ -40,6 +42,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/cameras` | read | Cameras: names, kind and status only |
+
+`GET /cameras` returns 200: `cameras`, `now`
 
 ## config
 
@@ -51,7 +55,19 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/config/history/{rev}/revert` | admin | Revert to a revision |
 | POST | `/config/import` | admin | Import YAML (dry run supported) |
 
-`POST /config/import` body: `yaml` (string), `replace` (boolean), `dry_run` (boolean)
+`GET /config/export` returns 200 `text/yaml`: The configuration as YAML, secrets never included
+
+`GET /config/history` returns 200: `history`
+
+`GET /config/history/{rev}` returns 200: `revision`, `snapshot`
+
+`POST /config/history/{rev}/revert` body: `dry_run`
+
+`POST /config/history/{rev}/revert` returns 200: `revision`, `dry_run`, `added`, `updated`, `removed`, `skipped_managed_by_file`, `diff`
+
+`POST /config/import` body: `yaml` (required), `replace`, `dry_run`
+
+`POST /config/import` returns 200: `dry_run`, `added`, `updated`, `removed`, `skipped_managed_by_file`, `diff`, `ignored`, `reenter_secrets`
 
 ## dashboards
 
@@ -62,6 +78,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | DELETE | `/dashboards/{id}` | admin | Delete a dashboard |
 
 `GET /dashboards` returns 200: `dashboards`
+
+`PUT /dashboards/{id}` body: an object
 
 `PUT /dashboards/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
 
@@ -74,6 +92,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/display/ws` | none | Display client: WebSocket stream (binary frames, docs/wire.md) |
+
+`GET /display/ws` returns 101: Switching Protocols: the display WebSocket (binary frames, docs/wire.md)
 
 ## displays
 
@@ -92,15 +112,23 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /displays` returns 200: `displays`
 
+`POST /displays` body: `name`
+
 `POST /displays` returns 201: `display`, `api_key`
 
 `GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `console_rotate`, `health`, `health_extra`, `client_status`, `too_small_pages`, `radar_views`
+
+`PATCH /displays/{id}` body: `name`, `enabled`
 
 `PATCH /displays/{id}` returns 200: `id`, `name`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `rekey_pending`, `health`, `health_extra`, `net`, `clock_skew`, `temp_c`, `throttled`
 
 `DELETE /displays/{id}` returns 200: `deleted`
 
+`PUT /displays/{id}/assignment` body: `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`
+
 `PUT /displays/{id}/assignment` returns 200: `id`, `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`
+
+`POST /displays/{id}/command` body: `command` (required), `on`, `page`, `dashboard`, `theme`, `mode`, `font`, `camera`, `seconds`, `screensaver`
 
 `POST /displays/{id}/command` returns 200: `ok`
 
@@ -116,17 +144,23 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/events` | read | Server-sent events stream of state documents |
 
+`GET /events` returns 200 `text/event-stream`: Server-sent events: one `data:` line of JSON per change
+
 ## facts
 
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/facts` | read | Facts the sources publish now (keys, short values), for the fact picker |
 
+`GET /facts` returns 200: `sources`
+
 ## flashing
 
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | PUT | `/flashing` | control | Master flash switch |
+
+`PUT /flashing` body: `on` (required)
 
 `PUT /flashing` returns 200: `flashing_enabled`
 
@@ -135,6 +169,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/fonts/{name}/preview.png` | read | Console font preview picture |
+
+`GET /fonts/{name}/preview.png` returns 200 `image/png`: A PNG sample of the font
 
 ## hooks
 
@@ -155,7 +191,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /messages` returns 200: `messages`, `limits`, `now`
 
-`POST /messages` body: `text` (string), `title` (string), `severity` (info|warn|crit), `ttl` (seconds), `until` (timestamp), `target` (all | {display} | {dashboard}), `flash` (boolean), `bell` (boolean)
+`POST /messages` body: `text` (required), `title`, `severity`, `ttl`, `until`, `flash`, `bell`, `target`
 
 `POST /messages` returns 201: `id`, `text`, `title`, `severity`, `created`, `expires`, `flash`, `bell`, `target`, `by`, `origin`
 
@@ -170,7 +206,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/mute` | control | Mute flashing for some minutes |
 | DELETE | `/mute` | control | Unmute |
 
-`POST /mute` body: `minutes` (integer)
+`POST /mute` body: `minutes`
 
 `POST /mute` returns 200: `muted_until`
 
@@ -203,7 +239,27 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /pages` returns 200: `pages`
 
+`POST /pages/clock-preview` body: `graphics` (required), `width`
+
+`POST /pages/clock-preview` returns 200: `png`, `width`, `height`
+
+`POST /pages/delete` body: `ids` (required)
+
 `POST /pages/delete` returns 200: `deleted`, `skipped`
+
+`POST /pages/layout` body: `op` (required), `page`, `index`, `widget`, `at`, `gravity`, `direction`, `edge`, `sizes`, `display`, `cols`, `rows`, `theme`
+
+`POST /pages/layout` returns 200: `box`, `at`, `leftover`
+
+`POST /pages/preview` body: `page` (required), `page_id`, `cols`, `rows`, `theme`
+
+`POST /pages/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `layout_problems`, `area`
+
+`POST /pages/template-preview` body: `text` (required)
+
+`POST /pages/template-preview` returns 200: `text`, `lines`, `errors`, `syntax`, `sources`
+
+`PUT /pages/{id}` body: an object
 
 `PUT /pages/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
 
@@ -211,9 +267,19 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `DELETE /pages/{id}` returns 200: `deleted`
 
-`POST /pages/{id}/rename` body: `to` (string)
+`POST /pages/{id}/pending-secrets/move` body: `to` (required)
+
+`POST /pages/{id}/pending-secrets/move` returns 200: `moved`
+
+`POST /pages/{id}/rename` body: `to` (required)
 
 `POST /pages/{id}/rename` returns 200: `id`, `updated`
+
+`PUT /pages/{id}/secrets/{name}` body: `value` (required)
+
+`PUT /pages/{id}/secrets/{name}` returns 200: `stored`, `pending`
+
+`DELETE /pages/{id}/secrets/{name}` returns 200: `stored`
 
 ## pair
 
@@ -221,6 +287,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | POST | `/pair/poll` | none | Display client: poll for the pairing result |
 | POST | `/pair/start` | none | Display client: ask to pair |
+
+`POST /pair/poll` body: `pairing_id` (required), `poll_token` (required)
+
+`POST /pair/poll` returns 200: `status`, `display`, `api_key`
+
+`POST /pair/start` body: `hostname`, `client`, `term`, `cols`, `rows`, `caps`
+
+`POST /pair/start` returns 200: `pairing_id`, `poll_token`, `code`, `expires_in`, `interval`
 
 ## pairing
 
@@ -231,12 +305,30 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/pairing/requests/{id}/deny` | admin | Deny a pairing request |
 | POST | `/pairing/window` | admin | Open or close the pairing window |
 
+`GET /pairing/requests` returns 200: `window`, `requests`, `server`, `now`
+
+`POST /pairing/requests/{id}/approve` body: `name`, `display_id`
+
+`POST /pairing/requests/{id}/approve` returns 200: `display`
+
+`POST /pairing/requests/{id}/deny` returns 200: `ok`
+
+`POST /pairing/window` body: `open` (required)
+
+`POST /pairing/window` returns 200: `window`, `requests`, `server`, `now`
+
 ## plugin-types
 
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/plugin-types` | admin | Source plugin types with their option forms |
 | POST | `/plugin-types/{type}/contexts` | admin | Context names of a pasted kubeconfig or talosconfig |
+
+`GET /plugin-types` returns 200: `types`, `refused`
+
+`POST /plugin-types/{type}/contexts` body: `text`, `id`
+
+`POST /plugin-types/{type}/contexts` returns 200: `contexts`, `current`
 
 ## plugins
 
@@ -257,7 +349,39 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /plugins` returns 200: `plugins`
 
+`POST /plugins` body: `id` (required), `type` (required), `config`, `enabled`, `secrets`
+
+`POST /plugins` returns 201: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
+
+`GET /plugins/{id}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
+
+`PUT /plugins/{id}` body: `type`, `config`, `secrets`, `secret_moves`, `enabled`
+
+`PUT /plugins/{id}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
+
+`PATCH /plugins/{id}` body: `enabled` (required)
+
+`PATCH /plugins/{id}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
+
+`DELETE /plugins/{id}` returns 200: `deleted`, `removed_boxes`
+
+`POST /plugins/{id}/choices` body: `field` (required), `type`, `config`, `secrets`, `secret_moves`
+
+`POST /plugins/{id}/choices` returns 200: `choices`, `truncated`
+
 `GET /plugins/{id}/data` returns 200: `id`, `type`, `state`, `last_ok`, `age`, `last_error`, `interval`, `since`, `now`, `muted_until`, `items_total`, `facts_total`, `items`, `facts`, `series`, `pages`
+
+`GET /plugins/{id}/references` returns 200: `id`, `references`, `boxes`, `can_remove_boxes`
+
+`PUT /plugins/{id}/secrets/{name}` body: `value` (required)
+
+`PUT /plugins/{id}/secrets/{name}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
+
+`DELETE /plugins/{id}/secrets/{name}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
+
+`POST /plugins/{id}/test` body: `type`, `config`, `secrets`, `secret_moves`
+
+`POST /plugins/{id}/test` returns 200: `ok`, `message`, `supported`, `field`
 
 ## problems
 
@@ -268,7 +392,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /problems` returns 200: `problems`, `counts`, `muted_until`, `flashing_enabled`, `now`
 
-`POST /problems/ack` body: `keys` (array of problem keys)
+`POST /problems/ack` body: `keys`, `all`
 
 `POST /problems/ack` returns 200: `acked`, `unknown`
 
@@ -283,6 +407,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /schedules` returns 200: `schedules`
 
+`GET /schedules/status` returns 200: `timezone`, `now`, `displays`
+
+`PUT /schedules/{id}` body: an object
+
 `PUT /schedules/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
 
 `PUT /schedules/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
@@ -294,6 +422,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | POST | `/screensaver/preview` | admin | A screensaver (style rain or starfield) drawn at a size or a display's size, in a theme |
+
+`POST /screensaver/preview` body: `style` (required), `display`, `theme_doc`, `cols`, `rows`, `theme`
+
+`POST /screensaver/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `style`
 
 ## sessions
 
@@ -317,6 +449,22 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | DELETE | `/settings/{section}` | admin | Reset a settings section |
 | DELETE | `/settings/{section}/secrets/{name}` | admin | Delete a secret of a settings section |
 
+`GET /settings/mqtt/status` returns 200: `state`, `connected`, `last_error`
+
+`POST /settings/mqtt/test` body: `settings`, `secrets`
+
+`POST /settings/mqtt/test` returns 200: `ok`, `message`
+
+`GET /settings/{section}` returns 200: `section`, `origin`, `locked`, `settings`
+
+`PUT /settings/{section}` body: `settings` (required), `secrets`
+
+`PUT /settings/{section}` returns 200: `section`, `origin`, `locked`, `settings`, `secrets`
+
+`DELETE /settings/{section}` returns 200: `deleted`
+
+`DELETE /settings/{section}/secrets/{name}` returns 200: `section`, `origin`, `locked`, `settings`, `secrets`
+
 ## state
 
 | Method | Path | Role | Summary |
@@ -339,6 +487,34 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/system/log` | admin | The last 200 log lines, secrets redacted |
 | POST | `/system/restore` | admin | Restore a backup (the server restarts) |
 
+`GET /system/backups` returns 200: `backups`, `schedule`, `warning`, `directory`, `min_passphrase`
+
+`POST /system/backups` body: `passphrase`
+
+`POST /system/backups` returns 201: `name`, `kind`, `size`, `created`, `schema`, `keys`, `readable`, `version`, `mtime`
+
+`POST /system/backups/download` body: `password` (required), `name`, `passphrase`
+
+`POST /system/backups/download` returns 200 `application/zip`: The backup archive (needs the password again)
+
+`GET /system/backups/latest` returns 200 `application/zip`: The newest backup archive (API tokens only)
+
+`PUT /system/backups/schedule` body: `enabled` (required), `time` (required), `keep` (required)
+
+`PUT /system/backups/schedule` returns 200: `enabled`, `time`, `keep`
+
+`DELETE /system/backups/{name}` returns 200: `deleted`
+
+`GET /system/info` returns 200: `version`, `plugin_api`, `python`, `platform`, `revision`, `started`, `uptime`, `config_readonly`, `listeners`, `tls`, `tls_next`, `plugins`, `data_usage`, `secret_key`, `data_dir_configured`, `missing_sources`
+
+`GET /system/log` returns 200: `lines`
+
+`POST /system/restore` body: multipart/form-data: `file` (the archive), `password`, `passphrase`, `dry_run`
+
+`POST /system/restore` returns 200: `created`, `kind`, `app_version`, `schema`, `instance_id`, `includes_keys`, `key_note`, `dry_run`, `safety_backup`, `restart`
+
+`POST /system/restore` returns 202: `created`, `kind`, `app_version`, `schema`, `instance_id`, `includes_keys`, `key_note`, `dry_run`, `safety_backup`, `restart`
+
 ## themes
 
 | Method | Path | Role | Summary |
@@ -349,6 +525,12 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | DELETE | `/themes/{id}` | admin | Delete a custom theme |
 
 `GET /themes` returns 200: `themes`, `roles`, `lines`
+
+`POST /themes/preview` body: `page`, `cols`, `rows`, `theme`, `theme_doc`
+
+`POST /themes/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`
+
+`PUT /themes/{id}` body: an object
 
 `PUT /themes/{id}` returns 200: `id`, `origin`, `locked`, `doc`, `used_by`
 
@@ -364,6 +546,16 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/timers/quick` | control | Start a quick timer |
 | POST | `/timers/{source}/{id}/{action}` | control | Operate a timer (start, pause, reset, ...) |
 
+`GET /timers` returns 200: `timers`, `now`, `time`, `sources`, `events`
+
+`POST /timers/quick` body: `label`, `minutes`, `seconds`, `source`
+
+`POST /timers/quick` returns 201: `ok`, `key`
+
+`POST /timers/{source}/{id}/{action}` body: `seconds`, `minutes`, `label`
+
+`POST /timers/{source}/{id}/{action}` returns 200: `ok`, `state`
+
 ## tls
 
 | Method | Path | Role | Summary |
@@ -376,6 +568,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `GET /tls` returns 200: `current`, `next`, `announced_now`, `not_announced`
 
 `POST /tls/activate` returns 200: `current`, `next`, `announced_now`, `not_announced`
+
+`POST /tls/next` body: `cert`, `key`
 
 `POST /tls/next` returns 201: `current`, `next`, `announced_now`, `not_announced`
 
@@ -391,7 +585,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /tokens` returns 200: `tokens`
 
-`POST /tokens` body: `name` (string), `scope` (read|control|admin), `expires_days` (integer)
+`POST /tokens` body: `name` (required), `scope`, `expires_days`
 
 `POST /tokens` returns 201: `id`, `name`, `scope`, `token`, `prefix`
 
@@ -410,11 +604,17 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /users` returns 200: `users`
 
-`POST /users` body: `name` (string), `password` (string), `role` (admin|viewer)
+`POST /users` body: `name` (required), `password` (required), `role`
+
+`POST /users` returns 201: `ok`, `name`, `role`
+
+`PATCH /users/{id}` body: `role`, `disabled`
 
 `PATCH /users/{id}` returns 200: `ok`, `id`, `name`, `role`, `disabled`
 
 `DELETE /users/{id}` returns 200: `ok`
+
+`PUT /users/{id}/password` body: `password` (required)
 
 `PUT /users/{id}/password` returns 200: `ok`, `must_change`
 
@@ -425,6 +625,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | Method | Path | Role | Summary |
 |---|---|---|---|
 | GET | `/view` | read | A stored dashboard or page as the text mirror |
+
+`GET /view` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `page`, `index`, `pages`, `dwell`, `dashboard`, `theme_names`
 
 ## viewer-keys
 
@@ -437,7 +639,11 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /viewer-keys` returns 200: `viewer_keys`, `ssh_enabled`
 
+`POST /viewer-keys` body: `name` (required), `public_key` (required), `keyboard`
+
 `POST /viewer-keys` returns 201: `id`, `name`, `fingerprint`, `keyboard`
+
+`PATCH /viewer-keys/{id}` body: `keyboard` (required)
 
 `PATCH /viewer-keys/{id}` returns 200: `ok`, `keyboard`
 
@@ -457,7 +663,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /webhooks` returns 200: `webhooks`, `presets`, `limits`
 
-`PUT /webhooks/{id}` body: `title` (string), `enabled` (boolean), `allow_ips` (array of addresses or networks), `rate` (integer), `rules` (array of {name, when, displays, cooldown, for, do})
+`PUT /webhooks/{id}` body: `title`, `enabled`, `allow_ips`, `rate`, `rules`
 
 `PUT /webhooks/{id}` returns 200: `id`, `doc`, `origin`, `locked`, `has_secret`, `signing`, `url`, `deliveries`, `secret`
 
@@ -467,13 +673,13 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /webhooks/{id}/regenerate` returns 200: `id`, `secret`, `url`
 
-`PUT /webhooks/{id}/signing-secret` body: `value` (string), `generate` (boolean)
+`PUT /webhooks/{id}/signing-secret` body: `value`, `generate`
 
 `PUT /webhooks/{id}/signing-secret` returns 200: `id`, `signing`, `signing_secret`
 
 `DELETE /webhooks/{id}/signing-secret` returns 200: `id`, `signing`
 
-`POST /webhooks/{id}/test` body: `body` (JSON object), `run` (boolean)
+`POST /webhooks/{id}/test` body: `body`, `run`
 
 `POST /webhooks/{id}/test` returns 200: `run`, `matched`
 
