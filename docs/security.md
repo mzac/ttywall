@@ -86,7 +86,7 @@ An optional pty viewer, off unless `server.ssh.listen` is set. It takes public k
 gives an interactive pty only (no command execution, forwarding, subsystems or file transfer) and shows the dashboard. Each viewer key has a keyboard mode, the same
 modes as a display keyboard: `off` (view only, the default for every new key and for keys that existed before), `navigate`
 (the keys of a navigating display keyboard: pages, arrows, details, help, go-to list) and `operate` (also `a` acknowledge, `A` acknowledge all, `m` mute). The viewer is served by the same key table and key session as a display keyboard (docs/display-device.md "Keyboard"). Set it in Settings > SSH viewer keys,
-`PATCH /api/v1/viewer-keys/{id}` or `ttywall config viewer-key set-keyboard NAME MODE`; it applies to an open session at the next key. Give `operate` only to keys of people who may acknowledge. `q` always quits, `Esc` closes an overlay. Displays do not use it. Leave it off unless you want it; if you enable it, it is one more open port.
+`PATCH /api/v1/viewer-keys/{id}` or `ttywall config viewer-key set-keyboard NAME MODE`; it applies to an open session at the next key. Give `operate` only to keys of people who may acknowledge. `q` and Ctrl-C always quit, `Esc` closes an overlay. Displays do not use it. Leave it off unless you want it; if you enable it, it is one more open port.
 
 ## Home Assistant app mode
 

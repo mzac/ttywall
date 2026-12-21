@@ -272,7 +272,7 @@ class Store:
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self._version = 0
         self._other_version = 0   # bumps that are not one source's data (#543)
-        self._problems_version = 0   # bumps that can change the problem counts
+        self._problems_version = 0   # bumps that can change the header counts (problems, OK items, freshness)
         self._src_version: dict[str, int] = {}
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
         # newest good backup per job (core/backups.py), rebuilt when items change; and the late-job state the last
@@ -485,9 +485,11 @@ class Store:
         elif changed:
             self._bump(source_id, problems=(state_changed or self._problem_sig(source_id) != old_sig))
 
-    def _problem_sig(self, source_id: str) -> frozenset:
-        return frozenset((k, it.severity, it.upstream_ack) for k, it in self._items.get(source_id, {}).items()
-                         if is_problem(it.severity))
+    def _problem_sig(self, source_id: str) -> tuple[frozenset, int]:
+        """What one source adds to the header counts: its problem items and the number of its OK/info items."""
+        items = self._items.get(source_id, {}).values()
+        probs = frozenset((it.key, it.severity, it.upstream_ack) for it in items if is_problem(it.severity))
+        return probs, sum(1 for it in items if it.severity <= Severity.INFO)
 
     def _level(self, sid: str, now: float) -> int:
         """The incident level of a source (core/timeline.py): crit, stale/unknown, warn or 0."""

@@ -16,7 +16,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
@@ -933,8 +933,10 @@ class ViewerRegistry:
                     self._gfx_stop(v)
                     v.last_grid = None
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
+                stamp = self.store.page_stamp(self._page_sources(v.page))  # read before the render: a change made
+                # while drawing (an expiry) only costs one more render
                 if (v.last_grid is not None and key == v.last_key and v.keys is None and penv is None
-                        and self.store.page_stamp(self._page_sources(v.page)) == v.last_version and now < v.next_full):
+                        and stamp == v.last_version and now < v.next_full):
                     continue  # the same page from the same data in the same second: the differ would find nothing
                 grid = cache.get(key)
                 if grid is None:
@@ -966,7 +968,7 @@ class ViewerRegistry:
                 if data:
                     self._safe_send(v, data)
                 v.last_grid = grid
-                v.last_key, v.last_version = key, self.store.page_stamp(self._page_sources(v.page))
+                v.last_key, v.last_version = key, stamp
             except Exception:
                 log.exception("render for viewer %s failed", v.display_id)
             if v.gfx_pump is not None and v.last_grid is not None and not self._is_layer(v):
@@ -979,9 +981,9 @@ class ViewerRegistry:
     def _page_sources(self, page: str) -> frozenset[str] | None:
         """The sources a page shows when every box is a plain ``<source>.<widget>`` of a known source (#543); None = it may read anything, the whole store version decides. Counts in the header and footer
         follow the problem counts, which the store stamp covers."""
-        raw = self.config.pages.get(page)
-        boxes = raw.get("boxes") if isinstance(raw, dict) else None
-        if not boxes:
+        raw = (getattr(self.store, "pages", None) or self.config.pages).get(page)  # what render_page reads
+        boxes = raw.get("boxes") if isinstance(raw, Mapping) else None
+        if not boxes or raw.get("game") is not None:
             return None
         known = set(self.store.source_ids())
         out: set[str] = set()
@@ -991,8 +993,9 @@ class ViewerRegistry:
             sid, dot, name = w.partition(".")
             if not dot or sid not in known or (isinstance(opts, dict) and {"source", "sources", "values"} & set(opts)):
                 return None
-            if getattr(self.store.widget_factories(sid).get(name), "group", None):
-                return None
+            factory = self.store.widget_factories(sid).get(name)
+            if getattr(factory, "group", None) or hasattr(factory, "render_group"):
+                return None  # a group widget shows every source of its group
             out.add(sid)
         return frozenset(out)
 

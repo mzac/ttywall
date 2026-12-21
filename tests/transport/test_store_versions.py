@@ -61,3 +61,25 @@ def test_page_with_problems_box_uses_whole_store(keys, clock):
     store.publish("b", Snapshot(items=(Item("i", "one", Severity.OK),), facts={"n": 3}))
     reg.render_pass()
     assert len(calls) == n + 1
+
+
+def test_ok_count_elsewhere_renders(keys, clock):
+    """The header counts OK items over every source: a new OK item in a source the page does not show is drawn."""
+    store, reg, v, calls = setup(clock)
+    reg.command_page("d1", "pa")
+    reg.render_pass()
+    n = len(calls)
+    store.publish("b", Snapshot(items=(Item("i", "one", Severity.OK), Item("j", "two", Severity.INFO)), facts={"n": 1}))
+    reg.render_pass()
+    assert len(calls) == n + 1
+
+
+def test_group_widget_uses_whole_store(keys, clock):
+    store, reg, v, calls = setup(clock)
+
+    class Group:
+        def render_group(self, views, canvas, caps):  # pragma: no cover - never drawn here
+            pass
+
+    store.register_source("a", 30.0, widgets={"w": Group})
+    assert reg._page_sources("pa") is None
