@@ -17,10 +17,16 @@ differ. The display client does not change and cannot tell a saver from a page; 
 | `bounce` | The `ttywall` wordmark in a frame bounces off the edges and changes colour at each bounce. Cheap. |
 | `life` | Conway's Game of Life on a torus, new cells bright and old ones dim; a new random start when it settles or repeats. |
 | `pipes` | Three pipes grow in box-drawing glyphs (`- \| +` on a 7-bit terminal), turning at random, each in its own colour; wiped when half full (one full repaint). |
-| `random` | One of the above, picked each time a saver starts. |
+| `fire` | **Heavy.** Heat-diffusion fire along the bottom of the screen, red, amber, then white. Shades of the profile's font (`░ ▒ █` on the stock console, ` .:*#` on a 7-bit terminal). |
+| `plasma` | **Heavy.** Slow sine fields summed into shade and colour bands (blue, cyan, magenta); fills the screen, only band edges change per frame. |
+| `maze` | A maze is carved with a recursive backtracker, then solved with a visible path, then wiped and a new one started. Light. |
+| `aquarium` | Small ASCII fish in several sizes and colours swim both ways, bubbles rise, seaweed sways, now and then a larger visitor crosses. Light. |
+| `clock` | The time in big digits (with a small AM/PM in the 12 h format), moving to a new place every 150 ticks (30 s at 5 fps; set `fps: 1` for the calmest, cheapest version). The best quiet-night choice; under 1 kB/s. |
+| `random` | One of the above, picked each time a saver starts (not the heavy ones unless `allow_heavy`). |
 
 Both use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
-`life` and `pipes` change the most cells (a `life` generation every 3 ticks; the byte cap thins it). A saver needs a display of at least 40x9 characters (one row is the status line).
+`life` is played on half-block pixels (twice the rows) on profiles whose font has them (`xterm`, patched console font); on the stock console one cell is one pixel.
+`life`, `fire`, `plasma` and `rain` change the most cells (a `life` generation every 3 ticks; the byte cap thins them). A saver needs a display of at least 40x9 characters (one row is the status line).
 
 ## Settings
 
@@ -30,14 +36,14 @@ Per display, in the display's settings (Screen > Screensaver), in the YAML file,
 displays:
   desk-1:
     screensaver:
-      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | random
+      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | random
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128
       blocked_by: []     # [acked]: acknowledged problems keep the saver away too
       interrupt_on: [problem, message, key]   # what ends a showing saver (default: all three)
       resume_after: 0    # minutes of quiet after an interruption before it may start again; 0 = same as "after"
-      allow_heavy: false # savers marked heavy (none yet) may be picked by "random"
+      allow_heavy: false # savers marked heavy (fire, plasma) may be picked by "random"/the playlist; a style named directly always runs
       playlist: []       # style random picks from these (default: all savers)
       every: 0           # minutes; with random the saver changes this often while showing (0 = once per start)
 ```
@@ -95,9 +101,18 @@ capped (1-10, default 5, never above the 10 renders per second of the render loo
 frame is a difference against what the display really has. For a display on a slow or metered link set `fps: 1` and a low
 budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames_total`, `_bytes_total`, `_fallbacks_total`.
 
+## Heavy savers and measured cost
+
+`fire` and `plasma` are marked heavy (in the web interface too): they change a third of the screen or more each frame
+and need the most bandwidth and, on the device, the most console redraw work. `random` and the playlist skip them unless
+`allow_heavy` is set (Screen > Screensaver, "allow the heavy ones"); naming one as the style always runs it.
+Measured with the differ at 240x67, 5 fps, stock linux console (`tests/render/test_savers.py::test_bandwidth_is_pinned`
+pins a ceiling per saver, about 30 % over these): clock 0.3 kB/s, maze 0.5, bounce 0.5, pipes 0.7, flyby 2.9, aquarium
+3.2, wireframe 17, rain 22, life 25-33, plasma 31, fire 34, starfield 27 (thinned from 64 kB/s). The default cap of
+32 kB/s skips frames above it; `fps: 1` and a low `max_kbytes` suit a slow link.
+
 ## Not built yet
 
-`fire`, `plasma`, `maze`, `aquarium`, `clock` and the other savers of the proposal (none of the savers is "heavy" yet, so
-`allow_heavy` changes nothing), the extruded wordmark for `wireframe`, the display's name on a `flyby` terminal, savers in
+The other savers of the proposal (`fireworks`, `snow`, `boids` and so on), the extruded wordmark for `wireframe`, the display's name on a `flyby` terminal, savers in
 graphics mode (a display in graphics mode shows its pictures, no saver), extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.

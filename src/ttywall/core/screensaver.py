@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
-SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
+SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
 STYLES = ("off",) + SAVERS + ("random",)
 DEFAULT_AFTER = 10.0  # minutes without a problem or a key before a configured saver starts
 FORCED_AFTER = 30.0  # seconds without a problem or a key before a saver started by command or schedule shows
@@ -30,7 +30,7 @@ class ScreensaverConfig:
     blocked_by: tuple[str, ...] = ()  # BLOCKERS: acknowledged problems keep it away as well
     interrupt_on: tuple[str, ...] = INTERRUPTS  # a showing saver ends on these only (a problem, a message, a key)
     resume_after: float = 0.0  # minutes of quiet after an interruption before it may start again; 0 = same as ``after``
-    allow_heavy: bool = False  # savers marked heavy (none yet) may be picked by "random"/the playlist
+    allow_heavy: bool = False  # savers marked heavy (fire, plasma) may be picked by "random"/the playlist
     playlist: tuple[str, ...] = ()  # style "random" picks from these (default: all savers)
     every: float = 0.0  # minutes; with style "random" the saver changes this often while showing (0 = once per start)
 

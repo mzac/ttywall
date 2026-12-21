@@ -3084,7 +3084,7 @@
         $('assign-ss-resume').value = ssOn && sv.resume_after ? sv.resume_after : '';
         $('assign-ss-every').value = ssOn && sv.every ? sv.every : '';
         ['problem', 'message', 'key'].forEach(function (k) { $('assign-ss-int-' + k).checked = ssInt.indexOf(k) >= 0; });
-        $('assign-ss-style').dataset.heavy = sv.allow_heavy ? '1' : '';  // kept as is: no form field until a heavy saver exists
+        $('assign-ss-heavy').checked = !!sv.allow_heavy;
         $('assign-ss-acked').checked = !!(sv.blocked_by && sv.blocked_by.indexOf('acked') >= 0);
         Array.prototype.forEach.call(document.querySelectorAll('.assign-ss-pl'), function (c) { c.checked = !!(sv.playlist && sv.playlist.indexOf(c.value) >= 0); });
         $('assign-ss-preview').dataset.id = info.id;
@@ -3338,7 +3338,7 @@
           every: $('assign-ss-every').value.trim() === '' ? null : Number($('assign-ss-every').value),
           interrupt_on: ['problem', 'message', 'key'].filter(function (k) { return $('assign-ss-int-' + k).checked; }),
           blocked_by: $('assign-ss-acked').checked ? ['acked'] : null,
-          allow_heavy: $('assign-ss-style').dataset.heavy === '1' ? true : null,
+          allow_heavy: $('assign-ss-heavy').checked ? true : null,
           playlist: Array.prototype.filter.call(document.querySelectorAll('.assign-ss-pl'), function (c) { return c.checked; }).map(function (c) { return c.value; }) },
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
