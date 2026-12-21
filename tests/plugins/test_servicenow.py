@@ -127,6 +127,9 @@ async def test_request_parameters_and_active_and_order(snow):
     assert lst["sysparm_no_count"] == "true"
     await poll(plugin(), snow, queues=["a | | active=false^priority=1^ORDERBYDESCnumber"])
     assert snow.queries[-1][2]["sysparm_query"] == "active=false^priority=1^ORDERBYDESCnumber"
+    await poll(plugin(), snow, queues=["a | | priority=1^NQactive=false^state=6^NQpriority=2"])
+    assert snow.queries[-1][2]["sysparm_query"] == ("active=true^priority=1^NQactive=false^state=6^NQactive=true^"
+                                                    "priority=2^ORDERBYpriority^ORDERBYopened_at")
 
 
 async def test_tables_and_keys(snow):
@@ -147,8 +150,9 @@ async def test_titles_assignee_and_fields_requested(snow):
     await poll(plugin(), snow, queues=QUEUES)
     fields = snow.queries[-1][2]["sysparm_fields"]
     assert "short_description" not in fields
-    for never in ("description", "work_notes", "comments", "caller_id"):
+    for never in ("description", "work_notes", "comments", "caller_id", "assigned_to.name"):
         assert never not in fields.split(",")
+    assert snow.queries[-1][2]["sysparm_display_value"] == "false"  # no display value of the assignee either
     snap = await poll(plugin(), snow, queues=["a | show=counts | x=1"], show="titles")
     assert [i.key for i in snap.items] == ["queue/a"]
 

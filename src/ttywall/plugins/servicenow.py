@@ -51,12 +51,6 @@ def _val(v: Any) -> str:
     return "" if v is None else str(v)
 
 
-def _disp(v: Any) -> str:
-    if isinstance(v, dict):
-        v = v.get("display_value") or v.get("value")
-    return "" if v is None else str(v)
-
-
 def parse_state_map(lines: Any) -> dict[str, set[str]]:
     """``table:value = in_progress`` or ``value = in_progress`` (all tables, key ``*``) -> {table: {values}}."""
     out: dict[str, set[str]] = {}
@@ -275,9 +269,10 @@ class ServiceNowPlugin(Plugin):
     @staticmethod
     def _query(q: T.Queue) -> tuple[str, str]:
         """(query for the list, query for the count): active=true added unless the query sets it."""
-        base = q.query.strip()
-        if not re.search(r"(^|\^)(OR|NQ)?active(=|!=|IN|NOT IN|ISEMPTY|ISNOTEMPTY)", base):
-            base = "active=true^" + base
+        # each ^NQ part is a query of its own (they are ORed): every part without an active term gets active=true
+        parts = q.query.strip().split("^NQ")
+        base = "^NQ".join(p if re.search(r"(^|\^)(OR)?active(=|!=|IN|NOT IN|ISEMPTY|ISNOTEMPTY)", p)
+                          else "active=true^" + p for p in parts)
         count = base
         if "ORDERBY" not in base:
             base += "^ORDERBYpriority^ORDERBYopened_at"
@@ -306,10 +301,9 @@ class ServiceNowPlugin(Plugin):
                 raise KeyError("number")
             pri = _val(row.get("priority"))
             priority = f"p{pri}" if pri in ("1", "2", "3", "4", "5") else ""
-            assignee = row.get("assigned_to")
-            assigned = bool(_val(assignee))
-            who = _disp(assignee) if o.show_assignee and assigned else ""
-            group = T.clean(_disp(row.get("assignment_group")), 30)
+            assigned = bool(_val(row.get("assigned_to")))  # a sys_id: the name is requested only with show_assignee
+            who = _val(row.get("assigned_to.name")) if o.show_assignee and assigned else ""
+            group = T.clean(_val(row.get("assignment_group.name")), 30)
             title = _val(row.get("short_description")) if show == "titles" else ""
             working = _val(row.get("state")) in progress
         except (KeyError, TypeError, ValueError, AttributeError):
@@ -359,12 +353,16 @@ class ServiceNowPlugin(Plugin):
                                            else "query rejected (HTTP 400)"))
         if q.count_only:
             return T.QueueResult(q, [], total)
-        fields = ["number", "sys_id", "priority", "state", "assigned_to", "assignment_group", "opened_at"]
+        # display_value=false: values (priority/state numbers, UTC times, a sys_id for the assignee); the two names
+        # come from dot-walked fields, the person's only with show_assignee
+        fields = ["number", "sys_id", "priority", "state", "assigned_to", "assignment_group.name", "opened_at"]
+        if o.show_assignee and show != "counts":
+            fields.append("assigned_to.name")
         if show == "titles":
             fields.append("short_description")  # not requested in any other mode
         status, rows = await self._get(ctx, f"/api/now/table/{table}", {
             "sysparm_query": listq, "sysparm_fields": ",".join(fields), "sysparm_limit": str(q.max),
-            "sysparm_display_value": "all", "sysparm_exclude_reference_link": "true", "sysparm_no_count": "true"})
+            "sysparm_display_value": "false", "sysparm_exclude_reference_link": "true", "sysparm_no_count": "true"})
         if status != 200:
             return T.QueueResult(q, error=(f"no access to {table}: check the ACL" if status == 403
                                            else "query rejected (HTTP 400)"))

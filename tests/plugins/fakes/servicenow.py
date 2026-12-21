@@ -17,22 +17,18 @@ CLIENT_SECRET = "SYNTHETIC-SNOW-CLIENT-SECRET-0002"
 ACCESS = "SYNTHETIC-SNOW-ACCESS-TOKEN-0003"
 
 
-def _f(v: str, display: str | None = None) -> dict[str, str]:
-    return {"value": v, "display_value": v if display is None else display}
-
-
 def sid(n: int) -> str:
     return f"{n:032x}"
 
 
 def ticket(n: int, number: str, opened: str, priority: str | None = "3", assignee: str | None = None,
            group: str | None = "Network", state: str = "1", title: str = "") -> dict[str, Any]:
-    """A row as the Table API sends it with sysparm_display_value=all."""
-    return {"number": _f(number), "sys_id": _f(sid(n)), "priority": _f(priority or "", priority or ""),
-            "state": _f(state), "opened_at": _f(opened, "local time"),
-            "assigned_to": _f(sid(900 + n) if assignee else "", assignee or ""),
-            "assignment_group": _f(sid(800), group) if group else _f(""),
-            "short_description": _f(title), "description": _f("SECRET-BODY-TEXT")}
+    """A row with every field the fake knows (values as with sysparm_display_value=false, dot-walked names); the
+    Table API answer holds only the fields named in sysparm_fields."""
+    return {"number": number, "sys_id": sid(n), "priority": priority or "", "state": state, "opened_at": opened,
+            "assigned_to": sid(900 + n) if assignee else "", "assigned_to.name": assignee or "",
+            "assignment_group": sid(800) if group else "", "assignment_group.name": group or "",
+            "short_description": title, "description": "SECRET-BODY-TEXT", "caller_id.name": "SECRET-CALLER"}
 
 
 class FakeServiceNow(FakeBase):
@@ -84,11 +80,14 @@ class FakeServiceNow(FakeBase):
             rows = self.tables.get(table, [])
             by: dict[str, int] = {}
             for r in rows:
-                by[r["priority"]["value"]] = by.get(r["priority"]["value"], 0) + 1
+                by[r["priority"]] = by.get(r["priority"], 0) + 1
             return web.json_response({"result": [
                 {"groupby_fields": [{"field": "priority", "value": p}], "stats": {"count": str(n)}}
                 for p, n in sorted(by.items())]})
         if table == "task_sla":
             return web.json_response({"result": self.slas})
         rows = self.tables.get(table, [])[: int(q.get("sysparm_limit", "10000"))]
+        if "sysparm_fields" in q:
+            fields = q["sysparm_fields"].split(",")
+            rows = [{f: r.get(f, "") for f in fields} for r in rows]
         return web.Response(text=json.dumps({"result": rows}), content_type="application/json")

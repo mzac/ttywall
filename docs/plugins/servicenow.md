@@ -68,7 +68,8 @@ Line options: `table` (default `incident`; also `problem`, `change_request`, `sc
 `warn` / `crit` (open count), `oldest` (such as `4h`, the oldest unassigned ticket), `show` (`ids`, `titles`,
 `counts`; a queue may be stricter than the source, never looser), `count_only=yes`. At most 20 queues.
 
-`active=true` is added in front unless the query sets `active` itself. `^ORDERBYpriority^ORDERBYopened_at` is added
+`active=true` is added in front unless the query sets `active` itself (in a query with `^NQ`, to every part that
+does not). `^ORDERBYpriority^ORDERBYopened_at` is added
 unless the query has an `ORDERBY`. A ticket in two queues is listed once, under the first.
 
 **A wrong filter is not an error.** By default ServiceNow ignores a term it does not understand (a misspelled field)
@@ -116,8 +117,9 @@ planned end with now. The worst SLA of a ticket wins. Needs read access to `task
 ## Privacy
 
 `show: ids` (default) requests no `short_description`: the list asks only for number, sys_id, priority, state,
-assigned_to, assignment_group and opened_at. `titles` adds the short description cut to 80 characters; `counts` creates
-no ticket items. The assignee's name is shown only with `show_assignee`; otherwise only "has an assignee" is kept. The
+assigned_to (a sys_id), assignment_group.name and opened_at, as values (`sysparm_display_value=false`). `titles` adds
+the short description cut to 80 characters; `counts` creates no ticket items. The assignee's name
+(`assigned_to.name`) is requested and shown only with `show_assignee`; otherwise only "has an assignee" is kept. The
 assignment group (a group name) is shown. `description`, `work_notes`, `comments` and `caller_id` are never requested.
 
 ## Widgets
@@ -128,6 +130,6 @@ The shared ticket widgets: `tickets`, `queues`, `tiles`, `problems` (as for Jira
 
 Per poll (default every 60 seconds), per queue: one count (`/api/now/stats/<table>` with `sysparm_count=true` and
 `sysparm_group_by=priority`), one list (`/api/now/table/<table>` with `sysparm_fields`, `sysparm_limit`,
-`sysparm_display_value=all` for the group name, `sysparm_exclude_reference_link=true`, `sysparm_no_count=true`) and,
+`sysparm_display_value=false`, `sysparm_exclude_reference_link=true`, `sysparm_no_count=true`) and,
 with `sla`, one `task_sla` read; `count_only` skips the list. Rate limits are whatever the administrator configured
 (Rate Limit Rules): `429`, `Retry-After` and `X-RateLimit-Reset` are honoured.
