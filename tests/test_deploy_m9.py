@@ -66,7 +66,12 @@ def test_workflows_pin_actions_and_keep_permissions_small():
             perms = job.get("permissions", {})
             extra = {k for k, v in perms.items() if v == "write"}
             # only the release job may write repository contents (it creates the release and uploads assets)
-            allowed = {"packages", "contents"} if (f.name, job_name) == ("publish.yml", "release-assets") else {"packages"}
+            # id-token (cosign keyless signing) only in the two publish jobs that sign
+            allowed = {"packages"}
+            if (f.name, job_name) == ("publish.yml", "release-assets"):
+                allowed = {"packages", "contents", "id-token"}
+            elif (f.name, job_name) == ("publish.yml", "image"):
+                allowed = {"packages", "id-token"}
             assert extra <= allowed, f"{f.name}:{job_name} asks for {extra}"
             for step in job.get("steps", []):
                 uses = step.get("uses")
