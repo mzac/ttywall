@@ -1,0 +1,59 @@
+"""Fake Fronius Solar API and Shelly meters (synthetic data). Only GET is allowed."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from aiohttp import web
+
+from tests.plugins.fakes.base import FakeBase
+
+
+class FakeFronius(FakeBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.status = 200
+        self.raw: str | None = None
+        self.code = 0
+        self.site: dict[str, Any] = {"P_PV": 3200.0, "P_Grid": -400.0, "P_Load": -2000.0, "P_Akku": -800.0,
+                                     "E_Day": 18400.0, "rel_SelfConsumption": 82.5, "rel_Autonomy": 100.0, "Mode": "bidirectional"}
+        self.soc: float | None = 82.0
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        if request.path != "/solar_api/v1/GetPowerFlowRealtimeData.fcgi":
+            return web.Response(status=404)
+        if self.status != 200:
+            return web.Response(status=self.status)
+        if self.raw is not None:
+            return web.Response(text=self.raw, content_type="application/json")
+        inv = {"1": {"P": 3200.0, "E_Day": 18400.0, **({"SOC": self.soc} if self.soc is not None else {})}}
+        return web.json_response({"Head": {"Status": {"Code": self.code, "Reason": "synthetic", "UserMessage": ""}},
+                                  "Body": {"Data": {"Site": self.site, "Inverters": inv, "Version": "12"}}})
+
+
+class FakeShelly(FakeBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.status = 200
+        self.raw: str | None = None
+        self.power = 1250.5
+        self.password = ""  # Generation 1 basic login when set
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        if self.status != 200:
+            return web.Response(status=self.status)
+        if self.raw is not None:
+            return web.Response(text=self.raw, content_type="application/json")
+        p = request.path
+        if p == "/rpc/EM.GetStatus":
+            return web.json_response({"id": int(request.query.get("id", 0)), "a_act_power": 400.0, "b_act_power": 300.0,
+                                      "c_act_power": 550.5, "total_act_power": self.power})
+        if p == "/rpc/EM1.GetStatus":
+            return web.json_response({"id": 0, "act_power": self.power})
+        if p == "/status":
+            if self.password:
+                import base64
+                if request.headers.get("Authorization") != "Basic " + base64.b64encode(f"admin:{self.password}".encode()).decode():
+                    return web.Response(status=401)
+            return web.json_response({"emeters": [{"power": self.power / 2}, {"power": self.power / 2}, {"power": 0.0}]})
+        return web.Response(status=404)

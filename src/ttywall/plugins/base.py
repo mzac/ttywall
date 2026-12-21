@@ -53,6 +53,8 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "domains": "ttywall.plugins.domains:DomainsPlugin",
     "endoflife": "ttywall.plugins.endoflife:EndOfLifePlugin",
     "energy": "ttywall.plugins.energy:EnergyPlugin",
+    "fronius": "ttywall.plugins.fronius:FroniusPlugin",
+    "shelly_em": "ttywall.plugins.shelly_em:ShellyEmPlugin",
     "exec": "ttywall.plugins.exec:ExecPlugin",
     "frigate": "ttywall.plugins.frigate:FrigatePlugin",
     "gatus": "ttywall.plugins.gatus:GatusPlugin",

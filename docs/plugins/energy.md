@@ -5,7 +5,12 @@ with the power between them), bars of today's energy, and problems for a battery
 
 The first version has **no connection of its own**. It reads the values a `homeassistant` source of yours already
 publishes (plugin API 1.10, `ctx.fact`) and sends nothing to Home Assistant, so it is read-only by construction. Direct
-inverter sources (SolarEdge, Enphase, Fronius, Shelly, P1, Victron) are not built yet.
+local sources publish the same facts without Home Assistant: [Fronius](fronius.md) and [Shelly energy meter](shelly_em.md).
+SolarEdge, Enphase, P1/DSMR and Victron are not built yet.
+
+The `power` widget draws sparklines of solar, house, grid and battery power. With a Home Assistant source they come from
+the series that source keeps for the mapped sensors (`entity/<id>/spark`; kW are converted, `grid_invert` and
+`battery_invert` apply), so the entities need history there.
 
 ## Setup
 
@@ -97,6 +102,7 @@ Home Assistant source is fresh again.
   battery turns yellow/red with the severity of the `battery` item, and the grid red on an outage. Arrows are ASCII (`->`, `v`) on a console font without arrows.
 - `energy.today`: bars for solar produced, house consumption, grid import and export today, and the share of the house
   consumption not taken from the grid.
+- `energy.power`: sparklines of solar, house, grid and battery power with the current value.
 
 ## Facts
 
