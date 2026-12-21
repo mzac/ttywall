@@ -904,6 +904,7 @@ class ViewerRegistry:
                     self.keyboard.game_step(v, now, banner=bool(banner))  # a dismissed or widget-only message does not pause
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
+                hdr = dash.effective_header(self.config, dstate, v.display_id)
                 info = HeaderInfo(
                     display_id=v.display_id,
                     page_name=v.page,
@@ -912,10 +913,10 @@ class ViewerRegistry:
                     now=float(int(now)),
                     timezone=self.config.timezone,
                     time_format=self.config.time_format,
-                    header_clock=self.config.header_clock,
-                    header_date=self.config.header_date,
-                    header_seconds=self.config.header_seconds,
-                    header_spinner=self.config.header_spinner,
+                    header_clock=hdr["clock"],
+                    header_date=hdr["date"],
+                    header_seconds=hdr["seconds"],
+                    header_spinner=hdr["spinner"],
                     connected_since=v.connected_since or None,
                     screen_on=v.screen_on,
                     rotating=v.rotating,

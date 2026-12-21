@@ -140,11 +140,20 @@ _FLASH = {
     "properties": {"crit": _FLASH_MODE, "warn": _FLASH_MODE, "unknown": _FLASH_MODE},
 }
 
+# #11: header clock overrides of a dashboard or a display (the keys of ``general.header_*`` without the prefix)
+_HEADER = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "clock": {"type": "string", "enum": ["left", "center", "right", "off"]},
+        "date": {"type": "boolean"}, "seconds": {"type": "boolean"}, "spinner": {"type": "boolean"},
+    },
+}
+
 CONFIG_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "additionalProperties": False,
-    "$defs": {"duration": _DURATION, "severity": _SEVERITY, "flash": _FLASH},
+    "$defs": {"duration": _DURATION, "severity": _SEVERITY, "flash": _FLASH, "header": _HEADER},
     "properties": {
         "server": {
             "type": "object",
@@ -249,6 +258,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "dashboard": {"type": "string", "minLength": 1},
                     "font": {"type": "string", "pattern": FONT_NAME.pattern},
                     "theme": {"type": "string", "minLength": 1},
+                    "header": {"$ref": "#/$defs/header"},  # #11: header clock overrides of this display
                     "schedules": {"type": "boolean"},
                     # D26: graphics is an option, never the default
                     "mode": {"enum": ["text", "graphics"]},
@@ -299,6 +309,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "theme": {"type": "string", "minLength": 1},
                     "keys": _KEYS_SCHEMA,
                     "goto_key": _GOTO_KEY_SCHEMA,
+                    "header": {"$ref": "#/$defs/header"},  # #11: header clock overrides of this dashboard
                 },
             },
         },
@@ -721,6 +732,7 @@ class DisplayConfig:
     dashboard: str | None = None  # assigned dashboard (17.1); None = ``pages`` / ``rotate`` above
     font: str | None = None  # console font file name (17.4); None = leave the device's font
     theme: str | None = None  # theme override for this display
+    header: Mapping[str, Any] = field(default_factory=dict)  # #11: header clock overrides (clock/date/seconds/spinner)
     schedules: bool = True  # the "Schedules" switch of the display
     mode: str = "text"  # D26: "graphics" draws graphics pages as pixels (when the client can); never the default
     fps: int = 15  # graphics: picture rate ceiling
@@ -913,6 +925,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             dashboard=d.get("dashboard"),
             font=d.get("font"),
             theme=d.get("theme"),
+            header=dict(d.get("header") or {}),
             schedules=bool(d.get("schedules", True)),
             mode=d.get("mode", "text"),
             fps=int(d.get("fps", 15)),
