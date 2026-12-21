@@ -59,7 +59,7 @@ async def test_healthy(nc):
     k = by_key(snap)
     assert set(k) == {"storage/free"} and k["storage/free"].severity is Severity.OK
     f = snap.facts
-    assert f["version"] == "30.0.4.1" and f["users"] == 12 and f["active_24h"] == 9 and f["free_gb"] == 500
+    assert f["version"] == "30.0.4" and f["users"] == 12 and f["active_24h"] == 9 and f["free_gb"] == 500
     assert f["load"] == [0.4, 0.3, 0.2] and f["database"] == "mysql" and f["mem_total"] == 8 * 1024 ** 3
 
 
@@ -173,7 +173,7 @@ async def test_only_reads_and_secret_never_leaks(nc, caplog):
 async def test_test_method(nc):
     h = Harness(NextcloudPlugin(), {"url": nc.url}, {"token": TOKEN})
     try:
-        assert await h.plugin.test(h.ctx) == "connected; Nextcloud 30.0.4.1"
+        assert await h.plugin.test(h.ctx) == "connected; Nextcloud 30.0.4"
     finally:
         await h.sessions.close()
 

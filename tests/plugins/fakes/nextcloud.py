@@ -15,7 +15,7 @@ PATH = "/ocs/v2.php/apps/serverinfo/api/v1/info"
 
 def info() -> dict[str, Any]:
     return {"nextcloud": {
-        "system": {"version": "30.0.4.1", "freespace": 500 * 1024 ** 3, "cpuload": [0.4, 0.3, 0.2],
+        "system": {"version": "30.0.4", "freespace": 500 * 1024 ** 3, "cpuload": [0.4, 0.3, 0.2],
                    "mem_total": 8 * 1024 ** 2, "mem_free": 3 * 1024 ** 2, "swap_total": 2 * 1024 ** 2,
                    "swap_free": 2 * 1024 ** 2, "apps": {"num_installed": 40, "num_updates_available": 0}},
         "storage": {"num_users": 12, "num_files": 123456, "num_storages": 20},
