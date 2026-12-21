@@ -78,8 +78,6 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "jsm_ops": "ttywall.plugins.jsm_ops:JsmOpsPlugin",
     "kubernetes": "ttywall.plugins.kubernetes:KubernetesPlugin",
     "kuma": "ttywall.plugins.kuma:KumaPlugin",
-    "redmine": "ttywall.plugins.redmine:RedminePlugin",
-    "zammad": "ttywall.plugins.zammad:ZammadPlugin",
     "librenms": "ttywall.plugins.librenms:LibreNMSPlugin",
     "logql": "ttywall.plugins.logql:LogqlPlugin",
     "longhorn": "ttywall.plugins.longhorn:LonghornPlugin",
@@ -102,6 +100,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "promql": "ttywall.plugins.promql:PromqlPlugin",
     "protect": "ttywall.plugins.protect:ProtectPlugin",
     "proxmox": "ttywall.plugins.proxmox:ProxmoxPlugin",
+    "redmine": "ttywall.plugins.redmine:RedminePlugin",
     "rtl433": "ttywall.plugins.rtl433:Rtl433Plugin",
     "scrutiny": "ttywall.plugins.scrutiny:ScrutinyPlugin",
     "self": "ttywall.plugins.self_health:SelfPlugin",
@@ -128,6 +127,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "weather": "ttywall.plugins.weather:WeatherPlugin",
     "weatherflow": "ttywall.plugins.weatherflow:WeatherFlowPlugin",
     "zabbix": "ttywall.plugins.zabbix:ZabbixPlugin",
+    "zammad": "ttywall.plugins.zammad:ZammadPlugin",
     "zfs": "ttywall.plugins.zfs:ZfsPlugin",
 }
 
