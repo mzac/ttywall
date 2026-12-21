@@ -46,7 +46,8 @@ class EnphasePlugin(Plugin):
             headers["Authorization"] = "Bearer " + tok
         async with ctx.http().get(url, headers=headers) as r:
             if r.status in (401, 403):
-                raise AuthError(f"the gateway refused the token (HTTP {r.status}); create a new one in Enlighten")
+                raise AuthError(f"the gateway refused the token (HTTP {r.status}); create a new one in Enlighten"
+                                if tok else f"the gateway wants an access token (HTTP {r.status}); set the token secret")
             if r.status != 200:
                 raise ConnectionError(f"the gateway answered HTTP {r.status}")
             try:
@@ -67,8 +68,8 @@ class EnphasePlugin(Plugin):
         pv_day = E.num(pick.get("whToday")) if pick else None
         load = grid = load_day = None
         for c in body.get("consumption", []) or []:
-            if not isinstance(c, dict):
-                continue
+            if not isinstance(c, dict) or E.num(c.get("activeCount", 1)) == 0:
+                continue  # no consumption CT clamps: the gateway still lists the entries, with meaningless figures
             kind = c.get("measurementType")
             if kind == "total-consumption":
                 load, load_day = E.num(c.get("wNow")), E.num(c.get("whToday"))

@@ -67,6 +67,7 @@ class FakeEnphase(FakeBase):
         self.token = ""  # bearer token required when set
         self.eim = True
         self.pv = 2400.0
+        self.ct = True  # consumption CT clamps installed
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if request.path != "/production.json":
@@ -81,5 +82,5 @@ class FakeEnphase(FakeBase):
         if self.eim:
             prod.append({"type": "eim", "activeCount": 1, "measurementType": "production", "wNow": self.pv, "whToday": 11200.0})
         return web.json_response({"production": prod, "consumption": [
-            {"type": "eim", "measurementType": "total-consumption", "wNow": 900.0, "whToday": 8400.0},
-            {"type": "eim", "measurementType": "net-consumption", "wNow": -1500.0, "whToday": 0}]})
+            {"type": "eim", "activeCount": int(self.ct), "measurementType": "total-consumption", "wNow": 900.0, "whToday": 8400.0},
+            {"type": "eim", "activeCount": int(self.ct), "measurementType": "net-consumption", "wNow": -1500.0, "whToday": 0}]})

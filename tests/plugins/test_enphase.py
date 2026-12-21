@@ -42,6 +42,10 @@ async def test_healthy_meter_and_inverters(en):
     f = (await poll(EnphasePlugin(), en)).facts
     assert f["pv_w"] == 2400.0 and f["load_w"] == 900.0 and f["grid_w"] == -1500.0
     assert f["pv_today_kwh"] == 11.2 and f["load_today_kwh"] == 8.4 and f["pv_spark"] == [2400.0]
+    en.ct = False  # no consumption CT clamps: the listed consumption figures are ignored
+    f = (await poll(EnphasePlugin(), en)).facts
+    assert f["pv_w"] == 2400.0 and f.get("load_w") is None and f.get("grid_w") is None
+    en.ct = True
     en.eim = False  # no meter: the microinverters' sum
     assert (await poll(EnphasePlugin(), en)).facts["pv_w"] == 2350.0
     en.pv = -3.0  # night
