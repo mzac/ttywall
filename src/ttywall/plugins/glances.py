@@ -1,12 +1,13 @@
 """glances plugin: host alerts and load from the Glances REST API (docs/plugins/glances.md).
 
-Read-only: only ``GET /api/4/quicklook``, ``/api/4/alert`` and ``/api/4/system`` (Glances web server mode,
+Read-only: only ``GET /api/4/quicklook``, ``/api/4/alert``, ``/api/4/system`` and ``/api/4/sensors`` (Glances web server mode,
 ``glances -w``). One source per host; Glances itself decides when a value is careful, warning or critical.
 """
 
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
@@ -39,6 +40,26 @@ def _alert(a: Any) -> dict[str, Any]:
     if isinstance(a, list) and len(a) >= 4:
         return dict(zip(_V3_FIELDS, a))
     raise ValueError("alert object expected")
+
+
+def _sensor(host: str, raw: Any) -> Item | None:
+    """One temperature or fan row of ``/sensors`` (OK item: Glances' own alerts stay the problems)."""
+    if not isinstance(raw, dict):
+        return None
+    typ = str(raw.get("type") or "")
+    kind = "fan" if typ.startswith("fan") else "temp" if typ.startswith("temperature") else ""
+    label = str(raw.get("label") or "")[:40]
+    try:
+        value = _num(raw.get("value"))
+        warn, crit = _num(raw.get("warning")), _num(raw.get("critical"))
+    except ValueError:
+        return None
+    if not kind or not label or value is None:
+        return None
+    unit = "rpm" if kind == "fan" else "\u00b0F" if str(raw.get("unit") or "").upper() == "F" else "\u00b0C"
+    sev = "crit" if crit and value >= crit else "warn" if warn and value >= warn else "ok"
+    return Item(f"sensor/{label}", f"{host}: {label}", Severity.OK, f"{value:.0f} {unit}",
+                labels={"host": host, "kind": "sensor", "type": kind, "level": sev, "value": f"{value:.1f}"})
 
 
 class GlancesPlugin(Plugin):
@@ -104,11 +125,16 @@ class GlancesPlugin(Plugin):
         alerts = await self._get(ctx, "/alert")
         system = await self._get(ctx, "/system")
         try:
-            return self._build(sev, ignore, quick, alerts, system)
+            sensors = await self._get(ctx, "/sensors")
+        except (ConnectionError, ValueError):
+            sensors = []  # Glances without the sensors plugin (or without lm-sensors): the rest still works
+        try:
+            return self._build(sev, ignore, quick, alerts, system, sensors)
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from Glances ({type(e).__name__})") from None
 
-    def _build(self, sev: Mapping[str, str], ignore: set[str], quick: Any, alerts: Any, system: Any) -> Snapshot:
+    def _build(self, sev: Mapping[str, str], ignore: set[str], quick: Any, alerts: Any, system: Any,
+               sensors: Any = ()) -> Snapshot:
         if not isinstance(quick, dict) or not isinstance(alerts, list) or not isinstance(system, dict):
             raise ValueError("unexpected shape")
         host = str(system.get("hostname") or "host")[:60]
@@ -142,6 +168,25 @@ class GlancesPlugin(Plugin):
                               since=begin if begin and begin > 0 else None,
                               labels={"host": host, "kind": "alert", "type": typ}))
         facts["alerts"] = len(active)
+        temps = fans = 0
+        seen: set[str] = set()
+        for raw in sensors if isinstance(sensors, list) else ():
+            it = _sensor(host, raw)
+            if it is None:
+                continue
+            if it.key in seen:  # chips often repeat a label ("Composite", "temp1"): keep keys unique
+                label = it.key.split("/", 1)[1]
+                n = 2
+                while f"sensor/{label} ({n})" in seen:
+                    n += 1
+                it = replace(it, key=f"sensor/{label} ({n})", title=f"{host}: {label} ({n})")
+            seen.add(it.key)
+            items.append(it)
+            if it.labels["type"] == "fan":
+                fans += 1
+            else:
+                temps += 1
+        facts["temperatures"], facts["fans"] = temps, fans
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
@@ -203,9 +248,31 @@ class AlertsWidget:
                             Column("DETAIL", 10, 3)), rows)
 
 
-GlancesPlugin.widgets = {"summary": SummaryWidget, "alerts": AlertsWidget, "problems": ProblemsWidget}
+class SensorsWidget:
+    """Temperatures and fans of the host, hottest first, fans last (amber/red from Glances' own limits)."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        rows_in = [i for i in view.items if i.key.startswith("sensor/")]
+        if not rows_in:
+            notice(canvas, view, "no sensors" if view.items else "no data")
+            return
+        rows_in.sort(key=lambda i: (i.labels["type"] == "fan", -float(i.labels["value"]), i.title))
+        if self.max:
+            rows_in = rows_in[: self.max]
+        fg = {"crit": C_RED, "warn": C_YELLOW, "ok": C_GREEN}
+        rows = [(Cell(i.title.split(": ", 1)[-1], C_WHITE), Cell("FAN" if i.labels["type"] == "fan" else "TEMP", C_GREY),
+                 Cell(i.detail, fg.get(i.labels["level"], C_GREEN), i.labels["level"] != "ok")) for i in rows_in]
+        draw_table(canvas, (Column("SENSOR", 8, 9), Column("TYPE", 4, 3), Column("VALUE", 6, 10, "r")), rows)
+
+
+GlancesPlugin.widgets = {"summary": SummaryWidget, "alerts": AlertsWidget, "sensors": SensorsWidget, "problems": ProblemsWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 AlertsWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+SensorsWidget.size_hints = SizeHints((28, 4), (40, 10), (80, 30), "both")

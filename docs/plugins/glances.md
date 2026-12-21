@@ -1,8 +1,8 @@
 # Glances plugin (`glances`)
 
 Shows CPU, memory, swap and load of a host as meters, and the alerts Glances itself raises (it decides when a value is
-careful, warning or critical). One source per host. It polls `GET /api/4/quicklook`, `/api/4/alert` and
-`/api/4/system` every 30 seconds; read-only.
+careful, warning or critical). One source per host. It polls `GET /api/4/quicklook`, `/api/4/alert`,
+`/api/4/system` and `/api/4/sensors` (optional) every 30 seconds; read-only.
 
 ## The account to create
 
@@ -54,6 +54,7 @@ item, so a quiet box shows "no problems".
 |---|---|
 | `summary` | Meters for CPU, memory, swap and load (amber from 70 %, red from 90 %) and the number of active alerts. Renders from 40x8 |
 | `alerts` | The active alerts, worst first: level, host and type, age, state with average and maximum. Option `max` |
+| `sensors` | Temperatures and fans of the host (Glances `/api/4/sensors`), hottest first, amber/red from Glances' own warning and critical limits. Option `max`. Shows "no sensors" when Glances has no sensors plugin (the rest keeps working). Sensors are OK items: Glances' alerts stay the only problems |
 | `problems` | The problems of this source |
 
 ## Request rate

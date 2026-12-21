@@ -173,6 +173,34 @@ async def test_widget_golden_frames(gl):
         check_golden(f"glances_{name}", GlancesPlugin.widgets[name]({}), view)
 
 
+SENSORS = [
+    {"label": "Package id 0", "value": 84, "unit": "C", "type": "temperature_core", "warning": 80, "critical": 100},
+    {"label": "nvme0", "value": 41, "unit": "C", "type": "temperature_core", "warning": 70, "critical": 85},
+    {"label": "fan1", "value": 1260, "unit": "R", "type": "fan_speed"},
+    {"label": "BAT0", "value": 90, "unit": "%", "type": "battery"},
+    {"label": "bad", "value": "hot", "type": "temperature_core"},
+]
+
+
+async def test_sensors_become_ok_items_with_levels(gl):
+    gl.sensors = SENSORS
+    snap = await poll(gl)
+    k = by_key(snap)
+    assert snap.facts["temperatures"] == 2 and snap.facts["fans"] == 1
+    assert k["sensor/Package id 0"].labels["level"] == "warn" and k["sensor/fan1"].detail == "1260 rpm"
+    assert all(i.severity is Severity.OK for i in snap.items) and "sensor/BAT0" not in k
+
+
+async def test_no_sensors_plugin_is_not_an_error(gl):
+    snap = await poll(gl)  # /sensors answers 404
+    assert snap.facts["temperatures"] == 0 and snap.facts["fans"] == 0
+
+
+async def test_sensors_widget_golden(gl):
+    gl.sensors = SENSORS
+    check_golden("glances_sensors", GlancesPlugin.widgets["sensors"]({}), view_of(await poll(gl), now=NOW))
+
+
 async def test_widgets_survive_tiny_empty_and_stale_views(gl):
     from ttywall.core.state import Snapshot
     from ttywall.render.term import LINUX
@@ -184,3 +212,12 @@ async def test_widgets_survive_tiny_empty_and_stale_views(gl):
         for w in GlancesPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_sensors_duplicate_labels_and_fahrenheit(gl):
+    gl.sensors = [{"label": "Composite", "value": 40, "unit": "C", "type": "temperature_hdd"},
+                  {"label": "Composite", "value": 45, "unit": "C", "type": "temperature_hdd"},
+                  {"label": "cpu", "value": 150, "unit": "F", "type": "temperature_core"}]
+    k = by_key(await poll(gl))
+    assert k["sensor/Composite"].detail == "40 \u00b0C" and k["sensor/Composite (2)"].detail == "45 \u00b0C"
+    assert k["sensor/cpu"].detail == "150 \u00b0F"
