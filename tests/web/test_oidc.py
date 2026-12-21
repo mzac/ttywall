@@ -6,7 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urljoin, parse_qs, urlsplit
 
 import pytest
 from aiohttp import web
@@ -49,7 +49,8 @@ class Provider:
         self.codes: dict = {}
         self.issuer = ""
         self.seen_secret: list = []
-        self.hits = {"jwks": 0, "token": 0}
+        self.hits = {"jwks": 0, "token": 0, "discovery": 0}
+        self.down = False
         self.override_token: str | None = None
 
     def app(self):
@@ -60,6 +61,9 @@ class Provider:
         return app
 
     async def discovery(self, request):
+        self.hits["discovery"] += 1
+        if self.down:
+            return web.json_response({}, status=503)
         return web.json_response({"issuer": self.issuer, "authorization_endpoint": self.issuer + "/authorize",
                                   "token_endpoint": self.issuer + "/token", "jwks_uri": self.issuer + "/jwks"})
 
@@ -91,6 +95,8 @@ class Provider:
 
     def token_for(self, claims, *, alg="RS256", kid=None, key=None):
         header = {"alg": alg, "typ": "JWT", "kid": kid or self.kid}
+        if kid == "":  # no kid in the header
+            del header["kid"]
         if alg == "none":
             return f"{jb(header)}.{jb(claims)}."
         si = f"{jb(header)}.{jb(claims)}".encode()
@@ -177,15 +183,17 @@ async def full(r, *, claims=None, **kw):
 
 
 def failed_with(resp, code):
-    assert resp.status == 302 and resp.headers["Location"] == f"/login?oidc={code}".replace("/login", "login") or \
-        resp.headers["Location"].endswith(f"login?oidc={code}"), resp.headers["Location"]
+    assert resp.status == 302 and resp.headers["Location"] == f"../../../../login?oidc={code}", resp.headers["Location"]
 
 
 async def test_sign_in_admin_then_role_follows_groups():
     r = await rig()
     try:
         q, resp = await full(r)
-        assert resp.status == 302 and resp.headers["Location"] == "./"
+        assert resp.status == 302 and resp.headers["Location"] == "../../../../"
+        # relative to the callback, that is the web root (also under a proxy sub-path)
+        assert urljoin("/api/v1/auth/oidc/callback", resp.headers["Location"]) == "/"
+        assert urljoin("/tw/api/v1/auth/oidc/callback", "../../../../login?oidc=x") == "/tw/login?oidc=x"
         d = await signed_in(r)
         assert d["user"]["name"] == "dana" and d["user"]["role"] == "admin" and d["csrf_token"]
         row = r.e.settings.db.one("SELECT provider, subject FROM identities WHERE provider LIKE 'oidc:%'")
@@ -234,7 +242,7 @@ async def test_es256_token_and_oidc_user_has_no_password():
         q = await begin(r)
         claims = r.prov.claims(q["nonce"], exp=r.prov.now + 600, iat=r.prov.now)
         resp = await callback(r, q, grant(r, q, token=r.prov.token_for(claims, alg="ES256", kid="ec1")))
-        assert resp.status == 302 and resp.headers["Location"] == "./"
+        assert resp.status == 302 and resp.headers["Location"] == "../../../../"
         r2 = await r.e.client.post("/api/v1/auth/login", json={"username": "dana", "password": "anything-at-all"})
         assert r2.status == 401
     finally:
@@ -285,7 +293,7 @@ async def test_replayed_state_is_refused():
         q = await begin(r)
         code = grant(r, q)
         resp = await callback(r, q, code)
-        assert resp.headers["Location"] == "./"
+        assert resp.headers["Location"] == "../../../../"
         d = await signed_in(r)
         await r.e.client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": d["csrf_token"]})
         # the same callback again, even with a fresh code for it
@@ -351,7 +359,7 @@ async def test_no_mapped_group_unknown_user_and_disabled():
         # a groups claim that is one string, and a nested claim
         r.conf["groups_claim"] = "realm.roles"
         _, resp = await full(r, claims={"realm": {"roles": ["ttywall-viewers"]}})
-        assert resp.headers["Location"] == "./" and (await signed_in(r))["user"]["role"] == "viewer"
+        assert resp.headers["Location"] == "../../../../" and (await signed_in(r))["user"]["role"] == "viewer"
         r.e.settings.db.execute("UPDATE users SET disabled=1 WHERE name='dana'")
         r.e.client.session.cookie_jar.clear()
         _, resp = await full(r, claims={"realm": {"roles": ["ttywall-viewers"]}})
@@ -412,7 +420,7 @@ async def test_key_rotation_refetches_jwks_once_and_rate_limited():
         claims = r.prov.claims(q["nonce"], exp=r.prov.now + 600, iat=r.prov.now)
         r.e.clock.advance(31)  # keep inside the token lifetime
         resp = await callback(r, q, grant(r, q, token=r.prov.token_for(claims, kid="k2", key=newkey)))
-        assert resp.headers["Location"] == "./", resp.headers["Location"]
+        assert resp.headers["Location"] == "../../../../", resp.headers["Location"]
         assert r.prov.hits["jwks"] == 2
     finally:
         await close(r)
@@ -439,3 +447,36 @@ async def test_secret_is_write_only_and_settings_schema():
                 {"bogus": 1}):
         with pytest.raises(ConfigError):
             build_config({"general": {"oidc": bad}})
+
+
+async def test_token_without_kid_after_a_token_with_one():
+    r = await rig()
+    try:
+        await full(r)  # JWKS cached from a token naming kid k1
+        r.e.client.session.cookie_jar.clear()
+        q, resp = await full(r, kid="")
+        assert resp.headers["Location"] == "../../../../", resp.headers["Location"]
+        assert (await signed_in(r))["user"]["name"] == "dana"
+        assert r.prov.hits["jwks"] == 1  # every signing key of the cached set was a candidate
+        r.e.client.session.cookie_jar.clear()
+        q, resp = await full(r)  # and a kid is found in a set first fetched for a token without one
+        assert resp.headers["Location"] == "../../../../", resp.headers["Location"]
+        assert r.prov.hits["jwks"] == 1
+    finally:
+        await close(r)
+
+
+async def test_provider_down_is_asked_at_most_every_few_seconds():
+    r = await rig()
+    try:
+        r.prov.down = True
+        for _ in range(5):
+            resp = await r.e.client.get("/api/v1/auth/oidc/start", allow_redirects=False)
+            assert resp.headers["Location"].endswith("login?oidc=unavailable")
+        assert r.prov.hits["discovery"] == 1
+        r.prov.down = False
+        r.e.clock.advance(16)
+        await begin(r)  # the provider is back: the flow starts again
+        assert r.prov.hits["discovery"] == 2
+    finally:
+        await close(r)

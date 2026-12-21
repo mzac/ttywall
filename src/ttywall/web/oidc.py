@@ -40,6 +40,7 @@ LEEWAY = 60.0
 MAX_BODY = 1_048_576
 HTTP_TIMEOUT = 10.0
 DISCOVERY_TTL = 3600.0
+DISCOVERY_RETRY = 15.0
 JWKS_TTL = 3600.0
 JWKS_REFRESH_MIN = 30.0
 MAX_TOKEN_LEN = 16_384
@@ -162,9 +163,9 @@ class OidcService:
         self.clock: Callable[[], float] = auth.clock
         self._pending: dict[str, dict] = {}
         self._disc: tuple[float, str, dict] | None = None  # fetched, issuer, document
-        self._jwks: tuple[float, dict[str, Any]] | None = None  # fetched, kid -> jwk
+        self._jwks: tuple[float, list[dict]] | None = None  # fetched, JWKs
         self._jwks_tried = -1e9
-        self._lock = asyncio.Lock()
+        self._disc_failed: tuple[float, str, OidcError] | None = None  # negative cache: when, issuer, error
         self.http: Callable[..., Awaitable[Any]] = self._http  # tests may replace it
 
     # ---- configuration ----------------------------------------------------------------
@@ -217,6 +218,20 @@ class OidcService:
         issuer = str(conf["issuer"])
         if self._disc and self._disc[1] == issuer and now - self._disc[0] < DISCOVERY_TTL:
             return self._disc[2]
+        f = self._disc_failed
+        if f and f[1] == issuer and now - f[0] < DISCOVERY_RETRY:
+            # a provider that is down or set up wrongly is asked at most every DISCOVERY_RETRY seconds, however
+            # often the (public) start route is opened
+            raise OidcError(f[2].code, "")
+        try:
+            doc = await self._fetch_discovery(issuer)
+        except OidcError as e:
+            self._disc_failed = (now, issuer, e)
+            raise
+        self._disc, self._disc_failed = (now, issuer, doc), None
+        return doc
+
+    async def _fetch_discovery(self, issuer: str) -> dict:
         url = issuer.rstrip("/") + "/.well-known/openid-configuration"
         status, doc = await self.http("GET", url)
         if status != 200 or not isinstance(doc, dict):
@@ -226,27 +241,27 @@ class OidcService:
         for k in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             if not isinstance(doc.get(k), str) or not _http_ok(doc[k]):
                 raise OidcError("unavailable", f"discovery has no usable {k}")
-        self._disc = (now, issuer, doc)
         return doc
 
     async def _keys(self, disc: dict, kid: str | None) -> list[Any]:
-        """Public keys that may have signed a token with this ``kid``; fetches the JWKS again (rate limited) when
-        the kid is unknown, so a key rotation is followed."""
+        """Public keys that may have signed a token with this ``kid`` (every signing key when the token names none);
+        fetches the JWKS again (at most every JWKS_REFRESH_MIN seconds) when the kid is unknown, so a key rotation
+        is followed."""
         now = self.clock()
         stale = self._jwks is None or now - self._jwks[0] > JWKS_TTL
-        unknown = self._jwks is not None and kid not in self._jwks[1] and now - self._jwks_tried > JWKS_REFRESH_MIN
-        if stale or unknown:
+
+        def pick() -> list[dict]:
+            assert self._jwks is not None
+            return [j for j in self._jwks[1] if j.get("kid") == kid] if kid else list(self._jwks[1])
+
+        if stale or (not pick() and now - self._jwks_tried > JWKS_REFRESH_MIN):
             self._jwks_tried = now
             status, doc = await self.http("GET", disc["jwks_uri"])
             if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("keys"), list):
                 raise OidcError("unavailable", f"JWKS answered {status}")
-            self._jwks = (now, {(k.get("kid") or ""): k for k in doc["keys"] if isinstance(k, dict)} if kid else {})
-            if not kid:  # no kid in the token: every signing key is a candidate
-                self._jwks = (now, {str(i): k for i, k in enumerate(doc["keys"]) if isinstance(k, dict)})
-        assert self._jwks is not None
-        cands = [self._jwks[1][kid]] if kid and kid in self._jwks[1] else ([] if kid else list(self._jwks[1].values()))
+            self._jwks = (now, [k for k in doc["keys"] if isinstance(k, dict)][:100])
         out = []
-        for j in cands:
+        for j in pick():
             if j.get("use") not in (None, "sig"):
                 continue
             try:
@@ -439,9 +454,14 @@ class OidcService:
 
 # ---- routes ------------------------------------------------------------------------------
 
+#: both routes live at <root>/api/v1/auth/oidc/<name>: relative redirects reach the web root under any sub-path
+#: (reverse proxy, ingress) without trusting a header for it
+_ROOT = "../../../../"
+
+
 def _to_login(code: str, request: web.Request) -> web.Response:
     auth = request.app[CTX].auth
-    resp = web.HTTPFound(f"{auth.prefix(request)}/login?oidc={code}")
+    resp = web.HTTPFound(f"{_ROOT}login?oidc={code}")
     resp.del_cookie(BINDER_COOKIE, path=auth.prefix(request) or "/")
     return resp  # type: ignore[return-value]
 
@@ -457,7 +477,8 @@ async def oidc_start(request: web.Request) -> web.Response:
     try:
         url, binder = await svc.start(request)
     except OidcError as e:
-        ctx.settings.audit("system", "oidc_start_failed", e.detail[:200], address)
+        if e.detail:  # a failure served from the negative cache was audited when it happened
+            ctx.settings.audit("system", "oidc_start_failed", e.detail[:200], address)
         raise _to_login(e.code, request) from None
     resp = web.HTTPFound(url)
     resp.set_cookie(BINDER_COOKIE, binder, max_age=int(STATE_TTL), httponly=True, samesite="Lax",
@@ -487,7 +508,7 @@ async def oidc_callback(request: web.Request) -> web.Response:
     old = request.cookies.get(COOKIE)
     if old:  # no session fixation
         auth.delete_session(old)
-    resp = web.HTTPFound(f"{auth.prefix(request)}/" if auth.prefix(request) else "./")
+    resp = web.HTTPFound(_ROOT)
     resp.del_cookie(BINDER_COOKIE, path=auth.prefix(request) or "/")
     resp.headers["Cache-Control"] = "no-store"
     set_session_cookie(resp, request, raw)

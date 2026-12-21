@@ -865,11 +865,12 @@ Revisit if a write is ever seen to take long on slow storage.
   (302). `GET /auth/oidc/callback` (public) pops the state, checks the binder, exchanges the code (`client_secret_post`, or basic when
   the provider lists only that), verifies the ID token (JWKS cached 1 h, refetched at most every 30 s for an unknown `kid`; algorithms
   RS/PS/ES 256-512; `iss`, `aud`, `azp`, `exp`, `nbf`/`iat` with 60 s leeway, `nonce`, `sub`), maps groups to a role, links
-  `identities(provider='oidc:<issuer>', subject=sub)`, creates a normal session and redirects to `./`. Every refusal redirects to
-  `login?oidc=<failed|denied|expired|unavailable|no_group|no_user|disabled>` (only these fixed texts are shown) and is audited
+  `identities(provider='oidc:<issuer>', subject=sub)`, creates a normal session and redirects to the web root (`../../../../`, relative, so a sub-path works). Every refusal redirects to
+  `../../../../login?oidc=<failed|denied|expired|unavailable|no_group|no_user|disabled>` (only these fixed texts are shown) and is audited
   (`oidc_login_failed`, `oidc_login_refused`); failures count as `ttywall_auth_failures_total{kind="oidc"}` and feed the throttle
   key `oidc` per address. `GET /auth/methods` adds `oidc: {label, start}` while enabled. Provider requests: no redirects, 10 s,
-  1 MiB, https (http only for loopback). OIDC users have no password (re-authentication is by password only, so they cannot
+  1 MiB, https (http only for loopback); discovery is cached 1 h, a failed discovery 15 s (the public start route
+  cannot make ttywall hammer a provider that is down). OIDC users have no password (re-authentication is by password only, so they cannot
   download backups; use a local administrator for that).
 - `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users entry of the Settings side menu has a form for it (API tokens and SSH viewer keys have their own entries, `settings#tokens` and `settings#viewer-keys`).
 - `homeassistant` plugin option `supervisor: true` (only works when `hamode.supervisor_proxy`, else `AuthError`): connects to

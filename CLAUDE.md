@@ -80,7 +80,7 @@ real cluster is still open everywhere):
 - Source `mikrotik` (#110): RouterOS 7 REST, GET only (`plugins/mikrotik.py`): CPU/memory, temperature/voltage, interface down/flapping (from the `link-downs` counter) and traffic rates, BGP sessions, OSPF neighbours, DHCP lease count; widgets `health`/`interfaces`/`routing`; docs/plugins/mikrotik.md.
 - Screensavers (#89, docs/screensavers.md, INTERFACES 25): `core/screensaver.py`, `render/savers.py` (rain, starfield), `ViewerRegistry._screensaver`; per display `screensaver: {style, after, fps, max_kbytes}` (off by default), schedule property, MQTT select, API command; a problem, message or key ends it. Not run on real hardware.
 
-Not built: M13 (OIDC, trusted proxy header, signed images/installer), S3 plugins, M0
+Not built: M13 signed images/installer (OIDC sign-in `web/oidc.py`, #62, and the trusted proxy header are built), S3 plugins, M0
 (device bring-up). Released: 1.0.0 (image `ghcr.io/mzac/ttywall`, from the next tag on the chart `oci://ghcr.io/mzac/charts/ttywall` too (Chart.yaml version/appVersion must equal the tag), GitHub release with the installer, the app in mzac/ha-apps); `main` is protected, changes go through PRs.
 "Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
@@ -142,7 +142,7 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
   viewer (off unless `server.ssh.listen`; keys in the `viewer_keys` table). Built (M8).
 - **Web** (`web/`, aiohttp + Jinja2, no front-end build): web interface for all configuration and
   control (it never renders widgets itself: D2; it shows the server's cells as a text mirror and, D25, in a read-only browser view `/view`), REST `/api/v1`, login (local users with scrypt,
-  setup token, server-side sessions, CSRF; HA ingress identity in app mode; optional OIDC / proxy header: M13, not built).
+  setup token, server-side sessions, CSRF; HA ingress identity in app mode; optional OIDC (`web/oidc.py`) / trusted proxy header).
   `/livez`, `/readyz`, `/metrics` stay unauthenticated.
 - **Control** (`control/`): MQTT discovery for Home Assistant (conventions in docs/architecture.md 5.1: stable
   `unique_id`s, random-suffix client id — never fixed, retained availability/LWT). Commands from MQTT, web, API
