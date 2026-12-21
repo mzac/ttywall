@@ -164,6 +164,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
 | `http_snapshot` | [HTTP snapshot](plugins/http_snapshot.md) | An endpoint of your own that answers ttywall's snapshot JSON. |
 | `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
+| `satellites` | [Satellites (TLE tracking)](plugins/satellites.md) | ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4). |
 | `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS. |
 
 **Built-in**
