@@ -104,7 +104,7 @@ async def test_paging_cap_and_count_only(zammad):
     assert snap.facts["big_open"] == 250 and snap.facts["big_more"] == 245 and "big_capped" not in snap.facts
     assert len([i for i in snap.items if i.key.startswith("ticket/")]) == 5
     snap = await poll(plugin(), zammad, queues=["big | count_only=yes | group.name:Big"])
-    assert len(snap.items) == 1
+    assert len(snap.items) == 1 and snap.facts["big_open"] == 250
     zammad.searches["group.name:Huge"] = [ticket(40000 + n, "x", ago(n + 10), "1 low") for n in range(1, 701)]
     snap = await poll(plugin(), zammad, queues=["huge | max=3 | group.name:Huge"])
     assert snap.facts["huge_open"] == 500 and snap.facts["huge_capped"] == 1

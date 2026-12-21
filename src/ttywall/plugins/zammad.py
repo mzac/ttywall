@@ -20,7 +20,7 @@ SYSTEM_USER = 1  # Zammad's owner of a ticket nobody has taken
 
 ALLOWED = (re.compile(r"^/api/v1/tickets/search$"), re.compile(r"^/api/v1/users/me$"))
 
-# Zammad's default priorities are "1 low", "2 normal", "3 high"; add "4 very high" = p1 with priority_map
+# Zammad's default priorities "1 low", "2 normal", "3 high", plus the common "4 very high"; priority_map adds more
 DEFAULT_PRIORITY_MAP = {"1 low": "p4", "2 normal": "p3", "3 high": "p2", "4 very high": "p1", "low": "p4", "normal": "p3", "high": "p2",
                         "very high": "p1", "urgent": "p1"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -146,10 +146,9 @@ class ZammadPlugin(Plugin):
 
     async def _search(self, ctx: Context, q: T.Queue) -> tuple[list[Any], int, bool]:
         issues: list[Any] = []
-        per = PAGE if not q.count_only else 1
-        pages = 1 if q.count_only else COUNT_CAP // PAGE
+        per = PAGE  # count_only too: the search has no total, so counting means reading the pages
         last = False
-        for page in range(1, pages + 1):
+        for page in range(1, COUNT_CAP // PAGE + 1):
             params = {"query": q.query, "per_page": str(per), "page": str(page), "expand": "true",
                       "sort_by": "created_at", "order_by": "asc"}
             status, body = await self._get(ctx, "/api/v1/tickets/search", params)
