@@ -806,7 +806,14 @@ existing file database (if it fails, the migration does not run). Schedule setti
 
 Password asked again: `AuthService.reauthenticate`; a Home Assistant ingress user (no local password, signed in by Home
 Assistant on every request: `AuthService.needs_no_reauth`) is not asked, the action is audited as `reauth_ingress`, and the
-Settings page hides the password fields (`data-ask-password="0"`). A web restore claims `WebContext.restore_staged`
+Settings page hides the password fields (`data-ask-password="0"`). `AuthService.reauth_mode(p)` gives `password|ingress|oidc|proxy|refused`
+(#654). `oidc` (no password): `GET /auth/oidc/reauth?action=backup_download|restore` (session, admin) starts the provider flow again with
+`prompt=login&max_age=0` (state kept with the session hash, user and action); the callback accepts it only for the same browser
+session and the same issuer+subject, and only when the ID token carries a numeric `auth_time` not older than the start of this request
+(60 s leeway); it then stores a grant `(session, action)` in `AuthService.reauth_grants` (memory, 5 min, used up by the action; a restore
+check with `dry_run` needs it but keeps it) and redirects to `settings?reauth=done|failed|denied|expired|unavailable#backup`. Missing
+grant: 403 `reauth_required`. `proxy` users (trusted header, no password): 403 `local_admin_required`, audit `reauth_refused`; the page
+shows that a local administrator has to do it. Audit `reauth_oidc` on use, `oidc_reauth_failed` on a refused callback. A web restore claims `WebContext.restore_staged`
 before its first await (a parallel upload gets 409) and releases it, discarding the staging, if staging fails. After the
 exit status 75 the Home Assistant app re-executes itself (`app._restart_in_place`); Docker and Kubernetes restart it. The
 page then waits for the new process (`started` of `/system/info` changes, or 401) and goes to the sign-in page.
@@ -856,7 +863,7 @@ Revisit if a write is ever seen to take long on slow storage.
   count) and the user header occurs exactly once. Role = admin if a group matches `admin_groups`, else viewer if one
   matches `viewer_groups` (case-insensitive, exact), else no sign-in (audit `proxy_login_refused`, at most once per user
   per 10 min; counter `proxy`). Users are linked in `identities` (provider `proxy`, subject = header value), no password
-  (like ingress users: `needs_no_reauth`), a same-named local user is never taken over (`name@proxy`), the last active
+  (they cannot confirm a backup download or restore: `reauth_mode` is `proxy`), a same-named local user is never taken over (`name@proxy`), the last active
   admin is never demoted, CSRF token as for ingress. `GET /auth/methods` adds `"proxy": true` when the request came
   through the proxy. The proxy must strip these headers from incoming requests; the server must be reachable only
   through it.
@@ -873,8 +880,8 @@ Revisit if a write is ever seen to take long on slow storage.
   (`oidc_login_failed`, `oidc_login_refused`); failures count as `ttywall_auth_failures_total{kind="oidc"}` and feed the throttle
   key `oidc` per address. `GET /auth/methods` adds `oidc: {label, start}` while enabled. Provider requests: no redirects, 10 s,
   1 MiB, https (http only for loopback); discovery is cached 1 h, a failed discovery 15 s (the public start route
-  cannot make ttywall hammer a provider that is down). OIDC users have no password (re-authentication is by password only, so they cannot
-  download backups; use a local administrator for that).
+  cannot make ttywall hammer a provider that is down). OIDC users have no password: they confirm a backup download or restore by signing in at the provider again
+  (see the Backup paragraph above).
 - `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users entry of the Settings side menu has a form for it (API tokens and SSH viewer keys have their own entries, `settings#tokens` and `settings#viewer-keys`).
 - `homeassistant` plugin option `supervisor: true` (only works when `hamode.supervisor_proxy`, else `AuthError`): connects to
   `<supervisor_url>/core/websocket` with `SUPERVISOR_TOKEN`, only when the entrypoint set `TTYWALL_HA_SUPERVISOR_PROXY=1` (app mode and option on); the token never leaves the process.

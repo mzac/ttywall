@@ -22,6 +22,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/auth/me` | read | The signed-in user, role and CSRF token |
 | GET | `/auth/methods` | none | Sign-in methods this instance offers |
 | GET | `/auth/oidc/callback` | none | Return address of the identity provider: checks the ID token, signs in, redirects |
+| GET | `/auth/oidc/reauth` | admin | Confirm a backup download or restore: sends an OpenID Connect user through the provider again |
 | GET | `/auth/oidc/start` | none | Start OpenID Connect sign-in: redirects to the identity provider |
 | POST | `/auth/password` | read | Change the signed-in user's password |
 

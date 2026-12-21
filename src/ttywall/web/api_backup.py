@@ -113,7 +113,8 @@ def _attachment(name: str, data: bytes) -> web.Response:
 async def backup_download(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     body = await read_json(request)
-    await ctx.auth.reauthenticate(request[PRINCIPAL], body.get("password"), ctx.auth.client_ip(request))
+    await ctx.auth.reauthenticate(request[PRINCIPAL], body.get("password"), ctx.auth.client_ip(request),
+                                "backup_download")
     name = _opt_str(body.get("name"), "name")
     pw = _opt_str(body.get("passphrase"), "passphrase")
     try:
@@ -186,8 +187,9 @@ async def restore(request: web.Request) -> web.Response:
     guard_readonly(ctx)
     dd = _need_dir(ctx)
     data, f = await _read_upload(request)
-    await ctx.auth.reauthenticate(request[PRINCIPAL], f.get("password"), ctx.auth.client_ip(request))
     dry = f.get("dry_run", "").lower() in ("1", "true", "yes", "on")
+    # a check of the file changes nothing: it needs the confirmation but does not use it up
+    await ctx.auth.reauthenticate(request[PRINCIPAL], f.get("password"), ctx.auth.client_ip(request), "restore", consume=not dry)
     pw = f.get("passphrase") or None
     try:
         ins = await asyncio.to_thread(backup.inspect, data, pw)

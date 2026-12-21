@@ -117,12 +117,12 @@ class Rig:
     pass
 
 
-async def rig(conf_extra=None, secret=CLIENT_SECRET):
+async def rig(conf_extra=None, secret=CLIENT_SECRET, data_dir=None):
     prov = Provider()
     psrv = TestServer(prov.app())
     await psrv.start_server()
     prov.issuer = str(psrv.make_url("")).rstrip("/")
-    e = await build_env()
+    e = await build_env(data_dir=data_dir)
     conf = {"enabled": True, "issuer": prov.issuer, "client_id": CLIENT_ID, "admin_groups": ["ttywall-admins"],
             "viewer_groups": ["ttywall-viewers"], **(conf_extra or {})}
     e.auth.oidc.conf_getter = lambda: conf
@@ -480,3 +480,167 @@ async def test_provider_down_is_asked_at_most_every_few_seconds():
         assert r.prov.hits["discovery"] == 2
     finally:
         await close(r)
+
+
+# ---- #654: confirming a sensitive action with a fresh sign-in at the provider ---------------------------------
+
+
+async def reauth_begin(r, action="backup_download", client=None):
+    resp = await (client or r.e.client).get(f"/api/v1/auth/oidc/reauth?action={action}", allow_redirects=False)
+    assert resp.status == 302, await resp.text()
+    loc = urlsplit(resp.headers["Location"])
+    assert loc.path == "/authorize"
+    return {k: v[0] for k, v in parse_qs(loc.query).items()}
+
+
+async def reauth_done(r, action="backup_download", **claims):
+    q = await reauth_begin(r, action)
+    assert q["prompt"] == "login" and q["max_age"] == "0"
+    claims.setdefault("auth_time", r.prov.now)
+    return await callback(r, q, grant(r, q, claims=claims))
+
+
+async def dl(r, csrf):
+    return await r.e.client.post("/api/v1/system/backups/download", json={}, headers={"X-CSRF-Token": csrf})
+
+
+async def oidc_admin(tmp_path):
+    r = await rig(data_dir=str(tmp_path))
+    q, resp = await full(r)
+    assert resp.status == 302
+    return r, (await signed_in(r))["csrf_token"]
+
+
+async def test_oidc_user_confirms_a_download_with_a_fresh_sign_in_once(tmp_path):
+    r, csrf = await oidc_admin(tmp_path)
+    try:
+        bad = await dl(r, csrf)
+        assert bad.status == 403 and (await bad.json())["error"]["code"] == "reauth_required"
+        resp = await reauth_done(r)
+        assert resp.status == 302 and resp.headers["Location"] == "../../../../settings?reauth=done#backup"
+        page = await (await r.e.client.get("/settings?reauth=done")).text()
+        assert 'data-reauth="oidc"' in page and 'id="reauth-note"' in page
+        ok = await dl(r, csrf)
+        assert ok.status == 200 and ok.content_type == "application/zip"
+        assert r.e.settings.db.one("SELECT 1 FROM audit WHERE action='reauth_oidc' AND actor='dana'")
+        again = await dl(r, csrf)  # single use
+        assert again.status == 403 and (await again.json())["error"]["code"] == "reauth_required"
+    finally:
+        await close(r)
+
+
+async def test_confirmation_is_for_one_action_and_a_check_keeps_it(tmp_path):
+    from tests.web.test_m12 import form
+
+    r, csrf = await oidc_admin(tmp_path)
+    try:
+        await reauth_done(r, "backup_download")
+        # a download confirmation does not open a restore
+        archive_resp = await dl(r, csrf)
+        assert archive_resp.status == 200
+        archive = await archive_resp.read()
+        h = {"X-CSRF-Token": csrf}
+        bad = await r.e.client.post("/api/v1/system/restore", data=form(archive, dry_run="1"), headers=h)
+        assert bad.status == 403
+        await reauth_done(r, "restore")
+        for _ in range(2):  # the dry run changes nothing and keeps the confirmation
+            ok = await r.e.client.post("/api/v1/system/restore", data=form(archive, dry_run="1"), headers=h)
+            assert ok.status == 200 and (await ok.json())["dry_run"] is True
+    finally:
+        await close(r)
+
+
+async def test_stale_or_missing_auth_time_and_other_account_do_not_confirm(tmp_path):
+    r, csrf = await oidc_admin(tmp_path)
+    try:
+        for kw in ({"auth_time": r.prov.now - 3600}, {"auth_time": None}, {"auth_time": "now"}, {"auth_time": True}):
+            resp = await reauth_done(r, **kw)
+            assert resp.status == 302 and resp.headers["Location"] == "../../../../settings?reauth=failed#backup", (kw, resp.status)
+            assert (await dl(r, csrf)).status == 403
+    finally:
+        await close(r)
+
+
+async def test_other_account_does_not_confirm(tmp_path):
+    r, csrf = await oidc_admin(tmp_path)
+    try:
+        resp = await reauth_done(r, sub="somebody-else")
+        assert resp.headers["Location"] == "../../../../settings?reauth=failed#backup"
+        assert (await dl(r, csrf)).status == 403
+    finally:
+        await close(r)
+
+
+async def test_confirmation_expires_and_is_tied_to_the_session(tmp_path):
+    r, csrf = await oidc_admin(tmp_path)
+    try:
+        await reauth_done(r)
+        r.e.clock.advance(301)
+        assert (await dl(r, csrf)).status == 403
+        await reauth_done(r)
+        # a second sign-in (new session) does not inherit it
+        r.e.client.session.cookie_jar.clear()
+        q, _ = await full(r)
+        csrf2 = (await signed_in(r))["csrf_token"]
+        assert (await dl(r, csrf2)).status == 403
+    finally:
+        await close(r)
+
+
+async def test_confirmation_started_in_another_session_is_refused(tmp_path):
+    r, csrf = await oidc_admin(tmp_path)
+    try:
+        q = await reauth_begin(r)
+        code = grant(r, q, claims={"auth_time": r.prov.now})
+        r.e.client.session.cookie_jar.clear()  # the browser is not signed in (or is another session) any more
+        keep = {c.key: c.value for c in r.e.client.session.cookie_jar}
+        assert not keep
+        resp = await callback(r, q, code)
+        assert resp.status == 302 and "reauth=" in resp.headers["Location"] or "login?oidc=" in resp.headers["Location"]
+        assert r.e.ctx.auth.reauth_grants == {}
+    finally:
+        await close(r)
+
+
+async def test_reauth_route_needs_an_oidc_session_and_a_known_action(tmp_path):
+    r, csrf = await oidc_admin(tmp_path)
+    try:
+        assert (await r.e.client.get("/api/v1/auth/oidc/reauth?action=nope", allow_redirects=False)).status == 422
+        r.e.client.session.cookie_jar.clear()
+        assert (await r.e.client.get("/api/v1/auth/oidc/reauth?action=restore", allow_redirects=False)).status == 401
+        await r.e.login()  # the local admin
+        assert (await r.e.client.get("/api/v1/auth/oidc/reauth?action=restore", allow_redirects=False)).status == 403
+    finally:
+        await close(r)
+
+
+async def test_proxy_user_cannot_confirm_and_page_says_so(tmp_path):
+    conf = {"enabled": True, "user_header": "X-Auth-User", "groups_header": "X-Auth-Groups", "admin_groups": ["ops"]}
+    e = await build_env(data_dir=str(tmp_path), trusted=("127.0.0.1",))
+    e.auth.proxy_signin_getter = lambda: conf
+    try:
+        h = {"X-Auth-User": "pat", "X-Auth-Groups": "ops"}
+        csrf = (await (await e.client.get("/api/v1/auth/me", headers=h)).json())["csrf_token"]
+        r = await e.client.post("/api/v1/system/backups/download", json={}, headers={**h, "X-CSRF-Token": csrf})
+        assert r.status == 403 and (await r.json())["error"]["code"] == "local_admin_required"
+        page = await (await e.client.get("/settings", headers=h)).text()
+        assert "local administrator" in page and 'data-reauth="proxy"' in page
+    finally:
+        await e.client.close()
+        e.settings.close()
+
+
+async def test_proxy_sign_in_is_not_taken_for_ingress_when_the_user_has_both_identities(tmp_path):
+    conf = {"enabled": True, "user_header": "X-Auth-User", "groups_header": "X-Auth-Groups", "admin_groups": ["ops"]}
+    e = await build_env(data_dir=str(tmp_path), trusted=("127.0.0.1",))
+    e.auth.proxy_signin_getter = lambda: conf
+    try:
+        h = {"X-Auth-User": "pat", "X-Auth-Groups": "ops"}
+        csrf = (await (await e.client.get("/api/v1/auth/me", headers=h)).json())["csrf_token"]
+        uid = e.settings.db.one("SELECT user_id FROM identities WHERE provider='proxy' AND subject='pat'")["user_id"]
+        e.settings.db.execute("INSERT INTO identities (provider, subject, user_id) VALUES ('home-assistant','ha-pat',?)", (uid,))
+        r = await e.client.post("/api/v1/system/backups/download", json={}, headers={**h, "X-CSRF-Token": csrf})
+        assert r.status == 403 and (await r.json())["error"]["code"] == "local_admin_required"
+    finally:
+        await e.client.close()
+        e.settings.close()

@@ -398,7 +398,10 @@ async def settings_page(request: web.Request) -> web.Response:
                   metrics_token_from=metrics_token_source(ctx),
                   general_secrets=[{k: x[k] for k in ("name", "needs_reentry")} for x in st.secret_info("settings", "general")],
                   mqtt_secrets=[{k: s[k] for k in ("name", "needs_reentry")} for s in st.secret_info("settings", "mqtt")],
-                  ask_password=not ctx.auth.needs_no_reauth(request[PRINCIPAL]))
+                  ask_password=ctx.auth.reauth_mode(request[PRINCIPAL]) == "password",
+                  reauth_mode=ctx.auth.reauth_mode(request[PRINCIPAL]), reauth_label=ctx.auth.oidc.label(),
+                  reauth_left={a: ctx.auth.reauth_left(request[PRINCIPAL], a) for a in ("backup_download", "restore")},
+                  reauth_result=request.query.get("reauth", ""))
 
 
 @require("admin")

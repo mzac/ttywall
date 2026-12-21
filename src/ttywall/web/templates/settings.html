@@ -100,16 +100,25 @@
 <p><button type="button" id="import-preview">Preview (dry run)</button> <button type="button" id="import-apply"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Import</button></p>
 <pre class="doc" id="import-result" hidden></pre>
 </section>
-<section id="tab-backup" data-tabpanel="backup" role="tabpanel" aria-labelledby="tabl-backup" data-ask-password="{{ '1' if ask_password else '0' }}">
+<section id="tab-backup" data-tabpanel="backup" role="tabpanel" aria-labelledby="tabl-backup" data-ask-password="{{ '1' if ask_password else '0' }}" data-reauth="{{ reauth_mode }}">
 <h2>Backup</h2>
 <p>A backup is one zip file: the settings, users, paired displays and stored (encrypted) secrets. It never holds the master key or the TLS and SSH private keys unless you wrap them with a passphrase. Scheduled backups stay on the same volume: download them too.</p>
 <p class="warn" id="backup-warning" hidden></p>
 <p><button type="button" id="backup-now">Backup now</button></p>
 <table id="backup-list"><thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Made (UTC)</th><th>Keys</th><th></th></tr></thead><tbody></tbody></table>
+{% if reauth_result == 'done' %}<p class="ok" id="reauth-note" role="status">Confirmed at the provider. Now download or restore (valid for 5 minutes, once).</p>
+{% elif reauth_result %}<p class="warn" id="reauth-note" role="alert">The confirmation at the provider did not work{% if reauth_result == 'denied' %}: it was refused{% elif reauth_result == 'unavailable' %}: the provider cannot be reached{% elif reauth_result == 'expired' %}: it took too long or the browser changed{% endif %}. Try again.</p>{% endif %}
 <h3>Download</h3>
-{% if ask_password %}<label>Your password (asked again) <input id="backup-password" type="password" autocomplete="current-password"></label>{% else %}<p class="dim">Signed in through Home Assistant: no password is asked again (the download is recorded in the audit log).</p>{% endif %}
+{% macro confirm(action, what) %}
+{% if reauth_mode == 'oidc' %}<p id="confirm-{{ action }}"><span class="reauth-ok"{% if not reauth_left[action] %} hidden{% endif %}>Confirmed at {{ reauth_label }}: one {{ what }} is allowed, within 5 minutes.</span>
+<a class="button reauth-go" href="api/v1/auth/oidc/reauth?action={{ action }}"{% if reauth_left[action] %} hidden{% endif %}>Confirm with {{ reauth_label }}</a>
+<span class="dim">You sign in again at the provider; this is asked again for every {{ what }}.</span></p>
+{% elif reauth_mode == 'proxy' %}<p class="dim" id="confirm-{{ action }}">Your sign-in comes from the proxy and has no password, so you cannot confirm a {{ what }}. A local administrator (with a password) has to do it.</p>{% endif %}
+{% endmacro %}
+{{ confirm('backup_download', 'download') }}
+{% if ask_password %}<label>Your password (asked again) <input id="backup-password" type="password" autocomplete="current-password"></label>{% elif reauth_mode == 'ingress' %}<p class="dim">Signed in through Home Assistant: no password is asked again (the download is recorded in the audit log).</p>{% endif %}
 <label>Passphrase (optional: also include the master key and private keys, encrypted with it) <input id="backup-passphrase" type="password" autocomplete="new-password" minlength="8"></label>
-<p><button type="button" id="backup-download">Download a new backup</button> <span class="dim">or use Download on a row above (the stored file, without keys unless it was made with a passphrase)</span></p>
+<p><button type="button" id="backup-download"{% if reauth_mode == 'proxy' %} disabled{% endif %}>Download a new backup</button> <span class="dim">or use Download on a row above (the stored file, without keys unless it was made with a passphrase)</span></p>
 <h3>Schedule</h3>
 <form id="backup-schedule" novalidate>
 <label class="inline"><input type="checkbox" id="bs-enabled"> make a backup every day</label>
@@ -119,10 +128,11 @@
 </form>
 <h3>Restore</h3>
 <p>Restoring replaces ALL settings, users, displays and secrets with the backup's. The file is checked first; a safety backup of the current state is made; ttywall then restarts. Sessions end: sign in again.</p>
+{{ confirm('restore', 'restore') }}
 <label>Backup file <input type="file" id="restore-file" accept=".zip,application/zip"></label>
 <label>Its passphrase (only if it was made with one) <input id="restore-passphrase" type="password" autocomplete="off"></label>
 {% if ask_password %}<label>Your password <input id="restore-password" type="password" autocomplete="current-password"></label>{% endif %}
-<p><button type="button" id="restore-check">Check the file</button> <button type="button" id="restore-go"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Restore</button></p>
+<p><button type="button" id="restore-check"{% if reauth_mode == 'proxy' %} disabled{% endif %}>Check the file</button> <button type="button" id="restore-go"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% elif reauth_mode == 'proxy' %} disabled{% endif %}>Restore</button></p>
 <pre class="doc" id="restore-result" hidden></pre>
 </section>
 
