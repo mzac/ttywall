@@ -27,6 +27,7 @@ from ttywall.plugins._adsb import home_of
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 from ttywall.core import screensaver as ss
+from ttywall.core import walls as W_
 from ttywall.render import savers, themes
 from ttywall.render import widgets as W
 from ttywall.render.term import profile_for_term
@@ -906,6 +907,11 @@ class ViewerRegistry:
                     self._retheme(v, theme)
                 self.sync_font(v)
                 msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
+                wall = W_.wall_of(self.config.walls, v.display_id) if self.config.walls else None
+                if wall is not None:  # #134: this display shows its slice of the wall's page (text)
+                    self._wall_send(v, wall, now, phase, theme, banner, msgs, cache, bodies,
+                                    no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False)
+                    continue
                 if self._screensaver(v, now, msgs, dstate, theme):
                     continue
                 if v.keys is not None and v.keys.game is not None:  # a game (#604): the steps that are due
@@ -996,6 +1002,56 @@ class ViewerRegistry:
     def _jitter_on(self, display_id: str) -> bool:
         d = self.config.displays.get(display_id)
         return bool(d and d.jitter)
+
+    def wall_layout(self, wall: W_.Wall) -> W_.Layout | None:
+        """Combined size of the wall from the displays connected now (None while none is)."""
+        sizes = {d: (v.cols, v.rows) for d in wall.members() if (v := self._viewers.get(d)) is not None}
+        return W_.layout(wall, sizes)
+
+    def _wall_send(self, v: Viewer, wall: W_.Wall, now: float, phase: int, theme: themes.Theme, banner: tuple,
+                   msgs: tuple, cache: dict, bodies: dict, *, no_flash: bool) -> None:
+        """Draw the wall's page once at the combined size (shared by its members through ``cache``) and send ``v``
+        its slice. Text only: a display in graphics mode shows the text version while it belongs to a wall."""
+        if v.gfx_pump is not None or self._is_layer(v):
+            self._gfx_stop(v)
+            v.last_grid = None
+        lay = self.wall_layout(wall)
+        lead = self._viewers.get(wall.lead)
+        page = wall.page or (lead.page if lead is not None else v.page)
+        if lay is None or page not in self.config.pages:
+            return
+        pages = self.pages_for(wall.lead)
+        info = HeaderInfo(
+            display_id=wall.id, page_name=page, page_index=pages.index(page) if page in pages else 0,
+            page_count=len(pages), now=float(int(now)), timezone=self.config.timezone,
+            time_format=self.config.time_format, header_clock=self.config.header_clock,
+            header_date=self.config.header_date, header_seconds=self.config.header_seconds,
+            header_spinner=self.config.header_spinner, connected_since=(lead.connected_since if lead else 0) or None,
+            screen_on=True, rotating=bool(lead and lead.rotating), no_flash=no_flash,
+            screen_signal=self.store.policy.screen_signal, banner=banner, messages=msgs)
+        key = ("wall", wall.id, page, lay.cols, lay.rows, v.profile.name, phase, info, theme.key)
+        stamp = self.store.page_stamp(self._page_sources(page))
+        k2 = key + (v.cols, v.rows)
+        if v.last_grid is not None and k2 == v.last_key and stamp == v.last_version and now < v.next_full:
+            return
+        full = cache.get(key)
+        if full is None:
+            kw: dict[str, Any] = {"bodies": bodies} if self._render is _default_render else {}
+            full = self._render(self.store, page, lay.cols, lay.rows, v.profile, phase, info, **kw)
+            full = themes.recolour(full, theme.remap())
+            cache[key] = full
+        x0, y0 = lay.origin[v.display_id]
+        grid = W_.slice_grid(full, x0, y0, v.cols, v.rows)
+        if now >= v.next_full:
+            v.last_grid = None
+            v.next_full = now + FULL_REPAINT_EVERY
+        if v.last_grid is None:
+            self._m_full.inc(display=v.display_id)
+        data = self._diff(v.last_grid, grid, v.profile)
+        if data:
+            self._safe_send(v, data)
+        v.last_grid = grid
+        v.last_key, v.last_version = k2, stamp
 
     def _page_sources(self, page: str) -> frozenset[str] | None:
         """The sources a page shows when every box is a plain ``<source>.<widget>`` of a known source (#543); None = it may read anything, the whole store version decides. Counts in the header and footer

@@ -24,6 +24,8 @@ from ttywall.core import yamlload
 
 from ttywall.core.dashboards import FONT_NAME, Dashboard, _bindings, _goto_key, parse_dashboard
 from ttywall.core.keyboard import KeyBinding
+from ttywall.core import walls as _walls
+from ttywall.core.walls import SCHEMA as _WALLS_SCHEMA, Wall
 from ttywall.core.screensaver import SCHEMA as _SCREENSAVER_SCHEMA, STYLES as _SS_STYLES, ScreensaverConfig, parse as parse_screensaver
 from ttywall.core.schedules import DAYS, HHMM, Schedule, normalise_set, parse_schedule
 from ttywall.core.severity import Severity
@@ -462,6 +464,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "additionalProperties": True,
             },
         },
+        "walls": _WALLS_SCHEMA,  # #134: a page across several displays; none unless declared
         "rules": {
             "type": "array",
             "items": {
@@ -794,6 +797,7 @@ class Config:
     rules: list[Mapping[str, Any]] = field(default_factory=list)
     pages: Mapping[str, Any] = field(default_factory=dict)
     dashboards: dict[str, Dashboard] = field(default_factory=dict)
+    walls: dict[str, Wall] = field(default_factory=dict)  # #134
     themes: Mapping[str, Any] = field(default_factory=dict)  # custom themes (documents), by id
     schedules: list[Schedule] = field(default_factory=list)
     webhooks: dict[str, Any] = field(default_factory=dict)  # id -> core.webhooks.Webhook (#151)
@@ -1008,6 +1012,10 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
 
     pages = clean_pages(pages, plugin_types_of(with_self.get("plugins", [])), data.get("plugin_dirs", ()))
     dashboards, themes, schedules = _layout_objects(data, pages, displays)
+    try:
+        walls = _walls.parse(data.get("walls"), displays, pages)
+    except _walls.WallError as e:
+        raise ConfigError(str(e)) from None
     webhooks = _webhooks(data)
 
     return Config(
@@ -1041,6 +1049,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         rules=list(data.get("rules", [])),
         pages=pages,
         dashboards=dashboards,
+        walls=walls,
         themes=themes,
         schedules=schedules,
         webhooks=webhooks,

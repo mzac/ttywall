@@ -29,7 +29,7 @@ HISTORY_KEEP = 20
 DB_FILE = "ttywall.db"
 
 # bootstrap top-level key -> storage. Sections are one JSON row each.
-SECTIONS = ("general", "problems", "mqtt", "rules")
+SECTIONS = ("general", "problems", "mqtt", "rules", "walls")
 # kind -> table. 'plugins' is a list in the file, the others are mappings id -> doc.
 OBJECT_KINDS = ("plugins", "pages", "display_configs", "dashboards", "themes", "schedules", "webhooks")
 FILE_KEY = {"plugins": "plugins", "pages": "pages", "display_configs": "displays", "dashboards": "dashboards",
