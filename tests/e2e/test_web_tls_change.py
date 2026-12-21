@@ -73,8 +73,11 @@ def test_tls_change_buttons(tmp_path):
                     page.get_by_label("certificate PEM").fill("nope")
                     page.get_by_label("private key PEM").fill("nope")
                     page.locator(".modal-actions").get_by_role("button", name="Stage", exact=True).click()
+                    page.locator(".modal [role=alert]").filter(has_text="certificate").wait_for()  # the error shows in the dialog
+                    if shots:
+                        page.screenshot(path=f"{shots}/tls-own-error-{name}.png", full_page=True)
                     page.locator(".modal-actions").get_by_role("button", name="Cancel").click()
-                    assert "usable pair" in panel.inner_text() or "certificate" in panel.inner_text()
+                    assert "Staged next certificate" not in panel.inner_text()
                     panel.get_by_role("button", name="Stage a new self-signed certificate").click()
                     panel.get_by_role("button", name="Activate").click()
                     page.locator(".modal-actions").get_by_role("button", name="Activate").click()

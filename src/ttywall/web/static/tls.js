@@ -14,18 +14,17 @@
     (kids || []).forEach(function (c) { n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
     return n;
   }
-  function api(method, body) {
+  function call(method, path, body) {
     var h = { 'Accept': 'application/json' }, o = { method: method, headers: h, credentials: 'same-origin' };
     if (body !== undefined) { h['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
     if (method !== 'GET') h['X-CSRF-Token'] = csrf;
-    return fetch('api/v1/tls' + (api.path || ''), o).then(function (r) {
+    return fetch('api/v1/tls' + path, o).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (!r.ok) throw new Error((d.error && d.error.message) || ('HTTP ' + r.status));
         return d;
       });
     });
   }
-  function call(method, path, body) { api.path = path; var p = api(method, body); api.path = ''; return p; }
   var msg = el('p', { 'class': 'note', role: 'status' }), errp = el('p', { 'class': 'error', role: 'alert' });
   function say(t) { errp.textContent = ''; msg.textContent = t || ''; }
   function fail(e) { msg.textContent = ''; errp.textContent = e.message || String(e); }
@@ -69,13 +68,15 @@
     box.appendChild(msg); box.appendChild(errp);
   }
   function load() { return call('GET', '').then(function (d) { state = d; render(); }, function (e) { box.textContent = ''; box.appendChild(el('p', { 'class': 'error', text: e.message })); }); }
+  function busy(on) { Array.prototype.forEach.call(box.querySelectorAll('button'), function (b) { if (on) b.disabled = true; }); }
+  function staged(d) { state = d; render(); say('Staged; announced to ' + d.announced_now + ' connected display(s).'); }
   function stage(body) {
-    say('');
-    return call('POST', '/next', body).then(function (d) { state = d; render(); say('Staged; announced to ' + d.announced_now + ' connected display(s).'); }, fail);
+    say(''); busy(true);
+    return call('POST', '/next', body).then(staged, function (e) { render(); fail(e); });
   }
   function discard() {
     TTYModal.confirm({ title: 'Discard the staged certificate', message: 'The announcement ends. Displays keep the pin they stored; it does no harm.', confirmText: 'Discard', danger: true })
-      .then(function (ok) { if (ok) call('DELETE', '/next').then(function (d) { state = d; render(); say('Discarded.'); }, fail); });
+      .then(function (ok) { if (ok) { busy(true); call('DELETE', '/next').then(function (d) { state = d; render(); say('Discarded.'); }, function (e) { render(); fail(e); }); } });
   }
   function activate() {
     var wait = notTold(state.next), conf = state.next.confirmed_by || [];
@@ -83,10 +84,11 @@
       + 'Displays that are offline now only learn it when they connect before the switch. Confirmed by: ' + (conf.join(', ') || 'none') + '.';
     TTYModal.confirm({ title: 'Switch to the staged certificate', message: m, confirmText: 'Activate', danger: wait.length > 0 }).then(function (ok) {
       if (!ok) return;
+      busy(true);
       call('POST', '/activate', {}).then(function (d) {
         state = d; render();
         say('Switched.' + ((d.not_announced || []).length ? ' Not told before the switch: ' + d.not_announced.join(', ') + '.' : ''));
-      }, fail);
+      }, function (e) { render(); fail(e); });
     });
   }
   function own() {
@@ -96,9 +98,14 @@
     var m, foot = el('p', { 'class': 'modal-actions' });
     foot.appendChild(btn('Cancel', function () { TTYModal.close(m, true); }));
     foot.appendChild(document.createTextNode(' '));
-    foot.appendChild(btn('Stage', function () {
-      stage({ cert: c.value, key: k.value }).then(function () { if (!errp.textContent) TTYModal.close(m, true); });
-    }, 'primary'));
+    var derr = el('p', { 'class': 'error', role: 'alert' });
+    body.appendChild(derr);
+    var go = btn('Stage', function () {
+      derr.textContent = ''; go.disabled = true;
+      call('POST', '/next', { cert: c.value, key: k.value }).then(function (d) { TTYModal.close(m, true); staged(d); },
+        function (e) { go.disabled = false; derr.textContent = e.message || String(e); });
+    }, 'primary');
+    foot.appendChild(go);
     m = TTYModal.open({ title: 'Stage your own certificate', body: body, footer: foot });
   }
   load();

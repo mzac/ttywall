@@ -41,15 +41,30 @@ class TlsMaterial:
         return ctx
 
 
+_NOT_AFTER: dict[str, tuple[tuple[int, int], float | None]] = {}
+
+
 def not_after(path: str) -> float | None:
-    """When the (first) certificate in the PEM file expires, seconds since the epoch; None when it cannot be read."""
+    """When the (first) certificate in the PEM file expires, seconds since the epoch; None when it cannot be read.
+    Cached per path and file (mtime, size): every page's warnings ask (#251)."""
+    try:
+        st = os.stat(path)
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    hit = _NOT_AFTER.get(path)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
     try:
         from cryptography import x509
 
-        c = x509.load_pem_x509_certificate(Path(path).read_bytes())
-        return c.not_valid_after_utc.timestamp()
+        t: float | None = x509.load_pem_x509_certificate(Path(path).read_bytes()).not_valid_after_utc.timestamp()
     except Exception:  # noqa: BLE001 - only a warning on About/Status
-        return None
+        t = None
+    if len(_NOT_AFTER) > 16:
+        _NOT_AFTER.clear()
+    _NOT_AFTER[path] = (sig, t)
+    return t
 
 
 def fingerprint_of_pem(path: str) -> str:

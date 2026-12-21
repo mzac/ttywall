@@ -124,9 +124,12 @@ def warnings(ctx) -> list[str]:
     from ttywall.web.api_config import tls_expiry
     exp = tls_expiry(ctx)
     if exp is not None and exp["days"] <= TLS_EXPIRY_WARN_DAYS:
-        out.append("The TLS certificate for the displays has expired." if exp["days"] < 0 else
-                   f"The TLS certificate for the displays expires in {exp['days']} days: stage the next one on About "
-                   "so the displays learn its pin before the switch.")
+        from ttywall.web import tls as T
+        how = ("replace the file given by TTYWALL_TLS_CERT_FILE (stage the next one on About first so the displays "
+               "learn its pin)" if not T.in_data_dir(ctx.tls, ctx.data_dir) else
+               "stage the next one on About so the displays learn its pin before the switch")
+        out.append(f"The TLS certificate for the displays has expired: {how}." if exp["days"] < 0 else
+                   f"The TLS certificate for the displays expires in {exp['days']} days: {how}.")
     if ctx.restore_staged:
         out.append("A restore is staged: ttywall is restarting to apply it.")
     for t, why in (getattr(ctx.plugin_registry, "refused", {}) or {}).items():
