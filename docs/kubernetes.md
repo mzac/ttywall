@@ -26,6 +26,8 @@ The chart is pushed to `oci://ghcr.io/mzac/charts/ttywall` by every release tag 
 lists the values; `helm upgrade ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z -n ttywall --reuse-values`
 moves to another release. From a clone of the repository, `helm install ttywall charts/ttywall -n ttywall ...` (same
 `--set` flags) installs the chart of that checkout instead, for example from `main` between releases.
+The image the chart runs is signed with cosign (keyless; `cosign verify` in [docker.md](docker.md#verifying-a-download)); the
+chart itself is not signed yet.
 
 Both `existingSecret` values are **required**: the chart refuses to render without them. Defaults worth knowing:
 

@@ -98,6 +98,31 @@ The image has no `USER` line. `python -m ttywall` checks its uid:
 `scripts/dev.sh up` = `compose.yml` + `deploy/dev/compose.dev.yml` (a throwaway MQTT broker and the development bootstrap
 file; MQTT is not in it: enter host `mosquitto`, port 1883 under Settings > MQTT) + your git-ignored `compose.override.yml` if any. Never expose that broker.
 
+## Verifying a download
+
+Images and release assets are signed keyless with [cosign](https://docs.sigstore.dev/cosign/) from the release workflow
+(no key to manage: the signature names the workflow and tag that built it). The workflow signs with cosign 3 (Sigstore
+bundle format), so verify with cosign 3 or later. Verify a release image (use the digest
+from `docker buildx imagetools inspect` to pin it):
+
+```bash
+cosign verify ghcr.io/mzac/ttywall:X.Y.Z \
+  --certificate-identity "https://github.com/mzac/ttywall/.github/workflows/publish.yml@refs/tags/vX.Y.Z" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`:edge` images are signed by the same workflow from `refs/heads/main`. The installer and `SHA256SUMS` on the release
+come with `.sigstore.json` bundles:
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS \
+  --certificate-identity "https://github.com/mzac/ttywall/.github/workflows/publish.yml@refs/tags/vX.Y.Z" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+The Helm chart is pushed to the registry but not signed yet.
+
 ## Upgrading, backup
 
 Pull the new tag and `docker compose up -d`. A schema migration runs at start. Back up the volume while the container is

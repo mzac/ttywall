@@ -127,6 +127,7 @@ command, which uses this server's own URL and the checksum of the installer it s
 ```sh
 curl -fsSLk -o ttywall-client-install.sh https://<server>:8443/client/install.sh
 echo "<sha256 of the installer>  ttywall-client-install.sh" | sha256sum -c
+# or verify the signature of the release assets (cosign keyless): docs/docker.md, "Verifying a download"
 sudo sh ttywall-client-install.sh --upgrade
 ```
 

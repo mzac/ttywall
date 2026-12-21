@@ -144,7 +144,7 @@ Built and tested:
 Not built yet (see the [architecture](docs/architecture.md), section 9):
 
 - **Sign-in options**: OIDC and a trusted reverse-proxy header (M13).
-- **Release work**: signed images, signed installer, `SECURITY.md` (M13).
+- **Release work**: `SECURITY.md`, a signed Helm chart (M13). Signed images and installer are built.
 - **More source plugins**: Proxmox, Longhorn, Argo CD, certificates, Docker, TrueNAS, Frigate, ADS-B, SNMP,
   ticketing (ServiceNow) and [many more in the issues](https://github.com/mzac/ttywall/issues?q=is%3Aissue+is%3Aopen+label%3Aplugins);
   external plugin types `exec` and `http_snapshot`.
@@ -153,7 +153,8 @@ Not built yet (see the [architecture](docs/architecture.md), section 9):
 
 Every release publishes the image `ghcr.io/mzac/ttywall` for amd64 and arm64 (tags `X.Y.Z`, `X.Y`, `latest`;
 `edge` follows `main`). The display client's installer is on the [releases page](https://github.com/mzac/ttywall/releases)
-and is also served by your server.
+and is also served by your server. Images and the installer are signed with cosign; see
+[Verifying a download](docs/docker.md#verifying-a-download).
 
 ### Docker Compose
 

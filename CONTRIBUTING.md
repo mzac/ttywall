@@ -41,6 +41,11 @@ Read [docs/architecture.md](docs/architecture.md) (the design and its decisions)
   render from 40x8. Graphics mode is optional and never the default.
 - The display client (`client/ttywall-tty`) stays a single stdlib-only Python file.
 
+## Hashed requirements
+
+`requirements.lock` pins every runtime dependency with hashes (CI installs it with `--require-hashes`). After changing
+`dependencies` in `pyproject.toml`: `pip install pip-tools && pip-compile --generate-hashes --strip-extras --allow-unsafe -o requirements.lock pyproject.toml`.
+
 ## Writing a source plugin
 
 Start from [examples/plugin-template/](examples/plugin-template/) and read [docs/plugins.md](docs/plugins.md) and

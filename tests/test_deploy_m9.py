@@ -66,7 +66,12 @@ def test_workflows_pin_actions_and_keep_permissions_small():
             perms = job.get("permissions", {})
             extra = {k for k, v in perms.items() if v == "write"}
             # only the release job may write repository contents (it creates the release and uploads assets)
-            allowed = {"packages", "contents"} if (f.name, job_name) == ("publish.yml", "release-assets") else {"packages"}
+            # id-token (cosign keyless signing) only in the two publish jobs that sign
+            allowed = {"packages"}
+            if (f.name, job_name) == ("publish.yml", "release-assets"):
+                allowed = {"packages", "contents", "id-token"}
+            elif (f.name, job_name) == ("publish.yml", "image"):
+                allowed = {"packages", "id-token"}
             assert extra <= allowed, f"{f.name}:{job_name} asks for {extra}"
             for step in job.get("steps", []):
                 uses = step.get("uses")
@@ -102,7 +107,7 @@ def test_publish_attaches_the_installer_on_release_tags_only():
     job = doc["jobs"]["release-assets"]
     assert job["if"] == "startsWith(github.ref, 'refs/tags/v')"
     assert job["needs"] == "image"
-    assert job["permissions"] == {"contents": "write", "packages": "read"}
+    assert job["permissions"] == {"contents": "write", "packages": "read", "id-token": "write"}
     assert doc["jobs"]["image"]["outputs"]["digest"] == "${{ steps.push.outputs.digest }}"
     runs = "\n".join(s.get("run", "") for s in job["steps"])
     assert "__version__" in runs and "${TAG#v}" in runs  # the installer carries the package version

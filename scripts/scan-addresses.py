@@ -44,7 +44,7 @@ DOMAIN_OK_SUFFIX = (
     "grafana.com", "prometheus.io", "docs.docker.com", "ghcr.io", "quay.io", "gcr.io", "k8s.io", "x-k8s.io",
     "cncf.io", "jsdelivr.net", "xkcd.com", "proxmox.com", "truenas.com", "synology.com", "fedoraproject.org",
     "redhat.com", "microsoft.com", "google.com", "apple.com", "amazon.com", "mozilla.com",
-    "docker.io", "healthchecks.io", "status.io", "coreos.com", "openstreetmap.fr", "victoriametrics.com", "longhorn.io",
+    "docker.io", "sigstore.dev", "healthchecks.io", "status.io", "coreos.com", "openstreetmap.fr", "victoriametrics.com", "longhorn.io",
     "cnpg.io", "argoproj.io", "example.edu", "example.xyz", "tailnet-synthetic.ts.net", "a.b.ts.net",
     "json-schema.org", "iana.org", "crazymax.dev", "naturalearthdata.com", "ourairports.com", "naciscdn.org",
     "llmstxt.org", "overpass-api.de", "kumi.systems", "private.coffee", "mictronics.de",

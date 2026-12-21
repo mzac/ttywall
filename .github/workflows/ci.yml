@@ -28,6 +28,23 @@ jobs:
       - run: pip install -e ".[dev]" pyyaml jsonschema
       - run: python -m pytest -q
 
+  lockfile:
+    name: Hashed requirements
+    # requirements.lock (pip-compile --generate-hashes, see CONTRIBUTING.md) must install with hash checking on the
+    # image's Python and cover every dependency in pyproject.toml.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - run: python -m venv .lockvenv && .lockvenv/bin/pip install --require-hashes --no-deps -r requirements.lock
+      - run: .lockvenv/bin/pip install --no-deps . && .lockvenv/bin/pip check
+      - name: pyproject.toml dependencies are all pinned
+        run: python scripts/check-lock.py
+
   browser:
     name: Browser tests
     # tests/e2e drives Chromium with Playwright at 1280x800 and 390x844; runs in parallel with Tests. Not a required
