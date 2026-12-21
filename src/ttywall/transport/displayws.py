@@ -167,9 +167,9 @@ def bearer(request: web.Request) -> str:
 
 class DisplaySession:
     def __init__(self, ctx: Any, ws: web.WebSocketResponse, row: Any, key_hash: str, address: str,
-                 used_previous: bool, server_host: str = "") -> None:
+                 used_previous: bool, web_url: str = "") -> None:
         self.ctx, self.ws, self.row, self.key_hash, self.address = ctx, ws, row, key_hash, address
-        self.server_host = server_host  # the host name the display connected to (no port, no secret)
+        self.web_url = web_url  # the address the display connected to: the web interface answers there too (no secret)
         self.used_previous = used_previous
         self.queue: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue()
         self.queued = 0  # all queued bytes (the pump asks whether anything is left)
@@ -376,7 +376,7 @@ class DisplaySession:
                    page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
                    font_requested=requested, gfx=self.gfx, gfx_start=self.start_graphics,
-                   gfx_stop=self.stop_graphics, label=self.row.name, server_host=self.server_host,
+                   gfx_stop=self.stop_graphics, label=self.row.name, web_url=self.web_url,
                    client=str(self.hello.get("client", ""))[:40], client_hello=dict(self.hello))
         if not ctx.registry.add(v):
             log.warning("display %s: refused, too many viewers", self.row.id)
@@ -719,10 +719,15 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     return st
 
 
-def _host_only(host: str) -> str:
-    """``host[:port]`` of the Host header as a bare, printable host name (at most 80 characters)."""
-    h = host.rsplit("]", 1)[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
-    return "".join(c for c in h if c.isprintable() and not c.isspace())[:80]
+def web_url(request: web.Request, ctx: Any) -> str:
+    """Where the web interface is, as seen from the display (#560): the scheme, ``host[:port]`` and path prefix the display
+    connected to. Both listeners (HTTP and the display TLS port) serve the web interface, and behind a reverse proxy or in
+    the Home Assistant app (whose HTTP port is ingress only) this is the address that reaches it. "" if the Host header
+    holds anything but a host name, an IP address and a port."""
+    host = request.host or ""
+    if not host or len(host) > 100 or not all(c.isalnum() or c in ".-_:[]" for c in host):
+        return ""
+    return f"{'https' if ctx.auth.is_https(request) else 'http'}://{host}{ctx.auth.prefix(request)}/"
 
 
 async def display_ws(request: web.Request) -> web.StreamResponse:
@@ -747,7 +752,7 @@ async def display_ws(request: web.Request) -> web.StreamResponse:
     ws = web.WebSocketResponse(heartbeat=10.0, max_msg_size=wire.MAX_PAYLOAD + 1, compress=False)
     await ws.prepare(request)
     session = DisplaySession(ctx, ws, row, hashlib.sha256(key.encode()).hexdigest(), ctx.auth.client_ip(request),
-                             used_previous, _host_only(request.host))
+                             used_previous, web_url(request, ctx))
     install_mask_guard(request, lambda: session.close(CLOSE_RFC_PROTOCOL, "unmasked frame"))  # no await before it
     await session.run()
     return ws

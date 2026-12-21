@@ -2577,7 +2577,7 @@
         var box = { widget: b.widget, at: b.at.slice() };
         if (b.title.trim()) box.title = b.title.trim();
         if (b.app && Object.keys(b.app).length) box.appearance = b.app;
-        if (b.opt.trim()) { try { box.options = JSON.parse(b.opt); } catch (e) { throw new Error('options of box "' + b.widget + '" are not valid JSON'); } }
+        if (String(b.opt || '').trim()) { try { box.options = JSON.parse(b.opt); } catch (e) { throw new Error('options of box "' + b.widget + '" are not valid JSON'); } }
         doc.boxes.push(box);
       });
       return doc;
@@ -2697,7 +2697,7 @@
     $('pe-whelp-prev').addEventListener('click', function () {
       var b = psel >= 0 ? pbox[psel] : null; if (!b) return;
       var box = { widget: b.widget, at: [0, 0, 40, 12] };
-      if (b.opt.trim()) { try { box.options = JSON.parse(b.opt); } catch (e) { /* the preview shows the defaults */ } }
+      if (String(b.opt || '').trim()) { try { box.options = JSON.parse(b.opt); } catch (e) { /* the preview shows the defaults */ } }
       var pre = $('pe-whelp-pre'); pre.hidden = false; pre.textContent = 'drawing...';
       api('POST', 'pages/preview', { page: { grid: { cols: 40, rows: 12 }, boxes: [box] }, cols: 40, rows: 14, theme: $('prev-theme').value || null }).then(function (d) {
         drawRuns(pre, d.lines, d.palette);
@@ -2708,7 +2708,7 @@
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
       if (pbox[psel].widget === 'template' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = JSON.stringify({ text: TPL_DEFAULT });
       if (pbox[psel].widget === 'qr' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"type": "url", "url": "https://example.com/"}';
-      renderBoxes(); schedulePreview(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts();
+      renderBoxes(); schedulePreview(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts(); widgetHelp();
     });
     $('pe-collapse').addEventListener('change', function () {
       if (psel < 0) return; var o = optObject(pbox[psel]); if (o === null) return;

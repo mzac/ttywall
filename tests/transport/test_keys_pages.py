@@ -88,3 +88,25 @@ def test_help_overlay_shows_the_web_address():
 
     assert "web interface" in text(web="http://ttywall.example.net:8080/") and "ttywall.example.net:8080" in text(web="http://ttywall.example.net:8080/")
     assert "web interface" not in text()
+
+
+def test_web_url_is_the_address_the_display_used():
+    """#560: both listeners serve the web interface, so the help overlay names the origin the display connected to
+    (the TLS port directly, or the reverse proxy's address with its path prefix); a strange Host header gives nothing."""
+    from types import SimpleNamespace
+
+    from aiohttp.test_utils import make_mocked_request
+
+    from ttywall.transport.displayws import web_url
+
+    def ctx(https, prefix=""):
+        return SimpleNamespace(auth=SimpleNamespace(is_https=lambda r: https, prefix=lambda r: prefix))
+
+    def req(host):
+        return make_mocked_request("GET", "/api/v1/display/ws", headers={"Host": host})
+
+    assert web_url(req("192.0.2.10:8443"), ctx(True)) == "https://192.0.2.10:8443/"
+    assert web_url(req("ttywall.example.net"), ctx(True, "/wall")) == "https://ttywall.example.net/wall/"
+    assert web_url(req("[2001:db8::1]:8080"), ctx(False)) == "http://[2001:db8::1]:8080/"
+    assert web_url(req("evil\x1b[2Jhost"), ctx(True)) == ""
+    assert web_url(req("a b"), ctx(True)) == ""

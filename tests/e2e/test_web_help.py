@@ -131,7 +131,11 @@ def test_widget_help_and_form_tips(tmp_path):
                     page.select_option("#pe-pick", "0")
                     page.wait_for_selector("#pe-whelp:not([hidden])")
                     page.click("#pe-whelp summary")
-                    assert page.inner_text("#pe-whelp-about").strip()
+                    about = page.inner_text("#pe-whelp-about").strip()
+                    assert about
+                    page.select_option("#pe-widget", "qr")  # another widget: the panel follows it
+                    page.wait_for_function("document.getElementById('pe-whelp-about').textContent.indexOf('QR') >= 0")
+                    assert page.inner_text("#pe-whelp-about").strip() != about
                     page.click("#pe-whelp-prev")
                     page.wait_for_selector("#pe-whelp-pre span")
                     assert page.evaluate("document.documentElement.scrollWidth") <= size["width"] + 1
