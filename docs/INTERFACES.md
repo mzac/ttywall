@@ -1670,7 +1670,7 @@ or `render/weathertext.py` for a page without boxes.
 
 ## 29. Game pages (#604; user documentation in `docs/games.md`)
 
-A page option `game: {name, speed?, walls?}` for snake or `{name: paddle, speed?, players?, skill?, points?}` for paddle ball (`core/games/__init__.py` `normalise`, checked in `build_config` and so on every
+A page option `game: {name, speed?, walls?}` for snake or `{name: paddle, speed?, players?, skill?, points?}` for paddle ball or `{name: maze, speed?, guards?, lives?}` for maze chase (`core/games/maze.py`, `Maze`, `MazeFrame`, `key` takes up|down|left|right) (paddle: `core/games/__init__.py` `normalise`, checked in `build_config` and so on every
 settings write: unknown name or option, `speed` an integer 1-10, `walls` a boolean) makes the page a game; the page needs no
 boxes. Engine: `core/games/snake.py` (`Snake`: `start`, `key(dir)`, `tick`, `interval`, `toggle_pause`, `frame()` -> hashable
 `SnakeFrame`; no I/O, seeded `random.Random`); `core/games/paddle.py` (`Paddle`: same calls, `key('p1_up'|'p1_down'|'p2_up'|'p2_down')`, `PaddleFrame`; both engines have `name` and `record`, the number the per-display best keeps: score, longest rally). `game_action(key, state, game)` and `game_hints(state, game, players)` take the game name. Per viewer state: `KeyState.game` (`GameSession`: page, field size, engine, last key,
