@@ -84,6 +84,22 @@ talos:
     create: false
     name: ""
     roles: ["os:reader"]
+  # Optional sidecar that holds the Talos credential instead of the ttywall container. It runs the same image
+  # (`ttywall talos-sidecar`), reads the Secret `existingSecret` (the one Talos writes for the ServiceAccount
+  # above, key `key`) and writes a JSON summary to an emptyDir that the ttywall container mounts read-only at
+  # /run/talos. Set the source's `snapshot_file: /run/talos/summary.json`: no talosctl and no credential then run
+  # in the ttywall container. Do not also mount the Secret there through `secrets:`.
+  sidecar:
+    enabled: false
+    existingSecret: ""
+    key: config
+    nodes: []              # node addresses; empty: the talosconfig's own nodes
+    endpoint: ""
+    interval: 30           # seconds between summaries
+    commandTimeout: 20
+    resources:
+      requests: {cpu: 20m, memory: 48Mi}
+      limits: {memory: 128Mi}
 
 service:
   display:               # TLS port the display clients connect to (pairing, WebSocket, /client/install.sh)

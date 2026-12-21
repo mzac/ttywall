@@ -123,7 +123,13 @@ with `ttywall tokens revoke backup-job`.
   and 8443 are then taken on the node (pin the pod to the node that is on the weather station's network with
   `nodeSelector`). The alternative that needs no host network: a UDP relay (`ttywall relay udp --listen 0.0.0.0:50222 --to <service>:50222`, docs/docker.md) on a LAN host that forwards the broadcasts
   to the pod (a Service of type `LoadBalancer`/`NodePort` for UDP) and the source's `port` set to the relay's port.
-- Talos support needs the `talosctl` binary and its credential Secret; see `docs/plugins/talos.md`.
+- Talos support needs the `talosctl` binary and its credential Secret; see `docs/plugins/talos.md`. To keep the
+  credential out of the ttywall container, enable the sidecar: `talos.sidecar.enabled: true` and
+  `talos.sidecar.existingSecret: <the Secret Talos writes for the ServiceAccount>` (`key`, default `config`; optional
+  `nodes`, `endpoint`, `interval`, `commandTimeout`, `resources`). The chart adds a second container from the same image
+  (`ttywall talos-sidecar`, same Pod Security `restricted` settings) that mounts the Secret and writes
+  `/run/talos/summary.json` to an `emptyDir`, which the ttywall container mounts read-only; set the `talos` source's
+  `snapshot_file` to that path. Do not also list the Secret under `secrets:`. Off by default.
 
 ## Metrics
 

@@ -535,3 +535,77 @@ async def test_rejected_pasted_talosconfig_is_auth_error_without_quoting_it(tal)
         assert "leak-1234" not in str(e.value)
     finally:
         await h.sessions.close()
+
+
+# ---- the sidecar and its summary file ----------------------------------------------------------------------------
+
+
+async def write_summary(tal: FakeTalos, out, **over):
+    """One sidecar round against the fake talosctl, written to ``out`` like `ttywall talos-sidecar --once`."""
+    import time
+
+    from ttywall.talos_sidecar import main
+
+    tal.save()
+    args = ["--talosconfig", str(tal.config), "--out", str(out), "--nodes", ",".join(NODES), "--binary", str(tal.script),
+            "--once"]
+    return await asyncio.to_thread(main, args)
+
+
+async def read_snapshot(out, now=None, **config):
+    h = Harness(TalosPlugin(*([lambda: now] if now else [])), {"snapshot_file": str(out), **config}, {})
+    try:
+        return await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+async def test_sidecar_summary_gives_the_same_items_as_running_talosctl(tal, dev_tmp):
+    out = dev_tmp / "summary.json"
+    assert await write_summary(tal, out) == 0
+    assert (out.stat().st_mode & 0o777) == 0o644
+    direct = await poll(tal, vip="192.0.2.10")
+    via = await read_snapshot(out, vip="192.0.2.10")
+    assert {(i.key, i.severity) for i in via.items} == {(i.key, i.severity) for i in direct.items}
+    assert CONFIG_MARKER not in out.read_text()
+    calls_before = len(tal.calls())
+    await read_snapshot(out)
+    assert len(tal.calls()) == calls_before  # the server side runs no talosctl
+
+
+async def test_summary_file_problems_are_failures(tal, dev_tmp):
+    out = dev_tmp / "summary.json"
+    with pytest.raises(ConnectionError):
+        await read_snapshot(out)  # not written yet
+    assert await write_summary(tal, out) == 0
+    doc = json.loads(out.read_text())
+    with pytest.raises(ConnectionError, match="old"):
+        await read_snapshot(out, now=doc["generated"] + 500)
+    out.write_text("{broken")
+    with pytest.raises(ConnectionError):
+        await read_snapshot(out)
+    out.write_text(json.dumps({"format": 99}))
+    with pytest.raises(ValueError, match="format"):
+        await read_snapshot(out)
+
+
+async def test_sidecar_writes_auth_and_unreachable_errors_and_the_server_maps_them(tal, dev_tmp):
+    out = dev_tmp / "summary.json"
+    tal.config.write_text("expired\n")
+    assert await write_summary(tal, out) == 1
+    assert json.loads(out.read_text())["error"]["kind"] == "auth"
+    with pytest.raises(AuthError):
+        await read_snapshot(out)
+    tal.config.write_text(CONFIG_MARKER + "\n")
+    for ip in NODES:
+        tal.node(ip)["down"] = True
+    assert await write_summary(tal, out) == 1
+    assert json.loads(out.read_text())["error"]["kind"] == "failed"
+    with pytest.raises(ConnectionError):
+        await read_snapshot(out)
+
+
+def test_snapshot_file_option_is_in_the_schema():
+    validate_options(TalosPlugin, {"id": "t", "type": "talos", "snapshot_file": "/run/talos/summary.json"})
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(TalosPlugin, {"id": "t", "type": "talos", "snapshot_file": 3})

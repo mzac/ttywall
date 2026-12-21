@@ -104,6 +104,20 @@
             "name": {"type": "string"},
             "roles": {"type": "array", "items": {"type": "string"}}
           }
+        },
+        "sidecar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "existingSecret": {"type": "string"},
+            "key": {"type": "string", "minLength": 1},
+            "nodes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:\\-]{0,252}$"}},
+            "endpoint": {"type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._:\\-]{0,252})?$"},
+            "interval": {"type": "number", "minimum": 5},
+            "commandTimeout": {"type": "integer", "minimum": 2},
+            "resources": {"type": "object"}
+          }
         }
       }
     },
