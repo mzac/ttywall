@@ -12,7 +12,8 @@ from tests.plugins.fakes.base import FakeBase
 
 ALLOWED = [re.compile(p) for p in (r"/proxy/protect/integration/v1/meta/info", r"/proxy/protect/integration/v1/cameras",
                                    r"/proxy/protect/integration/v1/sensors", r"/proxy/protect/integration/v1/lights",
-                                   r"/proxy/protect/integration/v1/nvrs",
+                                   r"/proxy/protect/integration/v1/nvrs", r"/proxy/protect/integration/v1/locks",
+                                   r"/proxy/protect/integration/v1/chimes",
                                    r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/snapshot",
                                    r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/rtsps-stream")]
 
@@ -30,7 +31,12 @@ class FakeProtect(FakeBase):
                         {"id": "sen0002", "name": "Cellar", "state": "CONNECTED", "isLeakDetected": True,
                          "batteryStatus": {"percentage": 8, "isLow": True}, "stats": {}}]
         self.lights = [{"id": "lig0001", "name": "Floodlight", "state": "CONNECTED", "isLightOn": False}]
-        self.nvrs = [{"id": "nvr0001", "name": "Console", "modelKey": "nvr", "doorbellSettings": {}}]
+        self.nvrs = [{"id": "nvr0001", "name": "Console", "modelKey": "nvr",
+                      "doorbellSettings": {"defaultMessageText": "WELCOME", "customMessages": ["BACK SOON", "NO SOLICITING"]}}]
+        self.locks = [{"id": "loc0001", "name": "Front door", "state": "CONNECTED", "lockStatus": "CLOSED"},
+                      {"id": "loc0002", "name": "Shed", "state": "CONNECTED", "lockStatus": "JAMMED_WHILE_CLOSING"}]
+        self.chimes = [{"id": "chi0001", "name": "Hall chime", "state": "CONNECTED"},
+                       {"id": "chi0002", "name": "Upstairs chime", "state": "DISCONNECTED"}]
         self.missing: set[str] = set()     # list paths answered with 404 (an older console)
         self.streams: dict[str, dict] = {}
         self.picture = jpeg(card(320, 180, "P"))
@@ -49,7 +55,7 @@ class FakeProtect(FakeBase):
             return web.json_response({"applicationVersion": "7.2.105"})
         if p == "/v1/cameras":
             return web.json_response(self.cameras)
-        for name, rows in (("sensors", self.sensors), ("lights", self.lights), ("nvrs", self.nvrs)):
+        for name, rows in (("sensors", self.sensors), ("lights", self.lights), ("nvrs", self.nvrs), ("locks", self.locks), ("chimes", self.chimes)):
             if p == f"/v1/{name}":
                 if name in self.missing:
                     return web.json_response({"error": "not found", "name": "NOT_FOUND"}, status=404)

@@ -1,7 +1,7 @@
 """protect plugin: cameras of a UniFi Protect console through its Integration API (docs/plugins/protect.md).
 
 Read-only by construction: every request goes through ``_get``, which can only issue GET and only for the paths in
-``ALLOWED`` (meta/info, the lists of cameras, sensors, lights and NVRs, one snapshot, one rtsps-stream lookup). The same API has PATCH, PTZ and a POST that creates
+``ALLOWED`` (meta/info, the lists of cameras, sensors, lights, locks, chimes and NVRs, one snapshot, one rtsps-stream lookup). The same API has PATCH, PTZ and a POST that creates
 streams; none of them is reachable from here. Checked against Ubiquiti's published OpenAPI document (UniFi Protect
 API 7.2.105); parts that are not in it are marked VERIFY."""
 from __future__ import annotations
@@ -21,7 +21,8 @@ from ttywall.plugins._camera import CameraWidget, describe, read_limited, snapsh
 BASE = "/proxy/protect/integration"
 _ID = r"[A-Za-z0-9_-]{1,64}"
 ALLOWED = (re.compile(r"/v1/meta/info"), re.compile(r"/v1/cameras"), re.compile(r"/v1/sensors"), re.compile(r"/v1/lights"),
-           re.compile(r"/v1/nvrs"), re.compile(rf"/v1/cameras/{_ID}/snapshot"),
+           re.compile(r"/v1/nvrs"), re.compile(r"/v1/locks"), re.compile(r"/v1/chimes"),
+           re.compile(rf"/v1/cameras/{_ID}/snapshot"),
            re.compile(rf"/v1/cameras/{_ID}/rtsps-stream"))
 OFFLINE = {"DISCONNECTED"}
 # A console answers some snapshot requests that arrive together with 500 "Unexpected error" (seen when a camera page
@@ -40,6 +41,11 @@ def _num(v: Any) -> float | None:
 def _stat(d: Any, key: str) -> float | None:
     s = d.get(key) if isinstance(d, dict) else None
     return _num(s.get("value")) if isinstance(s, dict) else None
+
+
+def _text(v: Any, n: int = 60) -> str:
+    """Untrusted text from the console: printable characters only, at most `n`."""
+    return "".join(ch for ch in v if ch.isprintable())[:n].strip() if isinstance(v, str) else ""
 
 
 def _when(v: Any) -> float | None:
@@ -105,6 +111,15 @@ class ProtectPlugin(Plugin):
             "retention_warn_days": {"type": "number", "minimum": 0, "default": 0, "title": "Retention warn (days)",
                                     "description": "Warn when the days of video kept fall below this (0: off)",
                                     "x-ttywall": {"order": 11, "group": "Problems", "advanced": True}},
+            "locks": {"type": "boolean", "default": False, "title": "Locks",
+                      "description": "Read the door locks (locked/unlocked, jammed, offline)",
+                      "x-ttywall": {"order": 12, "group": "Health"}},
+            "chimes": {"type": "boolean", "default": False, "title": "Chimes",
+                       "description": "Read the doorbell chimes (connected or offline)",
+                       "x-ttywall": {"order": 13, "group": "Health"}},
+            "motion_info_minutes": {"type": "integer", "minimum": 0, "maximum": 1440, "default": 0, "title": "Recent motion (minutes)",
+                                    "description": "A camera with motion in the last minutes shows as info (when the console reports the time; 0: off)",
+                                    "x-ttywall": {"order": 14, "group": "Problems", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity overrides",
                          "properties": {
                              "camera_offline": {"enum": SEV_CHOICES, "default": "warn", "title": "Camera offline"},
@@ -114,8 +129,9 @@ class ProtectPlugin(Plugin):
                              "tamper": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor tampering"},
                              "not_recording": {"enum": SEV_CHOICES, "default": "info", "title": "Camera connected but not recording"},
                              "update_available": {"enum": SEV_CHOICES, "default": "info", "title": "Camera firmware update available"},
-                             "disk_failed": {"enum": SEV_CHOICES, "default": "crit", "title": "NVR disk failed"}},
-                         "x-ttywall": {"order": 12, "group": "Problems", "advanced": True}},
+                             "disk_failed": {"enum": SEV_CHOICES, "default": "crit", "title": "NVR disk failed"},
+                             "lock_jammed": {"enum": SEV_CHOICES, "default": "warn", "title": "Lock jammed"}},
+                         "x-ttywall": {"order": 15, "group": "Problems", "advanced": True}},
         },
     }
 
@@ -203,6 +219,10 @@ class ProtectPlugin(Plugin):
             motion = _when(c.get("lastMotion", c.get("lastMotionAt")))
             if motion is not None:
                 facts[f"camera/{cid}/last_motion"] = motion
+            lcd = c.get("lcdMessage")    # a doorbell's current message (VERIFY: text of the published camera object)
+            msg = _text(lcd.get("text")) if isinstance(lcd, dict) else ""
+            if msg:
+                facts[f"camera/{cid}/doorbell_message"] = msg
             gone = state in OFFLINE
             down = self._is_down(ctx, f"camera/{cid}", gone)
             sevr, detail = (sev, "offline") if down else (Severity.OK, "offline (grace)" if gone else state.lower())
@@ -213,6 +233,10 @@ class ProtectPlugin(Plugin):
             if not gone and c.get("updateAvailable") is True:
                 detail += ", update available"
                 sevr = max(sevr, self._sev(ctx, "update_available", "info"))
+            window = float(ctx.config.get("motion_info_minutes") or 0) * 60
+            if not gone and window and motion is not None and 0 <= self._now() - motion <= window:
+                detail += f", motion {fmt_age(self._now() - motion)} ago"
+                sevr = max(sevr, Severity.INFO)
             items.append(Item(f"camera/{cid}", name, sevr, detail,
                               (self._down_since.get(f"camera/{cid}") or self._now()) if sevr >= Severity.WARN else None))
         return items
@@ -279,6 +303,39 @@ class ProtectPlugin(Plugin):
                               self._now() if down else None))
         return items
 
+    def _lock_items(self, ctx: Context, rows: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
+        off, jam = self._sev(ctx, "sensor_offline", "warn"), self._sev(ctx, "lock_jammed", "warn")
+        items: list[Item] = []
+        for x in rows:
+            kid, name = str(x["id"]), str(x.get("name") or x["id"])[:60]
+            facts[f"lock/{kid}/name"] = name
+            # VERIFY: OPEN, OPENING, CLOSED, CLOSING, JAMMED_WHILE_CLOSING/OPENING, FAILED_WHILE_CLOSING/OPENING, NOT_CALIBRATED, ...
+            status = str(x.get("lockStatus") or "").upper()[:40]
+            if status:
+                facts[f"lock/{kid}/status"] = status.lower()
+            if str(x.get("state", "")) in OFFLINE:
+                sevr, detail = off, "offline"
+            elif status.startswith(("JAMMED", "FAILED")):
+                sevr, detail = jam, "jammed" if status.startswith("JAMMED") else "failed to " + ("lock" if "CLOSING" in status else "unlock")
+            else:
+                sevr, detail = Severity.OK, {"CLOSED": "locked", "OPEN": "unlocked"}.get(status, status.lower().replace("_", " ") or str(x.get("state", "")).lower())
+            if status in ("CLOSED", "OPEN"):
+                facts[f"lock/{kid}/locked"] = status == "CLOSED"
+            items.append(Item(f"lock/{kid}", name, sevr, detail, self._now() if sevr >= Severity.WARN else None))
+        facts["locks"] = len(rows)
+        return items
+
+    def _chime_items(self, ctx: Context, rows: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
+        off = self._sev(ctx, "sensor_offline", "warn")
+        items: list[Item] = []
+        for x in rows:
+            kid, name = str(x["id"]), str(x.get("name") or x["id"])[:60]
+            down = str(x.get("state", "")) in OFFLINE
+            facts[f"chime/{kid}/name"] = name
+            items.append(Item(f"chime/{kid}", name, off if down else Severity.OK, "offline" if down else "connected",
+                              self._now() if down else None))
+        return items
+
     def _nvr_items(self, ctx: Context, facts: dict[str, Any], disks: Any) -> list[Item]:
         """Storage, retention and disk health as items, from what the console reports (all VERIFY)."""
         items: list[Item] = []
@@ -325,6 +382,15 @@ class ProtectPlugin(Plugin):
                 v = _num(n.get(field))
                 if v is not None:
                     facts[f"nvr/{k}"] = v
+            # Doorbell message state (read only): the text the doorbells show now, from the NVR's doorbell settings
+            ds = n.get("doorbellSettings")
+            if isinstance(ds, dict):
+                msg = _text(ds.get("defaultMessageText"))
+                if msg:
+                    facts["nvr/doorbell_default_message"] = msg
+                custom = ds.get("customMessages")
+                if isinstance(custom, list):
+                    facts["nvr/doorbell_custom_messages"] = len(custom)
             up = _num(n.get("uptime"))
             if up is not None:
                 facts["nvr/uptime"] = up
@@ -347,6 +413,11 @@ class ProtectPlugin(Plugin):
                 rows = await self._optional(ctx, "/v1/lights")
                 if rows is not None:
                     items += self._light_items(ctx, rows, facts)
+            for opt, path, fn in (("locks", "/v1/locks", self._lock_items), ("chimes", "/v1/chimes", self._chime_items)):
+                if ctx.config.get(opt, False):
+                    rows = await self._optional(ctx, path)
+                    if rows is not None:
+                        items += fn(ctx, rows, facts)
             seen = {i.key for i in items}
             for gone_key in [k for k in self._down_since if k not in seen]:   # removed devices start their grace anew
                 del self._down_since[gone_key]

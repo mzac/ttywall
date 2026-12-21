@@ -56,6 +56,9 @@ verification off.
 | `storage_warn` | integer | `85` | **NVR storage warn (%).** Storage used at or above this is a warning when the console reports it (0: off) *Advanced.* |
 | `storage_crit` | integer | `95` | **NVR storage critical (%).** Storage used at or above this is critical (0: off) *Advanced.* |
 | `retention_warn_days` | number | `0` | **Retention warn (days).** Warn when the days of video kept fall below this (0: off) *Advanced.* |
+| `locks` | boolean | `false` | **Locks.** Read the door locks (locked/unlocked, jammed, offline) |
+| `chimes` | boolean | `false` | **Chimes.** Read the doorbell chimes (connected or offline) |
+| `motion_info_minutes` | integer | `0` | **Recent motion (minutes).** A camera with motion in the last minutes shows as info (when the console reports the time; 0: off) *Advanced.* |
 | `severity` | group |  | **Severity overrides.** *Advanced.* |
 | `severity.camera_offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Camera offline.** |
 | `severity.sensor_offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Sensor or light offline.** |
@@ -65,6 +68,7 @@ verification off.
 | `severity.not_recording` | `ok` / `info` / `warn` / `crit` | `"info"` | **Camera connected but not recording.** |
 | `severity.update_available` | `ok` / `info` / `warn` / `crit` | `"info"` | **Camera firmware update available.** |
 | `severity.disk_failed` | `ok` / `info` / `warn` / `crit` | `"crit"` | **NVR disk failed.** |
+| `severity.lock_jammed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Lock jammed.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -104,6 +108,15 @@ recording between events is normal) is `severity.not_recording` (default info) a
 `storage_warn` %, crit at `storage_crit` %, from `storageUsedPercent` or used/total bytes), `nvr/retention` (warn below
 `retention_warn_days`) and `nvr/disk/<n>` (`severity.disk_failed`, default crit, from a `disks` list with `state` or
 `healthy`). Never fetches pictures for these.
+
+Locks, chimes, doorbell message, recent motion (#52, all VERIFY, GET only): option `locks` reads `GET .../v1/locks`
+(`state`, `lockStatus`): item `lock/<id>` with detail locked/unlocked, jammed or failed to lock/unlock
+(`JAMMED_*`/`FAILED_*`) = `severity.lock_jammed` (default warn), offline = `sensor_offline`; facts
+`lock/<id>/{name,status,locked}`. Option `chimes` reads `GET .../v1/chimes`: item `chime/<id>` (offline only). The
+message a doorbell shows now (the camera's `lcdMessage`) is the fact `camera/<id>/doorbell_message`; the NVR's default
+message (`doorbellSettings`) is `nvr/doorbell_default_message` (and `nvr/doorbell_custom_messages`, a count). `motion_info_minutes` (default 0 = off) shows a
+camera with `lastMotion` inside that window as info ("motion 2 min ago"). The events list (doorbell rings, detections)
+is only in the console's WebSocket and is not read.
 
 Widgets: `cameras` (table of cameras, worst first; option `max`), `nvr` (meters and counts of cameras and sensors that need attention) and `sensors` (sensors and lights, worst
 first; option `max`).
