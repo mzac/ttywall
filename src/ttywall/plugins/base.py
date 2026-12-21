@@ -107,6 +107,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "starlink": "ttywall.plugins.starlink:StarlinkPlugin",
     "statuspage": "ttywall.plugins.statuspage:StatuspagePlugin",
     "syncthing": "ttywall.plugins.syncthing:SyncthingPlugin",
+    "synology": "ttywall.plugins.synology:SynologyPlugin",
     "tailscale": "ttywall.plugins.tailscale:TailscalePlugin",
     "talos": "ttywall.plugins.talos:TalosPlugin",
     "technitium": "ttywall.plugins.technitium:TechnitiumPlugin",
