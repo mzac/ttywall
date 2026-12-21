@@ -505,7 +505,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `DELETE /system/backups/{name}` returns 200: `deleted`
 
-`GET /system/info` returns 200: `version`, `plugin_api`, `python`, `platform`, `revision`, `started`, `uptime`, `config_readonly`, `listeners`, `tls`, `tls_next`, `plugins`, `data_usage`, `secret_key`, `data_dir_configured`, `missing_sources`
+`GET /system/info` returns 200: `version`, `plugin_api`, `python`, `platform`, `revision`, `started`, `uptime`, `config_readonly`, `listeners`, `tls`, `tls_next`, `tls_expiry`, `plugins`, `data_usage`, `secret_key`, `data_dir_configured`, `missing_sources`
 
 `GET /system/log` returns 200: `lines`
 
