@@ -55,9 +55,9 @@ ID        PRI  AGE  TITLE         QUEUE
 === 80x24 linux-blocks ===
 ID        PRI  AGE  TITLE                        QUEUE   STATE
 101       P1    2h  Core router down Customer-X  netops  open
-102       P2    3h  Link flapping                netops  assigned
+102       P2    3h  Link flapping                netops  acknowledged
 201       P3    5h  Printer                      desk    open
-103       P3   10m  Disk warning                 netops  assigned
+103       P3   10m  Disk warning                 netops  acknowledged
 105       -    50s  No priority                  netops  open
 
 
@@ -105,9 +105,9 @@ ID        PRI  AGE  TITLE                        QUEUE   STATE
 === 80x24 linux ===
 ID        PRI  AGE  TITLE                        QUEUE   STATE
 101       P1    2h  Core router down Customer-X  netops  open
-102       P2    3h  Link flapping                netops  assigned
+102       P2    3h  Link flapping                netops  acknowledged
 201       P3    5h  Printer                      desk    open
-103       P3   10m  Disk warning                 netops  assigned
+103       P3   10m  Disk warning                 netops  acknowledged
 105       -    50s  No priority                  netops  open
 
 
@@ -155,9 +155,9 @@ ID        PRI  AGE  TITLE                        QUEUE   STATE
 === 80x24 xterm ===
 ID        PRI  AGE  TITLE                        QUEUE   STATE
 101       P1    2h  Core router down Customer-X  netops  open
-102       P2    3h  Link flapping                netops  assigned
+102       P2    3h  Link flapping                netops  acknowledged
 201       P3    5h  Printer                      desk    open
-103       P3   10m  Disk warning                 netops  assigned
+103       P3   10m  Disk warning                 netops  acknowledged
 105       -    50s  No priority                  netops  open
 
 
@@ -205,9 +205,9 @@ ID        PRI  AGE  TITLE                        QUEUE   STATE
 === 240x67 linux-blocks ===
 ID        PRI  AGE  TITLE                        QUEUE   STATE
 101       P1    2h  Core router down Customer-X  netops  open
-102       P2    3h  Link flapping                netops  assigned
+102       P2    3h  Link flapping                netops  acknowledged
 201       P3    5h  Printer                      desk    open
-103       P3   10m  Disk warning                 netops  assigned
+103       P3   10m  Disk warning                 netops  acknowledged
 105       -    50s  No priority                  netops  open
 
 

@@ -8,11 +8,12 @@ import base64
 import json
 import re
 import time
+from dataclasses import replace
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Snapshot
 import ttywall.plugins._tickets as T
-from ttywall.plugins._common import parse_iso, read_capped
+from ttywall.plugins._common import parse_iso, parse_options, read_capped
 
 MAX_BODY = 4 * 1024 * 1024
 MAX_ROWS = 100
@@ -99,6 +100,9 @@ class JsmOpsPlugin(Plugin):
             T.parse_queues(options.get("queues"), max_rows=MAX_ROWS)
         except ValueError as e:
             return ["queues"], str(e)
+        for n, line in enumerate(options.get("queues") or [], 1):  # every queue lists alerts: no kind=ticket|pr
+            if "kind" in parse_options(str(line).split("|", 2)[1], T.QUEUE_OPTIONS, f"queues line {n}"):
+                return ["queues"], f"queues line {n}: kind is not an option here"
         if not options.get("queues"):
             return ["queues"], "give at least one queue"
         text = str(options.get("unacked_after") or "").strip()
@@ -174,8 +178,8 @@ class JsmOpsPlugin(Plugin):
             values = body["values"]
             if not isinstance(values, list):
                 raise TypeError
-            paging = body.get("paging")
-            capped = isinstance(paging, dict) and bool(paging.get("next"))
+            # the next-page link: "paging" (Opsgenie) or "links" (VERIFY which one JSM Operations sends)
+            capped = any(isinstance(body.get(k), dict) and bool(body[k].get("next")) for k in ("paging", "links"))
         except (KeyError, TypeError, AttributeError):
             raise ValueError("unexpected answer from Jira Service Management (alerts)") from None
         alerts = [a for a in (self._alert(v, show) for v in values) if a is not None]
@@ -198,7 +202,8 @@ class JsmOpsPlugin(Plugin):
 
     async def _collect(self, ctx: Context, now: float) -> Snapshot:
         o = self._options(ctx)
-        queues = T.parse_queues(ctx.config.get("queues"), max_rows=MAX_ROWS)
+        # every queue lists alerts (a search with "is:pr" must not make it a pull-request queue)
+        queues = [replace(q, kind="alert") for q in T.parse_queues(ctx.config.get("queues"), max_rows=MAX_ROWS)]
         items: list[Item] = []
         facts: dict[str, Any] = {}
         results = []

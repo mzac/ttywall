@@ -197,10 +197,12 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
         if key in taken:
             continue
         taken.add(key)
-        detail = " - ".join(x for x in (_tag(t), t.group, "assigned" if t.assigned else "unassigned",
+        alert = t.kind == "alert"  # an alert is acknowledged, not assigned
+        acked_word = ("acknowledged" if alert else "assigned") if t.assigned else ("unacknowledged" if alert else "unassigned")
+        detail = " - ".join(x for x in (_tag(t), t.group, acked_word,
                                         "in progress" if t.in_progress else "",
                                         {"risk": "SLA at risk", "breached": "SLA breached"}.get(t.sla, "")) if x)
-        state = "in_progress" if t.in_progress else "assigned" if t.assigned else "open"
+        state = "in_progress" if t.in_progress else ("acknowledged" if alert else "assigned") if t.assigned else "open"
         labels = {"kind": t.kind, "queue": name, "priority": t.priority or "none", "id": t.id, "group": t.group,
                   "state": state, "assigned": "yes" if t.assigned else "no"}
         if t.sla:
@@ -226,7 +228,7 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
     if counts["p1"]:
         bits.append(f"{counts['p1']} P1")
     if unassigned and not q.count_only:
-        bits.append(f"{len(unassigned)} unassigned")
+        bits.append(f"{len(unassigned)} {'unacknowledged' if unassigned[0].kind == 'alert' else 'unassigned'}")
     items.append(Item(f"queue/{name}", title, qs, ", ".join(bits)[:80],
                       labels={"kind": "queue", "queue": name, "open": str(res.total)}))
     facts: dict[str, Any] = {f"{name}_open": res.total, f"{name}_truncated": 1 if res.total > len(tickets) else 0}

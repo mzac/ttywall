@@ -61,7 +61,8 @@ one request per queue, **only the first page** (100 alerts, oldest first) is rea
 
 Items `alert/<tiny id>` per listed alert and `queue/<name>` per queue; facts as for the other ticketing sources
 (`<queue>_open`, `_p1`..`_p5`, `_unassigned`, `_oldest_age`, `_truncated`, `_more`, `_history`; totals `open`, `p1`,
-`unassigned`, `queues`, `queues_failed`). "Unassigned" there means unacknowledged.
+`unassigned`, `queues`, `queues_failed`). "Unassigned" there means unacknowledged; on the screen an alert reads
+"acknowledged" or "unacknowledged". The queue option `kind` of the other ticketing sources is not accepted here.
 
 ## What counts as a problem
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -89,6 +90,10 @@ async def test_alerts_priority_ack_privacy_and_closed(ops):
     f = snap.facts
     assert f["netops_open"] == 4 and f["netops_p1"] == 1 and f["netops_p2"] == 1 and f["open"] == 4
     assert f["netops_unassigned"] == 2 and f["queues_failed"] == 0
+    # alerts are acknowledged, not assigned
+    assert "acknowledged" in b.detail and b.labels["state"] == "acknowledged"
+    assert "unacknowledged" in a.detail and a.labels["state"] == "open"
+    assert "2 unacknowledged" in k["queue/netops"].detail and "unassigned" not in k["queue/netops"].detail
 
 
 async def test_titles_status_added_and_acked_never(ops):
@@ -231,3 +236,19 @@ async def test_golden_frames():
     check_golden("jsm_ops_queues", T.QueuesWidget({}), v)
     check_golden("jsm_ops_tiles", T.TilesWidget({}), v)
     check_golden("jsm_ops_problems", T.widgets()["problems"]({}), v)
+
+
+async def test_links_next_also_caps_and_is_pr_stays_alerts(ops):
+    ops.searches["is:pr"] = [alert("7", "x", ago(60), "P2", acknowledged=True)]
+    snap = await poll(plugin(), ops, queues=["q | | is:pr"])
+    assert "alert/7" in by_key(snap) and snap.facts["q_oldest_age"] == 0  # acknowledged: not the oldest open
+    p = plugin()
+    body = {"values": [], "links": {"next": "https://example.com/next"}}
+    ops.raw = json.dumps(body)
+    assert (await poll(p, ops, queues=["q | | x"])).facts["q_capped"] == 1
+
+
+def test_kind_option_rejected():
+    msg = JsmOpsPlugin.check_config({"queues": ["q | kind=pr | x"]})
+    assert msg and "kind" in msg[1]
+    assert JsmOpsPlugin.check_config({"queues": ["q | title=\"a kind=b\" | x"]}) is None

@@ -1,7 +1,7 @@
 === 40x8 linux-blocks ===
 SEV   OBJECT             AGE  DETAIL
-CRIT  101 Core router …   2h  P1 - unas…
-WARN  102 Link flapping   3h  P2 - assi…
+CRIT  101 Core router …   2h  P1 - unac…
+WARN  102 Link flapping   3h  P2 - ackn…
 WARN  Service desk         -  1 open, 1…
 
 
@@ -18,8 +18,8 @@ WARN  Service desk         -  1 open, 1…
 7777777777777777777777777777777777777777
 === 40x8 linux ===
 SEV   OBJECT             AGE  DETAIL
-CRIT  101 Core router …   2h  P1 - unas…
-WARN  102 Link flapping   3h  P2 - assi…
+CRIT  101 Core router …   2h  P1 - unac…
+WARN  102 Link flapping   3h  P2 - ackn…
 WARN  Service desk         -  1 open, 1…
 
 
@@ -36,8 +36,8 @@ WARN  Service desk         -  1 open, 1…
 7777777777777777777777777777777777777777
 === 40x8 xterm ===
 SEV   OBJECT             AGE  DETAIL
-CRIT  101 Core router …   2h  P1 - unas…
-WARN  102 Link flapping   3h  P2 - assi…
+CRIT  101 Core router …   2h  P1 - unac…
+WARN  102 Link flapping   3h  P2 - ackn…
 WARN  Service desk         -  1 open, 1…
 
 
@@ -54,9 +54,9 @@ WARN  Service desk         -  1 open, 1…
 7777777777777777777777777777777777777777
 === 80x24 linux-blocks ===
 SEV   OBJECT                           AGE  DETAIL
-CRIT  101 Core router down Customer-X   2h  P1 - unassigned
-WARN  102 Link flapping                 3h  P2 - assigned
-WARN  Service desk                       -  1 open, 1 unassigned
+CRIT  101 Core router down Customer-X   2h  P1 - unacknowledged
+WARN  102 Link flapping                 3h  P2 - acknowledged
+WARN  Service desk                       -  1 open, 1 unacknowledged
 
 
 
@@ -104,9 +104,9 @@ WARN  Service desk                       -  1 open, 1 unassigned
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 linux ===
 SEV   OBJECT                           AGE  DETAIL
-CRIT  101 Core router down Customer-X   2h  P1 - unassigned
-WARN  102 Link flapping                 3h  P2 - assigned
-WARN  Service desk                       -  1 open, 1 unassigned
+CRIT  101 Core router down Customer-X   2h  P1 - unacknowledged
+WARN  102 Link flapping                 3h  P2 - acknowledged
+WARN  Service desk                       -  1 open, 1 unacknowledged
 
 
 
@@ -154,9 +154,9 @@ WARN  Service desk                       -  1 open, 1 unassigned
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 xterm ===
 SEV   OBJECT                           AGE  DETAIL
-CRIT  101 Core router down Customer-X   2h  P1 - unassigned
-WARN  102 Link flapping                 3h  P2 - assigned
-WARN  Service desk                       -  1 open, 1 unassigned
+CRIT  101 Core router down Customer-X   2h  P1 - unacknowledged
+WARN  102 Link flapping                 3h  P2 - acknowledged
+WARN  Service desk                       -  1 open, 1 unacknowledged
 
 
 
@@ -204,9 +204,9 @@ WARN  Service desk                       -  1 open, 1 unassigned
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 240x67 linux-blocks ===
 SEV   OBJECT                           AGE  DETAIL
-CRIT  101 Core router down Customer-X   2h  P1 - unassigned
-WARN  102 Link flapping                 3h  P2 - assigned
-WARN  Service desk                       -  1 open, 1 unassigned
+CRIT  101 Core router down Customer-X   2h  P1 - unacknowledged
+WARN  102 Link flapping                 3h  P2 - acknowledged
+WARN  Service desk                       -  1 open, 1 unacknowledged
 
 
 
