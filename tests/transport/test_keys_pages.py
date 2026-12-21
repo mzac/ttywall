@@ -86,7 +86,10 @@ def test_help_overlay_shows_the_web_address():
         lines = O.help_lines("operate", chooser=False, display="d", dashboard="x", page=1, pages=1, client="c", rows_key=[], **kw)
         return " ".join(l[0] if isinstance(l, tuple) else l for l in lines)
 
-    assert "web interface" in text(web="http://ttywall.example.net:8080/") and "ttywall.example.net:8080" in text(web="http://ttywall.example.net:8080/")
+    lines = O.help_lines("operate", chooser=False, display="d", dashboard="x", page=1, pages=1, client="c", rows_key=[],
+                         web="https://ttywall.example.net:8443/")
+    assert [l[0].split() for l in lines if isinstance(l, tuple) and l[0].startswith("web interface")] == \
+        [["web", "interface", "https://ttywall.example.net:8443/"]]
     assert "web interface" not in text()
 
 
