@@ -451,9 +451,110 @@ def test_nft_accepts_the_generated_rules_when_available(script, tmp_path):
     assert res.returncode == 0, res.stderr
 
 
+SERVICES = {"wpa_supplicant.service": "--keep-wifi", "bluetooth.service": "--keep-bluetooth",
+            "avahi-daemon.service": "--keep-avahi", "avahi-daemon.socket": "--keep-avahi",
+            "triggerhappy.service": "--keep-triggerhappy", "ModemManager.service": "--keep-modemmanager"}
+
+
+def add_units(r, names):
+    d = r / "lib/systemd/system"
+    d.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        (d / n).write_text("[Unit]\nDescription=x\n")
+
+
+def add_link(r, name, state="up", wireless=False):
+    d = r / "sys/class/net" / name
+    (d / "device").mkdir(parents=True)
+    if wireless:
+        (d / "wireless").mkdir()
+    (d / "operstate").write_text(state + "\n")
+
+
+def test_services_masked_only_when_present_and_reversible(script, tmp_path):
+    r = make_root(tmp_path)
+    add_units(r, ["bluetooth.service", "avahi-daemon.service", "avahi-daemon.socket", "ModemManager.service"])
+    before = snapshot(r)
+    sh(script, r, *COMMON)
+    for u in ("bluetooth.service", "avahi-daemon.service", "avahi-daemon.socket", "ModemManager.service"):
+        assert os.readlink(r / "etc/systemd/system" / u) == "/dev/null"
+    for u in ("wpa_supplicant.service", "triggerhappy.service", "hciuart.service"):
+        assert not os.path.lexists(r / "etc/systemd/system" / u)
+    st = sh(script, r, "--status").stdout
+    assert "services            masked:" in st and "bluetooth.service" in st
+    after = snapshot(r)
+    assert sh(script, r, *COMMON).returncode == 0 and snapshot(r) == after
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before
+
+
+@pytest.mark.parametrize("unit,flag", list(SERVICES.items()))
+def test_keep_flags_leave_services(script, tmp_path, unit, flag):
+    r = make_root(tmp_path)
+    add_units(r, list(SERVICES))
+    add_link(r, "eth0")
+    out = sh(script, r, *COMMON, flag).stdout
+    assert flag in out
+    assert not os.path.lexists(r / "etc/systemd/system" / unit)
+    others = [u for u, f in SERVICES.items() if f != flag]
+    assert all(os.path.islink(r / "etc/systemd/system" / u) for u in others)
+
+
+def test_wifi_in_use_is_not_switched_off(script, tmp_path):
+    r = make_root(tmp_path)
+    add_units(r, ["wpa_supplicant.service"])
+    add_link(r, "eth0")
+    add_link(r, "wlan0", wireless=True)
+    res = sh(script, r, *COMMON)
+    assert not os.path.lexists(r / "etc/systemd/system/wpa_supplicant.service")
+    assert "Wi-Fi is left on" in res.stdout + res.stderr
+
+
+@pytest.mark.parametrize("eth", [None, "down"])
+def test_wifi_kept_without_a_wired_link(script, tmp_path, eth):
+    r = make_root(tmp_path)
+    add_units(r, ["wpa_supplicant.service"])
+    add_link(r, "wlan0", state="dormant", wireless=True)
+    add_link(r, "lo0")
+    shutil.rmtree(r / "sys/class/net/lo0/device")  # a link without a device (virtual) does not count as wired
+    if eth:
+        add_link(r, "eth0", state=eth)
+    res = sh(script, r, *COMMON)
+    assert not os.path.lexists(r / "etc/systemd/system/wpa_supplicant.service")
+    assert "no wired link is up" in res.stdout + res.stderr
+
+
+def test_wifi_masked_on_a_wired_display(script, tmp_path):
+    r = make_root(tmp_path)
+    add_units(r, ["wpa_supplicant.service"])
+    add_link(r, "eth0")
+    add_link(r, "wlan0", state="down", wireless=True)
+    sh(script, r, *COMMON)
+    assert os.readlink(r / "etc/systemd/system/wpa_supplicant.service") == "/dev/null"
+
+
+def test_avahi_kept_for_a_local_server(script, tmp_path):
+    r = make_root(tmp_path)
+    add_units(r, ["avahi-daemon.service", "avahi-daemon.socket"])
+    args = [a.replace("192.0.2.10", "ttywall.local") if a.startswith("https://") else a for a in COMMON]
+    out = sh(script, r, *args).stdout
+    assert "avahi is kept" in out
+    assert not os.path.lexists(r / "etc/systemd/system/avahi-daemon.service")
+    assert not os.path.lexists(r / "etc/systemd/system/avahi-daemon.socket")
+
+
+def test_services_dry_run_changes_nothing(script, tmp_path):
+    r = make_root(tmp_path)
+    add_units(r, ["bluetooth.service"])
+    before = snapshot(r)
+    out = sh(script, r, *COMMON, "--dry-run").stdout
+    assert "would mask bluetooth.service" in out and snapshot(r) == before
+
+
 def test_usage_lists_the_hardening_options(script, tmp_path):
     h = sh(script, make_root(tmp_path), "--help").stdout
-    for o in ("--firewall", "--ssh-from", "--keep-sleep", "--keep-lid-switch"):
+    for o in ("--firewall", "--ssh-from", "--keep-sleep", "--keep-lid-switch", "--keep-wifi", "--keep-bluetooth", "--keep-avahi",
+              "--keep-triggerhappy", "--keep-modemmanager"):
         assert o in h
 
 
