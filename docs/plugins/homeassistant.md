@@ -131,6 +131,8 @@ problem items, so they show `ok` unless the source itself is stale or failed. Sp
 series that moves less than its unit's floor (5 W, 1 °C, 5 %, ...) or 5 % of its size is drawn flat (`min_span`
 sets the floor), and one with fewer than 5 samples is not drawn.
 
+In the page editor the options `entities`, `label`, `area`, `exclude_areas` and (weather) `entity` have a **Choose from the list...** button: it reads the entities, labels or areas from this source (read-only, the same lookup as the source form's pickers) and fills the option. It needs the source to be saved and reachable; a failure shows the redacted message and the option stays free text.
+
 | Widget | Shows | Options |
 |---|---|---|
 | `entities` | Name, value, unit, sparkline, grouped by area (not grouped when `entities` is given: the configured order is kept). `--` and the age for unavailable ones, `+N more` when rows do not fit. Timestamp sensors (device class `timestamp`) show local time (`in 3h`, `5 min ago`, `Jan 16 07:31`). | `group` (`area`/`none`), `label`, `area`, `entities` (ids, in order), `names` (`{entity_id: label}`), `spark`, `min_span`, `max` |
