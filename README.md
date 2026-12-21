@@ -131,7 +131,7 @@ Built and tested:
   (about 450 kB/s at 15 fps, capped per display), the client stays one stdlib-only file, and every other viewer shows the
   page's text layout. A full-screen **studio clock** (ring of LED ticks, segment digits, zones, indicator lamps fed by any source,
   colours per part) is a graphics page too, at a few kB/s ([docs](docs/display-device.md)).
-- **Optional screensavers** (a display setting, off by default): digital rain or a starfield after a quiet time, or on a schedule or
+- **Optional screensavers** (a display setting, off by default): digital rain, a starfield, wireframe solids, flying hardware, a bouncing logo, life or pipes after a quiet time, or on a schedule or
   by MQTT; drawn by the server as ordinary text frames at a few frames per second and a byte cap, ended at once by a problem, a
   message or a key ([docs](docs/screensavers.md)).
 - **A game page** (snake and paddle ball, [docs](docs/games.md)): `game: {name: snake}` on a page, played from the display's keyboard, drawn as
