@@ -1039,6 +1039,27 @@ class ViewerRegistry:
         lead.msg_banner = banner_for(live, now, flash_ok=flash_ok)
         return msgs, lead.msg_banner
 
+    def _wall_identify(self, v: Viewer, now: float, phase: int, theme: themes.Theme, page: str, pages: list[str],
+                       lead: Viewer, no_flash: bool) -> None:
+        """The identify screen of one wall member, at its own size (not a slice of the wall)."""
+        key = ("wall-identify", int(now), phase, v.cols, v.rows, v.profile.name, theme.key)
+        if v.last_grid is not None and key == v.last_key:
+            return
+        info = HeaderInfo(
+            display_id=v.display_id, page_name=page, page_index=pages.index(page) if page in pages else 0,
+            page_count=len(pages), now=float(int(now)), timezone=self.config.timezone,
+            time_format=self.config.time_format, header_clock=self.config.header_clock,
+            header_date=self.config.header_date, header_seconds=self.config.header_seconds,
+            header_spinner=self.config.header_spinner, connected_since=v.connected_since or None,
+            screen_on=True, rotating=lead.rotating, identify=True, no_flash=no_flash,
+            screen_signal=self.store.policy.screen_signal)
+        grid = self._render(self.store, page, v.cols, v.rows, v.profile, phase, info)
+        grid = themes.recolour(grid, theme.remap())
+        data = self._diff(v.last_grid, grid, v.profile)
+        if data:
+            self._safe_send(v, data)
+        v.last_grid, v.last_key, v.last_version = grid, key, ()
+
     def _wall_send(self, v: Viewer, wall: W_.Wall, now: float, phase: int, theme: themes.Theme,
                    cache: dict, bodies: dict) -> None:
         """Draw the wall's page once at the combined size (shared by its members through ``cache``) and send ``v``
@@ -1055,6 +1076,9 @@ class ViewerRegistry:
         if lay is None or page not in self.config.pages:
             return
         pages = self.pages_for(lead.display_id)
+        if now < v.identify_until:  # one member's identify (#134): its id on its own screen, the rest keep the page
+            self._wall_identify(v, now, phase, theme, page, pages, lead, no_flash)
+            return
         info = HeaderInfo(
             display_id=wall.id, page_name=page, page_index=pages.index(page) if page in pages else 0,
             page_count=len(pages), now=float(int(now)), timezone=self.config.timezone,

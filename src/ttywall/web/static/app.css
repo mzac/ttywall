@@ -629,3 +629,16 @@ button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; 
 .checklist[hidden] { display:none; }
 .checklist ul { list-style:none; padding:0; margin:.3rem 0; }
 .checklist li.done a { text-decoration:line-through; color:var(--dim); }
+
+/* walls (#134): the grid editor and the whole-wall preview with the slice of every member outlined */
+.wall-grid { display: grid; gap: .4rem; margin: .5rem 0 1rem; max-width: 40rem; }
+.wall-grid select { width: 100%; min-width: 0; }
+.wall-fit { overflow: auto; max-width: 100%; }
+.wall-stage { position: relative; display: inline-block; }
+.wall-slices { position: absolute; inset: 0; pointer-events: none; }
+.wall-slice { position: absolute; box-sizing: border-box; border: 1px dashed var(--accent, #4ea1ff); color: var(--accent, #4ea1ff); font: 11px sans-serif; }
+.wall-slice span { background: rgba(0,0,0,.65); padding: 0 .25rem; }
+.wall-slice.off { border-style: dotted; opacity: .7; }
+#wall-screen { display: block; width: max-content; max-width: none; padding: 0; border: 0; overflow: hidden; line-height: 1.15; font-size: 12px; }
+#wall-meter { position: absolute; padding: 0; border: 0; margin: 0; width: max-content; visibility: hidden; font-size: 12px; line-height: 1.15; white-space: pre; }
+.wall-acts { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 9rem; }

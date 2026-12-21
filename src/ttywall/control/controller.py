@@ -134,6 +134,40 @@ class StoreController:
         if self.viewers:
             self.viewers.command_page(display, page)
 
+    # ---- video walls (#134): one command for every member of a wall ------------------------------------------------
+
+    def wall_command(self, wall: Any, name: str, value: Any = None, *, by: str | None = None,
+                     at: float | None = None) -> None:
+        """``screen`` (on/off), ``page``, ``next_page``, ``prev_page`` or ``identify`` for every member of ``wall``
+        (a ``core.walls.Wall``). The members share the page of the lead, so the page is set on all of them (the lead
+        may be away; whichever drives the wall then has it). A wall with a fixed ``page`` ignores page commands:
+        raises ``ValueError`` for those."""
+        if name in ("page", "next_page", "prev_page") and wall.page:
+            raise ValueError(f"wall {wall.id} shows the fixed page {wall.page!r}: change it in the wall's settings")
+        members = wall.members()
+        if name == "screen":
+            for d in members:
+                self.set_screen(d, bool(value), by=by, at=at)
+        elif name == "page":
+            for d in members:
+                self.set_page(d, str(value), by=by, at=at)
+        elif name in ("next_page", "prev_page"):
+            driver = next((d for d in members if self.viewers is not None
+                           and getattr(self.viewers, "get", lambda _d: None)(d) is not None), members[0])
+            step = (self.next_page if name == "next_page" else self.prev_page)
+            step(driver)
+            v = getattr(self.viewers, "get", lambda _d: None)(driver) if self.viewers else None
+            page = getattr(v, "page", None)
+            if page:  # the others follow the one that moved (and a restart keeps it)
+                for d in members:
+                    if d != driver:
+                        self.set_page(d, page, by=by, at=at)
+        elif name == "identify":
+            for d in members:
+                self.identify(d)
+        else:
+            raise ValueError(f"unknown wall command {name!r}")
+
     def next_page(self, display: str) -> None:
         if self.viewers:
             self.viewers.command_next_page(display)
