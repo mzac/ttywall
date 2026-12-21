@@ -206,14 +206,15 @@ class ProtectPlugin(Plugin):
             gone = state in OFFLINE
             down = self._is_down(ctx, f"camera/{cid}", gone)
             sevr, detail = (sev, "offline") if down else (Severity.OK, "offline (grace)" if gone else state.lower())
-            if not gone and c.get("isRecording") is False and state == "CONNECTED" and \
-                    str((c.get("recordingSettings") or {}).get("mode", "")).lower() != "never":
+            # Only a camera set to record always: with motion or detection recording, not recording is normal
+            mode = (c.get("recordingSettings") or {}).get("mode") if isinstance(c.get("recordingSettings"), dict) else None
+            if not gone and c.get("isRecording") is False and state == "CONNECTED" and str(mode or "").lower() == "always":
                 sevr, detail = self._sev(ctx, "not_recording", "info"), "not recording"   # VERIFY fields
             if not gone and c.get("updateAvailable") is True:
                 detail += ", update available"
                 sevr = max(sevr, self._sev(ctx, "update_available", "info"))
             items.append(Item(f"camera/{cid}", name, sevr, detail,
-                              self._now() if sevr >= Severity.WARN else None))
+                              (self._down_since.get(f"camera/{cid}") or self._now()) if sevr >= Severity.WARN else None))
         return items
 
     def _sensor_items(self, ctx: Context, rows: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
@@ -260,7 +261,7 @@ class ProtectPlugin(Plugin):
                 if hum is not None:
                     detail.append(f"{hum:.0f}%")
             items.append(Item(f"sensor/{sid}", name, sevr, ", ".join(detail) or state.lower(),
-                              self._now() if sevr >= Severity.WARN else None))
+                              (self._down_since.get(f"sensor/{sid}") or self._now()) if sevr >= Severity.WARN else None))
         return items
 
     def _light_items(self, ctx: Context, rows: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
@@ -346,6 +347,9 @@ class ProtectPlugin(Plugin):
                 rows = await self._optional(ctx, "/v1/lights")
                 if rows is not None:
                     items += self._light_items(ctx, rows, facts)
+            seen = {i.key for i in items}
+            for gone_key in [k for k in self._down_since if k not in seen]:   # removed devices start their grace anew
+                del self._down_since[gone_key]
             ctx.publish(Snapshot(items=tuple(items), facts=facts))
             await asyncio.sleep(ctx.interval)
 

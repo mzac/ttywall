@@ -98,7 +98,8 @@ humidity,light,open,motion_at,open_at,leak_at}`, `light/<id>/{name,on}`, `nvr/{n
 Health items (#52), all from fields the console may or may not report (VERIFY, absent means no item):
 `offline_grace` holds an offline camera or sensor back as "offline (grace)" (severity ok) until it has been offline that
 many seconds (120 for a dead-camera alert; default 0 = at once; set `severity.camera_offline: crit` for crit). A
-connected camera with `isRecording: false` (recording mode not `never`) is `severity.not_recording` (default info) and
+connected camera with `isRecording: false` whose recording mode is `always` (with motion or detection recording, not
+recording between events is normal) is `severity.not_recording` (default info) and
 `updateAvailable` adds "update available" (`severity.update_available`, default info). `nvr/storage` (warn at
 `storage_warn` %, crit at `storage_crit` %, from `storageUsedPercent` or used/total bytes), `nvr/retention` (warn below
 `retention_warn_days`) and `nvr/disk/<n>` (`severity.disk_failed`, default crit, from a `disks` list with `state` or
@@ -107,11 +108,12 @@ connected camera with `isRecording: false` (recording mode not `never`) is `seve
 Widgets: `cameras` (table of cameras, worst first; option `max`), `nvr` (meters and counts of cameras and sensors that need attention) and `sensors` (sensors and lights, worst
 first; option `max`).
 
-**What the published API does not offer, so it is not built:** recording mode or state, last motion, firmware and update
+**What the published API does not offer:** recording mode or state, last motion, firmware and update
 availability, and NVR CPU, memory, temperature, storage, retention and disk health are **not in** Ubiquiti's document
 for 7.2.105 (the `nvrs` list has only the id, name and doorbell settings). The plugin reads `isRecording`,
-`firmwareVersion`, `updateAvailable`, `lastMotion` on cameras and `cpuLoad`, `memoryUsage`, `cpuTemperature`,
-`storageUsedPercent`, `retentionDays`, `uptime` on the NVR into facts (and the `nvr` meters) **if a console reports
-them: VERIFY**; otherwise they are simply absent. Events (doorbell rings, person/vehicle detections) are only in the
+`recordingSettings.mode`, `firmwareVersion`, `updateAvailable`, `lastMotion` on cameras and `cpuLoad`, `memoryUsage`,
+`cpuTemperature`, `storageUsedPercent`, `storageUsedBytes`/`storageTotalBytes`, `retentionDays`, `disks`, `uptime` on
+the NVR into facts, the `nvr` meters and the health items above **if a console reports them: VERIFY**; otherwise they
+are simply absent. Events (doorbell rings, person/vehicle detections) are only in the
 WebSocket stream of the API, not in a `GET`, so there is no `events` widget. The live sensor leak and tamper flags
 (`isLeakDetected`, `isTampered`) are VERIFY as well. Doorbell, chimes and locks are not read.

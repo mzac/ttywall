@@ -324,7 +324,9 @@ async def test_offline_grace_delays_the_problem(pr):
 
 
 async def test_not_recording_update_and_nvr_health(pr):
-    pr.cameras[0].update(isRecording=False, updateAvailable=True)
+    pr.cameras[0].update(isRecording=False, updateAvailable=True, recordingSettings={"mode": "always"})
+    pr.cameras.append({"id": "cam0003", "name": "Side", "state": "CONNECTED", "modelKey": "camera",
+                       "isRecording": False, "recordingSettings": {"mode": "detections"}})
     pr.nvrs[0].update(storageUsedPercent=96, retentionDays=3,
                       disks=[{"name": "HDD 1", "state": "healthy"}, {"name": "HDD 2", "state": "failed"}])
     h = mk(pr, retention_warn_days=7)
@@ -334,6 +336,7 @@ async def test_not_recording_update_and_nvr_health(pr):
         by = {i.key: i for i in h.last.items}
         assert by["camera/cam0001"].detail.startswith("not recording") and "update available" in by["camera/cam0001"].detail
         assert by["camera/cam0001"].severity.label == "info"
+        assert by["camera/cam0003"].severity.label == "ok" and by["camera/cam0003"].detail == "connected"
         assert by["nvr/storage"].severity.label == "crit" and by["nvr/retention"].severity.label == "warn"
         assert by["nvr/disk/0"].severity.label == "ok" and by["nvr/disk/1"].severity.label == "crit"
     finally:
