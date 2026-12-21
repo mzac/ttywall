@@ -587,7 +587,7 @@ def mdns_discover(timeout: float = 3.0, dest: tuple = (MDNS_GROUP, MDNS_PORT)) -
     found: dict[str, None] = {}
     try:
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-        sock.bind(("", 0))
+        # No explicit bind: the first sendto picks an ephemeral port, so servers answer by unicast.
         end = time.monotonic() + timeout
         last_q = 0.0
         while True:
