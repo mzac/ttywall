@@ -88,7 +88,7 @@ workflow on that branch (from the newest 100 runs): `failure`, `timed_out` and `
 item for that line only. A line naming a workflow file with no completed run among the newest 100 on the branch gives
 an info item with the result `none`. Without a workflow file the line also lists every active workflow of the repository from `GET /repos/{owner}/{repo}/actions/workflows` (info, `no completed run`, when it has no run on that branch); if that list cannot be read, only the workflows with runs are shown.
 
-The search budget (20 requests a minute with a token, 8 without) is checked when the source is saved against the 20, and when it polls against the real one.
+The search budget (20 requests a minute with a token, 8 without) is checked when the source is saved (the web interface knows whether a token is stored, so an anonymous source over 8 is refused there) and again when it polls against the real one.
 
 ## What counts as a problem
 

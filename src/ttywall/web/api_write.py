@@ -182,6 +182,29 @@ def _check_stored(ctx: Any, cls: Any, pid: str, typed: Mapping[str, str], doc: M
             _check_pasted(cls, {name: text}, doc)
 
 
+def _check_secret_aware(ctx: Any, cls: Any, pid: str, typed: Mapping[str, str], doc: Mapping[str, Any]) -> None:
+    """``cls.check_saved``: a rule that depends on which secrets exist (a token raises a rate limit). Only names
+    are looked at, never values."""
+    hook = getattr(cls, "check_saved", None)
+    if not callable(hook):
+        return
+    have = set(typed)
+    try:
+        have |= {n for n, _ in ctx.settings.secret_names("plugins", pid)}
+    except Exception:  # noqa: BLE001
+        pass
+    from ttywall.config import parse_duration
+
+    try:
+        interval = parse_duration(doc["interval"]) if "interval" in doc else float(cls.default_interval)
+    except Exception:  # noqa: BLE001  the runtime schema reports a bad interval
+        interval = float(cls.default_interval)
+    bad = hook(doc, has_secrets=frozenset(have), interval=float(interval))
+    if bad:
+        path, why = bad
+        raise ApiError(422, "invalid", f"{'.'.join(map(str, path))}: {why}", field=str(path[0]))
+
+
 def _secret_moves(body: Mapping[str, Any], cls: Any) -> dict[str, str | None]:
     """``secret_moves`` {new name: old name or null}: the stored secrets of rows that were reordered or removed in
     the form (the schema's ``x-ttywall.row_secret``). Only names of the plugin; nothing is ever read back."""
@@ -320,6 +343,7 @@ async def plugin_create(request: web.Request) -> web.Response:
     _web_save_gate(cls, pid, doc, None)
     secrets = _secrets_in(body, names, cls.secrets_multiline)
     _check_pasted(cls, secrets, doc)
+    _check_secret_aware(ctx, cls, pid, secrets, doc)
     enabled = body.get("enabled", True)
     if not isinstance(enabled, bool):
         raise ApiError(400, "bad_request", "enabled is true or false")
@@ -360,6 +384,8 @@ async def plugin_put(request: web.Request) -> web.Response:
     secrets = _secrets_in(body, names, cls.secrets_multiline)
     _check_pasted(cls, secrets, doc)
     _check_stored(ctx, cls, pid, secrets, doc, row.doc)
+    if doc != row.doc:  # enable/disable of an old source is not blocked
+        _check_secret_aware(ctx, cls, pid, secrets, doc)
     moves = _secret_moves(body, cls)
     moved = _moved_values(ctx, pid, moves)
     enabled = body["enabled"] if "enabled" in body else row.enabled

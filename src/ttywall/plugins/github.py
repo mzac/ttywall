@@ -186,6 +186,20 @@ class GitHubPlugin(Plugin):
                 return ["queues"], "search-budget"
         return None
 
+    @classmethod
+    def check_saved(cls, options: Mapping[str, Any], *, has_secrets: frozenset[str], interval: float) -> tuple[list[str | int], str] | None:
+        """Save time, when the secrets are known: without a token GitHub allows fewer search requests a minute."""
+        if "token" in has_secrets or any(options.get(k) for k in ("token_file", "token_env")):
+            return None
+        try:
+            n = len(T.parse_queues(options.get("queues"), max_rows=MAX_ROWS))
+        except ValueError:
+            return None
+        if n * 60.0 / max(1.0, interval) > SEARCH_BUDGET_ANON:
+            return ["queues"], (f"{n} queues every {interval:g} s need more than {SEARCH_BUDGET_ANON} search requests "
+                                "a minute without a token: add a token, raise the interval or drop queues")
+        return None
+
     def _options(self, ctx: Context) -> T.Options:
         sev = {**T.SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         ua = str(ctx.config.get("unassigned_after") or "").strip()
