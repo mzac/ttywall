@@ -14,10 +14,10 @@ NOW_HOUR = 14  # local time of the synthetic place: 2026-12-17 14:xx
 CODES = [2, 3, 61, 63, 80, 0, 71]
 
 
-def forecast(days: int = 7, hours: int = 24, imperial: bool = False) -> dict[str, Any]:
+def forecast(days: int = 7, hours: int = 24, imperial: bool = False, past: int = 0) -> dict[str, Any]:
     t = (lambda c: round(c * 9 / 5 + 32, 1)) if imperial else (lambda c: c)
     htimes, hours_rows = [], []
-    for n in range(hours):
+    for n in range(-past, hours):
         h = NOW_HOUR + n
         htimes.append(f"{(TODAY + timedelta(days=h // 24)).isoformat()}T{h % 24:02d}:00")
     return {
@@ -26,9 +26,10 @@ def forecast(days: int = 7, hours: int = 24, imperial: bool = False) -> dict[str
                     "relative_humidity_2m": 63, "apparent_temperature": t(20.1), "is_day": 1, "precipitation": 0.2,
                     "weather_code": 2, "pressure_msl": 1016.3, "wind_speed_10m": 14.4 if not imperial else 8.9,
                     "wind_direction_10m": 315, "wind_gusts_10m": 31.0 if not imperial else 19.3},
-        "hourly": {"time": htimes, "temperature_2m": [t(20 + (n % 6) - n // 8) for n in range(hours)],
-                   "precipitation_probability": [min(100, n * 5) for n in range(hours)],
-                   "weather_code": [CODES[n % len(CODES)] for n in range(hours)]},
+        "hourly": {"time": htimes, "temperature_2m": [t(20 + (n % 6) - n // 8) for n in range(-past, hours)],
+                   "precipitation_probability": [min(100, max(0, n) * 5) for n in range(-past, hours)],
+                   "weather_code": [CODES[n % len(CODES)] for n in range(-past, hours)],
+                   "pressure_msl": [round(1016.3 - 0.5 * (-n if n < 0 else 0) - 0.0 * n, 1) for n in range(-past, hours)]},
         "daily": {"time": [(TODAY + timedelta(days=n)).isoformat() for n in range(days)],
                   "weather_code": [CODES[n % len(CODES)] for n in range(days)],
                   "temperature_2m_max": [t(22 - n) for n in range(days)], "temperature_2m_min": [t(12 - n) for n in range(days)],
@@ -64,7 +65,8 @@ class FakeWeather(FakeBase):
             if self.raw is not None:
                 return web.Response(text=self.raw, content_type="application/json")
             return web.json_response(forecast(int(q.get("forecast_days", 7)), int(q.get("forecast_hours", 24)),
-                                              q.get("temperature_unit") == "fahrenheit"))
+                                              q.get("temperature_unit") == "fahrenheit",
+                                              int(q.get("past_hours", 0))))
         if request.path == "/alerts/active":
             if self.nws_status:
                 return web.Response(status=self.nws_status)

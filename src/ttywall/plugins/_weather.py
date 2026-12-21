@@ -132,6 +132,17 @@ def alias(facts: dict[str, Any]) -> dict[str, Any]:
     return facts
 
 
+def tendency_from_series(p3: Any, p_mid: Any, p0: Any) -> tuple[int | None, float | None]:
+    """WMO tendency code 0-8 and the 3 h change from the pressure 3 h ago, 1.5 h ago and now (any one unit; the code
+    thresholds are hPa, so pass hPa). For sources that only have a few hourly values (not the Tempest, which keeps its
+    own history). Nothing is guessed: a missing value gives ``(None, None)``."""
+    nums = [v if isinstance(v, (int, float)) and not isinstance(v, bool) else None for v in (p3, p_mid, p0)]
+    if None in nums:
+        return None, None
+    from ttywall.plugins._tempest import tendency_code
+    return tendency_code(*nums), round(nums[2] - nums[0], 2)
+
+
 def declared_fields(cls: Any) -> frozenset[str]:
     return frozenset(getattr(cls, "weather_fields", ()) or ())
 

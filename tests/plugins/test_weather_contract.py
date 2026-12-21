@@ -138,3 +138,19 @@ def test_merge_fills_missing_fields_from_fallbacks():
     # values without a unit in the result: nothing of that group is mixed in
     assert "dew_point" not in wx.merge({"temperature": 5.0}, {"dew_point": 1.0, "temp_unit": "C"})
     assert wx.unit_key("°C") == "c" and wx.unit_key("mm/h") == "mm" and wx.unit_key("km/h") == "km/h"
+
+
+async def test_open_meteo_pressure_tendency(fake):
+    h = Harness(WeatherPlugin(), {"url": fake.url, "nws_url": fake.url}, secrets={"location": "0,0"})
+    try:
+        f = (await h.plugin.poll(h.ctx)).facts
+    finally:
+        await h.sessions.close()
+    assert f["pressure_tendency"] in range(9) and f["pressure_trend"] == 1.5   # synthetic: 1014.8 -> 1016.3
+    assert len(f["hourly"]) == 24 and f["hourly"][0]["time"].endswith("T14:00")  # the past hours are not forecast rows
+
+
+def test_tendency_from_series():
+    assert wx.tendency_from_series(1010, 1012, 1014)[0] in (1, 2, 3)
+    assert wx.tendency_from_series(1010.0, 1010.0, 1010.05) == (4, 0.05)
+    assert wx.tendency_from_series(None, 1, 2) == (None, None)
