@@ -93,6 +93,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "servarr": "ttywall.plugins.servarr:ServarrPlugin",
     "snmp": "ttywall.plugins.snmp:SnmpPlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
+    "starlink": "ttywall.plugins.starlink:StarlinkPlugin",
     "statuspage": "ttywall.plugins.statuspage:StatuspagePlugin",
     "syncthing": "ttywall.plugins.syncthing:SyncthingPlugin",
     "tailscale": "ttywall.plugins.tailscale:TailscalePlugin",

@@ -57,6 +57,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._dnsblock",
     "ttywall.plugins._ffmpeg",
     "ttywall.plugins._fr24",
+    "ttywall.plugins._grpcweb",
     "ttywall.plugins._ical",
     "ttywall.plugins._icmp",
     "ttywall.plugins._mqtt",
