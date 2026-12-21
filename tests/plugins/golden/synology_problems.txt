@@ -3,7 +3,7 @@ SEV   OBJECT          DETAIL
 CRIT  Drive 3         critical
 WARN  Drive 2         SMART warning, hot
 WARN  Storage Pool 1  degraded
-WARN  Volume 1        normal, nearly fu…
+WARN  Volume 1        nearly full, 88% …
 WARN  Volume 2        degraded, 25% used
 
 
@@ -21,7 +21,7 @@ SEV   OBJECT          DETAIL
 CRIT  Drive 3         critical
 WARN  Drive 2         SMART warning, hot
 WARN  Storage Pool 1  degraded
-WARN  Volume 1        normal, nearly fu…
+WARN  Volume 1        nearly full, 88% …
 WARN  Volume 2        degraded, 25% used
 
 
@@ -39,7 +39,7 @@ SEV   OBJECT          DETAIL
 CRIT  Drive 3         critical
 WARN  Drive 2         SMART warning, hot
 WARN  Storage Pool 1  degraded
-WARN  Volume 1        normal, nearly fu…
+WARN  Volume 1        nearly full, 88% …
 WARN  Volume 2        degraded, 25% used
 
 
@@ -57,7 +57,7 @@ SEV   OBJECT          DETAIL
 CRIT  Drive 3         critical
 WARN  Drive 2         SMART warning, hot
 WARN  Storage Pool 1  degraded
-WARN  Volume 1        normal, nearly full, 88% used
+WARN  Volume 1        nearly full, 88% used
 WARN  Volume 2        degraded, 25% used
 
 
@@ -107,7 +107,7 @@ SEV   OBJECT          DETAIL
 CRIT  Drive 3         critical
 WARN  Drive 2         SMART warning, hot
 WARN  Storage Pool 1  degraded
-WARN  Volume 1        normal, nearly full, 88% used
+WARN  Volume 1        nearly full, 88% used
 WARN  Volume 2        degraded, 25% used
 
 
@@ -157,7 +157,7 @@ SEV   OBJECT          DETAIL
 CRIT  Drive 3         critical
 WARN  Drive 2         SMART warning, hot
 WARN  Storage Pool 1  degraded
-WARN  Volume 1        normal, nearly full, 88% used
+WARN  Volume 1        nearly full, 88% used
 WARN  Volume 2        degraded, 25% used
 
 
@@ -207,7 +207,7 @@ SEV   OBJECT          DETAIL
 CRIT  Drive 3         critical
 WARN  Drive 2         SMART warning, hot
 WARN  Storage Pool 1  degraded
-WARN  Volume 1        normal, nearly full, 88% used
+WARN  Volume 1        nearly full, 88% used
 WARN  Volume 2        degraded, 25% used
 
 

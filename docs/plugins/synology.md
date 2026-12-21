@@ -1,8 +1,9 @@
 # Synology DSM plugin (`synology`)
 
 Shows the health of a Synology NAS running DSM 6 or 7: volumes and storage pools (state and how full), disks (status,
-SMART state, bad-sector and wear flags, temperature), the system temperature, CPU and memory, and whether DSM has an
-update waiting. One source per NAS. It polls the DSM Web API every 60 seconds with `GET` requests only; read-only.
+SMART state, bad-sector and wear flags, temperature), the system temperature, CPU and memory, the result of each Hyper
+Backup task, and whether DSM has an update waiting. One source per NAS. It polls the DSM Web API every 60 seconds
+with `GET` requests only; read-only.
 
 The plugin never sets, repairs, scrubs, replaces or upgrades anything. `SYNO.API.Auth` `login` opens a session (DSM
 needs one for every call) and `logout` closes it at the end of each poll; nothing else changes on the NAS.
@@ -35,6 +36,7 @@ reverse proxy in front of DSM from writing query strings to its access log.
 | `username` * | string |  | **User name.** A dedicated DSM account without 2-step verification (see the plugin page) |
 | `updates` | boolean | `true` | **Pending DSM update.** Show an item when DSM reports a newer version (the NAS asks Synology) |
 | `usage` | boolean | `true` | **CPU and memory.** Read the current CPU and memory use |
+| `backups` | boolean | `true` | **Hyper Backup tasks.** Show the result of each Hyper Backup task (skipped when Hyper Backup is not installed) |
 | `volume_warn` | number | `85` | **Volume full warning at.** (%) *Advanced.* |
 | `volume_crit` | number | `95` | **Volume full critical at.** (%) *Advanced.* |
 | `disk_temp_warn` | number | `55` | **Disk temperature warning at.** (C) *Advanced.* |
@@ -48,6 +50,7 @@ reverse proxy in front of DSM from writing query strings to its access log.
 | `severity.disk_warning` | `ok` / `info` / `warn` / `crit` | `"warn"` | **disk warning.** |
 | `severity.disk_failing` | `ok` / `info` / `warn` / `crit` | `"crit"` | **disk failing.** |
 | `severity.update` | `ok` / `info` / `warn` / `crit` | `"info"` | **update.** |
+| `severity.backup_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **backup failed.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -71,6 +74,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | The system temperature is from `temp_warn` (70 C) / `temp_crit` (85 C), or DSM's own over-temperature flag is set | warn / crit |
 | CPU load from `cpu_warn` (90 %) | warn |
 | DSM reports a newer version | info (`update`) |
+| A Hyper Backup task's last backup failed or was only partial | warn (`backup_failed`) |
+| A Hyper Backup task's last backup was cancelled or ended in a state the plugin does not know | info |
 | NAS not reachable | the source is `failed`: an unknown problem, and the last data stays on screen with its age |
 | Wrong account or password, 2-step verification, an account outside `administrators` | `auth failed`, not retried quickly |
 
@@ -78,9 +83,13 @@ Notes:
 
 - A disk that is `not_use` or `initialized` (an empty slot's spare) is not a problem.
 - The update item comes from `SYNO.Core.Upgrade.Server check`, which makes the NAS ask Synology's update server; it
-  needs the NAS to have internet access. `updates: false` skips it. A NAS that answers nothing there shows no item.
-- CPU and memory come from `SYNO.Core.System.Utilization`; `usage: false` skips it. Both optional calls are skipped
-  quietly when a DSM version does not have them.
+  needs the NAS to have internet access, so it runs on the first poll and then at most every 6 hours (the last answer
+  is kept in memory in between). `updates: false` skips it. A NAS that answers nothing there shows no item.
+- CPU and memory come from `SYNO.Core.System.Utilization`; `usage: false` skips it. Both optional calls are
+  skipped quietly when a DSM version does not have them.
+- Hyper Backup tasks come from `SYNO.Backup.Task list` (the task's `last_bkp_result`); `backups: false` skips it,
+  and it is skipped quietly when Hyper Backup is not installed. Other backup apps (Active Backup, Snapshot
+  Replication, USB Copy) are not read.
 - DSM error codes: 400 wrong name or password, 401 disabled account, 402 no permission, 403/404/406 2-step
   verification, 105/106/119 no permission or lost session.
 
@@ -88,19 +97,20 @@ Notes:
 
 | Widget | Shows |
 |---|---|
-| `health` | CPU and memory meters, counts of volumes and disks with the fullest volume and hottest disk, temperature, a pending update, model, DSM version and uptime. Renders from 40x8 |
+| `health` | CPU and memory meters, counts of volumes, disks and backup tasks with the fullest volume and hottest disk, temperature, a pending update, model, DSM version and uptime. Renders from 40x8 |
 | `volumes` | Volumes and storage pools, worst first, with state and percent used. Option `max` |
 | `disks` | Disks, worst first, with model, state and temperature. Option `max` |
 | `problems` | The problems of this source |
 
 ## Request rate
 
-Up to six `GET` requests per poll (default every 60 seconds): login, storage, system, utilization, update check,
-logout.
+Up to seven `GET` requests per poll (default every 60 seconds): login, storage, system, utilization, Hyper Backup
+tasks, logout, and the update check at most every 6 hours.
 
 ## Facts
 
 `model`, `version`, `uptime` (seconds), `temperature` (C), `cpu`, `mem` (percent), `volumes_ok`, `volumes_bad`,
 `volume_used` (percent of the fullest volume), `disks_ok`, `disks_bad`, `disk_temp` (the hottest disk, C),
-`update_available` (none when not asked or not answered). Volume items carry the label `used_pct`; disk items the
+`update_available` (none when not asked or not answered), `backups_ok`, `backups_failed` (none when not asked or
+Hyper Backup is not installed). Volume items carry the labels `used_pct` and `note`; backup items (`backup/<task id>`) the label `result`; disk items the
 labels `model`, `temp` and `smart`.

@@ -33,6 +33,9 @@ class FakeDsm(FakeBase):
                             "temperature_warn": False, "up_time": "1008:03:05"}
         self.usage: Any = {"cpu": {"user_load": 4, "system_load": 3, "other_load": 1}, "memory": {"real_usage": 38}}
         self.upgrade: Any = {"update": {"available": False}}
+        self.backups: Any = {"task_list": [{"task_id": 1, "name": "Offsite copy", "state": "backupable",
+                                            "last_bkp_result": "done", "last_bkp_time": "2027/01/14 02:00"}],
+                             "total": 1}
         self.fail_apis: dict[str, int] = {}  # api -> error code
         self.raw: str | None = None
         self.status_override: int | None = None
@@ -68,7 +71,8 @@ class FakeDsm(FakeBase):
         if api in self.fail_apis:
             return self.err(self.fail_apis[api])
         table = {("SYNO.Storage.CGI.Storage", "load_info"): self.storage, ("SYNO.Core.System", "info"): self.system,
-                 ("SYNO.Core.System.Utilization", "get"): self.usage, ("SYNO.Core.Upgrade.Server", "check"): self.upgrade}
+                 ("SYNO.Core.System.Utilization", "get"): self.usage, ("SYNO.Core.Upgrade.Server", "check"): self.upgrade,
+                 ("SYNO.Backup.Task", "list"): self.backups}
         if (api, method) in table:
             return self.ok(table[(api, method)])
         return self.err(102)  # no such API

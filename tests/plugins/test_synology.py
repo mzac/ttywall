@@ -66,7 +66,8 @@ def test_schema_is_valid_and_strict():
 async def test_healthy_facts_and_everything_ok(dsm):
     snap = await poll(dsm)
     assert all(i.severity is Severity.OK for i in snap.items)
-    assert set(by_key(snap)) == {"temp", "volume/volume_1", "pool/reuse_1", "disk/sata1", "disk/sata2", "cpu"}
+    assert set(by_key(snap)) == {"temp", "volume/volume_1", "pool/reuse_1", "disk/sata1", "disk/sata2", "cpu",
+                                 "backup/1"}
     f = snap.facts
     assert (f["model"], f["volumes_ok"], f["disks_ok"], f["disks_bad"], f["temperature"], f["cpu"], f["mem"]) == (
         "DS923+", 1, 2, 0, 45.0, 8.0, 38.0)
@@ -121,13 +122,56 @@ async def test_system_temperature_cpu_and_update(dsm):
 
 
 async def test_optional_requests_and_missing_apis(dsm):
-    dsm.fail_apis = {"SYNO.Core.Upgrade.Server": 102, "SYNO.Core.System.Utilization": 105}
+    dsm.fail_apis = {"SYNO.Core.Upgrade.Server": 102, "SYNO.Core.System.Utilization": 105, "SYNO.Backup.Task": 102}
     snap = await poll(dsm)
     assert snap.facts["update_available"] is None and snap.facts["cpu"] is None and "cpu" not in by_key(snap)
+    assert snap.facts["backups_ok"] is None and not any(k.startswith("backup/") for k in by_key(snap))
     dsm.fail_apis = {}
     dsm.requests.clear()
-    await poll(dsm, updates=False, usage=False)
-    assert not any("Upgrade" in p or "Utilization" in p for _, p in dsm.requests)
+    await poll(dsm, updates=False, usage=False, backups=False)
+    assert not any("Upgrade" in p or "Utilization" in p or "Backup" in p for _, p in dsm.requests)
+
+
+async def test_update_check_runs_at_most_every_six_hours(dsm, monkeypatch):
+    import ttywall.plugins.synology as mod
+
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: now[0])
+    h = make(dsm)
+    try:
+        dsm.upgrade = {"update": {"available": True, "version": "DSM 7.2.2"}}
+        assert "update" in by_key(await h.plugin.poll(h.ctx))
+        dsm.requests.clear()
+        dsm.upgrade = {"update": {"available": False}}
+        now[0] += 3600
+        assert "update" in by_key(await h.plugin.poll(h.ctx))  # the kept answer
+        assert not any("Upgrade" in p for _, p in dsm.requests)
+        now[0] += mod.UPDATE_EVERY
+        assert "update" not in by_key(await h.plugin.poll(h.ctx))
+        assert any("Upgrade" in p for _, p in dsm.requests)
+    finally:
+        await h.sessions.close()
+
+
+async def test_hyper_backup_results(dsm):
+    dsm.backups = {"task_list": [
+        {"task_id": 1, "name": "Offsite copy", "last_bkp_result": "done"},
+        {"task_id": 2, "name": "Photos to USB", "last_bkp_result": "failed", "last_bkp_time": "2027/01/14 03:00"},
+        {"task_id": 3, "name": "Cloud", "last_bkp_result": "partial"},
+        {"task_id": 4, "name": "Docs", "last_bkp_result": "cancel"},
+        {"task_id": 5, "name": "New", "last_bkp_result": "none"},
+        {"task_id": 6, "name": "Running", "last_bkp_result": "backingup"}]}
+    snap = await poll(dsm)
+    k = by_key(snap)
+    assert k["backup/1"].severity is Severity.OK and k["backup/5"].severity is Severity.OK
+    assert k["backup/6"].severity is Severity.OK and k["backup/4"].severity is Severity.INFO
+    assert k["backup/2"].severity is Severity.WARN and "failed at 2027/01/14 03:00" in k["backup/2"].detail
+    assert k["backup/3"].severity is Severity.WARN
+    assert (snap.facts["backups_ok"], snap.facts["backups_failed"]) == (4, 2)
+    assert by_key(await poll(dsm, severity={"backup_failed": "crit"}))["backup/2"].severity is Severity.CRIT
+    dsm.backups = {"task_list": [{"name": "no id"}]}
+    with pytest.raises(ValueError):
+        await poll(dsm)
 
 
 async def test_wrong_password_and_two_step_are_auth_errors_without_the_secret(dsm, caplog):
@@ -199,7 +243,7 @@ async def test_only_reads_and_secret_never_leaks(dsm, caplog):
     assert dsm.violations == [] and {m for m, _ in dsm.requests} == {"GET"}
     apis = [p.split("api=")[1].split("&")[0] for _, p in dsm.requests]
     assert apis == ["SYNO.API.Auth", "SYNO.Storage.CGI.Storage", "SYNO.Core.System", "SYNO.Core.System.Utilization",
-                    "SYNO.Core.Upgrade.Server", "SYNO.API.Auth"]
+                    "SYNO.Core.Upgrade.Server", "SYNO.Backup.Task", "SYNO.API.Auth"]
     assert [p.split("method=")[1].split("&")[0] for _, p in dsm.requests if "SYNO.API.Auth" in p] == ["login", "logout"]
 
 
@@ -220,7 +264,7 @@ async def test_tls_with_ca_file_and_verify_off(dsm, tmp_path):
 async def test_test_method(dsm):
     h = make(dsm)
     try:
-        assert await h.plugin.test(h.ctx) == "connected; DS923+, DSM DSM 7.2.1-69057"
+        assert await h.plugin.test(h.ctx) == "connected; DS923+, DSM 7.2.1-69057"
     finally:
         await h.sessions.close()
     assert dsm.sessions_open == 0

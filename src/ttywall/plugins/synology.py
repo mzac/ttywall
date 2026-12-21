@@ -3,11 +3,13 @@
 Read-only: only ``GET`` requests to the DSM Web API. ``SYNO.API.Auth`` ``login`` opens a session (a read of a session,
 not of the NAS configuration) and ``logout`` closes it at the end of every poll; the other calls are
 ``SYNO.Storage.CGI.Storage load_info``, ``SYNO.Core.System info``, ``SYNO.Core.System.Utilization get`` and
-``SYNO.Core.Upgrade.Server check``. Nothing is ever set, repaired, scrubbed or upgraded.
+``SYNO.Core.Upgrade.Server check`` (at most every 6 hours) and ``SYNO.Backup.Task list`` (Hyper Backup). Nothing is
+ever set, repaired, scrubbed, backed up or upgraded.
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
@@ -16,7 +18,7 @@ from ttywall.plugins._common import (C_GREEN, C_GREY, C_WHITE, C_YELLOW, SEV_FG,
                                      fmt_age, meter_row, notice, threshold_severity)
 
 SEVERITY_DEFAULTS = {"volume_degraded": "warn", "volume_crashed": "crit", "disk_warning": "warn", "disk_failing": "crit",
-                     "update": "info"}
+                     "update": "info", "backup_failed": "warn"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 _BY_LABEL = {s.label: s for s in Severity}
 # login errors that mean "the NAS refused this account": 400 wrong name or password, 401 disabled, 402 no permission,
@@ -29,6 +31,11 @@ _DISK_OK = {"normal", "initialized", "not_use", "unused"}
 _DISK_FAILING = {"critical", "failing", "crashed", "failed", "bad"}
 _SMART_OK = {"normal", "safe", "good", ""}
 _SMART_FAILING = {"failing", "critical", "failed", "bad"}
+# Hyper Backup ``last_bkp_result``: finished, never run or running now are fine; a failure or a partial backup is not
+_BACKUP_OK = {"done", "none", "", "backingup", "preparing", "waiting", "resuming", "detecting", "version_deleting"}
+_BACKUP_FAILED = {"fail", "failed", "error", "partial"}
+UPDATE_EVERY = 6 * 3600.0  # the update check makes the NAS ask Synology: not on every poll
+_BACKUP_ADDITIONAL = '["last_bkp_time","next_bkp_time","last_bkp_result"]'
 
 
 def _num(v: Any) -> float | None:
@@ -93,27 +100,35 @@ class SynologyPlugin(Plugin):
                         "x-ttywall": {"order": 3}},
             "usage": {"type": "boolean", "default": True, "title": "CPU and memory",
                       "description": "Read the current CPU and memory use", "x-ttywall": {"order": 4}},
+            "backups": {"type": "boolean", "default": True, "title": "Hyper Backup tasks",
+                        "description": "Show the result of each Hyper Backup task (skipped when Hyper Backup is not installed)",
+                        "x-ttywall": {"order": 5}},
             "volume_warn": {"type": "number", "minimum": 0, "maximum": 100, "default": 85, "title": "Volume full warning at",
-                            "x-ttywall": {"order": 5, "unit": "%", "advanced": True}},
-            "volume_crit": {"type": "number", "minimum": 0, "maximum": 100, "default": 95, "title": "Volume full critical at",
                             "x-ttywall": {"order": 6, "unit": "%", "advanced": True}},
+            "volume_crit": {"type": "number", "minimum": 0, "maximum": 100, "default": 95, "title": "Volume full critical at",
+                            "x-ttywall": {"order": 7, "unit": "%", "advanced": True}},
             "disk_temp_warn": {"type": "number", "default": 55, "title": "Disk temperature warning at",
-                               "x-ttywall": {"order": 7, "unit": "C", "advanced": True}},
-            "disk_temp_crit": {"type": "number", "default": 65, "title": "Disk temperature critical at",
                                "x-ttywall": {"order": 8, "unit": "C", "advanced": True}},
+            "disk_temp_crit": {"type": "number", "default": 65, "title": "Disk temperature critical at",
+                               "x-ttywall": {"order": 9, "unit": "C", "advanced": True}},
             "temp_warn": {"type": "number", "default": 70, "title": "System temperature warning at",
-                          "x-ttywall": {"order": 9, "unit": "C", "advanced": True}},
-            "temp_crit": {"type": "number", "default": 85, "title": "System temperature critical at",
                           "x-ttywall": {"order": 10, "unit": "C", "advanced": True}},
+            "temp_crit": {"type": "number", "default": 85, "title": "System temperature critical at",
+                          "x-ttywall": {"order": 11, "unit": "C", "advanced": True}},
             "cpu_warn": {"type": "number", "minimum": 0, "maximum": 100, "default": 90, "title": "CPU warning at",
-                         "x-ttywall": {"order": 11, "unit": "%", "advanced": True}},
+                         "x-ttywall": {"order": 12, "unit": "%", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 12, "advanced": True}},
+                         "x-ttywall": {"order": 13, "advanced": True}},
         },
     }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._upgrade: Any = None
+        self._upgrade_at: float | None = None  # monotonic time of the last answered update check
 
     # ---- requests -----------------------------------------------------------------------------------------
 
@@ -183,18 +198,31 @@ class SynologyPlugin(Plugin):
             system = await self._get(ctx, sid, "SYNO.Core.System", "info", 3)
             usage = (await self._get(ctx, sid, "SYNO.Core.System.Utilization", "get", 1, optional=True, type="current")
                      if ctx.config.get("usage", True) else None)
-            upgrade = (await self._get(ctx, sid, "SYNO.Core.Upgrade.Server", "check", 1, optional=True)
-                       if ctx.config.get("updates", True) else None)
+            upgrade = await self._update_check(ctx, sid) if ctx.config.get("updates", True) else None
+            backups = (await self._get(ctx, sid, "SYNO.Backup.Task", "list", 1, optional=True,
+                                       additional=_BACKUP_ADDITIONAL)
+                       if ctx.config.get("backups", True) else None)
         finally:
             await self._logout(ctx, sid)
         try:
-            return self._build(ctx, storage, system, usage, upgrade)
+            return self._build(ctx, storage, system, usage, upgrade, backups)
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from DSM ({type(e).__name__})") from None
 
+    async def _update_check(self, ctx: Context, sid: str) -> Any:
+        """``SYNO.Core.Upgrade.Server check`` makes the NAS ask Synology's update server: once, then at most every
+        ``UPDATE_EVERY`` seconds (the last answer is kept in memory in between)."""
+        now = time.monotonic()
+        if self._upgrade_at is not None and now - self._upgrade_at < UPDATE_EVERY:
+            return self._upgrade
+        upgrade = await self._get(ctx, sid, "SYNO.Core.Upgrade.Server", "check", 1, optional=True)
+        if upgrade is not None:
+            self._upgrade, self._upgrade_at = upgrade, now
+        return upgrade
+
     # ---- building -----------------------------------------------------------------------------------------
 
-    def _build(self, ctx: Context, storage: Any, system: Any, usage: Any, upgrade: Any) -> Snapshot:
+    def _build(self, ctx: Context, storage: Any, system: Any, usage: Any, upgrade: Any, backups: Any = None) -> Snapshot:
         cfg = ctx.config
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
         storage, system = _dict(storage, "storage"), _dict(system, "system")
@@ -221,21 +249,27 @@ class SynologyPlugin(Plugin):
             pct = round(100.0 * used / total, 1) if total and used is not None else None
             if pct is not None:
                 used_max = pct if used_max is None else max(used_max, pct)
+            notes: list[str] = []
             if status in _VOLUME_OK:
-                s, detail = Severity.OK, "normal"
+                s = Severity.OK
             elif status in _VOLUME_CRASHED:
-                s, detail = Severity.parse(sev["volume_crashed"]), status
+                s = Severity.parse(sev["volume_crashed"])
+                notes.append(status)
             else:
-                s, detail = Severity.parse(sev["volume_degraded"]), status or "unknown state"
+                s = Severity.parse(sev["volume_degraded"])
+                notes.append(status or "unknown state")
             if pct is not None:
                 full = threshold_severity(pct, float(cfg.get("volume_warn", 85)), float(cfg.get("volume_crit", 95)))
-                if full > s:
-                    s, detail = full, f"{detail}, nearly full"
-                detail += f", {pct:.0f}% used"
+                if full > Severity.OK:
+                    notes.append("nearly full")
+                s = max(s, full)
+            state = ", ".join(notes) or "normal"
+            detail = state + (f", {pct:.0f}% used" if pct is not None else "")
             vol_ok, vol_bad = (vol_ok + 1, vol_bad) if s < Severity.WARN else (vol_ok, vol_bad + 1)
             title = str(v.get("desc") or v.get("vol_path") or vid)[:30]
             items.append(Item(f"volume/{vid}", title, s, detail,
-                              labels={"kind": "volume", "used_pct": "" if pct is None else str(pct), "state": status}))
+                              labels={"kind": "volume", "used_pct": "" if pct is None else str(pct), "state": status,
+                                      "note": state}))
         for p in _rows(storage.get("storagePools"), "storage pools"):
             pid, status = str(p["id"]), _word(p.get("status"))
             if status in _VOLUME_OK:
@@ -245,7 +279,7 @@ class SynologyPlugin(Plugin):
             else:
                 s = Severity.parse(sev["volume_degraded"])
             items.append(Item(f"pool/{pid}", str(p.get("desc") or pid)[:30], s, status or "unknown state",
-                              labels={"kind": "pool", "state": status}))
+                              labels={"kind": "pool", "state": status, "note": status or "unknown state"}))
 
         disk_ok = disk_bad = 0
         hottest = None
@@ -302,7 +336,27 @@ class SynologyPlugin(Plugin):
                 ver = str(u.get("version") or u.get("version_string") or "")[:30]
                 items.append(Item("update", "DSM update", Severity.parse(sev["update"]),
                                   f"{ver} available" if ver else "available", labels={"kind": "update"}))
-        facts.update(update_available=update, volumes_ok=vol_ok, volumes_bad=vol_bad, disks_ok=disk_ok,
+        bk_ok = bk_failed = None
+        if isinstance(backups, dict):
+            bk_ok = bk_failed = 0
+            for t in _rows(backups.get("task_list"), "backup tasks"):
+                tid = str(t["task_id"])
+                result = _word(t.get("last_bkp_result"))
+                if result in _BACKUP_OK:
+                    s = Severity.OK
+                elif result in _BACKUP_FAILED:
+                    s = Severity.parse(sev["backup_failed"])
+                else:
+                    s = Severity.INFO  # cancelled, suspended or a word this plugin does not know: shown, not alarming
+                if s < Severity.WARN:
+                    bk_ok += 1
+                else:
+                    bk_failed += 1
+                when = str(t.get("last_bkp_time") or "")[:20]
+                detail = ("last backup " + (result or "none")) + (f" at {when}" if when else "")
+                items.append(Item(f"backup/{tid}", str(t.get("name") or tid)[:30], s, detail,
+                                  labels={"kind": "backup", "result": result or "none"}))
+        facts.update(update_available=update, backups_ok=bk_ok, backups_failed=bk_failed, volumes_ok=vol_ok, volumes_bad=vol_bad, disks_ok=disk_ok,
                      disks_bad=disk_bad, disk_temp=hottest, volume_used=used_max)
         return Snapshot(items=tuple(items), facts=facts)
 
@@ -313,7 +367,8 @@ class SynologyPlugin(Plugin):
         finally:
             await self._logout(ctx, sid)
         s = _dict(s, "system")
-        return f"connected; {str(s.get('model', '?'))[:30]}, DSM {str(s.get('firmware_ver', '?'))[:30]}"
+        ver = str(s.get("firmware_ver", "?"))[:30]
+        return f"connected; {str(s.get('model', '?'))[:30]}, {ver if ver.startswith('DSM') else 'DSM ' + ver}"
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------
@@ -349,6 +404,9 @@ class HealthWidget:
         lines.append((f"disks {f.get('disks_ok', 0)} ok, {bad} bad"
                       + (f", hottest {f['disk_temp']:.0f} C" if f.get("disk_temp") is not None else ""),
                       C_YELLOW if bad else C_GREEN))
+        if f.get("backups_ok") is not None:
+            bad = f.get("backups_failed") or 0
+            lines.append((f"backups {f['backups_ok']} ok, {bad} failed", C_YELLOW if bad else C_GREEN))
         if f.get("temperature") is not None:
             lines.append((f"temperature {f['temperature']:.0f} C", C_WHITE))
         if f.get("update_available"):
@@ -381,7 +439,7 @@ class VolumesWidget:
         rows = []
         for i in its:
             used = i.labels.get("used_pct")
-            rows.append((_sev_cell(i), Cell(i.title, C_WHITE), Cell(i.detail, C_GREY),
+            rows.append((_sev_cell(i), Cell(i.title, C_WHITE), Cell(i.labels.get("note") or i.detail, C_GREY),
                          f"{float(used):.0f}%" if used else ""))
         draw_table(canvas, (Column("SEV", 4, 10), Column("VOLUME", 8, 9), Column("STATE", 10, 5),
                             Column("USED", 4, 3, "r", 5)), rows)
