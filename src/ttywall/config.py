@@ -279,6 +279,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object", "additionalProperties": False,
                         "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "mode": {"enum": ["off", "once"]}},
                     },
+                    "bell_pattern": {  # #543: how it rings: BELs per ring (1-5), seconds between repeats, repeats per episode
+                        "type": "object", "additionalProperties": False,
+                        "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 5},
+                                       "every": {"type": "integer", "minimum": 10, "maximum": 3600},
+                                       "max": {"type": "integer", "minimum": 1, "maximum": 50}},
+                    },
                     "screensaver": _SCREENSAVER_SCHEMA,  # #89: off by default
                     "fps": {"type": "integer", "minimum": 5, "maximum": 20},
                     "bandwidth": {"type": "number", "minimum": 50, "maximum": 100000},  # kB/s the display may use
@@ -676,6 +682,24 @@ def parse_bell_quiet(did: str, raw: Any) -> tuple[int, int, str] | None:
     return (a, b, mode)
 
 
+BELL_PATTERN_DEFAULT = (3, 60, 10)  # BELs per ring, seconds between repeats, rings per episode (#135)
+
+
+def parse_bell_pattern(did: str, raw: Any) -> tuple[int, int, int]:
+    """#543: ``displays.<id>.bell_pattern`` = ``{count: 1-5, every: 10-3600, max: 1-50}`` -> (count, every, max); missing parts keep the default."""
+    if not raw:
+        return BELL_PATTERN_DEFAULT
+    if not isinstance(raw, dict) or set(raw) - {"count", "every", "max"}:
+        raise ConfigError(f"displays.{did}.bell_pattern: an object with count, every and max")
+    out = []
+    for key, default, lo, hi in zip(("count", "every", "max"), BELL_PATTERN_DEFAULT, (1, 10, 1), (5, 3600, 50)):
+        v = raw.get(key, default)
+        if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+            raise ConfigError(f"displays.{did}.bell_pattern.{key}: a whole number from {lo} to {hi}")
+        out.append(v)
+    return (out[0], out[1], out[2])
+
+
 @functools.cache
 def known_timezones() -> frozenset[str]:
     """IANA zone names of this machine's tz database (empty without one); read once."""
@@ -757,6 +781,7 @@ class DisplayConfig:
     motion: bool = True  # #562: pixel boxes that ask for it animate on this graphics display; off = still frames
     lock_vt: bool = False  # #272: the client refuses VT switching (Ctrl-Alt-Fn); off = a login prompt stays reachable
     bell: str = "off"  # #135: off | once (rings when a problem turns crit) | repeat (and again until ack)
+    bell_pattern: tuple[int, int, int] = (3, 60, 10)  # #543: (BELs per ring, seconds between repeats, rings per episode)
     bell_quiet: tuple[int, int, str] | None = None  # #256: (from, to minutes after midnight, "off" | "once"); None = no quiet hours
     keyboard: KeyboardConfig = field(default_factory=KeyboardConfig)  # 17.8
     screensaver: ScreensaverConfig = field(default_factory=ScreensaverConfig)  # #89
@@ -953,6 +978,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             messages=d.get("messages", "banner"),
             bell=d.get("bell", "off"),
             bell_quiet=parse_bell_quiet(did, d.get("bell_quiet")),
+            bell_pattern=parse_bell_pattern(did, d.get("bell_pattern")),
             lock_vt=bool(d.get("lock_vt", False)),
             jitter=bool(d.get("jitter", False)),
             motion=bool(d.get("motion", True)),

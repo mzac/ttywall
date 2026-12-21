@@ -155,7 +155,7 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
                  if not dash.page_fits(cfg, n, cols, rows)]
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
-            "mode": d.mode, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "lock_vt": d.lock_vt, "motion": d.motion, "jitter": d.jitter, "header": dict(d.header), "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "mode": d.mode, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "bell_pattern": dict(zip(("count", "every", "max"), d.bell_pattern)), "lock_vt": d.lock_vt, "motion": d.motion, "jitter": d.jitter, "header": dict(d.header), "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
             "screensaver": dataclasses.asdict(d.screensaver),
             "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
             "effective": {"screensaver": ctx.registry.saver_state(did) if hasattr(ctx.registry, "saver_state") else None,

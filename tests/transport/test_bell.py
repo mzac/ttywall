@@ -289,3 +289,38 @@ def test_bell_quiet_config_parses_and_refuses_bad_times():
     for bad in ({"from": "22:00"}, {"from": "25:00", "to": "07:00"}, {"from": "22:00", "to": "7:00", "mode": "repeat"}):
         with pytest.raises(ConfigError):
             parse_bell_quiet("d1", bad)
+
+
+def test_pattern_per_display(keys, clock):
+    """#543: BEL count, repeat interval and repeat limit come from displays.<id>.bell_pattern."""
+    store, cfg, reg = mk(keys, clock)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], bell="repeat", bell_pattern=(2, 20, 2))
+    ctl: list = []
+    v, _ = viewer(ctl=ctl)
+    v.caps = ("bell",)
+    reg.add(v)
+    reg.render_pass()
+    ctl.clear()
+    crit(store)
+    reg.render_pass()
+    assert rings(ctl) == [{"bell": {"count": 2}}]
+    clock.advance(15)
+    reg.render_pass()
+    assert len(rings(ctl)) == 1  # not yet: every 20 s
+    clock.advance(10)
+    reg.render_pass()
+    assert len(rings(ctl)) == 2
+    clock.advance(100)
+    reg.render_pass()
+    assert len(rings(ctl)) == 2  # max 2 rings per episode
+
+
+def test_pattern_parse():
+    import pytest
+    from ttywall.config import ConfigError, parse_bell_pattern
+
+    assert parse_bell_pattern("d", None) == (3, 60, 10)
+    assert parse_bell_pattern("d", {"count": 1, "every": 30}) == (1, 30, 10)
+    for bad in ({"count": 9}, {"every": 5}, {"max": 0}, {"x": 1}, {"count": True}):
+        with pytest.raises(ConfigError):
+            parse_bell_pattern("d", bad)
