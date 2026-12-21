@@ -267,7 +267,7 @@ good picture stays until it is forgotten.
 
 ## Smooth video (opt-in, one camera)
 
-A camera page with exactly one camera can ask for up to 10 pictures a second with `video: true` (YAML or import):
+A camera page with exactly one camera can ask for up to 10 pictures a second with `video: true` (YAML, import or the "smooth video" checkbox in the page editor):
 
 ```yaml
       scene: cameras
