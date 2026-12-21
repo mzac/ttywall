@@ -954,7 +954,10 @@ class ViewerRegistry:
                     self._gfx_stop(v)
                     v.last_grid = None
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
-                stamp = self.store.page_stamp(None if dash_kpi else self._page_sources(v.page))  # (the KPI strip reads any source) read before the render: a change made
+                srcs = self._page_sources(v.page)
+                if srcs is not None and dash_kpi:  # the KPI strip (#11) reads its cells' sources too
+                    srcs = srcs | {str(c.get("source") or "") for c in dash_kpi}
+                stamp = self.store.page_stamp(srcs)  # read before the render: a change made
                 # while drawing (an expiry) only costs one more render
                 jit = jitter_offset(now) if self._jitter_on(v.display_id) and penv is None else (0, 0)
                 key = key + (jit,)  # a new hour moves the picture: one more render

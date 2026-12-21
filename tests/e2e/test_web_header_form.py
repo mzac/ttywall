@@ -41,6 +41,21 @@ def test_header_form(server, size):
             assert pg.input_value("#dash-hdr-seconds") == ""
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             pg.click("#dash-cancel")
+            # the KPI strip has no form yet: a save from the editor keeps the cells set by YAML/API (#11)
+            kpi = [{"source": "edge", "fact": "load", "label": "load", "thresholds": {"crit": 90}}]
+            st = pg.evaluate("""([id, kpi]) => fetch('/api/v1/dashboards').then(r => r.json()).then(l => l.dashboards.find(o => o.id === id)).then(o => fetch('/api/v1/dashboards/' + id,
+                {method: 'PUT', credentials: 'same-origin', headers: {'Content-Type': 'application/json',
+                 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+                body: JSON.stringify(Object.assign({}, o.doc, {kpi: kpi}))})).then(r => r.status)""", [dash, kpi])
+            assert st in (200, 201)
+            pg.goto(base + "displays#dashboards"); pg.reload()  # the same URL: load the new layout data
+            pg.locator("#dashboards tbody tr", has_text=dash).locator("button:has-text('Edit')").click()
+            pg.select_option("#dash-hdr-clock", "right")
+            with pg.expect_navigation():
+                pg.click("#dash-form button[type=submit]")
+            got = pg.evaluate("fetch('/api/v1/dashboards').then(r => r.json())")
+            doc = next(o["doc"] for o in got["dashboards"] if o["id"] == dash)
+            assert doc["kpi"] == kpi and doc["header"]["clock"] == "right"
 
             pg.goto(base + "displays#add")
             pg.fill("#new-name", f"hdrwall{tag}"); pg.click("#create-key")

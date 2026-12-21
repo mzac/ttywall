@@ -820,7 +820,7 @@ def _render_page(
     area = root.sub(0, 1, cols, max(0, rows - 2))
     if area.h <= 0:
         return grid
-    if header_info.kpi and not header_info.identify and area.h >= 6 and cols >= 40:  # KPI strip (#11)
+    if header_info.kpi and not header_info.identify and area.h >= 7 and cols >= 40:  # KPI strip (#11): the body keeps six rows
         from ttywall.render.kpistrip import draw_kpi_strip
 
         draw_kpi_strip(area.sub(0, 0, cols, 1), store, header_info.kpi, header_info.now)

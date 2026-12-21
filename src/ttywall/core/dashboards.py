@@ -17,6 +17,33 @@ from ttywall.core.severity import Severity
 from ttywall.core.wxkinds import WX_KINDS
 
 
+class FrozenSpec(Mapping[str, Any]):
+    """A read-only, hashable mapping (nested mappings frozen too): a KPI cell travels in ``HeaderInfo``, which is part
+    of the viewer's render cache key and must hash (#11)."""
+
+    __slots__ = ("_d", "_h")
+
+    def __init__(self, doc: Mapping[str, Any]) -> None:
+        self._d = {str(k): FrozenSpec(v) if isinstance(v, Mapping) else (tuple(v) if isinstance(v, list) else v)
+                   for k, v in doc.items()}
+        self._h = hash(tuple(sorted(self._d.items())))
+
+    def __getitem__(self, k: str) -> Any:
+        return self._d[k]
+
+    def __iter__(self):
+        return iter(self._d)
+
+    def __len__(self) -> int:
+        return len(self._d)
+
+    def __hash__(self) -> int:
+        return self._h
+
+    def __repr__(self) -> str:
+        return f"FrozenSpec({self._d!r})"
+
+
 @dataclass(frozen=True)
 class Dashboard:
     id: str
@@ -53,7 +80,7 @@ def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboa
         theme=doc.get("theme"),
         screensaver=doc.get("screensaver"),
         header=dict(doc.get("header") or {}),
-        kpi=tuple(dict(k) for k in (doc.get("kpi") or ())),
+        kpi=tuple(FrozenSpec(k) for k in (doc.get("kpi") or ()) if isinstance(k, Mapping)),
         keys=keys,
         goto_key=_goto_key(f"dashboards.{did}", doc.get("goto_key"), keys),
     )

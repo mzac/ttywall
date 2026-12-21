@@ -897,7 +897,7 @@ Design: architecture.md sections 9 (M11) and 17.
   `dashboard`, `font`, `theme`, `schedules` live in `displays.<id>` / the `display_configs` object). Cross references are
   checked in `config._layout_objects` (unknown page, theme or dashboard raises `ConfigError`). Times are quoted `"HH:MM"`.
 - **`core/dashboards.py`**: `Dashboard` (`pages`, `every`, `rotate_pages`, `dwell`, `hold_on_problem` default on, `theme`,
-  `screensaver` (#556: default saver style for displays whose own style is `off`)), `effective_dashboard/effective_theme_name`, `holding_pages(store, config, pages)` (pages holding an unacknowledged crit),
+  `screensaver` (#556: default saver style for displays whose own style is `off`), `kpi` (#11: the KPI strip cells as hashable `FrozenSpec`s; `HeaderInfo.kpi`, drawn by `render/kpistrip.py` under the header when the body keeps six rows and the screen is 40 columns wide; the viewer's page stamp adds the cells' sources)), `effective_dashboard/effective_theme_name`, `holding_pages(store, config, pages)` (pages holding an unacknowledged crit),
   `font_cell(name)` and `grid_for_font((w, h), name)` (cell size from the Terminus name: `Uni2-Terminus24x12` is 12 wide, 24 high).
 - **`core/schedules.py`**: `Schedule`, `boundaries`, `ScheduleEngine(store, controller, config_getter, clock).evaluate(now)` and
   `explain(display, now)`. A boundary is applied to a display property (`screen`, `dashboard`, `page`, `theme`, `rotate`, `flash`)
