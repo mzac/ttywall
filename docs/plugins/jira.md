@@ -92,8 +92,9 @@ cycle of every field is read: **breached** (or a negative remaining time) is `sl
 problems. The worst field wins. Label `sla` (`breached` / `risk`) on the item, detail text "SLA breached", facts
 `sla_breached` and `sla_risk` (issues among the listed ones). Only issues that are listed (up to `max`) are judged, so
 keep `max` large enough for the SLA queue. Per queue the facts `<queue>_sla_breached` and `<queue>_sla_risk` count the
-same among that queue's listed issues. Issues in a status named in `on_hold_statuses` (e.g. Waiting for customer) count
-as acknowledged and their SLA is not judged. Without `sla_fields` nothing about SLAs is requested.
+same among that queue's listed issues. Issues in a status named in `on_hold_statuses` (e.g. Waiting for customer; case does
+not matter) count as acknowledged even with `acked_when: never`, their SLA is not judged, and they carry the label
+`state: on_hold` and "on hold" in the detail. A queue that failed or is `count_only` gets no per-queue SLA facts. Without `sla_fields` nothing about SLAs is requested.
 
 ## What counts as a problem
 
