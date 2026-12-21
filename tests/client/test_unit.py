@@ -44,7 +44,7 @@ def test_watchdog_counts_any_frame_and_expires():
 
 
 def test_backoff_sequence(tt):
-    assert [tt.backoff_delay(n) for n in range(0, 8)] == [1, 1, 2, 5, 10, 10, 10, 10]
+    assert [tt.backoff_delay(n) for n in range(0, 8)] == [1, 1, 2, 3, 5, 5, 5, 5]
 
 
 # -- WebSocket
@@ -515,3 +515,79 @@ def test_node_exporter_fetch_reads_loopback_and_refuses_redirects(tt, monkeypatc
             tt.fetch_node_exporter(f"http://127.0.0.1:{port}/moved", None)
     finally:
         srv.shutdown()
+
+
+# -- reconnect after a server restart (#657): fake clock, no real waiting
+def _reconnect_run(tt, tmp_path, monkeypatch, back_at):
+    """Simulate the client's wait loop; the server's port answers from `back_at` seconds. Returns when it retried."""
+    s, _ = tt.load_settings(["--server", "https://192.0.2.10:8443", "--tty", str(tmp_path / "tty")])
+    (tmp_path / "tty").write_text("")
+    now = [0.0]
+    probes = []
+
+    async def probe(target):
+        probes.append(now[0])
+        return now[0] >= back_at
+
+    c = tt.Client(s, tt.Tty(str(tmp_path / "tty"), "black"), probes=False, clock=lambda: now[0], tcp_probe=probe)
+
+    async def fake_sleep(seconds):
+        now[0] += seconds
+
+    async def no_draw(data):
+        pass
+
+    monkeypatch.setattr(c, "_sleep", fake_sleep)
+    monkeypatch.setattr(c, "_draw", no_draw)
+    monkeypatch.setattr(tt, "sd_notify", lambda *a: None)
+
+    async def go():
+        attempt = 0
+        while True:
+            attempt += 1
+            await c.disconnected(tt.backoff_delay(attempt))
+            if now[0] >= back_at:
+                return now[0], probes
+    return asyncio.run(go())
+
+
+@pytest.mark.parametrize("back_at", [7, 12, 30])
+def test_server_back_is_reconnected_within_the_target(tt, tmp_path, monkeypatch, back_at):
+    t, probes = _reconnect_run(tt, tmp_path, monkeypatch, back_at)
+    assert back_at <= t <= back_at + 1.01 and t - back_at < 10
+    assert all(b - a >= 1.0 for a, b in zip(probes, probes[1:]))   # one probe a second at most: no tight loop
+
+
+def test_wait_never_exceeds_five_seconds(tt):
+    assert max(tt.backoff_delay(n) for n in range(1, 40)) == 5
+
+
+def test_port_that_answers_all_along_does_not_shorten_the_wait(tt, tmp_path, monkeypatch):
+    """A reverse proxy in front, or a server that refuses this display: the port answers, but the full wait runs."""
+    s, _ = tt.load_settings(["--server", "https://192.0.2.10:8443", "--tty", str(tmp_path / "tty")])
+    (tmp_path / "tty").write_text("")
+    now = [0.0]
+    up = [True]
+
+    async def probe(target):
+        return up[0]
+
+    c = tt.Client(s, tt.Tty(str(tmp_path / "tty"), "black"), probes=False, clock=lambda: now[0], tcp_probe=probe)
+
+    async def fake_sleep(seconds):
+        now[0] += seconds
+
+    async def no_draw(data):
+        pass
+
+    monkeypatch.setattr(c, "_sleep", fake_sleep)
+    monkeypatch.setattr(c, "_draw", no_draw)
+    monkeypatch.setattr(tt, "sd_notify", lambda *a: None)
+    asyncio.run(c.disconnected(5))
+    assert now[0] == 5
+    up[0] = False                      # port closes during the next wait, then answers again: retried at once
+    asyncio.run(c.disconnected(5))
+    assert now[0] == 10
+    up[0] = True
+    asyncio.run(c.disconnected(5))
+    assert now[0] == 11

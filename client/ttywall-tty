@@ -40,7 +40,7 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Awaitable
 from urllib.parse import urlsplit
 
 VERSION = "1.0.0"
@@ -52,7 +52,8 @@ FRAME_TIMEOUT = 10.0
 GFX_DEFAULT_FPS = 20.0
 KEYS_PER_SECOND = 20.0  # the most K frames a second (wire.md 4.3)
 ESC_WAIT = 0.05  # a lone Esc is told from the start of a sequence after this long
-BACKOFF = (1, 2, 5, 10)
+BACKOFF = (1, 2, 3, 5)  # capped at 5 s: a restarted server is back within the 10 s target (#657)
+PROBE_TIMEOUT = 0.8  # one TCP connect per second while waiting, to retry early once the port answers
 STATUS_INTERVAL = 30.0
 NODE_EXPORTER_EVERY = 25.0  # seconds between reads of a local node_exporter (health_source, #16)
 NET_REPORT_EVERY = 300.0  # seconds between the network checks reported in S while connected (#310)
@@ -125,8 +126,18 @@ class FrameWatchdog:
         return self.age() > self.timeout
 
 
+async def tcp_reachable(target: "Target") -> bool:
+    """True when the server's port accepts a TCP connection (nothing is sent; no TLS, no request)."""
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(target.host, target.port), PROBE_TIMEOUT)
+    except (OSError, asyncio.TimeoutError):
+        return False
+    w.transport.abort()
+    return True
+
+
 def backoff_delay(attempt: int) -> int:
-    """attempt is 1-based: 1, 2, 5, 10, 10, ..."""
+    """attempt is 1-based: 1, 2, 3, 5, 5, ..."""
     return BACKOFF[min(max(attempt, 1), len(BACKOFF)) - 1]
 
 
@@ -2547,6 +2558,7 @@ class Client:
                  wall: Callable[[], float] = time.time, status_interval: float = STATUS_INTERVAL,
                  frame_timeout: float = FRAME_TIMEOUT, backoff: Callable[[int], float] = backoff_delay,
                  probes: bool = True, say: Callable[[str], None] | None = None,
+                 tcp_probe: "Callable[[Target], Awaitable[bool]] | None" = None,
                  graphics: Callable[[], "tuple[Graphics | None, str]"] | None = None) -> None:
         self.s = settings
         self._open_graphics = graphics or (lambda: open_graphics(settings, tty))
@@ -2560,6 +2572,8 @@ class Client:
         self.frame_timeout = frame_timeout
         self._backoff = backoff
         self._probes = probes
+        self._tcp_probe = tcp_probe or tcp_reachable
+        self._port_down = False  # the last TCP probe found the server's port closed (kept across waits)
         self._net: dict[str, bool | None] = {}  # last result of net_checks, kept across DISCONNECTED screens
         self._net_check: asyncio.Future | None = None  # at most one check in flight
         self._net_next = 0.0
@@ -3244,6 +3258,20 @@ class Client:
             await self._draw(render_disconnected(info, self._wall(), self.cols, self.rows, notice_only=dim))
             sd_notify("WATCHDOG=1")
             await self._sleep(min(1.0, remaining))
+            if self.stop.is_set() or end - self._clock() <= 0:
+                break
+            # One cheap TCP connect a second: retry at once when the server's port answers again after it was seen
+            # closed. A port that answers all along (a reverse proxy in front, a server that refuses or rate-limits
+            # this display) does not cut the wait short, so such a server is not retried every second.
+            try:
+                up = bool(await self._tcp_probe(self.target))
+            except Exception:
+                continue
+            if not up:
+                self._port_down = True
+            elif self._port_down:
+                self._port_down = False
+                break
 
     def _poll_net(self) -> dict[str, bool | None]:
         """Clock, gateway and DNS checks in a thread, at most every 5 s and one at a time (a hanging DNS lookup
