@@ -102,7 +102,8 @@ frame is a difference against what the display really has. For a display on a sl
 budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames_total`, `_bytes_total`, `_fallbacks_total`.
 
 The byte budget is also a hint to the saver (`density`): below the default 32 kB/s `rain`, `starfield` and `flyby` thin
-themselves (fewer streams, stars and objects, down to a fifth) instead of only dropping frames.
+themselves (fewer streams, stars and objects, down to a fifth) instead of only dropping frames. A new budget starts the
+saver again with the new density; the preview on the Displays page uses the display's budget too.
 
 ## Heavy savers and measured cost
 

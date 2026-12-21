@@ -933,7 +933,11 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     else:
         theme = _theme_arg(ctx, body)
     profile = T.apply_profile(LINUX, theme)
-    saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, label=str(body.get("display") or ""))
+    density = 1.0
+    if body.get("display") is not None:  # the display's byte budget thins the saver there: show it as it will look
+        did = str(body["display"])
+        density = savers.density_for(ss.settings(ctx.config_getter(), did, ctx.store.display_state(did)).max_kbytes, ss.DEFAULT_KBYTES)
+    saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, density=density, label=str(body.get("display") or ""))
     for _ in range(SAVER_PREVIEW_TICKS):
         saver.step()
     grid = Grid(cols, rows)
