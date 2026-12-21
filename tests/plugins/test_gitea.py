@@ -210,10 +210,10 @@ async def test_runs_latest_finished(gt):
     assert "SECRET-RUN-TITLE" not in repr(snap)
 
 
-async def test_forgejo_tasks_fallback_and_default_branch_once(gt):
-    gt.tasks_only = True
+async def test_tasks_fallback_and_default_branch_once(gt):
+    gt.flavour = "tasks"
     gt.default_branch["example-org/app"] = "trunk"
-    gt.runs["example-org/app"] = [run(9, "failure", branch="trunk")]
+    gt.runs["example-org/app"] = [run(9, "failure", branch="trunk"), run(10, "success", branch="other")]
     p = plugin()
     h = Harness(p, {"url": gt.url, "actions": ["example-org/app"]}, {"token": TOKEN})
     try:
@@ -221,8 +221,34 @@ async def test_forgejo_tasks_fallback_and_default_branch_once(gt):
         await p.poll(h.ctx)
     finally:
         await h.sessions.close()
-    assert by_key(a)["run/example-org/app/actions@trunk"].severity is Severity.WARN
+    assert by_key(a)["run/example-org/app/actions@trunk"].severity is Severity.WARN  # the other branch is not taken
     assert [x for _, x in gt.requests].count("/api/v1/repos/example-org/app") == 1
+
+
+async def test_tasks_are_jobs_grouped_per_run(gt):
+    gt.flavour = "tasks"
+    gt.runs["example-org/app"] = [
+        run(20, "success", job="lint", number=7), run(21, "failure", job="test", number=7),  # one job failed
+        run(30, "success", job="lint", number=8), run(31, "running", job="test", number=8),  # still running
+    ]
+    k = by_key(await poll(plugin(), gt, actions=["example-org/app"]))
+    assert k["run/example-org/app/actions@main"].labels["result"] == "failure"
+    gt.runs["example-org/app"].append(run(22, "success", job="test", number=7))  # the failed job re-run
+    k = by_key(await poll(plugin(), gt, actions=["example-org/app"]))
+    assert k["run/example-org/app/actions@main"].labels["result"] == "success"
+    gt.runs["example-org/app"] = [run(40, "skipped", job="lint", number=9), run(41, "success", job="test", number=9)]
+    k = by_key(await poll(plugin(), gt, actions=["example-org/app"]))
+    assert k["run/example-org/app/actions@main"].severity is Severity.OK  # a skipped job in a good run
+
+
+async def test_forgejo_runs_are_filtered_by_branch_here(gt):
+    gt.flavour = "forgejo"  # Forgejo 12+: /actions/runs has no branch filter, the branch is "prettyref"
+    gt.runs["example-org/app"] = [run(5, "failure", branch="dev"), run(4, "success"), run(3, "failure")]
+    k = by_key(await poll(plugin(), gt, actions=["example-org/app", "example-org/app dev"]))
+    assert k["run/example-org/app/actions@main"].severity is Severity.OK
+    assert k["run/example-org/app/actions@main"].since is not None
+    assert k["run/example-org/app/actions@dev"].labels["result"] == "failure"
+    assert all("/actions/tasks" not in x for _, x in gt.requests)
 
 
 async def test_actions_not_available(gt):

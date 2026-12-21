@@ -82,11 +82,15 @@ and `unassigned_after` for timing.
 ## Actions runs
 
 `actions` lines: `owner/repo [branch]` (without a branch, the repository's default branch, looked up again hourly).
-The latest **finished** run on the branch (`GET /repos/{owner}/{repo}/actions/runs`, and where a server answers 404 for
-that, Forgejo's `.../actions/tasks`): `failure` is `ci_failed` (warn), `cancelled` and `skipped` are `ci_cancelled`
-(info), `success` is ok; a run still running or waiting does not hide the last result. Item
-`run/<repo>/actions@<branch>`; facts `runs_failed` and `runs_total`. A repository that cannot be read, or a server
-without the runs list (older than Gitea 1.24 / Forgejo 7), gives an unknown item for that line only; a branch with no
+The latest **finished** run on the branch: `GET /repos/{owner}/{repo}/actions/runs` (Gitea 1.25 and later, filtered
+by branch on the server; Forgejo 12 and later, filtered by branch here), and where a server answers 404 for that
+(Gitea 1.23 and 1.24, Forgejo 8 to 11), `.../actions/tasks`, which lists jobs: the jobs of one run are taken together
+(the newest attempt of each job counts), so one failed job makes the run a failure. Only the newest 50 runs (or jobs)
+of the repository are read, so a branch with little activity next to busy ones may show `none`. `failure` is
+`ci_failed` (warn), `cancelled`, and a run whose jobs were all skipped, is `ci_cancelled` (info), `success` is ok; a
+run still running or waiting does not hide the last result. Item `run/<repo>/actions@<branch>`; facts `runs_failed`
+and `runs_total`. A repository that cannot be read, or a server without either list (older than Gitea 1.23 /
+Forgejo 8, or Actions turned off for the repository), gives an unknown item for that line only; a branch with no
 finished run gives an info item with the result `none`. Run titles are never kept.
 
 ## What counts as a problem

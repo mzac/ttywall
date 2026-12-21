@@ -47,7 +47,7 @@ DEFAULT_PRIORITY_MAP = {
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 FAILED = {"failure", "failed", "timed_out", "error"}
 OTHER = {"cancelled", "canceled", "skipped", "aborted"}
-UNFINISHED = {"running", "waiting", "blocked", "queued", "pending", "in_progress", "unknown", ""}
+UNFINISHED = {"running", "waiting", "blocked", "queued", "pending", "requested", "in_progress", "unknown", ""}
 
 
 def _bad_path(value: str) -> bool:
@@ -324,45 +324,73 @@ class GiteaPlugin(Plugin):
             return name
         return hit[0] if hit is not None else "main"
 
+    @staticmethod
+    def _latest_finished(rows: list[Mapping[str, Any]], branch: str) -> tuple[str, float | None] | None:
+        """(result, finished at) of the newest finished run on ``branch``, or None. Rows are runs (Gitea 1.25+:
+        ``status`` + ``conclusion``, ``head_branch``; Forgejo 12+: ``status``, ``prettyref``) or, from
+        ``actions/tasks``, jobs (``run_number`` groups the jobs of one run, the newest attempt of a job counts)."""
+        groups: dict[Any, dict[Any, Mapping[str, Any]]] = {}
+        for r in rows:
+            if (r.get("head_branch") or r.get("prettyref")) != branch:  # neither server filters every list by branch
+                continue
+            run_id = r.get("run_number") or r.get("index_in_repo") or r.get("id")
+            job = (r.get("workflow_id"), r.get("name")) if "run_number" in r and "name" in r else None
+            jobs = groups.setdefault(run_id, {})
+            old = jobs.get(job)
+            if old is None or int(r.get("id") or 0) > int(old.get("id") or 0):
+                jobs[job] = r
+        order = sorted(groups.items(), key=lambda g: max(int(r.get("id") or 0) for r in g[1].values()), reverse=True)
+        for _, jobs in order:
+            results = [str(r.get("conclusion") or r.get("status") or "").lower() for r in jobs.values()]
+            if any(x in UNFINISHED for x in results):
+                continue  # still running: it does not hide the last result
+            if any(x in FAILED for x in results):
+                result = "failure"
+            elif any(x in OTHER and x != "skipped" for x in results):
+                result = "cancelled"
+            elif all(x == "skipped" for x in results):
+                result = "skipped"
+            else:
+                result = "success" if "success" in results else results[0]
+            at = None
+            for r in jobs.values():
+                for f in ("completed_at", "stopped", "updated_at", "updated", "started_at", "run_started_at",
+                          "created_at", "created"):
+                    t = parse_iso(r.get(f)) if isinstance(r.get(f), str) and r.get(f) else None
+                    if t:
+                        at = max(at or 0.0, t.timestamp())
+                        break
+            return result, at
+        return None
+
     async def _runs(self, ctx: Context, line: Mapping[str, str], o: T.Options) -> list[Item]:
         repo = line["repo"]
         branch = line["branch"] or await self._default_branch_of(ctx, repo)
         base = f"/repos/{quote(repo, safe='/')}/actions"
-        params = {"branch": branch, "limit": "20"}
-        status, body, _ = await self._get(ctx, f"{base}/runs", params)
-        if status == 404:  # Forgejo lists runs as "tasks"
-            status, body, _ = await self._get(ctx, f"{base}/tasks", params)
+        status, body, _ = await self._get(ctx, f"{base}/runs", {"branch": branch, "limit": str(MAX_ROWS)})
+        if status == 404:  # Gitea 1.23/1.24 and Forgejo 8-11 list only the jobs ("tasks")
+            status, body, _ = await self._get(ctx, f"{base}/tasks", {"limit": str(MAX_ROWS)})
         key = f"run/{repo}/actions@{branch}"
         labels = {"kind": "run", "repo": repo, "workflow": "actions", "branch": branch}
         if status != 200:
             return [Item(f"{key}/error", f"{repo} {branch}", Severity.UNKNOWN,
-                         f"{self._refused(repo, status)} (Actions need Gitea 1.24 or Forgejo 7)"[:120],
+                         f"{self._refused(repo, status)} (Actions need Gitea 1.23 or Forgejo 8)"[:120],
                          labels={**labels, "result": "?"})]
         try:
-            runs = [r for r in body["workflow_runs"] if isinstance(r, dict)]
-            runs = [r for r in runs if (r.get("head_branch") or branch) == branch]
-            runs.sort(key=lambda r: int(r.get("id") or 0), reverse=True)
-            done = [r for r in runs if str(r.get("conclusion") or r.get("status") or "").lower() not in UNFINISHED]
-            run = done[0] if done else None
-            result = str(run.get("conclusion") or run.get("status")).lower() if run else ""
-            at = None
-            if run:
-                for f in ("completed_at", "stopped", "updated_at", "started_at", "run_started_at", "created_at"):
-                    at = parse_iso(run.get(f)) if run.get(f) else None
-                    if at:
-                        break
+            rows = [r for r in body["workflow_runs"] or [] if isinstance(r, dict)]
+            found = self._latest_finished(rows, branch)
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from the server (runs)") from None
-        if run is None:
+        if found is None:
             return [Item(key, f"{repo} actions", Severity.INFO, "no finished run", labels={**labels, "result": "none"})]
+        result, at = found
         sev = Severity.OK
         if result in FAILED:
             sev = Severity.parse(o.severity.get("ci_failed") or "warn")
         elif result in OTHER:
             sev = Severity.parse(o.severity.get("ci_cancelled") or "info")
         norm = "failure" if result in FAILED else "cancelled" if result in OTHER else result
-        return [Item(key, f"{repo} actions", sev, norm, since=at.timestamp() if at else None,
-                     labels={**labels, "result": norm})]
+        return [Item(key, f"{repo} actions", sev, norm, since=at, labels={**labels, "result": norm})]
 
     # ---- the poll -------------------------------------------------------------------------------------------
 

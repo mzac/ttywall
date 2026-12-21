@@ -27,9 +27,34 @@ def issue(repo: str, number: int, title: str, created: str, labels: tuple[str, .
     return d
 
 
-def run(rid: int, status: str, branch: str = "main", when: str = "2027-01-15T07:00:00Z") -> dict[str, Any]:
-    return {"id": rid, "status": status, "head_branch": branch, "created_at": when, "updated_at": when,
+def run(rid: int, status: str, branch: str = "main", when: str = "2027-01-15T07:00:00Z", job: str = "build",
+        number: int | None = None) -> dict[str, Any]:
+    """One run (Gitea 1.25 / Forgejo 12 ``actions/runs``) or one job of a run (``actions/tasks``; ``number`` groups
+    the jobs of one run). Rendered in the shape of the server flavour by ``FakeGitea``."""
+    return {"id": rid, "status": status, "branch": branch, "when": when, "job": job,
+            "number": rid if number is None else number}
+
+
+FINISHED = {"success", "failure", "cancelled", "skipped"}
+
+
+def as_gitea_run(r: dict[str, Any]) -> dict[str, Any]:
+    done = r["status"] in FINISHED
+    return {"id": r["number"], "run_number": r["number"], "status": "completed" if done else "in_progress",
+            "conclusion": r["status"] if done else "", "head_branch": r["branch"], "started_at": r["when"],
+            "completed_at": r["when"] if done else None, "display_title": "SECRET-RUN-TITLE"}
+
+
+def as_forgejo_run(r: dict[str, Any]) -> dict[str, Any]:
+    return {"id": r["number"] + 1000, "index_in_repo": r["number"], "status": r["status"], "prettyref": r["branch"],
+            "created": r["when"], "updated": r["when"], "stopped": r["when"] if r["status"] in FINISHED else None,
             "title": "SECRET-RUN-TITLE"}
+
+
+def as_task(r: dict[str, Any]) -> dict[str, Any]:
+    return {"id": r["id"], "name": r["job"], "run_number": r["number"], "workflow_id": "ci.yml",
+            "status": r["status"], "head_branch": r["branch"], "created_at": r["when"], "updated_at": r["when"],
+            "run_started_at": r["when"], "display_title": "SECRET-RUN-TITLE"}
 
 
 class FakeGitea(FakeBase):
@@ -40,7 +65,9 @@ class FakeGitea(FakeBase):
         self.no_total = False
         self.totals: int | None = None
         self.runs: dict[str, list[dict[str, Any]]] = {}  # repo -> runs
-        self.tasks_only = False  # Forgejo: /actions/runs is a 404, /actions/tasks answers
+        # gitea: /actions/runs with branch filter (Gitea 1.25+); forgejo: /actions/runs without a branch filter
+        # (Forgejo 12+); tasks: only /actions/tasks, one row per job (Gitea 1.23/1.24, Forgejo 8-11)
+        self.flavour = "gitea"
         self.no_actions = False
         self.default_branch: dict[str, str] = {}
         self.hidden: set[str] = set()
@@ -79,10 +106,17 @@ class FakeGitea(FakeBase):
             if rest == ["issues"]:
                 return self._list(q, owner=None, repo=repo)
             if rest[0] == "actions" and len(rest) == 2 and rest[1] in ("runs", "tasks"):
-                if self.no_actions or (rest[1] == "runs" and self.tasks_only) or repo not in self.runs:
+                if self.no_actions or (rest[1] == "runs" and self.flavour == "tasks") or repo not in self.runs:
                     return web.json_response({"message": "not found"}, status=404)
-                rows = [r for r in self.runs[repo] if r["head_branch"] == q.get("branch", r["head_branch"])]
-                return web.json_response({"workflow_runs": rows[: int(q.get("limit", "20"))], "total_count": len(rows)})
+                rows = sorted(self.runs[repo], key=lambda r: r["id"], reverse=True)
+                if rest[1] == "tasks":
+                    out = [as_task(r) for r in rows]
+                elif self.flavour == "forgejo":  # no branch filter, one row per run
+                    out = [as_forgejo_run(r) for r in rows if r["job"] == "build"]
+                else:
+                    out = [as_gitea_run(r) for r in rows
+                           if r["job"] == "build" and r["branch"] == q.get("branch", r["branch"])]
+                return web.json_response({"workflow_runs": out[: int(q.get("limit", "30"))], "total_count": len(out)})
         return web.json_response({"message": "not found"}, status=404)
 
     def _list(self, q: Any, owner: str | None, repo: str | None) -> web.StreamResponse:
