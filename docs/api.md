@@ -239,7 +239,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /pages` returns 200: `pages`
 
-`POST /pages/clock-preview` body: `graphics`, `width`
+`POST /pages/clock-preview` body: `graphics` (required), `width`
 
 `POST /pages/clock-preview` returns 200: `png`, `width`, `height`
 
@@ -355,7 +355,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /plugins/{id}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
 
-`PUT /plugins/{id}` body: `type`, `config`, `secrets`, `enabled`
+`PUT /plugins/{id}` body: `type`, `config`, `secrets`, `secret_moves`, `enabled`
 
 `PUT /plugins/{id}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
 
@@ -365,7 +365,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `DELETE /plugins/{id}` returns 200: `deleted`, `removed_boxes`
 
-`POST /plugins/{id}/choices` body: `field` (required), `type`, `config`, `secrets`
+`POST /plugins/{id}/choices` body: `field` (required), `type`, `config`, `secrets`, `secret_moves`
 
 `POST /plugins/{id}/choices` returns 200: `choices`, `truncated`
 
@@ -379,7 +379,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `DELETE /plugins/{id}/secrets/{name}` returns 200: `id`, `type`, `enabled`, `origin`, `locked`, `locked_reason`, `config`, `options`, `secret_refs`, `secrets_missing`, `secrets`, `state`, `last_ok`, `last_error`, `age`, `items`, `builtin`, `id_taken`
 
-`POST /plugins/{id}/test` body: `type`, `config`, `secrets`
+`POST /plugins/{id}/test` body: `type`, `config`, `secrets`, `secret_moves`
 
 `POST /plugins/{id}/test` returns 200: `ok`, `message`, `supported`, `field`
 
@@ -423,7 +423,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | POST | `/screensaver/preview` | admin | A screensaver (style rain or starfield) drawn at a size or a display's size, in a theme |
 
-`POST /screensaver/preview` body: `style` (required), `display`, `cols`, `rows`, `theme`
+`POST /screensaver/preview` body: `style` (required), `display`, `theme_doc`, `cols`, `rows`, `theme`
 
 `POST /screensaver/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `style`
 
@@ -548,7 +548,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /timers` returns 200: `timers`, `now`, `time`, `sources`, `events`
 
-`POST /timers/quick` body: `label` (required), `minutes`, `seconds`, `source`
+`POST /timers/quick` body: `label`, `minutes`, `seconds`, `source`
 
 `POST /timers/quick` returns 201: `ok`, `key`
 
@@ -568,6 +568,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `GET /tls` returns 200: `current`, `next`, `announced_now`, `not_announced`
 
 `POST /tls/activate` returns 200: `current`, `next`, `announced_now`, `not_announced`
+
+`POST /tls/next` body: `cert`, `key`
 
 `POST /tls/next` returns 201: `current`, `next`, `announced_now`, `not_announced`
 

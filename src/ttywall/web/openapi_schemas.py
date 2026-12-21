@@ -361,9 +361,11 @@ PENDING: frozenset[str] = frozenset()
 _SECRETS: Schema = {"type": "object", "additionalProperties": STR,
                     "description": "Typed secret values for this call, by secret name (write-only)"}
 _VALUE = obj("value", value={"type": "string", "description": "The secret; write-only, never returned"})
+_MOVES: Schema = {"type": "object", "additionalProperties": nullable(STR),
+                  "description": "Stored row secrets of reordered or removed rows: new name -> old name or null"}
 _FORM = dict(type=STR, config={"type": "object", "additionalProperties": True,
                                "description": "The unsaved form's options (the stored ones when absent)"},
-             secrets=_SECRETS)
+             secrets=_SECRETS, secret_moves=_MOVES)
 _SEV: Schema = {"type": "string", "enum": ["info", "warn", "crit"]}
 _ROLE: Schema = {"type": "string", "enum": ["admin", "viewer"]}
 _SIZE = dict(cols=INT, rows=INT, theme=STR)
@@ -390,6 +392,8 @@ REQUESTS: dict[str, Schema] = {
     "POST /displays/{id}/command": obj("command", command=STR, on=BOOL, page=STR, dashboard=STR, theme=STR, mode=STR,
                                        font=STR, camera=STR, seconds=NUM, screensaver=STR),
     "PUT /flashing": obj("on", on=BOOL),
+    "POST /tls/next": obj(cert={"type": "string", "description": "PEM certificate (generated when absent)"},
+                          key={"type": "string", "description": "PEM private key (write-only)"}),
     "PUT /pages/{id}": _Y, "PUT /dashboards/{id}": _Y, "PUT /schedules/{id}": _Y, "PUT /themes/{id}": _Y,
     "POST /pages/delete": obj("ids", ids=arr(STR)),
     "POST /pages/{id}/rename": obj("to", to=STR),
@@ -397,15 +401,15 @@ REQUESTS: dict[str, Schema] = {
     "PUT /pages/{id}/secrets/{name}": _VALUE,
     "POST /pages/preview": obj("page", page={"description": "A page document, or the name of a stored page"},
                                page_id=STR, **_SIZE),
-    "POST /pages/clock-preview": obj(graphics=_Y, width=INT),
+    "POST /pages/clock-preview": obj("graphics", graphics=_Y, width=INT),
     "POST /pages/template-preview": obj("text", text=STR),
     "POST /pages/layout": obj("op", op=STR, page=_Y, index=INT, widget=STR, at=arr(INT), gravity=BOOL, direction=STR,
                               edge=STR, sizes=STR, display=STR, **_SIZE),
     "POST /themes/preview": obj(page={"description": "A page document, or the name of a stored page"}, **_SIZE,
                                 theme_doc=_Y),
-    "POST /screensaver/preview": obj("style", style=STR, display=STR, **_SIZE),
+    "POST /screensaver/preview": obj("style", style=STR, display=STR, theme_doc=_Y, **_SIZE),
     "POST /plugins": obj("id type", id=STR, type=STR, config=_Y, enabled=BOOL, secrets=_SECRETS),
-    "PUT /plugins/{id}": obj(type=STR, config=_Y, secrets=_SECRETS, enabled=BOOL),
+    "PUT /plugins/{id}": obj(type=STR, config=_Y, secrets=_SECRETS, secret_moves=_MOVES, enabled=BOOL),
     "PATCH /plugins/{id}": obj("enabled", enabled=BOOL),
     "PUT /plugins/{id}/secrets/{name}": _VALUE,
     "POST /plugins/{id}/test": obj(**_FORM),
@@ -415,7 +419,7 @@ REQUESTS: dict[str, Schema] = {
     "POST /settings/mqtt/test": obj(settings=_Y, secrets=_SECRETS),
     "POST /config/import": obj("yaml", yaml=STR, replace=BOOL, dry_run=BOOL),
     "POST /config/history/{rev}/revert": obj(dry_run=BOOL),
-    "POST /timers/quick": obj("label", label=STR, minutes=NUM, seconds=NUM, source=STR),
+    "POST /timers/quick": obj(label=STR, minutes=NUM, seconds=NUM, source=STR),
     "POST /timers/{source}/{id}/{action}": obj(seconds=NUM, minutes=NUM, label=STR),
     "POST /system/backups": obj(passphrase=STR),
     "PUT /system/backups/schedule": obj("enabled time keep", enabled=BOOL, time=STR, keep=INT),
