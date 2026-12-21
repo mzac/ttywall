@@ -74,7 +74,7 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
         if isinstance(g, dict) and g.get("scene") == "cameras":
             for raw in g.get("cameras") or []:
                 try:
-                    e = parse_entry(raw)
+                    e = parse_entry(raw, video=True)   # names only; intervals were checked at load (#283)
                 except ValueError:
                     continue
                 add(e.source, e.camera, e.label)

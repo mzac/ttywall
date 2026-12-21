@@ -260,7 +260,7 @@ def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name:
     box = area.box("single", page_name.upper(), "", W.C_CYAN)
     for i, raw in enumerate(cams[:max(0, box.h)]):
         try:
-            c = parse_entry(raw)
+            c = parse_entry(raw, video=True)   # names only; the page's intervals were checked at load (#283)
         except ValueError:
             continue
         src, cid = c.source, c.camera
@@ -291,7 +291,7 @@ def _draw_camera_tiles(area: Canvas, cams: Any, graphics: Mapping[str, Any], pag
     entries = []
     for raw in cams[:9]:
         try:
-            entries.append(parse_entry(raw))
+            entries.append(parse_entry(raw, video=True))   # interval checked at load; a video page may go to 0.1
         except ValueError:
             continue
     layout = str(graphics.get("layout", "auto"))

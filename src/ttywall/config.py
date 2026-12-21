@@ -572,7 +572,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             # layout custom: the grid [columns, rows] the entries' ``at`` [x, y, w, h] are in cells of
                             "grid": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}},
                             "fit": {"enum": ["fit", "fill"]},
-                            "interval": {"type": "number", "minimum": 0.5, "maximum": 3600},
+                            "interval": {"type": "number", "minimum": 0.1, "maximum": 3600},   # below 0.5: needs video
+                            "video": {"type": "boolean"},   # #283: one camera, up to 10 pictures a second (opt-in)
                             "captions": {"type": "boolean"},
                             "sharpen": {"type": "boolean"},
                             "resolution": {"enum": ["auto", "full", "half"]},

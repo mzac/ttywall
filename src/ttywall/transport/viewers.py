@@ -22,7 +22,7 @@ from ttywall.config import Config
 from ttywall.control.metrics import Metrics
 from ttywall.core import dashboards as dash
 from ttywall.core.keyboard import VIEWER_PREFIX  # noqa: F401  re-exported: registry id of an SSH pty viewer (#266)
-from ttywall.core.camentry import CamEntry, parse_entry, parse_grid, reading_order
+from ttywall.core.camentry import MIN_INTERVAL, VIDEO_MIN_INTERVAL, CamEntry, parse_entry, parse_grid, reading_order
 from ttywall.plugins._adsb import home_of
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
@@ -1518,7 +1518,7 @@ class ViewerRegistry:
         cams = []
         for raw in g.get("cameras") or []:
             try:
-                e = parse_entry(raw)
+                e = parse_entry(raw, video=bool(g.get("video")))
             except ValueError:
                 continue
             if e.source in self.store.source_ids():
@@ -1536,7 +1536,9 @@ class ViewerRegistry:
         except ValueError:
             grid = (12, 8)
         return {"cameras": cams, "grid": grid, "layout": layout, "fit": g.get("fit", "fit"),
-                "interval": float(g.get("interval", 2.0)), "captions": bool(g.get("captions", True)),
+                "interval": max(VIDEO_MIN_INTERVAL if g.get("video") and len(cams) == 1 else MIN_INTERVAL,
+                                float(g.get("interval", 2.0))),
+                "captions": bool(g.get("captions", True)),
                 "sharpen": bool(g.get("sharpen", False)), "resolution": g.get("resolution", "auto"),
                 "tolerance": int(g.get("tolerance", 8)), "title": v.page}
 

@@ -11,6 +11,7 @@ KEYS = ("source", "camera", "label", "interval", "fit", "rotate", "crop", "sharp
 GRID_DEFAULT = (12, 8)
 GRID_MAX = 24
 MIN_INTERVAL, MAX_INTERVAL = 0.5, 60.0
+VIDEO_MIN_INTERVAL = 0.1     # page option ``video: true`` (docs/design/camera-video.md): up to 10 pictures a second
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ def _num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def parse_entry(raw: Any, where: str = "camera") -> CamEntry:
+def parse_entry(raw: Any, where: str = "camera", video: bool = False) -> CamEntry:
     """A ``CamEntry`` from a string or mapping. Raises ``ValueError`` with a message starting with ``where``."""
     if isinstance(raw, str):
         raw = {"camera": raw}
@@ -53,8 +54,10 @@ def parse_entry(raw: Any, where: str = "camera") -> CamEntry:
     if not isinstance(label, str) or len(label) > 60:
         raise ValueError(f"{where}.label: text of at most 60 characters")
     interval = raw.get("interval")
-    if interval is not None and (not _num(interval) or not MIN_INTERVAL <= interval <= MAX_INTERVAL):
-        raise ValueError(f"{where}.interval: seconds from {MIN_INTERVAL:g} to {MAX_INTERVAL:g}")
+    lo = VIDEO_MIN_INTERVAL if video else MIN_INTERVAL
+    if interval is not None and (not _num(interval) or not lo <= interval <= MAX_INTERVAL):
+        raise ValueError(f"{where}.interval: seconds from {lo:g} to {MAX_INTERVAL:g}"
+                         + ("" if video else " (below 0.5 needs 'video: true' on a one-camera page)"))
     fit = raw.get("fit")
     if fit is not None and fit not in ("fit", "fill"):
         raise ValueError(f"{where}.fit: allowed: fit, fill")
@@ -84,8 +87,8 @@ def parse_entry(raw: Any, where: str = "camera") -> CamEntry:
                     raw.get("sharpen"), raw.get("caption"), at)
 
 
-def parse_entries(raw: Any, where: str = "cameras") -> list[CamEntry]:
-    return [parse_entry(c, f"{where}.{i}") for i, c in enumerate(raw or [])]
+def parse_entries(raw: Any, where: str = "cameras", video: bool = False) -> list[CamEntry]:
+    return [parse_entry(c, f"{where}.{i}", video) for i, c in enumerate(raw or [])]
 
 
 def parse_grid(raw: Any, where: str = "graphics.grid") -> tuple[int, int]:
@@ -101,7 +104,16 @@ def parse_grid(raw: Any, where: str = "graphics.grid") -> tuple[int, int]:
 def parse_camera_page(g: Mapping[str, Any], where: str = "graphics") -> tuple[list[CamEntry], tuple[int, int]]:
     """The entries and grid of a camera page's ``graphics`` option, with the checks of ``layout: custom`` (every
     camera has ``at``, inside the grid, no two overlapping). Raises ``ValueError`` naming the entry."""
-    entries = parse_entries(g.get("cameras"), f"{where}.cameras")
+    video = g.get("video", False)
+    if not isinstance(video, bool):
+        raise ValueError(f"{where}.video: true or false")
+    n = len(g.get("cameras") or [])
+    if video and n != 1:
+        raise ValueError(f"{where}.video: smooth video is for a page with exactly one camera (this one has {n})")
+    entries = parse_entries(g.get("cameras"), f"{where}.cameras", video)
+    iv = g.get("interval")
+    if iv is not None and not video and _num(iv) and iv < MIN_INTERVAL:
+        raise ValueError(f"{where}.interval: at least {MIN_INTERVAL:g} seconds (below that needs 'video: true')")
     grid = parse_grid(g.get("grid"), f"{where}.grid")
     if g.get("layout") == "custom":
         for i, e in enumerate(entries):
