@@ -3,7 +3,9 @@
 Five core widgets for weather facts and for any time series. They work with every source that publishes the facts
 (the [`weatherflow`](plugins/weatherflow.md) and [`weather`](plugins/weather.md) sources do) or the series (plugin API
 1.8, see [graph.md](graph.md)); the box says which source with `source`. They draw in text (block elements, from 40x8).
-The eight pixel widgets further down (#564) are pictures on graphics displays and text everywhere else.
+The eight pixel widgets further down (#564) are pictures on graphics displays and text everywhere else. `history` is a
+picture on graphics displays too (the same rows, header line and time axis, drawn in pixels: area or line, the scale's
+end values, the limits as dashed lines, points past a limit in amber or red); `pixels: off` keeps it text.
 
 | Widget | Shows | Minimum size |
 |---|---|---|
@@ -42,7 +44,7 @@ All widgets: `source`, `stale`. The page editor shows a form generated from the 
 - `history`: `hours` (1 to 168; default 24, or the source's `history_hours` when every row reads a list fact), `rows`, each with `label`, `series` (name of a published series) or `fact` (a list fact
   of evenly spaced values ending now, as the `*_history` facts of `weatherflow`, with `step` seconds between points),
   `value` (fact with the current value), `unit` / `unit_fact`, `min`, `max`, `digits`, `style` (`area` | `line`),
-  `thresholds`, `source` (per row).
+  `thresholds`, `source` (per row); `pixels` (`auto` | `off`, the picture on graphics displays).
 
 ```yaml
 pages:

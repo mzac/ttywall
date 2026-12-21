@@ -428,9 +428,11 @@ def _draw_sla_box(store: Store, canvas: Canvas, box: Box, index: int, marks: lis
 
 
 def _draw_weather_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
-                      scroll: Mapping[int, int], now: float) -> None:
+                      scroll: Mapping[int, int], now: float, env: Any = None, pixels: bool = False,
+                      pixel_marks: list[PixelMark] | None = None) -> None:
     """The core weather widgets and the history graph (#162, render/weatherwidgets.py): the border follows the
-    problems of the sources read."""
+    problems of the sources read. On a display that shows pixel boxes the history graph is a picture
+    (render/historypixels.py; the interior is then left blank and listed in ``pixel_marks``)."""
     from ttywall.render import weatherwidgets as WW
 
     names = sorted(WW.shown_sources(box.widget, box.options))
@@ -443,6 +445,19 @@ def _draw_weather_box(store: Store, canvas: Canvas, box: Box, phase: int, index:
     inner = _frame(canvas, box, bs, title, label)
     _mark(marks, canvas, inner, box, index, title, names[0] if len(names) == 1 else "", scroll)
     try:
+        if (box.widget == "history" and pixels and env is not None and inner.w >= MIN_PIXEL_W
+                and inner.h >= MIN_PIXEL_H):
+            from ttywall.render import historypixels as HP
+
+            if HP.pixels_wanted(box.options):
+                rows = [r for r in (box.options or {}).get("rows") or [] if isinstance(r, Mapping)]
+                widget = HP.HistoryPixels(box.options, HP.history_model(store, rows, box.options or {}, now))
+                token = widget.pixel_state(None, env, now)
+                if token is not None:
+                    inner.fill()
+                    if pixel_marks is not None:
+                        pixel_marks.append(PixelMark(index, widget, None, env, token, inner.x, inner.y, inner.w, inner.h))
+                    return
         WW.draw_weather(box.widget, inner, store, box.options, now)
     except Exception:
         log.exception("%s widget failed", box.widget)
@@ -618,7 +633,7 @@ def _draw_box(
         return
 
     if box.widget in ("wind", "trend", "suntimes", "forecast", "history"):
-        _draw_weather_box(store, canvas, box, phase, index, marks, scroll, now)
+        _draw_weather_box(store, canvas, box, phase, index, marks, scroll, now, env, pixels, pixel_marks)
         return
 
     if box.widget == "backups":
