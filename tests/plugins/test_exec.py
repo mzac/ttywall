@@ -282,3 +282,16 @@ async def test_exec_stdin_is_closed_and_malformed_output_names_no_value(allow, d
     with pytest.raises(ValueError) as e:
         await bad.plugin.run(bad.ctx)
     assert "SECRET-MARKER" not in str(e.value)
+
+
+async def test_exec_file_gate_by_origin(dev_tmp, monkeypatch):
+    monkeypatch.setenv("TTYWALL_ALLOW_EXEC", "file")
+    assert "bootstrap file" in ExecPlugin.web_save_refused()
+    marker = dev_tmp / "ran"
+    h = runner(script(dev_tmp, f"open({str(marker)!r}, 'w').close()"))
+    h.ctx.origin = "ui"
+    with pytest.raises(ValueError, match="web interface"):
+        await h.plugin.run(h.ctx)
+    assert not marker.exists()
+    from ttywall.plugins.exec import exec_enabled
+    assert exec_enabled(origin="file") and not exec_enabled(origin="ui") and not exec_enabled()

@@ -428,3 +428,20 @@ def test_network_fs_warning_logged_at_open(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger=dbmod.log.name):
         dbmod.Database(tmp_path / "ttywall.db").close()
     assert any("network file system (nfs4)" in r.getMessage() for r in caplog.records)
+
+
+def test_snapshot_plugin_origin_needs_a_bootstrap_file(tmp_path):
+    """#540: ``TTYWALL_ALLOW_EXEC=file`` trusts origin ``file`` only while a bootstrap file is configured (it was
+    applied at start); a ``file`` row with no file behind it (config removed, restored database) counts as ``ui``."""
+    cfgfile = tmp_path / "ttywall.yaml"
+    cfgfile.write_text("plugins: []\n")
+    st = open_store(tmp_path, config_path=str(cfgfile))
+    st.import_bootstrap({"plugins": [{"id": "clk", "type": "clock"}]})
+    st.put_object("plugins", "clk2", {"id": "clk2", "type": "clock"})
+    origins = {p.id: p.origin for p in st.snapshot().plugins}
+    assert origins["clk"] == "file" and origins["clk2"] == "ui"
+    st.close()
+    st = open_store(tmp_path)  # same database, no bootstrap file configured
+    assert st.get_object("plugins", "clk").origin == "file"
+    assert {p.id: p.origin for p in st.snapshot().plugins} == {"clk": "ui", "clk2": "ui"}
+    st.close()

@@ -405,8 +405,10 @@ class Context:
         state_save: Callable[[Any], None] | None = None,
         fact_lookup: Callable[[str, str], Any] | None = None,
         source_lookup: Callable[[str], "SourceHealth | None"] | None = None,
+        origin: str = "file",
     ) -> None:
         self.id = id
+        self.origin = origin  # "file" (declared in the bootstrap file) or "ui" (settings database)
         self._source_lookup = source_lookup
         self._fact_lookup = fact_lookup
         # read-only view: a plugin must not change its own options

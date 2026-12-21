@@ -14,6 +14,9 @@ or the Home Assistant app's user). Anyone who may create sources can therefore r
   the server's *environment* has `TTYWALL_ALLOW_EXEC=1` (an `exec` source already stored, or in the bootstrap file,
   stays in the configuration and shows as failed while the variable is missing). The web interface cannot change the environment, so enabling it is a
   decision of whoever runs the server (compose `environment:`, the chart's `extraEnv`, the app's environment).
+- **`TTYWALL_ALLOW_EXEC=file`** allows only `exec` sources declared in the bootstrap file: one added in the web interface,
+  by YAML import or the API is refused when saved, and one already in the database shows as failed instead of running.
+  Use it so that administrators of the web interface cannot run commands, while yours keep working.
 - **Where the command comes from.** Prefer keeping `exec` sources in the bootstrap file and setting
   `TTYWALL_CONFIG_READONLY=1`, so nobody can add one in the web interface; otherwise every administrator of the web
   interface can run commands. The command and the files it needs must be in the container (a bind mount, a

@@ -57,6 +57,10 @@ def build_snapshot(store: Any) -> Config:
         data = snapshot_data(store)
         disabled = frozenset(o.id for o in store.list_objects("display_configs") if not o.enabled)
         secret_revs = {o.id: tuple(store.secret_names("plugins", o.id)) for o in store.list_objects("plugins")}
+        # "file" only while a bootstrap file is configured: then import_bootstrap made the database match it at start;
+        # without one (config removed, a restored database) a "file" row is not vouched for by any file
+        has_file = bool(store.process.config_path)
+        origins = {o.id: (o.origin if has_file else "ui") for o in store.list_objects("plugins")}
     _refuse_clear_secrets(store, data.get("plugins", ()))
     cfg = build_config(data, Path(store.process.config_path) if store.process.config_path else None,
                        data_dir=store.process.data_dir)
@@ -77,7 +81,9 @@ def build_snapshot(store: Any) -> Config:
             return lambda c, name: pw if name == "password" else lookup(c, name)
 
         cfg.secret_lookup_factory = factory  # the Supervisor's password lives in memory only
-    cfg.plugins = [dataclasses.replace(p, secret_rev=secret_revs.get(p.id, ())) for p in cfg.plugins]
+    default_origin = "file" if has_file else "ui"
+    cfg.plugins = [dataclasses.replace(p, secret_rev=secret_revs.get(p.id, ()), origin=origins.get(p.id, default_origin))
+                   for p in cfg.plugins]
     return cfg
 
 
