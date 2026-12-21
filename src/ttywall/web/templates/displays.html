@@ -97,6 +97,9 @@
 <span class="field-help" id="font-preview-note"></span>
 </div>
 </fieldset>
+<fieldset id="assign-hdr"><legend>Header clock</legend>
+<p class="field-help">Empty = the dashboard's setting, then Settings &gt; General.</p>
+<div class="grid2"><label>Clock <select id="assign-hdr-clock" aria-label="header clock"><option value="">(inherit)</option><option value="left">left</option><option value="center">center</option><option value="right">right</option><option value="off">off</option></select></label><label>Date <select id="assign-hdr-date" aria-label="header date"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Seconds <select id="assign-hdr-seconds" aria-label="header seconds"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Activity spinner <select id="assign-hdr-spinner" aria-label="header spinner"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label></div></fieldset>
 <fieldset id="assign-gfx"><legend>Graphics (an option: text is the default)</legend>
 <div class="grid2">
 <label>Mode <select id="assign-mode" aria-label="display mode"><option value="text">text</option><option value="graphics">graphics (pages with a graphics option)</option></select></label>
@@ -242,6 +245,9 @@
 <h3>Pages, in order</h3>
 <table class="form" id="dash-pages"><thead><tr><th>Page</th><th>Rotates</th><th>Dwell (s, empty = every)</th><th></th></tr></thead><tbody></tbody></table>
 <p class="actions"><select id="dash-addpage" aria-label="page to add"></select> <button type="button" id="dash-addbtn">Add page</button></p>
+<fieldset id="dash-hdr"><legend>Header clock</legend>
+<p class="field-help">Empty = Settings &gt; General. A display can override it.</p>
+<div class="grid2"><label>Clock <select id="dash-hdr-clock" aria-label="header clock"><option value="">(inherit)</option><option value="left">left</option><option value="center">center</option><option value="right">right</option><option value="off">off</option></select></label><label>Date <select id="dash-hdr-date" aria-label="header date"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Seconds <select id="dash-hdr-seconds" aria-label="header seconds"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Activity spinner <select id="dash-hdr-spinner" aria-label="header spinner"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label></div></fieldset>
 <label>Go-to key <input id="dash-goto" maxlength="3" size="4" placeholder="G" autocomplete="off" aria-label="extra key for the page list"></label>
 <span class="field-help">Another key that opens the list of all pages (a letter or F2-F4, F6-F12; G always works). A display can choose its own.</span>
 <span class="kerr warn" id="dash-goto-warn" role="status"></span>

@@ -936,11 +936,11 @@ async def display_assign(request: web.Request) -> web.Response:
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
     unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                            "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver"}
+                            "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, allow_heavy, playlist, every}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, allow_heavy, playlist, every}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -978,6 +978,18 @@ async def display_assign(request: web.Request) -> web.Response:
             doc["messages"] = body["messages"]
         else:
             raise ApiError(422, "invalid", "messages is banner, widget-only or off", field="messages")
+    if "header" in body:
+        hd = body["header"]
+        if hd in (None, "", {}):
+            doc.pop("header", None)
+        elif not isinstance(hd, dict) or set(hd) - {"clock", "date", "seconds", "spinner"}:
+            raise ApiError(422, "invalid", "header is an object with clock (left|center|right|off), date, seconds, spinner (true|false)", field="header")
+        else:
+            hd = {k: v for k, v in hd.items() if v not in (None, "")}
+            if hd:
+                doc["header"] = hd
+            else:
+                doc.pop("header", None)
     if "screensaver" in body:
         sv = body["screensaver"]
         if sv in (None, ""):
@@ -1086,7 +1098,7 @@ async def display_assign(request: web.Request) -> web.Response:
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
                               **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
-                                           "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver")
+                                           "keyboard", "messages", "bell", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header")
                                  if k in doc}})
 
 

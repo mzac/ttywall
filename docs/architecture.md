@@ -2149,7 +2149,7 @@ differ from the text, dim, title, crit, ok, warn and info colours and from acked
 #### Time and liveness on every page
 
 Built (#11): `general.header_clock` (`left|center|right|off`), `header_date`, `header_seconds`, `header_spinner` (Settings > General; the
-spinner is `| / - \` so the stock font draws it) apply to every header; `dashboards.<id>.header` and `displays.<id>.header` (keys `clock`, `date`, `seconds`, `spinner`) override them, the display over the dashboard (`core.dashboards.effective_header`); no web form for them yet (YAML/import). The built-in
+spinner is `| / - \` so the stock font draws it) apply to every header; `dashboards.<id>.header` and `displays.<id>.header` (keys `clock`, `date`, `seconds`, `spinner`) override them, the display over the dashboard (`core.dashboards.effective_header`); the web form is a "Header clock" group in the dashboard editor and in Display settings > Screen. The built-in
 theme `console` is the palette of the table above; `dark16` stays the default.
 
 The current time is always on screen, in a place the user chooses (owner requirement):
