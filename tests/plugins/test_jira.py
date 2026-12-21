@@ -283,3 +283,13 @@ async def test_golden_frames():
     check_golden("jira_queues", T.QueuesWidget({}), v)
     check_golden("jira_tiles", T.TilesWidget({}), v)
     check_golden("jira_problems", T.widgets()["problems"]({}), v)
+
+
+async def test_on_hold_and_per_queue_sla(jira):
+    jira.searches["project = OPS"][0]["fields"]["status"] = {"name": "Waiting for customer"}
+    snap = await poll(plugin(), jira, queues=QUEUES, sla_fields=[SLA], on_hold_statuses=["waiting for Customer"])
+    a = by_key(snap)["ticket/OPS-42"]
+    assert "sla" not in a.labels and a.upstream_ack
+    assert snap.facts["sla_breached"] == 0 and snap.facts["sla_risk"] == 1
+    assert snap.facts["incidents_sla_risk"] == 1
+    assert "status" in jira.fields_seen[0].split(",")
