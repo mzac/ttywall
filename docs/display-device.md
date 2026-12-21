@@ -258,9 +258,13 @@ The display holds nothing worth keeping, so the aim is only to wear the card lit
     server (the device then has a revoked key and must be paired again), the font memory, and every package update. So
     **pair, rotate keys and upgrade with the overlay off.**
   - **Maintenance.** `sh ttywall-client-install.sh --overlay off`, reboot, `--upgrade` (and `apt upgrade`), then
-    `--overlay on`, reboot. `--overlay status` shows whether it is active now and at the next boot; `--status` shows it
-    too. While the overlay is active, install, `--upgrade`, `--pair` and `--uninstall` refuse with that advice, since
-    the change would vanish at reboot.
+    `--overlay on`, reboot. On a Pi the boot partition cannot be made writable while the overlay is active (`raspi-config`
+    keeps that flag in `/etc/fstab`), so run `--overlay off` once more after the first reboot; `--upgrade` says so if
+    it is forgotten. With `overlayroot`, `--overlay off` on an active overlay writes the setting into the real root
+    with `overlayroot-chroot`. `--overlay status` shows whether it is active now and at the next boot (and, on a Pi,
+    whether the boot partition is read-only); `--status` shows it too. While the overlay is active, install, `--upgrade`,
+    `--pair` and `--uninstall` refuse with that advice, since the change would vanish at reboot. `--readonly-root`
+    with `--no-pair` and no stored key is refused before anything changes.
   - **Uninstall** switches an overlay the installer enabled off again (reboot to apply it); the `overlayroot` file is
     restored like the other files.
   - It conflicts with unattended upgrades. The default recommendation stays no overlay (the low-write settings and a good

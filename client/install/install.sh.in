@@ -712,10 +712,7 @@ step_lowwrite() {
 
 # Which mechanism this system has: raspi (Raspberry Pi OS: raspi-config) or overlayroot (the Debian/Ubuntu package).
 overlay_kind() {
-  if is_pi; then
-    if [ "$REAL" = 1 ] && ! have raspi-config; then return 1; fi
-    echo raspi; return 0
-  fi
+  if is_pi && { [ "$REAL" = 0 ] || have raspi-config; }; then echo raspi; return 0; fi
   if [ -f "$ROOT/etc/overlayroot.conf" ]; then echo overlayroot; return 0; fi
   return 1
 }
@@ -726,13 +723,17 @@ overlay_refuse() {
 
 overlay_active() {  # the root file system is an overlay right now: changes made now are lost at the next reboot
   awk '$2 == "/" && $3 == "overlay" { f = 1 } END { exit !f }' "$ROOT/proc/mounts" 2>/dev/null && return 0
-  [ -n "$ROOT" ] || ! grep -q '[ ]overlayroot=' /proc/cmdline 2>/dev/null || return 0
+  [ -z "$ROOT" ] && grep -Eq '(^|[ ])overlayroot=(tmpfs|device)' /proc/cmdline 2>/dev/null && return 0
   return 1
+}
+
+boot_readonly() {  # the Pi boot partition is mounted read-only right now (raspi-config enable_bootro)
+  awk '($2 == "/boot" || $2 == "/boot/firmware") && $4 ~ /(^|,)ro(,|$)/ { f = 1 } END { exit !f }' "$ROOT/proc/mounts" 2>/dev/null
 }
 
 overlay_configured() {  # set up to be an overlay at the next boot
   case "$(overlay_kind)" in
-    raspi) grep -q 'overlayroot=' "$(pi_cmdline)" 2>/dev/null ;;
+    raspi) grep -Eq '(^|[ ])(overlayroot=tmpfs|boot=overlay)' "$(pi_cmdline)" 2>/dev/null ;;
     overlayroot) grep -Eq '^[[:space:]]*overlayroot="?[^"[:space:]]' "$ROOT/etc/overlayroot.local.conf" 2>/dev/null ;;
     *) return 1 ;;
   esac
@@ -742,17 +743,46 @@ overlay_guard() {  # installing, upgrading or pairing on an active overlay would
   if overlay_active; then
     die 1 "the root file system is a read-only overlay: changes made now are lost at reboot (the key too). Run  sh $0 --overlay off , reboot, run this again, then --overlay on and reboot"
   fi
+  if [ "$MODE" != pair ] && boot_readonly; then
+    die 1 "the boot partition is read-only: run  sh $0 --overlay off  (again, now that the overlay is gone) to make it writable, then run this again"
+  fi
+}
+
+overlayroot_conf() {  # overlayroot_conf VALUE: the file the overlayroot package reads at boot
+  printf '# ttywall: %s\noverlayroot="%s"\n' "managed by ttywall-client-install --overlay" "$1"
 }
 
 overlay_set() {  # overlay_set on|off
   want=$1 kind=$(overlay_kind) || overlay_refuse
   case "$kind" in
     raspi)
-      if [ "$want" = on ]; then cmds="enable_overlayfs enable_bootro"; else cmds="disable_bootro disable_overlayfs"; fi
-      for c in $cmds; do sysrun raspi-config nonint "$c" || die 1 "raspi-config nonint $c failed"; done ;;
+      # raspi-config cannot change /etc/fstab (the boot partition's ro flag) while the overlay is active:
+      # the overlay itself is switched in cmdline.txt on the boot partition, which outlives the reboot
+      if [ "$want" = on ]; then
+        sysrun raspi-config nonint enable_overlayfs || die 1 "raspi-config nonint enable_overlayfs failed"
+        if overlay_active; then note "boot partition: left as it is (it cannot change while the overlay is active)"
+        else sysrun raspi-config nonint enable_bootro || die 1 "raspi-config nonint enable_bootro failed"; fi
+      else
+        sysrun raspi-config nonint disable_overlayfs || die 1 "raspi-config nonint disable_overlayfs failed"
+        if overlay_active; then
+          note "the boot partition stays read-only until the overlay is gone: after the reboot run --overlay off once more"
+        else sysrun raspi-config nonint disable_bootro || die 1 "raspi-config nonint disable_bootro failed"; fi
+      fi ;;
     overlayroot)
       if [ "$want" = on ]; then v='tmpfs:recurse=0'; else v=''; fi
-      printf '# ttywall: %s\noverlayroot="%s"\n' "managed by ttywall-client-install --overlay" "$v" | put "$ROOT/etc/overlayroot.local.conf" 0644 shared ;;
+      if overlay_active; then
+        # /etc is the overlay now: write the file in the real root underneath (overlayroot-chroot ships with the package)
+        if [ "$DRY" = 1 ]; then note "+ overlayroot-chroot: write /etc/overlayroot.local.conf (overlayroot=\"$v\")"
+        elif [ -n "$ROOT" ]; then note "skipped under --root: overlayroot-chroot (write /etc/overlayroot.local.conf)"
+        else
+          have overlayroot-chroot || die 1 "overlayroot-chroot is missing: set overlayroot=\"$v\" in /etc/overlayroot.local.conf of the real root by hand"
+          overlayroot_conf "$v" | overlayroot-chroot sh -c 'cat > /etc/overlayroot.local.conf' \
+            || die 1 "overlayroot-chroot failed: set overlayroot=\"$v\" in /etc/overlayroot.local.conf of the real root by hand"
+          note "wrote      /etc/overlayroot.local.conf (in the real root)"
+        fi
+      else
+        overlayroot_conf "$v" | put "$ROOT/etc/overlayroot.local.conf" 0644 shared
+      fi ;;
   esac
   REBOOT=1
 }
@@ -776,13 +806,14 @@ do_overlay() {
     status)
       if overlay_active; then note "overlay             active now (changes are lost at reboot)"; else note "overlay             not active now"; fi
       if overlay_configured; then note "at next boot        on"; else note "at next boot        off"; fi
+      [ "$kind" != raspi ] || { if boot_readonly; then note "boot partition      read-only"; else note "boot partition      writable"; fi; }
       return 0 ;;
     on)
       [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --overlay on)"
-      overlay_active && { say "Already active."; return 0; }
+      if overlay_active && overlay_configured; then say "Already active."; return 0; fi
       if [ "$DRY" = 0 ] && ! have_key; then die 1 "the display is not paired, so the key would be lost at reboot: pair it first (--pair)"; fi
       overlay_set on
-      manifest_add "$(printf 'overlay\t%s' "$kind")" ;;
+      overlay_active || manifest_add "$(printf 'overlay\t%s' "$kind")" ;;
     off)
       [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --overlay off)"
       overlay_set off ;;
@@ -796,8 +827,8 @@ uninstall_overlay() {  # a Raspberry Pi overlay we switched on (an overlayroot f
   [ "$1" = raspi ] || return 0
   if [ "$DRY" = 1 ]; then note "would switch the overlay off (raspi-config)"; return 0; fi
   [ "$REAL" = 1 ] && have raspi-config || { note "skipped under --root: raspi-config nonint disable_overlayfs"; return 0; }
-  raspi-config nonint disable_bootro || warn "raspi-config disable_bootro failed"
   raspi-config nonint disable_overlayfs || warn "raspi-config disable_overlayfs failed"
+  raspi-config nonint disable_bootro || warn "raspi-config disable_bootro failed"
   REBOOT=1; note "overlay switched off (takes effect at the next boot)"
 }
 
@@ -863,7 +894,10 @@ do_install() {
     fi
   fi
   check_system
-  [ "$READONLY" = 0 ] || { overlay_kind >/dev/null || overlay_refuse; }
+  if [ "$READONLY" = 1 ]; then
+    overlay_kind >/dev/null || overlay_refuse
+    [ "$PAIR" = 1 ] || [ -n "$KEYFILE" ] || [ "$DRY" = 1 ] || have_key || die 2 "--readonly-root needs a paired display: drop --no-pair or give --key-file (the key must be on the card before the overlay)"
+  fi
   say "ttywall display client $VERSION: $MODE${ROOT:+ (under $ROOT)}$([ "$DRY" = 1 ] && echo ' (dry run: nothing is changed)')"
   step_packages
   step_user

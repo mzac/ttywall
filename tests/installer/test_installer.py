@@ -502,12 +502,6 @@ def test_readonly_root_refused_without_a_mechanism(script, tmp_path):
     assert not (r / "etc/ttywall").exists()  # refused before anything changed
 
 
-def test_readonly_root_needs_a_paired_display(script, tmp_path):
-    r = make_root(tmp_path)
-    res = sh(script, r, *COMMON, "--readonly-root", check=False)
-    assert res.returncode == 1 and "not paired" in res.stderr
-
-
 def test_readonly_root_on_a_pi_uses_raspi_config(script, tmp_path):
     r = make_root(tmp_path)
     _paired(r)
@@ -564,3 +558,54 @@ def test_changes_are_refused_while_the_overlay_is_active(script, tmp_path):
 def test_usage_lists_the_overlay_options(script, tmp_path):
     h = sh(script, make_root(tmp_path), "--help").stdout
     assert "--readonly-root" in h and "--overlay" in h
+
+
+def test_readonly_root_with_no_pair_and_no_key_is_refused_first(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    res = sh(script, r, *COMMON, "--readonly-root", "--no-pair", check=False)
+    assert res.returncode == 2 and "paired" in res.stderr
+    assert snapshot(r) == before
+
+
+def test_overlay_off_while_active_on_a_pi(script, tmp_path):
+    # raspi-config cannot change fstab under an active overlay: only cmdline.txt (boot partition) is switched
+    r = make_root(tmp_path)
+    _paired(r)
+    sh(script, r, *COMMON)
+    (r / "proc").mkdir()
+    (r / "proc/mounts").write_text("overlayroot / overlay rw 0 0\n/dev/mmcblk0p1 /boot/firmware vfat ro,relatime 0 0\n")
+    off = sh(script, r, "--overlay", "off").stdout
+    assert "disable_overlayfs" in off and "disable_bootro" not in off and "once more" in off
+    # after the reboot: no overlay, boot still read-only -> upgrade refuses, a second off makes it writable
+    (r / "proc/mounts").write_text("/dev/mmcblk0p2 / ext4 rw 0 0\n/dev/mmcblk0p1 /boot/firmware vfat ro,relatime 0 0\n")
+    st = sh(script, r, "--overlay", "status").stdout
+    assert "not active now" in st and "read-only" in st
+    res = sh(script, r, "--upgrade", check=False)
+    assert res.returncode == 1 and "boot partition is read-only" in res.stderr
+    assert "disable_bootro" in sh(script, r, "--overlay", "off").stdout
+
+
+def test_overlay_on_while_active_but_switched_off_switches_it_back(script, tmp_path):
+    r = make_root(tmp_path)
+    _paired(r)
+    sh(script, r, *COMMON)
+    (r / "proc").mkdir()
+    (r / "proc/mounts").write_text("overlayroot / overlay rw 0 0\n")
+    on = sh(script, r, "--overlay", "on").stdout  # cmdline.txt has no overlayroot=: next boot would be off
+    assert "enable_overlayfs" in on and "enable_bootro" not in on and "Already" not in on
+    cmd = r / "boot/firmware/cmdline.txt"
+    cmd.write_text(cmd.read_text().strip() + " overlayroot=tmpfs\n")
+    assert "Already active" in sh(script, r, "--overlay", "on").stdout
+
+
+def test_overlayroot_off_while_active_writes_the_real_root(script, tmp_path):
+    r = make_root(tmp_path, pi=False)
+    (r / "etc/overlayroot.conf").write_text('overlayroot=""\n')
+    _paired(r)
+    sh(script, r, *COMMON, "--readonly-root")
+    (r / "proc").mkdir()
+    (r / "proc/mounts").write_text("overlayroot / overlay rw 0 0\n")
+    out = sh(script, r, "--overlay", "off").stdout
+    assert "overlayroot-chroot" in out  # not the overlay's own /etc (lost at reboot)
+    assert 'overlayroot="tmpfs:recurse=0"' in (r / "etc/overlayroot.local.conf").read_text()
