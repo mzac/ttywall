@@ -60,6 +60,8 @@ what would change. `--root DIR` works on a copy of the file tree (tests). `--key
 interface instead of pairing. Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity
 mismatch, 5 pairing timed out or denied, 6 reboot required (`--non-interactive`).
 
+CI runs the installer in Debian 12/13 and Ubuntu 22.04/24.04 containers on every pull request (`scripts/installer-os-check.sh`: packages, `--dry-run`, install, upgrade, uninstall against a copy of the file tree; no systemd there, so the service start is checked on a real device only).
+
 The installer is idempotent. It records what it changes in `/var/lib/ttywall/install-manifest` and keeps `*.ttywall-orig`
 copies of every file it edits, so `--uninstall` restores them byte for byte (a file changed since is left alone). It sets up:
 
