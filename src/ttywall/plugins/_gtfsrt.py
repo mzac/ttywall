@@ -107,6 +107,7 @@ class TripUpdate:
 
 @dataclass
 class Alert:
+    entity_id: str = ""  # FeedEntity.id: stable while the alert lasts
     periods: list[tuple[int, int]] = field(default_factory=list)  # (start, end); 0 = open
     routes: list[str] = field(default_factory=list)
     stops: list[str] = field(default_factory=list)
@@ -229,8 +230,11 @@ def parse_feed(data: bytes) -> Feed:
                     raise ValueError("too many entities")
                 deleted = False
                 tu = al = None
+                eid = ""
                 for n2, w2, v2 in _fields(bytes(v)):
-                    if n2 == 2 and w2 == 0:
+                    if n2 == 1 and w2 == 2:
+                        eid = _text(v2)
+                    elif n2 == 2 and w2 == 0:
                         deleted = bool(v2)
                     elif n2 == 3 and w2 == 2:
                         tu = bytes(v2)
@@ -241,7 +245,9 @@ def parse_feed(data: bytes) -> Feed:
                 if tu is not None:
                     feed.trips.append(_trip_update(tu))
                 if al is not None:
-                    feed.alerts.append(_alert(al))
+                    alert = _alert(al)
+                    alert.entity_id = eid
+                    feed.alerts.append(alert)
     except (ValueError, IndexError) as e:
         raise ValueError(f"not a GTFS-realtime feed ({e})") from None
     return feed

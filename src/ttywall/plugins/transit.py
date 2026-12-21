@@ -26,7 +26,8 @@ SEV_CHOICES = ["ok", "info", "warn", "crit"]
 MAX_STOPS = 20
 MAX_FEED_BYTES = 8 * 1024 * 1024
 MAX_STATIC_BYTES = 128 * 1024 * 1024
-MAX_TRIP_ROWS = 1_000_000
+MAX_TRIP_ROWS = 1_000_000  # rows read from any one file of the static zip
+MAX_ROUTE_NAMES = 20_000
 MAX_FEED_AGE = 600.0  # a feed whose own timestamp is older than this is not current: fail rather than show it
 STATIC_REFRESH = 24 * 3600.0
 STATIC_RETRY = 600.0
@@ -47,8 +48,12 @@ def _csv_rows(zf: zipfile.ZipFile, name: str):
     return csv.DictReader(io.TextIOWrapper(zf.open(name), encoding="utf-8-sig", newline=""))
 
 
-async def load_static(data: bytes) -> dict[str, dict[str, Any]]:
-    """Names from a static GTFS zip: routes (id -> short or long name), stops (id -> name), trips (id -> (route, headsign))."""
+async def load_static(data: bytes, want_stops: set[str] | None = None,
+                      want_routes: set[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Names from a static GTFS zip: routes (id -> short or long name), stops (id -> name), trips (id -> (route, headsign)).
+
+    Only the stops in ``want_stops`` and, when ``want_routes`` is given, only the trips of those routes are kept (a big
+    agency's zip holds hundreds of thousands of rows; memory stays bounded by what this instance shows)."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -57,21 +62,29 @@ async def load_static(data: bytes) -> dict[str, dict[str, Any]]:
     stops: dict[str, str] = {}
     trips: dict[str, tuple[str, str]] = {}
     try:
-        for r in _csv_rows(zf, "routes.txt") or ():
+        for n, r in enumerate(_csv_rows(zf, "routes.txt") or ()):
+            if n >= MAX_TRIP_ROWS:
+                break
             rid = (r.get("route_id") or "").strip()
-            if rid:
+            if rid and len(routes) < MAX_ROUTE_NAMES:
                 routes[rid] = clean(r.get("route_short_name") or r.get("route_long_name") or rid, 24)
-        for r in _csv_rows(zf, "stops.txt") or ():
+            if n % 2000 == 1999:
+                await asyncio.sleep(0)
+        for n, r in enumerate(_csv_rows(zf, "stops.txt") or ()):
+            if n >= MAX_TRIP_ROWS:
+                break
             sid = (r.get("stop_id") or "").strip()
-            if sid:
+            if sid and (want_stops is None or sid in want_stops):
                 stops[sid] = clean(r.get("stop_name") or sid, 40)
-        rows = _csv_rows(zf, "trips.txt")
-        for n, r in enumerate(rows or ()):
+            if n % 2000 == 1999:
+                await asyncio.sleep(0)
+        for n, r in enumerate(_csv_rows(zf, "trips.txt") or ()):
             if n >= MAX_TRIP_ROWS:
                 break
             tid = (r.get("trip_id") or "").strip()
-            if tid:
-                trips[tid] = ((r.get("route_id") or "").strip(), clean(r.get("trip_headsign") or "", 40))
+            rid = (r.get("route_id") or "").strip()
+            if tid and (not want_routes or rid in want_routes):
+                trips[tid] = (rid, clean(r.get("trip_headsign") or "", 40))
             if n % 2000 == 1999:
                 await asyncio.sleep(0)  # a big agency: let the other sources run
     except (csv.Error, zipfile.BadZipFile, UnicodeDecodeError) as e:
@@ -159,8 +172,11 @@ class TransitPlugin(Plugin):
             self._static = None
             return False
         now = self._now()
-        if url != self._static_key:
-            self._static, self._static_at, self._static_try, self._static_key = None, 0.0, 0.0, url
+        want_stops = {str(x).strip() for x in ctx.config.get("stops") or []}
+        want_routes = {str(x).strip() for x in ctx.config.get("routes") or [] if str(x).strip()}
+        cache_key = f"{url}|{sorted(want_stops)}|{sorted(want_routes)}"
+        if cache_key != self._static_key:
+            self._static, self._static_at, self._static_try, self._static_key = None, 0.0, 0.0, cache_key
         if self._static is not None and now - self._static_at < STATIC_REFRESH:
             return True
         if self._static is None and now - self._static_try < STATIC_RETRY and self._static_try:
@@ -168,7 +184,7 @@ class TransitPlugin(Plugin):
         self._static_try = now
         try:
             data = await self._get(ctx, url, MAX_STATIC_BYTES, "static GTFS file")
-            self._static = await load_static(data)
+            self._static = await load_static(data, want_stops, want_routes or None)
             self._static_at = now
         except Exception:  # names are optional: keep the older ones, or show ids
             if self._static is not None:
@@ -225,7 +241,7 @@ class TransitPlugin(Plugin):
                     continue
                 touched = True
                 rows[s.stop_id].append({"time": t, "delay": s.delay, "cancelled": cancelled, "trip": tu.trip_id,
-                                        "route": route, "dest": headsign})
+                                        "route": route, "dest": headsign, "seq": s.stop_sequence})
             if tu.relationship == rt.CANCELED and not touched and routes and route in routes:
                 cancelled_trips.append(tu)
 
@@ -240,7 +256,9 @@ class TransitPlugin(Plugin):
             for idx, d in enumerate(lst):
                 route_name = st["routes"].get(d["route"], d["route"]) or "?"
                 shown_routes.add(d["route"])
-                key = f"dep/{stop}/{d['trip'] or route_name}/{d['time'] or 0}"
+                # keyed by trip, not time: predictions move every poll, and an acked delay must stay acked
+                base = f"dep/{clean(stop, 40)}/{clean(d['trip'], 60) if d['trip'] else clean(route_name, 24) + '@' + str(d['time'] or 0)}"
+                key = base if base not in seen else f"{base}/{d['seq'] if d['seq'] is not None else d['time'] or 0}"
                 if key in seen:
                     continue
                 seen.add(key)
@@ -267,7 +285,7 @@ class TransitPlugin(Plugin):
         for tu in cancelled_trips[:MAX_CANCEL_ITEMS]:
             name = st["routes"].get(tu.route_id or st["trips"].get(tu.trip_id, ("", ""))[0], tu.route_id)
             cancelled_n += 1
-            items.append(Item(f"cancel/{tu.trip_id}", clean(f"{name} trip cancelled", 60),
+            items.append(Item(f"cancel/{clean(tu.trip_id, 60)}", clean(f"{name} trip cancelled", 60),
                               Severity.parse(sev["cancelled"]), f"trip {clean(tu.trip_id, 30)} is cancelled",
                               labels={"kind": "cancellation", "route": name, "dest": "trip cancelled", "cancelled": "1"}))
 
@@ -295,7 +313,9 @@ class TransitPlugin(Plugin):
             else:
                 s_ = Severity.parse(sev["alert"])
             head = clean(a.header or rt.EFFECTS.get(a.effect, "service alert"), 80)
-            key = "alert/" + hashlib.sha1(f"{head}|{a.description}|{sorted(a.routes)}".encode()).hexdigest()[:12]
+            # the entity id stays the same while the agency edits the text, so an ack holds; hashed (untrusted text)
+            ident = f"id|{a.entity_id}" if a.entity_id else f"{head}|{a.description}|{sorted(a.routes)}"
+            key = "alert/" + hashlib.sha1(ident.encode()).hexdigest()[:12]
             if key in seen:
                 continue
             seen.add(key)

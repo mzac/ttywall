@@ -273,3 +273,26 @@ def test_widgets_survive_empty_and_tiny_views():
     for name in ("board", "alerts"):
         for w, h in ((40, 8), (1, 1), (0, 0)):
             render(TransitPlugin.widgets[name]({}), view_of(Snapshot()), w, h, LINUX)
+
+
+async def test_keys_stay_stable_while_predictions_and_alert_text_change(agency):
+    """An ack lives on the item key: a moving prediction or an edited alert text must not make a new problem."""
+    def trips(t, delay):
+        return ft.feed(NOW, [ft.entity("e1", ft.trip_update("T1", "R1", [ft.stop_update("S1", t, delay)]))])
+
+    def alerts(text):
+        return ft.feed(NOW, [ft.entity("a1", alert_bytes=ft.alert(text, routes=["R1"], effect=1))])
+
+    agency.trips, agency.alerts = trips(NOW + 900, 720), alerts("Line 10 suspended")
+    first = await poll(agency, alerts_url=agency.url + "/alerts")
+    agency.trips, agency.alerts = trips(NOW + 960, 780), alerts("Line 10 suspended until 18:00")
+    second = await poll(agency, alerts_url=agency.url + "/alerts")
+    assert [i.key for i in first.items] == [i.key for i in second.items]
+    assert deps(first)[0].key == "dep/S1/T1"
+
+
+async def test_static_names_keep_only_this_instances_stops_and_routes():
+    from ttywall.plugins.transit import load_static
+    st = await load_static(ft.static_zip(), {"S1"}, {"R2"})
+    assert set(st["stops"]) == {"S1"} and st["trips"] and all(r == "R2" for r, _ in st["trips"].values())
+    assert set(st["routes"]) >= {"R1", "R2"}  # route names are small: all kept

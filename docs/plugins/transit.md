@@ -25,7 +25,8 @@ None beyond the agency's free API key where one is needed. Nothing is written to
 ## Request rate
 
 Default interval 30 seconds: one request per feed per poll (TripUpdates, ServiceAlerts if it is another URL). The static zip
-is downloaded at most once a day (and kept in memory only, not saved); if a refresh fails the older names are kept,
+is downloaded at most once a day (and kept in memory only, not saved; only the names of your stops, and with `routes`
+only the trips of those routes, are kept); if a refresh fails the older names are kept,
 and after a first failure it is retried after ten minutes. A feed is limited to 8 MiB, the zip to 128 MiB. Many
 agencies ask for no more than one request a minute: set `interval` to 60 s then.
 
@@ -67,7 +68,9 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | The **next** departure at a stop is delayed by `delay_warn_minutes` or more | info (`delayed`) |
 | Other departures, even late or cancelled | ok (cancelled: info) |
 
-Agency-wide alerts (no route or stop named) are info. A problem clears when the feed no longer reports it. If the feed
+Agency-wide alerts (no route or stop named) are info. A problem clears when the feed no longer reports it. A departure
+is keyed by its stop and trip and an alert by the feed's entity id, so an acknowledgement holds while the predicted
+time or the alert's wording changes. If the feed
 cannot be read, answers something that is not GTFS-realtime, or its own timestamp is more than ten minutes old, the
 source fails (grey) instead of showing old departures.
 
