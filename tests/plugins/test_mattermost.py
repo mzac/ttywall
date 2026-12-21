@@ -107,3 +107,14 @@ async def test_golden_frames(mm):
     v = view_of(snap, now=NOW)
     check_golden("mattermost_feed", FeedWidget({}), v)
     check_golden("mattermost_channels", ChannelsWidget({}), v)
+
+
+async def test_mattermost_attachments_kept_and_forbidden_channel_fails(mm):
+    ms = int((NOW - 60) * 1000)
+    a = post("p9", "u2", "", ms, "slack_attachment")
+    a["props"] = {"attachments": [{"title": "Alert", "text": "disk full on node1"}]}
+    mm.posts["town"].append(a)
+    snap = await run(mm_plugin(), mm, {"token": MM_TOKEN}, url=mm.url, channels=["town"])
+    assert "Alert disk full on node1" in [i.detail for i in snap.items if i.labels["kind"] == "message"]
+    with pytest.raises(ValueError, match="404"):  # an unknown channel is a setup error, not an outage
+        await run(mm_plugin(), mm, {"token": MM_TOKEN}, url=mm.url, channels=["nosuch"])

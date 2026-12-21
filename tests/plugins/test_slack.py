@@ -231,3 +231,13 @@ def test_slack_text_names_mode():
     assert slack_text("<@U1> hi", users, "initials") == "@A.E. hi"
     assert slack_text("<@U1> <@U2|Bo Sample>", users, "hidden") == "@someone @someone"
     assert slack_text("<!subteam^S1|@oncall>", {}) == "@oncall"
+
+
+async def test_slack_attachment_only_message_uses_its_text(slack):
+    # alert bots often post only an attachment: its fallback is the message's text (and can match)
+    slack.messages["C02"] = [smsg(30, "", "", subtype="bot_message", username="alerts",
+                                  attachments=[{"fallback": "[FIRING] disk full on node1 <!channel>"}])]
+    snap = await run(slack_plugin(), slack, S, channels=["C02"], mentions=["@channel"])
+    m = [i for i in snap.items if i.labels["kind"] == "message"]
+    assert [i.detail for i in m] == ["[FIRING] disk full on node1 @channel"] and m[0].labels["author"] == "alerts"
+    assert snap.facts["mentions"] == 1

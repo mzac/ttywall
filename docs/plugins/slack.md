@@ -50,7 +50,9 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 `channels` holds one line per channel: `C0123ABCD | title=ops show=counts` (options optional; at most 10 channels).
 `mentions` is a list of words; a message that contains one (case-insensitive, after Slack's markup is turned into
 text: `<!here>` is `@here`, `<@U123>` is `@name`, links their label) becomes an item with `mention_severity` for
-`mention_for` (default 1 h), then an ordinary message again. Ack and mute work as for any problem. Items:
+`mention_for` (default 1 h), then an ordinary message again. A word is matched against the text as shown, so with
+`names: initials` or `hidden` a person's mention is `@A.E.` or `@someone`. A message with no text of its own (alert
+bots often post only an attachment) shows the first attachment's `fallback` (else its title and text). Ack and mute work as for any problem. Items:
 `msg/<channel>/<ts>` per message (OK unless matched) and `channel/<id>`; facts `<channel>_messages`,
 `<channel>_mentions`, `messages`, `mentions`. "Messages" are those within `max_age` (default 6 h), at most `limit`
 per channel; Slack's read state is not available to a bot, so there are no unread counts.

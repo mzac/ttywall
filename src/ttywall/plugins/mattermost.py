@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, common_schema, person
+from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, attachment_text, common_schema, person
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._tickets import clean
 
@@ -54,6 +54,8 @@ class MattermostPlugin(ChatPlugin):
                 raise AuthError("Mattermost refused the token (HTTP 401)")
             if r.status == 429:
                 raise ConnectionError("Mattermost rate limited the request")
+            if r.status in (403, 404):  # not a member, no such channel: a setup error, not a passing outage
+                raise ValueError(f"Mattermost refused the request (HTTP {r.status}; is the account a member?)")
             if r.status != 200:
                 raise ConnectionError(f"Mattermost answered HTTP {r.status}")
             raw = await read_capped(r, MAX_BODY, "the Mattermost answer")
@@ -80,7 +82,9 @@ class MattermostPlugin(ChatPlugin):
             try:
                 u = await self._get(ctx, f"/api/v4/users/{uid}")
                 name = u.get("username") or ""
-            except (ValueError, ConnectionError):  # names are optional
+            except ConnectionError:  # rate limited or unreachable: no name for now, asked again next time
+                return ""
+            except ValueError:  # names are optional
                 name = ""
             if len(self._users) >= USER_CACHE:
                 self._users.clear()
@@ -96,10 +100,11 @@ class MattermostPlugin(ChatPlugin):
         for pid in order[:limit]:
             try:
                 p = posts[pid]
-                if p.get("type") or p.get("delete_at"):
-                    continue  # system posts (joins, header changes) and deleted ones
+                if str(p.get("type") or "").startswith("system_") or p.get("delete_at"):
+                    continue  # system posts (joins, header changes) and deleted ones; attachments stay
                 ts = int(p["create_at"]) / 1000.0
-                text = str(p.get("message") or "")
+                props = p.get("props") if isinstance(p.get("props"), dict) else {}
+                text = str(p.get("message") or "") or attachment_text(props.get("attachments"))
                 uid = str(p.get("user_id") or "")
             except (KeyError, TypeError, ValueError, AttributeError):
                 raise ValueError("unexpected answer from Mattermost (post)") from None

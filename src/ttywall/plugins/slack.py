@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, common_schema, person
+from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, attachment_text, common_schema, person
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._tickets import clean
 
@@ -135,7 +135,7 @@ class SlackPlugin(ChatPlugin):
                     continue
                 ts = float(raw["ts"])
                 uid = str(raw.get("user") or "")
-                text = str(raw.get("text") or "")
+                text = str(raw.get("text") or "") or attachment_text(raw.get("attachments"))
                 mention_ids = set(re.findall(r"<@([A-Z0-9]{1,20})", text))
                 who = raw.get("username") or (raw.get("bot_profile") or {}).get("name") or ""
             except (KeyError, TypeError, ValueError, AttributeError):

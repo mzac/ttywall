@@ -72,6 +72,19 @@ def person(name: str, mode: str) -> str:
     return name
 
 
+def attachment_text(atts: Any) -> str:
+    """The first attachment's text for a message with no text of its own (alert bots post only attachments):
+    ``fallback``, else ``title`` and ``text``."""
+    if not isinstance(atts, list):
+        return ""
+    for a in atts[:5]:
+        if isinstance(a, dict):
+            t = a.get("fallback") or " ".join(str(a.get(k) or "") for k in ("pretext", "title", "text")).strip()
+            if t:
+                return str(t)
+    return ""
+
+
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:24] or "channel"
 

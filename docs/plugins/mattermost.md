@@ -8,7 +8,9 @@ anything read. The source polls; the websocket is not used.
 
 Privacy: as for the [Slack plugin](slack.md): only the listed channels are read, direct and group messages are
 refused, text is kept in memory only (not in `/metrics`, MQTT or logs), `show: counts` keeps numbers only, post text
-is untrusted (printable characters, cut). System posts (joins, header changes) and deleted posts are skipped.
+is untrusted (printable characters, cut). System posts (joins, header changes) and deleted posts are skipped; a post with only an attachment (alert
+integrations) shows the attachment's `fallback` (else its title and text). A channel the account cannot read (HTTP
+403/404) fails the poll with that message.
 
 ## The account to create
 
