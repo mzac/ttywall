@@ -60,7 +60,7 @@ and the source then shows `auth failed` until they are renewed.
 | `health_severity.accountNotification` | `ok` / `info` / `warn` / `crit` | `"info"` | **accountNotification.** |
 | `health_region` | string | `"us-east-1"` | **Health endpoint region.** us-east-1 (default) or us-east-2: where the global Health endpoint lives *Advanced.* |
 | `endpoint` | string (uri) |  | **CloudWatch endpoint.** Overrides https://monitoring.<region>.amazonaws.com (VPC endpoint, compatible server) *Advanced.* |
-| `health_endpoint` | string (uri) |  | **Health endpoint.** Overrides https://health.<health region>.api.aws *Advanced.* |
+| `health_endpoint` | string (uri) |  | **Health endpoint.** Overrides https://health.<health region>.amazonaws.com *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 

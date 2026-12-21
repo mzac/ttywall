@@ -74,8 +74,11 @@ class FakeAws(FakeBase):
             return "ExpiredToken"
         if self.token is not None and "x-amz-security-token" not in names:
             return "token not signed"
-        query = "&".join(f"{_enc(k)}={_enc(v)}" for k, v in sorted(parse_qsl(request.query_string,
-                                                                              keep_blank_values=True)))
+        # Strict, like AWS: the raw query as sent must already be the canonical one (sorted, RFC 3986 encoded).
+        raw_q = request.rel_url.raw_query_string
+        query = "&".join(f"{_enc(k)}={_enc(v)}" for k, v in sorted(parse_qsl(raw_q, keep_blank_values=True)))
+        if raw_q != query:
+            return "SignatureDoesNotMatch"
         hdrs = "".join(f"{n}:{' '.join(request.headers.get(n, '').split())}\n" for n in names)
         canon = "\n".join([request.method, request.path, query, hdrs, signed, hashlib.sha256(body).hexdigest()])
         amz = request.headers.get("X-Amz-Date", "")
@@ -130,7 +133,7 @@ class FakeAws(FakeBase):
             return self._xml_error("InvalidAction", 400)
         rows = [a for a in self.alarms if a["state"] == q.get("StateValue", a["state"])
                 and a["name"].startswith(q.get("AlarmNamePrefix", ""))]
-        start = int(q.get("NextToken") or 0)
+        start = int((q.get("NextToken") or "0").rpartition("=")[2])  # tokens look like base64: '+', '/', '='
         n = min(int(q.get("MaxRecords", 100)), self.page)
         page = rows[start:start + n]
         def member(a: dict[str, Any]) -> str:
@@ -141,7 +144,7 @@ class FakeAws(FakeBase):
                     f"<Namespace>{a['namespace']}</Namespace><MetricName>{a['metric']}</MetricName></member>")
         met = "".join(member(a) for a in page if not a["composite"])
         comp = "".join(member(a) for a in page if a["composite"])
-        nxt = f"<NextToken>{start + len(page)}</NextToken>" if start + len(page) < len(rows) else ""
+        nxt = f"<NextToken>t+k/n=={start + len(page)}</NextToken>" if start + len(page) < len(rows) else ""
         return web.Response(content_type="text/xml", text=(
             '<DescribeAlarmsResponse xmlns="http://monitoring.amazonaws.com/doc/2010-08-01/"><DescribeAlarmsResult>'
             f"<CompositeAlarms>{comp}</CompositeAlarms><MetricAlarms>{met}</MetricAlarms>{nxt}"

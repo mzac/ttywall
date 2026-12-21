@@ -14,6 +14,8 @@ import time
 from typing import Any, Callable, Mapping
 from xml.etree import ElementTree
 
+from yarl import URL
+
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView
 from ttywall.plugin_api import SizeHints, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, draw_table, fmt_age,
@@ -120,7 +122,7 @@ class AwsPlugin(Plugin):
                          "description": "Overrides https://monitoring.<region>.amazonaws.com (VPC endpoint, "
                                         "compatible server)", "x-ttywall": {"order": 11, "advanced": True}},
             "health_endpoint": {"type": "string", "format": "uri", "title": "Health endpoint",
-                                "description": "Overrides https://health.<health region>.api.aws",
+                                "description": "Overrides https://health.<health region>.amazonaws.com",
                                 "x-ttywall": {"order": 12, "advanced": True}},
         },
     }
@@ -139,7 +141,8 @@ class AwsPlugin(Plugin):
         key, secret, token = self._creds(ctx)
         hdr = sign(method, url, query, body, region=region, service=service, access_key=key, secret_key=secret,
                    session_token=token, headers=headers)
-        full = url + ("?" + canonical_query(query) if query else "")
+        # encoded=True: the bytes on the wire must be the signed query (yarl would otherwise decode %2F, %2A, ...)
+        full = URL(url + ("?" + canonical_query(query) if query else ""), encoded=True)
         async with ctx.http().request(method, full, data=body or None, headers=hdr) as r:
             raw = await read_capped(r, MAX_BODY, f"the AWS answer to {what}")
             return r.status, raw
@@ -202,7 +205,7 @@ class AwsPlugin(Plugin):
 
     def _health_url(self, ctx: Context) -> str:
         r = str(ctx.config.get("health_region") or "us-east-1")
-        return str(ctx.config.get("health_endpoint") or f"https://health.{r}.api.aws").rstrip("/") + "/"
+        return str(ctx.config.get("health_endpoint") or f"https://health.{r}.amazonaws.com").rstrip("/") + "/"
 
     async def _describe_events(self, ctx: Context) -> list[dict[str, Any]]:
         target = "AWSHealth_20160804.DescribeEvents"

@@ -122,6 +122,15 @@ async def test_name_prefix_and_pagination(aws):
     assert all(q["AlarmNamePrefix"] == "app-" for q in aws.queries)
 
 
+async def test_query_is_sent_exactly_as_signed(aws):
+    # yarl would turn %2F/%2A/%27 back into '/', '*', "'" and break the signature (the fake compares the raw query)
+    aws.page = 1
+    for n in range(3):
+        aws.alarm(f"it's*app/{n}")
+    snap = await poll(aws, name_prefix="it's*app/")
+    assert len(snap.items) == 3 and aws.queries[-1]["NextToken"] == "t+k/n==2"
+
+
 async def test_health_events_and_categories(aws):
     aws.event("arn:aws:health:eu-west-1::event/EC2/1", start=1797500000.0)
     aws.event("arn:aws:health:global::event/IAM/2", service="IAM", category="accountNotification", region="global",
