@@ -48,6 +48,10 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "lightning": ((24, 3), (36, 22)),
     "sun_arc": ((24, 3), (50, 16)),
     "forecast_strip": ((36, 5), (80, 12)),
+    "light_gauge": ((24, 3), (40, 14)),  # set 3 (#565)
+    "sky_strip": ((24, 3), (40, 14)),
+    "precip": ((24, 2), (40, 14)),
+    "today": ((24, 4), (40, 14)),
     "forecast": ((36, 5), (80, 7)),
     "history": ((30, 6), (80, 16)),  # core history graph
     "qr": ((31, 17), (44, 22)),  # core QR code widget (half blocks: a version 3 code with its quiet zone is 37x19)

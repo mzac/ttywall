@@ -29,6 +29,7 @@ FACTS = {"wind": 14.2, "wind_gust": 19.1, "wind_lull": 9.0, "wind_dir": 225.0, "
          "history_hours": 6, "lightning_count": 14, "lightning_3h": 31, "lightning_dist": 8, "lightning_age": 3,
          "lightning_bands": [1, 6, 14, 8, 2], "lightning_band_edges": [5, 10, 20, 40], "dist_unit": "km",
          "sunrise_ts": int(T0) - 6 * 3600, "sunset_ts": int(T0) + 7 * 3600, "day_length_change": 2,
+         "illuminance": 48000, "cloud_cover": 40, "visibility": 12, "condition_code": "rain", "condition": "Rain",
          "daily": [{"date": f"2026-12-{21 + i}", "high": 24 - i, "low": 13 - i, "pop": [10, 40, 80, 60, 20][i],
                     "code": [0, 2, 61, 95, 3][i]} for i in range(5)]}
 OPT = {"source": "wx"}
@@ -71,7 +72,8 @@ def test_tiny_boxes_and_empty_source(kind, w, h):
 KEEP = {"wind_compass": ("14", "SW"), "thermometer": ("21.4",), "wind_sock": ("14 km/h", "SW"), "barometer": ("1013.2", "falling"),
         "humidity": ("58", "dew"), "rain_gauge": ("12.4", "HEAVY"), "uv_meter": ("UV 7", "HIGH"), "anemometer": ("Bft 3", "Gentle"),
         "wind_rose": ("SE", "samples"), "wind_trace": ("SW", "now"), "lightning": ("14 strikes", "last 8 km"),
-        "sun_arc": ("rise", "set"), "forecast_strip": ("Mon", "24/13")}
+        "sun_arc": ("rise", "set"), "forecast_strip": ("Mon", "24/13"),
+        "light_gauge": ("Daylight", "lux"), "sky_strip": ("Scattered", "visibility"), "precip": ("Rain", "mm/h"), "today": ("Today", "high 27")}
 
 
 @pytest.mark.parametrize("kind", WX_KINDS)
@@ -343,3 +345,44 @@ def test_pulse_needs_motion_and_narrow_moon_line_keeps_times():
     _, out = text("sun_arc", mk(moonrise_ts=int(T0) - 3 * 3600, moonset_ts=int(T0) + 9 * 3600), 40, 8)
     line = out.split("\n")[3]
     assert "rise" in line and "set" in line and line.rstrip().endswith(":00")
+
+
+# ---- set 3 (#565) ----------------------------------------------------------------------------------------------
+
+
+def test_light_sky_values():
+    d = WX.WxBox("light_gauge", OPT).values(mk().view("wx"))
+    assert (d["lux"], d["word"], d["est"], d["solar"]) == (48000.0, "Daylight", False, 812.0)
+    d = WX.WxBox("light_gauge", OPT).values(mk(illuminance=None).view("wx"))
+    assert d["est"] and d["lux"] == round(812 * WX.LUX_PER_WM2)
+    d = WX.WxBox("sky_strip", OPT).values(mk(visibility=3, dist_unit="mi").view("wx"))
+    assert (d["cword"], d["vis"], d["vword"], d["vtext"]) == ("Scattered", 4.83, "Poor", "3.0 mi")
+    assert WX.WxBox("sky_strip", OPT).values(mk(cloud_cover=None, visibility=None).view("wx"))["cword"] == ""
+
+
+def test_precip_kinds_and_next_rain():
+    box = WX.WxBox("precip", OPT)
+    assert box.values(mk(condition_code="snow", rain_rate=0).view("wx"))["kind"] == "snow"
+    dry = box.values(mk(condition_code="clear", rain_rate=0,
+                        hourly=[{"time": "2026-12-21T14:00", "code": 61, "pop": 70}]).view("wx"))
+    assert dry["kind"] == "none" and "next rain about 14:00" in dry["next"]
+    assert box.values(mk(condition_code="clear", rain_rate=1.0).view("wx"))["kind"] == "rain"
+
+
+def test_precip_flash_on_rain_start_only():
+    box = WX.WxBox("precip", OPT)
+    dry, wet = mk(rain_rate=0).view("wx"), mk(rain_rate=2.0).view("wx")
+    assert box._rain_start(wet, 0.0) is None            # a first look at a wet source never flashes
+    box = WX.WxBox("precip", OPT)
+    assert box._rain_start(dry, 0.0) is None
+    assert box._rain_start(wet, 1.0) in (0, 1)
+    assert box.pixel_motion(wet, ENV, 2.0) == 2.0
+    assert box._rain_start(wet, 1.0 + WX.RAIN_START_S + 1) is None
+
+
+def test_today_values_and_pictures():
+    d = WX.WxBox("today", {**OPT, "latitude": 52.0, "longitude": 4.0}).values(mk().view("wx"))
+    assert (d["hi"], d["lo"], d["icon"], d["pop"]) == (27.0, 14.0, "rain", 10.0) and d["rise"] is not None
+    for kind in ("light_gauge", "sky_strip", "precip", "today"):
+        for store in (mk(), Store(clock=FakeClock(T0))):
+            assert WX.WxBox(kind, OPT).render_pixels(store.view("wx"), ENV, 480, 260, 0).size == (480, 260)

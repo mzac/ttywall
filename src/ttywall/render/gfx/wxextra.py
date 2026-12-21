@@ -349,3 +349,160 @@ def forecast_strip(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Imag
             SC.drop(a, cx - tw / 2 - 10, 314, 24, pc)
             a.text(cx + 8, 322, txt, 28, pc, "ms")
     return a.done()
+
+
+# ---- set 3 (#565): light gauge, sky strip, precipitation, today tile -------------------------------------------------
+
+LIGHT_TICKS = ((1, "1"), (10, "10"), (100, "100"), (1000, "1k"), (10000, "10k"), (100000, "100k"))
+SOLAR_MAX = 1200.0
+CLOUD_COL = (150, 162, 184)
+
+
+def light_frac(lux: float | None) -> float:
+    """Position on the log scale of the light bar (1 lux .. 100 000 lux = 0..1)."""
+    if lux is None or lux <= 1:
+        return 0.0
+    return min(1.0, math.log10(lux) / 5.0)
+
+
+def light_gauge(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
+    """Daylight as a log bar (night to full sun) with the word, the lux value and, under it, solar radiation on a
+    linear bar. ``d``: ``lux`` (None = no value), ``est`` (lux worked out from the radiation), ``word``, ``solar``."""
+    a = Art(w, h, pal.bg, (480, 260))
+    lux, solar = d.get("lux"), d.get("solar")
+    word = str(d.get("word") or "")
+    col = SC.SUN if lux is not None and lux >= 400 else (150, 170, 220) if lux is not None else pal.dim
+    a.text(16, 70, word or "---", a.fit(word or "---", 52, 240, True), pal.fg if word else pal.dim, "ls", True)
+    if lux is not None:
+        txt = f"{'~' if d.get('est') else ''}{lux:,.0f} lux"
+        a.text(464, 66, txt, a.fit(txt, 30, 190), col, "rs", True)
+    x0, x1, y0, y1 = 16.0, 464.0, 100.0, 134.0
+    steps = 60
+    for i in range(steps):
+        t = i / steps
+        c = mix((40, 52, 96), SC.SUN, min(1.0, t * 1.25) ** 1.4)
+        a.rect(x0 + (x1 - x0) * t, y0, (x1 - x0) / steps + 1, y1 - y0, c if t <= light_frac(lux) else mix(c, pal.bg, 0.8))
+    if lux is not None:
+        mx = x0 + (x1 - x0) * light_frac(lux)
+        a.poly([(mx, y1 + 4), (mx - 9, y1 + 20), (mx + 9, y1 + 20)], pal.fg)
+    for v, lab in LIGHT_TICKS:
+        tx = x0 + (x1 - x0) * light_frac(v)
+        a.line([(tx, y1), (tx, y1 + 6)], pal.dim, 2, cap=False)
+        a.text(min(max(tx, 30), 450), y1 + 44, lab, 20, pal.label, "ms")
+    a.text(16, 214, "solar", 24, pal.label, "ls")
+    sx0, sx1, sy0, sy1 = 100.0, 310.0, 196.0, 216.0
+    a.rect(sx0, sy0, sx1 - sx0, sy1 - sy0, pal.track, r=6)
+    if solar is not None:
+        fw = (sx1 - sx0) * min(1.0, solar / SOLAR_MAX)
+        if fw > 1:
+            a.rect(sx0, sy0, fw, sy1 - sy0, SC.SUN, r=6)
+        a.text(464, 216, f"{solar:.0f} W/m²", 26, pal.fg, "rs", True)
+    else:
+        a.text(464, 216, "---", 30, pal.dim, "rs")
+    return a.done()
+
+
+def sky_strip(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
+    """Cloud cover as eight segments (oktas, each filled by the share of cover) and visibility on a log bar, each with
+    its word. ``d``: ``cloud`` (percent), ``cword``, ``vis`` (km), ``vword``, ``vtext`` (number with the source's unit)."""
+    a = Art(w, h, pal.bg, (480, 260))
+    cloud = d.get("cloud")
+    a.text(16, 40, "cloud", 24, pal.label, "ls")
+    a.text(464, 40, f"{cloud:.0f}%" if cloud is not None else "---", 30, pal.fg if cloud is not None else pal.dim, "rs", True)
+    a.text(16, 96, str(d.get("cword") or "---"), 44, pal.fg if cloud is not None else pal.dim, "ls", True)
+    seg = 8
+    sw = 448.0 / seg
+    for i in range(seg):
+        fill = 0.0 if cloud is None else max(0.0, min(1.0, cloud / 100.0 * seg - i))
+        a.rect(16 + i * sw + 2, 112, sw - 4, 34, mix(pal.track, CLOUD_COL, fill) if fill else pal.track, r=5)
+    a.text(16, 190, "visibility", 24, pal.label, "ls")
+    vis = d.get("vis")
+    a.text(464, 190, str(d.get("vtext") or "---"), 30, pal.fg if vis is not None else pal.dim, "rs", True)
+    vf = 0.0 if vis is None else max(0.0, min(1.0, (math.log10(max(vis, 0.1)) + 1) / 2.7))   # 0.1 km .. 50 km
+    col = (255, 84, 72) if vis is not None and vis < 1 else (255, 176, 60) if vis is not None and vis < 5 else (96, 214, 128)
+    a.rect(16, 204, 448, 18, pal.track, r=6)
+    if vis is not None:
+        a.rect(16, 204, max(6.0, 448 * vf), 18, col, r=6)
+    a.text(16, 252, str(d.get("vword") or "---"), 28, col if vis is not None else pal.dim, "ls", True)
+    return a.done()
+
+
+def _particles(a: Art, kind: str, cx: float, y: float, s: float, col: RGB, pal: Pal) -> None:
+    pts = [(-0.24, 0.0), (0.0, 0.07), (0.24, 0.0), (-0.12, 0.2), (0.12, 0.27)]
+    for i, (dx, dy) in enumerate(pts):
+        x, yy = cx + dx * s, y + dy * s
+        k = kind if kind != "sleet" else ("snow" if i % 2 else "rain")
+        if kind == "snow" or k == "snow":
+            a.circle(x, yy, s * 0.035, fill=pal.fg)
+        elif kind == "hail":
+            a.circle(x, yy, s * 0.04, fill=(214, 226, 244))
+        elif kind == "drizzle":
+            a.line([(x, yy), (x - s * 0.02, yy + s * 0.07)], col, max(2.0, s * 0.03))
+        else:
+            a.line([(x, yy), (x - s * 0.05, yy + s * 0.16)], col, max(2.0, s * 0.05))
+
+
+def precip_gauge(w: int, h: int, d: Mapping[str, Any], pal: Pal, pulse: int | None = None) -> Image.Image:
+    """The kind of precipitation (rain, drizzle, snow, sleet, hail, none) as a cloud with its particles, the word, the
+    rate with its band and, when it is dry, the next rain of the forecast. ``d``: ``kind``, ``word``, ``rate``,
+    ``unit``, ``band``, ``bcol`` (a tuple), ``next`` (text or None). ``pulse``: None, or 0/1 the frame of the flash of
+    rain that just started (a bright border and a label on frame 1)."""
+    a = Art(w, h, pal.bg, (480, 260))
+    kind = str(d.get("kind") or "none")
+    wet = kind != "none"
+    col = tuple(d.get("bcol") or SC.RAIN) if wet else pal.dim
+    SC.icon_cloud(a, 110, 100, 170, col=CLOUD_COL if wet else mix(CLOUD_COL, pal.bg, 0.6), bg=pal.bg)
+    if wet:
+        _particles(a, kind, 110, 150, 170, col, pal)
+    word = str(d.get("word") or "---")
+    a.text(224, 80, word, a.fit(word, 50, 244, True), pal.fg if d.get("word") else pal.dim, "ls", True)
+    rate = d.get("rate")
+    if rate is not None:
+        txt = f"{num_text(rate, 1)} {d.get('unit') or ''}/h"
+        a.text(224, 130, txt, a.fit(txt, 34, 244), col if wet else pal.label, "ls", True)
+        if d.get("band"):
+            a.text(224, 166, str(d["band"]), 26, col, "ls")
+    if d.get("next"):
+        a.text(16, 246, str(d["next"]), a.fit(str(d["next"]), 26, 448), SC.RAIN, "ls")
+    if pulse is not None:
+        a.rect(3, 3, 474, 254, None, outline=SC.RAIN if pulse else mix(SC.RAIN, pal.bg, 0.6), width=10 if pulse else 4, r=14)
+        if pulse:
+            a.text(464, 236, "RAIN STARTING", 30, SC.RAIN, "rs", True)
+    return a.done()
+
+
+def today_tile(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
+    """Today at a glance: the condition icon, temperature now, high and low, rain (chance and amount so far) and
+    sunrise/sunset. ``d``: ``icon``, ``cond``, ``temp``, ``hi``, ``lo``, ``fahr``, ``unit``, ``pop``, ``rain``,
+    ``rain_unit``, ``rise``, ``set`` (minutes after midnight)."""
+    a = Art(w, h, pal.bg, (480, 260))
+    a.text(16, 34, "TODAY", 24, pal.label, "ls", True)
+    if d.get("cond"):
+        a.text(464, 34, str(d["cond"]), a.fit(str(d["cond"]), 24, 300), pal.label, "rs")
+    if d.get("icon"):
+        SC.icon(a, str(d["icon"]), 80, 96, 90, bg=pal.bg)
+    fahr = bool(d.get("fahr"))
+
+    def tc(v: float) -> RGB:
+        return temp_colour((v - 32) * 5 / 9 if fahr else v)
+
+    t = d.get("temp")
+    big = "---" if t is None else f"{t:.0f}°"
+    a.text(170, 116, big, a.fit(big, 76, 170, True), tc(t) if t is not None else pal.dim, "ls", True)
+    for k, (key, lab) in enumerate((("hi", "high"), ("lo", "low"))):
+        v = d.get(key)
+        a.text(400, 74 + k * 40, lab, 22, pal.label, "rs")
+        a.text(464, 74 + k * 40, "---" if v is None else f"{v:.0f}°", 32, tc(v) if v is not None else pal.dim, "rs", True)
+    a.line([(16, 150), (464, 150)], pal.track, 2, cap=False)
+    pop, rain = d.get("pop"), d.get("rain")
+    SC.drop(a, 30, 168, 26, SC.RAIN)
+    parts = []
+    if pop is not None:
+        parts.append(f"{pop:.0f}%")
+    if rain is not None:
+        parts.append(f"{num_text(rain, 1)} {d.get('rain_unit') or ''}".strip())
+    a.text(52, 196, "  ".join(parts) or "---", 32, SC.RAIN if parts else pal.dim, "ls", True)
+    if d.get("rise") is not None and d.get("set") is not None:
+        a.text(16, 246, f"sunrise {_hm(d['rise'])}", 26, SC.SUN, "ls")
+        a.text(464, 246, f"sunset {_hm(d['set'])}", 26, SC.SUN, "rs")
+    return a.done()

@@ -60,7 +60,7 @@ The box border follows the problems of the sources read, like a `value` box.
 
 ## Pixel weather widgets (graphics displays)
 
-Thirteen widgets (eight, plus five of set 2 below) that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
+Seventeen widgets (eight, plus five of set 2 and four of set 3 below) that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
 and text on text displays, the web mirror and `/view`. They read the [weather data contract](weather-contract.md), so
 any weather source works (`weatherflow`, `weather`, a Home Assistant weather entity); the box says which with
 `source`. Values stay in the source's units: wind labels use its `wind_unit`, the windsock's "fully out at 15 kt" and
@@ -86,6 +86,15 @@ Set 2 (#565) shares the look of the weather scene (the scene's icons, moon and r
 | `lightning` | distance rings (the source's band edges, else 5/10/20/40 km or 3/6/12/25 mi), each zone shaded by its strikes in the last 3 h, the newest strike's zone outlined in a colour that follows its distance (no bearing is known, so nothing is placed on a side), the count in the last hour, last distance and age | `* 14 strikes/1 h, last 8 km 3 min ago` and a bar per zone | 36x22 |
 | `sun_arc` | horizon, the day's path with the sun disc at its time (dim on the horizon at night), sunrise, sunset, day length and change against yesterday, daylight left, the moon with its phase | the `suntimes` text plus the moon | 50x16 |
 | `forecast_strip` | columns of weekday (or hour), icon, high, low and chance of rain from the `daily` (or `hourly`) fact; as many columns as fit the box | the `forecast` text | 80x12 |
+
+Set 3 (#565) adds four more:
+
+| Widget | Picture | Text version | Pixel size (best) |
+|---|---|---|---|
+| `light_gauge` | daylight on a log bar (1 lux to 100 000 lux) with its word (Night, Twilight, Dim, Overcast day, Daylight, Bright sun), the lux value and solar radiation on a linear bar (0-1200 W/m2). Reads `illuminance`; a source with only `solar` shows an estimate (`~`, 115 lux per W/m2) | `Daylight  48000 lux`, a bar, `solar 812 W/m2` | 40x14 |
+| `sky_strip` | cloud cover as eight segments (oktas) with its word (Clear, Few clouds, Scattered, Broken, Overcast) and visibility on a log bar with its word (Fog, Poor, Moderate, Good, Excellent), the value in the source's `dist_unit` | the same words and bars | 40x14 |
+| `precip` | the kind of precipitation (rain, drizzle, snow, sleet, hail, from `condition_code`; rain when only the rate says so) as a cloud with its particles, the rate with its band; when dry, the next rain of the `hourly` forecast (chance 50 % or more). Rain that starts while the box is shown flashes its border and says `RAIN STARTING` for 8 s (two frames a second; off with `motion: off`) | `Rain  9.8 mm/h Heavy`, the next rain | 40x14 |
+| `today` | today at a glance: condition icon, temperature now, high and low (the facts, else the first `daily` entry), chance and amount of rain, sunrise and sunset (facts, else the options `latitude`/`longitude` like `sun_arc`) | four lines | 40x14 |
 
 `sun_arc` takes its times from `sunrise_ts`/`sunset_ts` (or `sunrise`/`sunset`) facts, else from the options `latitude` and
 `longitude`. The moon's rise and set times under the phase come from `moonrise_ts`/`moonset_ts` facts, else are worked out
