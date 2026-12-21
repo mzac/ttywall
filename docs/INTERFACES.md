@@ -846,6 +846,17 @@ Revisit if a write is ever seen to take long on slow storage.
   HMAC of the user id under a per-process key). `bootstrap()` creates no `admin`/`admin` in app mode unless
   `TTYWALL_ADMIN_PASSWORD[_FILE]` is set. `cross_site_reason()` skips the `Origin` comparison for ingress requests;
   responses to ingress requests omit `frame-ancestors` and `X-Frame-Options`.
+- Trusted proxy header sign-in (14.4, #63): `settings.general.proxy_signin` `{enabled (default false), user_header, groups_header,
+  groups_separator (default ","), admin_groups[], viewer_groups[]}`, read by `AuthService.proxy_signin_getter`.
+  `principal()` tries ingress, then `proxy_principal()`, then the cookie, then the bearer token. The headers are believed
+  only when the TCP peer is inside `TTYWALL_TRUSTED_PROXIES` (`proxy_nets`; the Home Assistant ingress peer does not
+  count) and the user header occurs exactly once. Role = admin if a group matches `admin_groups`, else viewer if one
+  matches `viewer_groups` (case-insensitive, exact), else no sign-in (audit `proxy_login_refused`, at most once per user
+  per 10 min; counter `proxy`). Users are linked in `identities` (provider `proxy`, subject = header value), no password
+  (like ingress users: `needs_no_reauth`), a same-named local user is never taken over (`name@proxy`), the last active
+  admin is never demoted, CSRF token as for ingress. `GET /auth/methods` adds `"proxy": true` when the request came
+  through the proxy. The proxy must strip these headers from incoming requests; the server must be reachable only
+  through it.
 - `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users entry of the Settings side menu has a form for it (API tokens and SSH viewer keys have their own entries, `settings#tokens` and `settings#viewer-keys`).
 - `homeassistant` plugin option `supervisor: true` (only works when `hamode.supervisor_proxy`, else `AuthError`): connects to
   `<supervisor_url>/core/websocket` with `SUPERVISOR_TOKEN`, only when the entrypoint set `TTYWALL_HA_SUPERVISOR_PROXY=1` (app mode and option on); the token never leaves the process.

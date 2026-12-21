@@ -195,6 +195,23 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 # web sign-in sessions (14.2): end after this many days without use / after this many days at most
                 "session_idle_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 365},
                 "session_absolute_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650},
+                # sign-in from an authenticating reverse proxy's headers (14.4); off by default, believed only from
+                # peers inside TTYWALL_TRUSTED_PROXIES
+                "proxy_signin": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    # turned on without a user header it would do nothing: refuse that instead
+                    "if": {"properties": {"enabled": {"const": True}}, "required": ["enabled"]},
+                    "then": {"required": ["user_header"]},
+                    "properties": {
+                        "enabled": {"type": "boolean"},
+                        "user_header": {"type": "string", "pattern": r"^[A-Za-z0-9-]{1,64}$"},
+                        "groups_header": {"type": "string", "pattern": r"^[A-Za-z0-9-]{0,64}$"},
+                        "groups_separator": {"type": "string", "minLength": 1, "maxLength": 3},
+                        "admin_groups": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+                        "viewer_groups": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+                    },
+                },
                 # file holding the /metrics bearer token (same as TTYWALL_METRICS_TOKEN_FILE)
                 "metrics_token_file": {"type": "string", "maxLength": 512},
             },

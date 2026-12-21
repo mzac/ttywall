@@ -40,6 +40,15 @@
 <label class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
 <label>Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
 <label>Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>
+<fieldset><legend>Sign-in from a reverse proxy</legend>
+<label class="inline"><input type="checkbox" id="g-pa_enabled"> believe the proxy's user and groups headers</label>
+<p class="note">Off by default. The headers count only from addresses in TTYWALL_TRUSTED_PROXIES (a server setting, not changeable here). Turn this on only when the server is reachable through that proxy alone, and the proxy removes these headers from incoming requests. A user without a listed group is not signed in; local sign-in stays available.</p>
+<label>User header <input id="g-pa_user_header" maxlength="64" placeholder="X-Forwarded-User"></label>
+<label>Groups header <input id="g-pa_groups_header" maxlength="64" placeholder="X-Forwarded-Groups"></label>
+<label>Groups separator <input id="g-pa_groups_separator" maxlength="3" placeholder=","></label>
+<label>Administrator groups (one per line) <textarea id="g-pa_admin_groups" rows="2"></textarea></label>
+<label>Viewer groups (one per line) <textarea id="g-pa_viewer_groups" rows="2"></textarea></label>
+</fieldset>
 <label>Token for /metrics (16 or more characters, no spaces) <input id="g-metrics_token" type="password" autocomplete="new-password" minlength="16" maxlength="512" placeholder="blank: unchanged"></label>
 <p class="note" id="g-metrics_token-state" role="status"></p>
 <p><button type="submit">Save general settings</button> <button type="button" id="g-metrics-clear">Remove the metrics token</button></p>
