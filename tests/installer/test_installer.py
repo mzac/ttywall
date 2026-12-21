@@ -455,3 +455,32 @@ def test_usage_lists_the_hardening_options(script, tmp_path):
     h = sh(script, make_root(tmp_path), "--help").stdout
     for o in ("--firewall", "--ssh-from", "--keep-sleep", "--keep-lid-switch"):
         assert o in h
+
+
+def test_firewall_follows_sshd_ports_and_mdns_server(script, tmp_path):
+    r = make_root(tmp_path)
+    (r / "etc/ssh/sshd_config.d").mkdir(parents=True)
+    (r / "etc/ssh/sshd_config").write_text("# Port 2200\nPort 2222\n")
+    (r / "etc/ssh/sshd_config.d/extra.conf").write_text("Port 22\n")
+    sh(script, r, "--no-pair", "--no-packages", "--yes", "--server", "https://node1.local:8443", "--pin", PIN,
+       "--firewall", "--ssh-from", "192.0.2.0/24")
+    rules = (r / FW).read_text()
+    assert "ip saddr { 192.0.2.0/24 } tcp dport { 2222, 22 } accept" in rules
+    assert rules.count("udp dport 5353 accept") == 2
+    r2 = make_root(tmp_path / "b")
+    sh(script, r2, *COMMON, "--firewall")
+    assert "5353" not in (r2 / FW).read_text()
+
+
+def test_upgrade_without_firewall_warns_about_a_stale_server_port(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON, "--firewall")
+    assert "does not allow" not in sh(script, r, *COMMON).stderr
+    other = [a if a != SERVER else "https://192.0.2.10:9443" for a in COMMON]
+    assert "does not allow the server's port 9443" in sh(script, r, *other).stderr
+
+
+def test_ssh_from_rejects_a_name(script, tmp_path):
+    r = make_root(tmp_path)
+    assert sh(script, r, *COMMON, "--firewall", "--ssh-from", "192.0.2.0/24,abc", check=False).returncode == 2
+    assert sh(script, r, *COMMON, "--firewall", "--ssh-from", "192.0.2.0/", check=False).returncode == 2

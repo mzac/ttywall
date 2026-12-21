@@ -284,6 +284,14 @@ validate_args() {
   case "$SSHFROM" in *[!0-9A-Fa-f:./,]*) die 2 "--ssh-from wants networks such as 192.0.2.0/24 (comma separated)" ;; esac
   [ -z "$SSHFROM" ] || [ "$FIREWALL" = 1 ] || die 2 "--ssh-from only makes sense with --firewall"
   case "$SSHFROM" in ,*|*,|*,,*) die 2 "--ssh-from wants networks such as 192.0.2.0/24 (comma separated)" ;; esac
+  oldifs=$IFS; IFS=,
+  for n in $SSHFROM; do
+    case "$n" in
+      *:*) ;;
+      *[!0-9./]*|*/*/*|/*|*/) IFS=$oldifs; die 2 "--ssh-from: $n is not an IPv4 or IPv6 network" ;;
+    esac
+  done
+  IFS=$oldifs
 }
 
 # ------------------------------------------------------------------ system checks
@@ -555,6 +563,14 @@ step_hardening() {
   return 0
 }
 
+# The host part of the server URL (without port; IPv6 literals keep their brackets).
+server_host() {
+  u=${SERVER:-$(kv_get "$CONF" server)}
+  h=${u#*://}; h=${h%%/*}
+  case "$h" in "["*) h=${h%%]*}] ;; *) h=${h%%:*} ;; esac
+  printf '%s' "$h"
+}
+
 # The TCP port of the server URL (https default 443, http 80; IPv6 literals in brackets).
 server_port() {
   u=${SERVER:-$(kv_get "$CONF" server)}
@@ -565,19 +581,31 @@ server_port() {
   printf '%s' "$p"
 }
 
+# The ports sshd listens on (its Port lines; 22 when there are none), so the firewall does not lock SSH out.
+ssh_ports() {
+  ps=$(cat "$ROOT/etc/ssh/sshd_config" "$ROOT"/etc/ssh/sshd_config.d/*.conf 2>/dev/null \
+    | awk 'tolower($1) == "port" && $2 ~ /^[0-9]+$/ && !seen[$2]++ { printf "%s%s", (n++ ? ", " : ""), $2 }')
+  printf '%s' "${ps:-22}"
+}
+
 render_firewall() {
   port=$(server_port)
-  ssh="tcp dport 22 accept"
+  sp=$(ssh_ports)
+  case "$sp" in *,*) sp="{ $sp }" ;; esac
+  ssh="tcp dport $sp accept"
   if [ -n "$SSHFROM" ]; then
     v4= v6=
     oldifs=$IFS; IFS=,
     for n in $SSHFROM; do case "$n" in *:*) v6="$v6${v6:+, }$n" ;; *) v4="$v4${v4:+, }$n" ;; esac; done
     IFS=$oldifs
     ssh=
-    [ -z "$v4" ] || ssh="ip saddr { $v4 } tcp dport 22 accept"
+    [ -z "$v4" ] || ssh="ip saddr { $v4 } tcp dport $sp accept"
     [ -z "$v6" ] || ssh="$ssh${ssh:+
-    }ip6 saddr { $v6 } tcp dport 22 accept"
+    }ip6 saddr { $v6 } tcp dport $sp accept"
   fi
+  # a server named NAME.local is found by multicast DNS: queries and answers both use udp 5353
+  mdns_in= mdns_out=
+  case "$(server_host)" in *.local|*.local.) mdns_in="udp dport 5353 accept" mdns_out="udp dport 5353 accept" ;; esac
   cat <<FW_END
 # ttywall display client firewall (written by the installer; own table, other rules are not touched)
 # inbound: SSH only$([ -n "$SSHFROM" ] && printf ' from %s' "$SSHFROM"); outbound: DNS, NTP, DHCP, the ttywall server (tcp $port), package mirrors (tcp 80, 443)
@@ -593,6 +621,7 @@ table inet ttywall {
     udp sport 67 udp dport 68 accept
     udp sport 547 udp dport 546 accept
     $ssh
+    $mdns_in
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
@@ -608,6 +637,7 @@ table inet ttywall {
     udp sport 546 udp dport 547 accept
     tcp dport $port accept
     tcp dport { 80, 443 } accept
+    $mdns_out
   }
 }
 FW_END
@@ -615,7 +645,11 @@ FW_END
 
 step_firewall() {
   if [ "$FIREWALL" = 0 ]; then
-    [ ! -f "$ROOT/etc/ttywall-firewall.nft" ] || note "firewall           rules from an earlier --firewall stay; --uninstall removes them"
+    if [ -f "$ROOT/etc/ttywall-firewall.nft" ]; then
+      note "firewall           rules from an earlier --firewall stay; --uninstall removes them"
+      grep -q "tcp dport $(server_port) accept" "$ROOT/etc/ttywall-firewall.nft" \
+        || warn "the firewall from an earlier --firewall does not allow the server's port $(server_port): run again with --firewall"
+    fi
     return 0
   fi
   render_firewall | put "$ROOT/etc/ttywall-firewall.nft" 0644

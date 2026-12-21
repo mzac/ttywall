@@ -392,8 +392,11 @@ suspends looks dead; `--keep-sleep` skips it) and sets `HandleLidSwitch`, `Handl
 skips it). `--status` reports both.
 
 `--firewall` (off by default) installs an nftables table `inet ttywall` of its own (other rules are not touched): inbound
-only SSH (all addresses, or `--ssh-from 192.0.2.0/24,2001:db8::/32`) plus replies, ping and DHCP; outbound only DNS, NTP,
-DHCP, TCP to the server's port (from `--server`) and TCP 80/443 for package mirrors. The rules are in
+only SSH (all addresses, or `--ssh-from 192.0.2.0/24,2001:db8::/32`; on the ports in sshd's `Port` lines, else 22) plus
+replies, ping and DHCP; outbound only DNS, NTP, DHCP, TCP to the server's port (from `--server`) and TCP 80/443 for
+package mirrors (multicast DNS too when the server is a `NAME.local` address). The server port is written when the
+installer runs: after moving the server to another port, run the installer again with `--firewall` (an upgrade without
+it warns when the rules no longer allow the server's port). The rules are in
 `/etc/ttywall-firewall.nft` and loaded by the unit `ttywall-firewall.service` at boot, after a syntax check (`nft -c`);
 if nft refuses them nothing is loaded. `--uninstall` stops the unit, deletes the table and removes the files. Everything
 is listed in the install manifest and removed by `--uninstall`.
