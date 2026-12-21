@@ -33,7 +33,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `token` | An access token of a Zammad user (Profile, Token Access) with the permission ticket.agent or ticket.customer; it is only used to read | `token_file: /path` or `token_env: VARIABLE` |
+| `token` | An access token of a Zammad user (Profile, Token Access) with the permission ticket.agent; it is only used to read | `token_file: /path` or `token_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## Queues
@@ -61,7 +61,8 @@ unassigned.
 
 Zammad cannot limit the fields of a search, so title, customer and text do arrive at ttywall; they are dropped on
 arrival. With `show: ids` (default) only the ticket number, priority, group and age are kept. `titles` keeps the title
-cut to 80 characters; `counts` creates no ticket items. The owner's name only with `show_assignee`. Test reports only
+cut to 80 characters; `counts` creates no ticket items. The owner only with `show_assignee`, as the login
+(Zammad's search gives no name) without anything from `@` on. Test reports only
 "credentials accepted".
 
 ## What counts as a problem

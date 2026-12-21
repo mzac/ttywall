@@ -82,7 +82,7 @@ async def test_tickets_priority_ack_and_privacy(zammad):
     assert b.severity is Severity.WARN and b.upstream_ack
     assert k["ticket/20003"].severity is Severity.INFO and k["ticket/20004"].labels["priority"] == "none"
     text = repr(snap)
-    for secret in ("outage", "SECRET-CUSTOMER", "SECRET-BODY-TEXT", "Agent Smith"):
+    for secret in ("outage", "SECRET-CUSTOMER", "SECRET-BODY-TEXT", "agent.smith"):
         assert secret not in text
     f = snap.facts
     assert f["support_open"] == 4 and f["support_p1"] == 1 and f["support_p2"] == 1 and f["support_unassigned"] == 3
@@ -92,7 +92,7 @@ async def test_tickets_priority_ack_and_privacy(zammad):
 async def test_titles_owner_and_priority_map(zammad):
     snap = await poll(plugin(), zammad, queues=QUEUES, show="titles", show_assignee=True, priority_map=["weird = p1"])
     t = by_key(snap)["ticket/20002"]
-    assert t.title == "20002 Slow page" and t.labels["assignee"] == "Agent Smith"
+    assert t.title == "20002 Slow page" and t.labels["assignee"] == "agent.smith"
     assert snap.facts["support_p1"] == 2
     snap = await poll(plugin(), zammad, queues=["a | show=counts | group.name:Support"], show="titles")
     assert [i.key for i in snap.items] == ["queue/a"]

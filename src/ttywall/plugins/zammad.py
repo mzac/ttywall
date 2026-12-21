@@ -34,8 +34,8 @@ class ZammadPlugin(Plugin):
     summary = "Open Zammad tickets by search query (self-hosted or cloud), read-only."
     keywords = ("tickets", "helpdesk", "support", "service desk")
     default_interval = 60.0
-    secrets = {"token": "An access token of a Zammad user (Profile, Token Access) with the permission ticket.agent "
-                        "or ticket.customer; it is only used to read"}
+    secrets = {"token": "An access token of a Zammad user (Profile, Token Access) with the permission ticket.agent; "
+                        "it is only used to read"}
     config_schema = {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -138,7 +138,8 @@ class ZammadPlugin(Plugin):
             pri = raw.get("priority")  # present with expand=true
             group = raw.get("group")
             title = str(raw.get("title") or "") if show == "titles" else ""
-            who = str(raw.get("owner") or "") if o.show_assignee and assigned else ""
+            # expand=true gives the owner's login, often an e-mail address: only the part before "@" is kept
+            who = str(raw.get("owner") or "").split("@", 1)[0] if o.show_assignee and assigned else ""
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from Zammad (ticket search)") from None
         return T.Ticket(number, "ticket", T.priority_of([str(pri or "")], pmap), assigned,
