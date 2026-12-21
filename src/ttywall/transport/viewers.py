@@ -1592,11 +1592,12 @@ class ViewerRegistry:
 
     def _graphics_weather(self, v: Viewer, now: float, no_flash: bool) -> bool:
         """The weather counterpart of ``_graphics_clock``: same pump lifecycle; the scene gets the alert counts, the motion
-        setting and the facts of the page's source (and forecast source) whenever they change."""
+        setting and the facts of the page's source (fields it lacks filled from the ``fallback`` sources; and the forecast
+        source) whenever they change."""
         opts = self.weather_spec(v)
         if opts is None:
             return False
-        src, fsrc = opts.pop("source"), opts.pop("forecast")
+        src, fsrc, fbs = opts.pop("source"), opts.pop("forecast"), opts.pop("fallback")
         opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
@@ -1639,10 +1640,13 @@ class ViewerRegistry:
         span = self.keyboard.wx_span(v, now) if v.keys is not None else None
         motion = dash.effective_motion(self.config, self.store.display_state(v.display_id), v.display_id)
         ids = self.store.source_ids()
-        views = [self.store.view(i) if i and i in ids else None for i in (src, fsrc)]
+        views = [self.store.view(i) if i and i in ids else None for i in (src, fsrc, *fbs)]
         stamp = tuple(None if w is None else (w.status.last_ok, w.status.state.value) for w in views)
         feed = v.gfx_fed != stamp
         facts = dict(views[0].facts) if views[0] is not None else {}
+        if fbs and feed:   # #587: the fields the source lacks from the page's fallback sources
+            from ttywall.plugins import _weather as wx
+            facts = wx.merge(facts, *(w.facts for w in views[2:] if w is not None))
         fc_facts = dict(views[1].facts) if views[1] is not None else None
 
         def apply(scene: Any) -> None:

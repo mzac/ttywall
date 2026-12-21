@@ -52,6 +52,19 @@ Which source fills what (first wave): `weatherflow` the observation, statistics 
 (Open-Meteo) temperature, feels like, humidity, pressure, wind, cloud cover, condition, today's high/low and rain,
 `hourly` and `daily`; `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
 gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
-units the entity reports. Not done yet: optional sensor-entity mapping for Home Assistant, fallback per field
-between sources on one page, the WMO tendency code for sources other than the Tempest, the other adapters (Ecowitt,
-Davis, Ambient, Netatmo, met.no, NWS, `mqtt_topic` mappings).
+units the entity reports, and with `weather_sensors` it fills fields from sensor entities (a station integrated in Home
+Assistant: Ecowitt, Davis, Netatmo, Ambient, ...; docs/plugins/homeassistant.md).
+
+## Several sources on one page
+
+Each core weather widget has its own `source` option, so one page can mix sources by box (a Tempest for the wind, Open-Meteo
+for the forecast strip). The weather scene (`graphics: {scene: weather}`, [weather.md](weather.md)) has one `source`, an
+optional `forecast` source for the forecast days, and `fallback`: up to three sources that fill, in order, the contract
+fields `source` lacks (`ttywall.plugins._weather.merge`). Values are not converted when they are merged: a field is
+taken from a fallback only when its unit facts agree with what the page already has (`°C` = `C`, `mm/h` = `mm`); a unit
+group the page does not have yet takes the fallback's unit with the first field. Only contract fields come from a
+fallback, never a source's own facts.
+
+Not done yet: the page editor greying out widgets a source cannot feed (`weather_fields` is declared; only the
+professional panels use it, through `widgets_for`), the WMO tendency code for sources other than the Tempest, the other
+adapters (Ecowitt, Davis, Ambient, Netatmo, met.no, NWS, `mqtt_topic` mappings).

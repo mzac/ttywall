@@ -580,6 +580,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "countdown": {"type": "object"},
                             # #599: scene weather (render/gfx/weather.py; the rules are in core/weatheropts.py)
                             "forecast": {"type": "string", "minLength": 1, "maxLength": 64},
+                            "fallback": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 64},
+                                                   {"type": "array", "maxItems": 3,
+                                                    "items": {"type": "string", "minLength": 1, "maxLength": 64}}]},
                             "title": {"type": "string", "maxLength": 40},
                             "forecast_label": {"type": "string", "maxLength": 24},
                             "latitude": {"type": "number", "minimum": -90, "maximum": 90},

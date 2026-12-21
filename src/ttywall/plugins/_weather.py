@@ -151,3 +151,52 @@ def check_facts(facts: Mapping[str, Any], fields: Iterable[str]) -> list[str]:
     if cc is not None and cc not in CONDITIONS:
         problems.append(f"condition_code {cc!r} is not one of CONDITIONS")
     return problems
+
+
+# the unit facts a field's value is in (``hourly``/``daily`` rows carry temperatures and rain amounts)
+_UNITS_OF: dict[str, tuple[str, ...]] = {
+    **{name: ((unit,) if unit else ()) for name, (unit, _what) in FIELDS.items()},
+    "hourly": ("temp_unit", "rain_unit"), "daily": ("temp_unit", "rain_unit")}
+
+
+def unit_key(unit: Any) -> str:
+    """A unit text compared loosely: ``°C`` = ``C`` = ``c``, ``mm/h`` = ``mm`` (rain_rate shares rain_unit)."""
+    u = str(unit or "").replace("°", "").replace(" ", "").strip().lower()
+    return u[:-2] if u.endswith("/h") and u not in ("km/h", "mi/h") else u
+
+
+def merge(primary: Mapping[str, Any], *fallbacks: Mapping[str, Any]) -> dict[str, Any]:
+    """The facts of ``primary`` with the contract fields it lacks filled from ``fallbacks`` in order (a weather page's
+    ``fallback`` sources). A field is taken from a fallback only when its unit facts agree with what the result already
+    has (no conversion here: the widgets convert); a unit the result does not have yet is taken with the first field
+    that needs it, unless the result already holds values in that unit group without a unit. Only contract fields and
+    their unit facts are taken from a fallback, never a source's own facts."""
+    out = dict(primary)
+    for name, old in LEGACY.items():   # read older names as the contract's
+        if out.get(name) is None and get(out, name) is not None:
+            out[name] = get(out, name)
+    for fb in fallbacks:
+        if not fb:
+            continue
+        for name in FIELDS:
+            if out.get(name) is not None:
+                continue
+            v = get(fb, name)
+            if v is None:
+                continue
+            units = _UNITS_OF.get(name, ())
+            ok = True
+            for u in units:
+                have = out.get(u)
+                if have:
+                    if unit_key(have) != unit_key(fb.get(u)):
+                        ok = False
+                elif any(out.get(n) is not None for n, us in _UNITS_OF.items() if u in us):
+                    ok = False   # values in this group already, unit unknown: do not mix
+            if not ok:
+                continue
+            out[name] = v
+            for u in units:
+                if not out.get(u) and fb.get(u):
+                    out[u] = fb[u]
+    return alias(out)
