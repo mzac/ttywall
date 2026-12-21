@@ -148,6 +148,9 @@ and set the **body** to a JSON template (the transport replaces each `{{ $name }
  "timestamp": "{{ $timestamp }}"}
 ```
 
+LibreNMS puts the values in as they are, without JSON escaping: a double quote or backslash in a host or rule name
+breaks the body, and the webhook refuses it (400 `bad_json`); keep those characters out of rule names.
+
 Create the webhook with the **LibreNMS** preset (see `examples/librenms-webhook.yaml` for a bootstrap file). It shows a
 message for `state` 1 (alert), 3 and 4 (worse, better), keyed by host and rule; enable "Alert on recovery" in the rule,
 so the transport also sends `state` 0 and the message is cleared (an acknowledged alert, `state` 2, changes nothing).
