@@ -138,3 +138,29 @@ def test_merge_fills_missing_fields_from_fallbacks():
     # values without a unit in the result: nothing of that group is mixed in
     assert "dew_point" not in wx.merge({"temperature": 5.0}, {"dew_point": 1.0, "temp_unit": "C"})
     assert wx.unit_key("°C") == "c" and wx.unit_key("mm/h") == "mm" and wx.unit_key("km/h") == "km/h"
+
+
+async def test_open_meteo_pressure_tendency(fake):
+    h = Harness(WeatherPlugin(), {"url": fake.url, "nws_url": fake.url}, secrets={"location": "0,0"})
+    try:
+        f = (await h.plugin.poll(h.ctx)).facts
+    finally:
+        await h.sessions.close()
+    assert f["pressure_tendency"] == 2 and f["pressure_trend"] == 1.5   # synthetic: steady rise 1014.8 -> 1016.3
+    assert len(f["hourly"]) == 24 and f["hourly"][0]["time"].endswith("T14:00")  # the past hours are not forecast rows
+
+
+def test_tendency_from_series():
+    assert wx.tendency_from_series(1010, 1012, 1014)[0] in (1, 2, 3)
+    assert wx.tendency_from_series(1010.0, 1010.0, 1010.05) == (4, 0.05)
+    assert wx.tendency_from_series(None, 1, 2) == (None, None)
+    assert wx.tendency_from_series(1010, True, 1012) == (None, None)
+
+
+def test_open_meteo_tendency_needs_all_hours():
+    block = {"time": ["2026-12-17T11:00", "2026-12-17T12:00", "2026-12-17T13:00", "2026-12-17T14:00"],
+             "pressure_msl": [1016.0, 1015.0, None, 1013.0]}
+    assert WeatherPlugin._tendency(block, "2026-12-17T14:15") == (None, None)       # a null hour: nothing guessed
+    block["pressure_msl"][2] = 1014.0
+    assert WeatherPlugin._tendency(block, "2026-12-17T14:15") == (7, -3.0)          # steady fall
+    assert WeatherPlugin._tendency({"time": block["time"]}, "2026-12-17T14:15") == (None, None)  # no pressure column

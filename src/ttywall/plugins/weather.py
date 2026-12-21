@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
 import ttywall.plugins._weather as wx
@@ -119,8 +119,8 @@ class WeatherPlugin(Plugin):
     keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws")
     provides = ("weather",)   # the weather data contract (docs/weather-contract.md)
     weather_fields = frozenset({
-        "temperature", "feels_like", "humidity", "pressure", "wind", "wind_gust", "wind_dir", "rain_today",
-        "cloud_cover", "condition", "condition_code", "observed_ts", "temp_high", "temp_low", "hourly", "daily"})
+        "temperature", "feels_like", "humidity", "pressure", "pressure_trend", "pressure_tendency", "wind", "wind_gust",
+        "wind_dir", "rain_today", "cloud_cover", "condition", "condition_code", "observed_ts", "temp_high", "temp_low", "hourly", "daily"})
     default_interval = 900.0
     config_schema = {
         "type": "object",
@@ -196,7 +196,8 @@ class WeatherPlugin(Plugin):
             "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": str(cfg.get("timezone") or "auto"),
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"
                        "pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover",
-            "hourly": "temperature_2m,precipitation_probability,weather_code",
+            "hourly": "temperature_2m,precipitation_probability,weather_code,pressure_msl",
+            "past_hours": "3",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
                      "precipitation_probability_max",
             "temperature_unit": "fahrenheit" if units == "imperial" else "celsius", "wind_speed_unit": wind,
@@ -238,6 +239,7 @@ class WeatherPlugin(Plugin):
         for d in daily:
             date.fromisoformat(d["time"][:10])  # a bad date is a malformed answer
         today = daily[0] if daily else {}
+        ptrend = self._tendency(body.get("hourly"), cur["time"])
         place = str(name).strip() if name and str(name).strip() else "Weather"
         facts: dict[str, Any] = {
             "place": place, "temperature": _round(temp), "apparent": _round(_num(cur.get("apparent_temperature"), "apparent", optional=True)),
@@ -261,6 +263,8 @@ class WeatherPlugin(Plugin):
         facts.update(pressure_unit="hPa", condition_code=wx.condition_from_wmo(code),
                      cloud_cover=_round(_num(cur.get("cloud_cover"), "cloud cover", optional=True), 0),
                      rain_today=_round(today.get("precipitation_sum")))
+        if ptrend[0] is not None:
+            facts.update(pressure_tendency=ptrend[0], pressure_trend=ptrend[1])
         offset = body.get("utc_offset_seconds")
         try:
             local = datetime.fromisoformat(cur["time"])
@@ -268,6 +272,22 @@ class WeatherPlugin(Plugin):
         except ValueError:
             pass
         return wx.alias(facts)
+
+    @staticmethod
+    def _tendency(block: Any, now: str) -> tuple[int | None, float | None]:
+        """WMO tendency code and 3 h change from the hourly sea-level pressure (hours -3 to now; the middle is the mean
+        of the two hours around 1.5 h ago). None when the answer has no such hours."""
+        try:
+            times, col = block["time"], block["pressure_msl"]
+            at = {t[:13]: v for t, v in zip(times, col) if isinstance(t, str)}
+            h = datetime.fromisoformat(now).replace(minute=0, second=0, microsecond=0)
+            key = lambda n: (h - timedelta(hours=n)).isoformat()[:13]
+            v = [at.get(key(n)) for n in (3, 2, 1, 0)]
+            if any(x is None for x in v):
+                return None, None
+            return wx.tendency_from_series(v[0], (v[1] + v[2]) / 2, v[3])
+        except (KeyError, TypeError, AttributeError, ValueError):
+            return None, None
 
     async def _nws(self, ctx: Context, lat: float, lon: float) -> tuple[list[Item], str]:
         """Active NWS alerts as items. A failure is reported as text (the weather itself is still good)."""

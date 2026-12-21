@@ -66,6 +66,10 @@ taken from a fallback only when its unit facts agree with what the page already 
 group the page does not have yet takes the fallback's unit with the first field. Only contract fields come from a
 fallback, never a source's own facts.
 
+The WMO tendency code (`pressure_tendency`) and the 3 hour change (`pressure_trend`) come from the source's own history
+for the Tempest, and for Open-Meteo from the hourly sea-level pressure of the last 3 hours (`_weather.tendency_from_series`).
+A source without pressure history leaves them blank.
+
 Not done yet: the page editor greying out widgets a source cannot feed (`weather_fields` is declared; only the
-professional panels use it, through `widgets_for`), the WMO tendency code for sources other than the Tempest, the other
-adapters (Ecowitt, Davis, Ambient, Netatmo, met.no, NWS, `mqtt_topic` mappings).
+professional panels use it, through `widgets_for`; the weather scene has no editor form), the tendency code for the
+Home Assistant source, the other adapters (Ecowitt, Davis, Ambient, Netatmo, met.no, NWS, `mqtt_topic` mappings).
