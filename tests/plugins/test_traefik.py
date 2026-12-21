@@ -109,6 +109,22 @@ async def test_errors_and_auth(traefik, caplog):
     assert traefik.violations == []
 
 
+async def test_tcp_udp_and_server_url_credentials(traefik):
+    traefik.tcp = {"routers": [{"name": "db@file", "status": "disabled", "error": ["bad rule"]}]}
+    traefik.data["services"][0]["serverStatus"] = {"http://u:synthetic-pw@192.0.2.10:80": "DOWN"}
+    snap = await poll(traefik, tcp_udp=True, severity={"error": "crit"})
+    k = by_key(snap)
+    assert set(k) == {"tcp router:db@file", "service:web@docker"}
+    assert "synthetic-pw" not in k["service:web@docker"].detail and "192.0.2.10" in k["service:web@docker"].detail
+    assert snap.facts["entries"][0]["name"] == "db@file" and snap.facts["entries"][0]["severity"] == "crit"
+    assert not any(p.startswith("/api/udp/middlewares") for p in traefik.paths)
+    assert "/api/tcp/middlewares" in traefik.paths  # 404 there (old Traefik) is not an error
+    assert not any(p.startswith("/api/tcp") for p in traefik.paths[:3])
+    traefik.paths.clear()
+    await poll(traefik)
+    assert all(p.startswith("/api/http/") for p in traefik.paths)
+
+
 async def test_test_method(traefik):
     assert await run_test(traefik) == "connected; 2 routers"
 

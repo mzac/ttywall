@@ -6,12 +6,13 @@ from __future__ import annotations
 import base64
 import fnmatch
 import json
+import re
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, SourceView
 from ttywall.plugin_api import Snapshot, TermProfile
 import ttywall.plugins._uptime as U
-from ttywall.plugins._common import (C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, Tile,
+from ttywall.plugins._common import (C_CYAN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, Tile,
                                      draw_table, draw_tiles, fmt_num, notice, read_capped)
 
 SEVERITY_DEFAULTS = {"warning": "warn", "error": "warn", "server_down": "warn"}
@@ -20,6 +21,12 @@ PER_PAGE = 500
 MAX_PAGES = 20
 MAX_LISTED = 200
 KINDS = (("router", "routers"), ("service", "services"), ("middleware", "middlewares"))
+_USERINFO = re.compile(r"(?<=://)[^/@\s]*@")
+
+
+def _endpoints(proto: str) -> tuple[tuple[str, str], ...]:
+    """UDP has no middlewares in Traefik; asking for them would answer 404."""
+    return KINDS[:2] if proto == "udp" else KINDS
 
 
 def _text(v: Any, n: int = 100) -> str:
@@ -72,9 +79,11 @@ class TraefikPlugin(Plugin):
             h["Authorization"] = "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
         return h
 
-    async def _get(self, ctx: Context, path: str) -> tuple[Any, Mapping[str, str]]:
+    async def _get(self, ctx: Context, path: str, missing_ok: bool = False) -> tuple[Any, Mapping[str, str]]:
         base = str(ctx.config["url"]).rstrip("/")
         async with ctx.http().get(f"{base}{path}", headers=self._headers(ctx)) as r:
+            if r.status == 404 and missing_ok:
+                return [], {"next": ""}
             if r.status in (401, 403):
                 raise AuthError(f"Traefik rejected the request (HTTP {r.status})")
             if r.status != 200:
@@ -90,7 +99,9 @@ class TraefikPlugin(Plugin):
         out: list[Mapping[str, Any]] = []
         page = 1
         while page <= MAX_PAGES:
-            body, hdr = await self._get(ctx, f"/api/{proto}/{what}?page={page}&per_page={PER_PAGE}")
+            # TCP/UDP endpoints are missing on older Traefik versions (e.g. TCP middlewares before 2.5).
+            body, hdr = await self._get(ctx, f"/api/{proto}/{what}?page={page}&per_page={PER_PAGE}",
+                                        missing_ok=proto != "http")
             if not isinstance(body, list):
                 raise ValueError("unexpected answer from Traefik")
             out += [e for e in body if isinstance(e, dict)]
@@ -112,7 +123,7 @@ class TraefikPlugin(Plugin):
         counts = {k: {"total": 0, "problems": 0} for k, _ in KINDS}
         try:
             for proto in protos:
-                for kind, what in KINDS:
+                for kind, what in _endpoints(proto):
                     for e in await self._list(ctx, proto, what):
                         name = _text(e.get("name") or "", 120)
                         if not name or any(fnmatch.fnmatchcase(name, p) for p in ignore):
@@ -131,7 +142,7 @@ class TraefikPlugin(Plugin):
                             bad = sorted(str(u) for u, s in down.items() if str(s).upper() != "UP")
                             if bad:
                                 problems.append(("server_down", f"{len(bad)}/{len(down)} servers down: "
-                                                 f"{_text(bad[0], 60)}"))
+                                                 f"{_text(_USERINFO.sub('', bad[0]), 60)}"))
                         if not problems:
                             continue
                         counts[kind]["problems"] += 1
@@ -140,10 +151,11 @@ class TraefikPlugin(Plugin):
                         ikey = f"{label}:{name}"
                         items.append(Item(ikey, f"{label} {name}", level, detail,
                                           labels={"kind": "traefik", "object": kind, "state": problems[0][0]}))
-                        listed.append({"kind": label, "name": name, "state": problems[0][0], "detail": detail[:60]})
+                        listed.append({"kind": label, "name": name, "state": problems[0][0],
+                                       "severity": level.name.lower(), "detail": detail[:60]})
         except (KeyError, TypeError, AttributeError) as err:
             raise ValueError(f"unexpected answer from Traefik ({type(err).__name__})") from None
-        listed.sort(key=lambda m: (m["state"] != "error", m["kind"], m["name"].lower()))
+        listed.sort(key=lambda m: (-int(Severity.parse(m["severity"])), m["kind"], m["name"].lower()))
         facts: dict[str, Any] = {"problems": len(items), "entries": listed[:MAX_LISTED]}
         for kind, what in KINDS:
             facts[f"{what}_total"] = counts[kind]["total"]
@@ -181,6 +193,9 @@ class SummaryWidget:
         draw_tiles(canvas, tiles, 14 if canvas.w < 60 else 20)
 
 
+SEV_FG = {"crit": C_RED, "warn": C_YELLOW, "info": C_CYAN, "ok": C_GREY}
+
+
 class EntriesWidget:
     """Table of the routers, services and middlewares with errors. Option ``max`` limits the rows."""
 
@@ -200,7 +215,7 @@ class EntriesWidget:
             return
         if self.max:
             rows = rows[: self.max]
-        draw_table(canvas, self.COLUMNS, [(Cell(m["kind"], C_RED if m["state"] == "error" else C_YELLOW, True),
+        draw_table(canvas, self.COLUMNS, [(Cell(m["kind"], SEV_FG.get(str(m.get("severity")), C_YELLOW), True),
                                            Cell(m["name"], C_WHITE), Cell(m["detail"], C_GREY)) for m in rows])
 
 

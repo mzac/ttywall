@@ -60,5 +60,5 @@ example `*@internal`. With `tcp_udp` the TCP and UDP routers and services are co
 
 ## Request rate
 
-Three `GET`s per poll (routers, services, middlewares; six more with `tcp_udp`), each in pages of 500 following
+Three `GET`s per poll (routers, services, middlewares; five more with `tcp_udp`: UDP has no middlewares, and a TCP/UDP endpoint an older Traefik lacks (404) counts as empty), each in pages of 500 following
 `X-Next-Page`. The optional Prometheus metrics (request error rates) are not read.

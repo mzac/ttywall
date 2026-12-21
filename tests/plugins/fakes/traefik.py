@@ -22,6 +22,8 @@ class FakeTraefik(FakeBase):
                          {"name": "api@docker", "status": "enabled"}],
             "middlewares": [{"name": "auth@file", "status": "enabled"}],
         }
+        self.tcp: dict[str, list[dict[str, Any]]] = {}  # e.g. {"routers": [...]}; anything else answers 404
+        self.paths: list[str] = []
         self.raw: str | None = None
         self.status_override: int | None = None
         self.page_size: int | None = None  # force pagination
@@ -33,12 +35,14 @@ class FakeTraefik(FakeBase):
             return web.Response(status=self.status_override)
         if self.raw is not None:
             return web.Response(text=self.raw, content_type="application/json")
+        self.paths.append(request.path)
         parts = request.path.strip("/").split("/")
         if request.path == "/api/overview":
             return web.json_response({"http": {"routers": {"total": len(self.data["routers"])}}})
-        if len(parts) != 3 or parts[:2] != ["api", "http"] or parts[2] not in self.data:
+        src = {"http": self.data, "tcp": self.tcp}.get(parts[1]) if len(parts) == 3 and parts[0] == "api" else None
+        if src is None or parts[2] not in src:
             return web.Response(status=404)
-        rows = self.data[parts[2]]
+        rows = src[parts[2]]
         page = int(request.query.get("page", 1))
         size = self.page_size or int(request.query.get("per_page", 100))
         chunk = rows[(page - 1) * size: page * size]
