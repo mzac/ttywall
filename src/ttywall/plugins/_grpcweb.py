@@ -3,7 +3,8 @@
 Only what a read-only status query needs: ``encode_message`` builds a request of nested length-delimited fields,
 ``frame`` wraps it for gRPC-Web, ``unframe`` splits an answer into the message and the trailers, ``parse`` turns a
 message into ``{field number: [values]}`` and the ``f32``/``u64``/``packed_f32`` helpers read typed values.
-Everything raises ``ValueError`` on malformed input; nothing here does I/O.
+Everything raises ``ValueError`` on malformed input (``WireTypeError`` for a field of an unexpected wire type);
+nothing here does I/O.
 """
 
 from __future__ import annotations
@@ -15,6 +16,11 @@ MAX_DEPTH = 6
 MAX_FIELDS = 20000
 
 VARINT, FIXED64, LEN, FIXED32 = 0, 1, 2, 5
+
+
+class WireTypeError(ValueError):
+    """A field is present with another wire type than the reader expects (a field number that means something else
+    in this version of the message). Callers that read optional fields may treat it as absent."""
 
 
 def _varint(data: bytes, i: int) -> tuple[int, int]:
@@ -70,17 +76,18 @@ def _one(msg: dict[int, list[Any]], field: int, wire: int) -> Any:
         return None
     w, v = vals[-1]
     if w != wire:
-        raise ValueError(f"field {field} has wire type {w}, expected {wire}")
+        raise WireTypeError(f"field {field} has wire type {w}, expected {wire}")
     return v
 
 
 def f32(msg: dict[int, list[Any]], field: int) -> float | None:
+    """The float at ``field``; ``None`` when absent or not a finite number (NaN means "no measurement")."""
     v = _one(msg, field, FIXED32)
     if v is None:
         return None
     x = struct.unpack("<f", v.to_bytes(4, "little"))[0]
     if x != x or x in (float("inf"), float("-inf")):
-        raise ValueError(f"field {field} is not a finite number")
+        return None
     return float(x)
 
 

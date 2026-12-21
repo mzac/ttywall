@@ -37,7 +37,8 @@ def status(state: int | None = 1, down_mbps: float = 180.0, up_mbps: float = 22.
     m += _f32(S.ST_DROP_RATE, drop) + _f32(S.ST_DOWN, down_mbps * 1e6) + _f32(S.ST_UP, up_mbps * 1e6)
     m += _f32(S.ST_LATENCY, latency)
     if obstruction is not None:
-        m += _ld(S.ST_OBSTRUCTION, _vi(S.OBS_CURRENT, 0) + _f32(S.OBS_FRACTION, obstruction) + _f32(S.OBS_24H, 12.0))
+        m += _ld(S.ST_OBSTRUCTION, _f32(S.OBS_FRACTION, obstruction)
+                                 + _ld(2, struct.pack("<3f", 0.0, 0.1, 0.0)) + _f32(4, 3600.0) + _vi(S.OBS_CURRENT, 0))
     if alerts:
         m += _ld(S.ST_ALERTS, b"".join(_vi(a, 1) for a in alerts))
     if outage:

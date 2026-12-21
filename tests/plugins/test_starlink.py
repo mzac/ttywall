@@ -92,6 +92,11 @@ async def test_searching_and_booting(dish):
 async def test_state_field_missing_falls_back(dish):
     dish.message = status(state=None, outage=(6, 5, 3.0))
     assert by_key(await poll(dish))["link"].severity is Severity.CRIT
+    dish.message = status(state=None, outage=(1, 5, 3.0))
+    k = by_key(await poll(dish))["link"]
+    assert k.severity is Severity.WARN and k.detail == "booting"
+    dish.message = status(state=1, outage=(5, 5, 3.0))  # the outage in progress wins over an old state field
+    assert by_key(await poll(dish))["link"].severity is Severity.CRIT
     dish.message = status(state=None)
     assert by_key(await poll(dish))["link"].severity is Severity.OK
     dish.message = status(state=None, down_mbps=0, latency=0)
@@ -151,6 +156,13 @@ async def test_outage_log_is_kept_deduplicated_and_expires(dish):
         await r.poll()
         again = StarlinkPlugin(now=lambda: r.t + 5)
         assert (await again.poll(r.h.ctx)).facts["outages_24h"] == 1
+        # an outage without a start time is matched by when it began
+        r.t += 3600
+        dish.message = status(state=2, outage=(4, 0, 20.0))
+        n = (await r.poll()).facts["outages_24h"]
+        r.t += 30
+        dish.message = status(state=2, outage=(4, 0, 50.0))
+        assert (await r.poll()).facts["outages_24h"] == n
     finally:
         await r.close()
 
@@ -187,10 +199,24 @@ async def test_malformed_answers_raise_nothing_invented(dish):
         with pytest.raises(ValueError):
             await poll(dish)
     dish.raw = None
-    # a wire type that does not fit (the down rate as a varint) is refused as well
-    dish.message = pb._enc_varint(1007 << 3) + b"\x01" + pb._enc_varint(1000 << 3) + b"\x01"
-    with pytest.raises(ValueError):
+    # nothing that says what the link is: refused
+    dish.message = pb._enc_varint(1007 << 3) + b"\x01"
+    with pytest.raises(ValueError, match="no state"):
         await poll(dish)
+
+
+async def test_field_of_another_wire_type_is_read_as_absent(dish):
+    # a firmware where the down rate is a varint and the latency is NaN: the rest still works, Test names the field
+    dish.message = status(latency=float("nan")) + pb._enc_varint(1007 << 3) + b"\x01"  # the last value counts
+    snap = await poll(dish)
+    assert snap.facts["state"] == "connected" and "latency_ms" not in snap.facts and "down_mbps" not in snap.facts
+    assert snap.facts["up_mbps"] == 22.0
+    h = Harness(StarlinkPlugin(), {"url": dish.url})
+    try:
+        msg = await h.plugin.test(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert "fields not understood" in msg and "downlink_throughput_bps" in msg
 
 
 async def test_scheduler_unreachable_is_failed(dish):

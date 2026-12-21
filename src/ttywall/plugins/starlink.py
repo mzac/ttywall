@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 import ttywall.plugins._grpcweb as pb
-from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, ProblemsWidget,
+from ttywall.plugins._common import (C_DIM, C_GREEN, C_RED, C_WHITE, C_YELLOW, V_SPARK, ProblemsWidget,
                                      Tile, draw_tiles, fmt_age, notice, read_capped, spark)
 
 PATH = "/SpaceX.API.Device.Device/Handle"
@@ -23,7 +23,8 @@ OUTAGE_MAX = 200
 BUCKETS = 24
 
 # Field numbers of SpaceX.API.Device (the community-documented dish.proto). Kept in one place: when a firmware
-# moves a field, this table and the fake server in the tests are all that change.
+# moves a field, this table and the fake server in the tests are all that change. A field found with another wire
+# type than expected is read as absent (and named by Test), so one moved field does not fail the whole source.
 REQ_GET_STATUS = 1004
 RESP_DISH_STATUS = 2004
 ST_DEVICE_INFO, ST_DEVICE_STATE, ST_STATE = 1, 2, 1000
@@ -31,7 +32,7 @@ ST_DROP_RATE, ST_OBSTRUCTION, ST_ALERTS = 1003, 1004, 1005
 ST_DOWN, ST_UP, ST_LATENCY, ST_OUTAGE = 1007, 1008, 1009, 1014
 INFO_HW, INFO_SW = 2, 3
 DEV_UPTIME = 1
-OBS_CURRENT, OBS_FRACTION, OBS_24H, OBS_VALID = 1, 2, 3, 4
+OBS_FRACTION, OBS_CURRENT = 1, 5
 OUT_CAUSE, OUT_START, OUT_DURATION = 1, 2, 3
 
 STATES = {1: "connected", 2: "searching", 3: "booting"}
@@ -87,6 +88,17 @@ class StarlinkPlugin(Plugin):
         self._now = now
         self._ring: dict[str, list[float]] = {"down": [], "up": [], "latency": []}
         self._outages: list[dict[str, Any]] | None = None  # loaded from the saved state on the first poll
+        self._unread: set[str] = set()  # fields present with an unexpected wire type in the last answer
+
+    def _rd(self, fn: Callable[..., Any], msg: dict[int, list[Any]] | None, field: int, name: str) -> Any:
+        """``fn(msg, field)``, with a field of another wire type read as absent (and remembered for Test)."""
+        if msg is None:
+            return None
+        try:
+            return fn(msg, field)
+        except pb.WireTypeError:
+            self._unread.add(name)
+            return None
 
     # ---- the call ----------------------------------------------------------------------------------------------
 
@@ -127,19 +139,24 @@ class StarlinkPlugin(Plugin):
 
     def _build(self, ctx: Context, sev: Mapping[str, str], st: dict[int, list[Any]]) -> Snapshot:
         now = self._now()
-        info = pb.sub(st, ST_DEVICE_INFO) or {}
-        dev = pb.sub(st, ST_DEVICE_STATE) or {}
-        obs = pb.sub(st, ST_OBSTRUCTION)
-        alerts = pb.sub(st, ST_ALERTS) or {}
-        down, up, lat, drop = (pb.f32(st, f) for f in (ST_DOWN, ST_UP, ST_LATENCY, ST_DROP_RATE))
-        outage = pb.sub(st, ST_OUTAGE)
-        cause_n = pb.u64(outage, OUT_CAUSE) if outage else None
-        code = pb.u64(st, ST_STATE)
-        if code is not None:
+        self._unread = set()
+        rd = self._rd
+        info = rd(pb.sub, st, ST_DEVICE_INFO, "device_info") or {}
+        dev = rd(pb.sub, st, ST_DEVICE_STATE, "device_state") or {}
+        obs = rd(pb.sub, st, ST_OBSTRUCTION, "obstruction_stats")
+        alerts = rd(pb.sub, st, ST_ALERTS, "alerts") or {}
+        down, up, lat, drop = (rd(pb.f32, st, f, n) for f, n in ((ST_DOWN, "downlink_throughput_bps"),
+                                                                  (ST_UP, "uplink_throughput_bps"),
+                                                                  (ST_LATENCY, "pop_ping_latency_ms"),
+                                                                  (ST_DROP_RATE, "pop_ping_drop_rate")))
+        outage = rd(pb.sub, st, ST_OUTAGE, "outage")
+        cause_n = rd(pb.u64, outage, OUT_CAUSE, "outage.cause")
+        code = rd(pb.u64, st, ST_STATE, "state")
+        if cause_n:  # current firmware reports no state, only the outage in progress (none = connected)
+            state = "booting" if cause_n == 1 else "searching"
+        elif code is not None:  # older firmware: the state enum
             state = STATES.get(code, "unknown")
-        elif cause_n:  # a firmware that moved the state field: an active outage still says it is down
-            state = "searching"
-        elif lat is not None or down is not None:
+        elif lat is not None or down is not None or drop is not None:
             state = "connected"
         else:
             raise ValueError("the status has no state")
@@ -148,7 +165,7 @@ class StarlinkPlugin(Plugin):
             vals = info.get(field)
             if vals and vals[-1][0] == pb.LEN:
                 facts[key] = vals[-1][1].decode("utf-8", "replace")[:40]
-        uptime = pb.u64(dev, DEV_UPTIME)
+        uptime = rd(pb.u64, dev, DEV_UPTIME, "device_state.uptime_s")
         if uptime is not None:
             facts["uptime"] = float(uptime)
         if down is not None:
@@ -161,14 +178,11 @@ class StarlinkPlugin(Plugin):
             facts["loss_pct"] = round(drop * 100, 2)
         frac = None
         if obs is not None:
-            frac = pb.f32(obs, OBS_FRACTION)
+            frac = rd(pb.f32, obs, OBS_FRACTION, "obstruction_stats.fraction_obstructed")
             if frac is not None:
                 facts["obstruction_pct"] = round(frac * 100, 2)
-            facts["obstructed_now"] = bool(pb.boolean(obs, OBS_CURRENT))
-            h24 = pb.f32(obs, OBS_24H)
-            if h24 is not None:
-                facts["obstructed_24h_s"] = round(h24, 1)
-        active = [n for f, n in ALERTS.items() if pb.boolean(alerts, f)]
+            facts["obstructed_now"] = bool(rd(pb.boolean, obs, OBS_CURRENT, "obstruction_stats.currently_obstructed"))
+        active = [n for f, n in ALERTS.items() if rd(pb.boolean, alerts, f, f"alerts.{n}")]
         facts["alerts"] = active
         for key, v in (("down", facts.get("down_mbps")), ("up", facts.get("up_mbps")),
                        ("latency", facts.get("latency_ms"))):
@@ -182,6 +196,7 @@ class StarlinkPlugin(Plugin):
             items.append(Item("link", "link", Severity.OK, "connected", labels={"kind": "link"}))
         else:
             why = OUTAGE_CAUSES.get(cause_n or 0, "")
+            why = "" if why == state else why
             s = sev["booting"] if state == "booting" else sev["disconnected"]
             items.append(Item("link", "link", Severity.parse(s), f"{state}" + (f": {why}" if why else ""),
                               since=now, labels={"kind": "link"}))
@@ -232,10 +247,13 @@ class StarlinkPlugin(Plugin):
                     continue
         before = [dict(o) for o in self._outages]
         if outage and cause_n:
-            start_ns = pb.u64(outage, OUT_START) or 0
-            dur = (pb.u64(outage, OUT_DURATION) or 0) / 1e9
+            start_ns = self._rd(pb.u64, outage, OUT_START, "outage.start_timestamp_ns") or 0
+            dur = (self._rd(pb.u64, outage, OUT_DURATION, "outage.duration_ns") or 0) / 1e9
             key = [cause_n, start_ns]
-            cur = next((o for o in self._outages if o["k"] == key), None)
+            if start_ns:
+                cur = next((o for o in self._outages if o["k"] == key), None)
+            else:  # no start time: the same outage if it began at about the same moment
+                cur = next((o for o in self._outages if o["k"][0] == cause_n and abs(o["at"] - (now - dur)) < 90), None)
             if cur is None:
                 self._outages.append({"k": key, "at": now - dur, "dur": dur,
                                       "cause": OUTAGE_CAUSES.get(cause_n, "unknown")})
@@ -250,7 +268,8 @@ class StarlinkPlugin(Plugin):
         snap = await self.poll(ctx)
         f = snap.facts
         sw = f" (software {f['software']})" if f.get("software") else ""
-        return f"connected to the dish{sw}; link {f['state']}"
+        odd = f"; fields not understood (firmware differs?): {', '.join(sorted(self._unread))}" if self._unread else ""
+        return f"connected to the dish{sw}; link {f['state']}{odd}"
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------
@@ -258,6 +277,13 @@ class StarlinkPlugin(Plugin):
 
 def _uptime(seconds: float) -> str:
     return fmt_age(seconds)
+
+
+def _item_fg(view: SourceView, key: str) -> int:
+    """Tile colour from the item's severity (so the tile agrees with the configured limit)."""
+    it = view.item(key)
+    sev = it.severity if it else Severity.OK
+    return C_RED if sev is Severity.CRIT else C_YELLOW if sev is Severity.WARN else C_WHITE
 
 
 class StatusWidget:
@@ -281,10 +307,9 @@ class StatusWidget:
         if "latency_ms" in f:
             tiles.append(Tile("latency", f"{f['latency_ms']:g} ms", C_WHITE, ""))
         if "loss_pct" in f:
-            tiles.append(Tile("loss", f"{f['loss_pct']:g}%", C_YELLOW if f["loss_pct"] >= 5 else C_WHITE, ""))
+            tiles.append(Tile("loss", f"{f['loss_pct']:g}%", _item_fg(view, "loss"), ""))
         if "obstruction_pct" in f:
-            tiles.append(Tile("obstructed", f"{f['obstruction_pct']:g}%",
-                              C_YELLOW if f["obstruction_pct"] >= 5 else C_WHITE, ""))
+            tiles.append(Tile("obstructed", f"{f['obstruction_pct']:g}%", _item_fg(view, "obstruction"), ""))
         tile_w = 14 if canvas.w < 60 else 18
         rows = -(-len(tiles) // max(1, canvas.w // tile_w)) * 3
         if rows > canvas.h:  # too small for tiles: three compact lines

@@ -13,9 +13,10 @@ There is no gRPC library and no `.proto` compiler: a small protobuf reader (`plu
 answer. The dish serves gRPC-Web over plain HTTP on port 9201 (the plain gRPC port 9200 is HTTP/2 and is not used).
 
 **Not yet verified against a real dish.** The message layout (field numbers) is the community-documented
-`SpaceX.API.Device` one, collected in one table at the top of `plugins/starlink.py`. If a firmware differs, **Test**
-and the source status say what failed ("the status has no state", "unexpected answer from the dish ..."); a firmware
-that moved the `state` field is tolerated (the link is then judged from the outage and the measurements).
+`SpaceX.API.Device` one, collected in one table at the top of `plugins/starlink.py`. The link state comes from the
+outage in progress (current firmware has no state field; none = connected), else from the older `state` field. A
+field found with another type than expected is read as absent rather than failing the source, and **Test** names it
+("fields not understood ..."); an answer with nothing that says what the link is fails with "the status has no state".
 
 ## The account to create
 
@@ -69,7 +70,7 @@ Problems clear on the first poll without the condition.
 ## Facts and widgets
 
 Facts for value widgets and rules: `state`, `uptime` (seconds), `down_mbps`, `up_mbps`, `latency_ms`, `loss_pct`,
-`obstruction_pct`, `obstructed_24h_s`, `alerts` (names), `outages_24h`, `outage_seconds_24h`, `hardware`, `software`,
+`obstruction_pct`, `obstructed_now`, `alerts` (names), `outages_24h`, `outage_seconds_24h`, `hardware`, `software`,
 `strip` (such as `180/22 Mbit/s`, or the state when not connected).
 
 | Widget | Shows |
