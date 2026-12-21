@@ -111,6 +111,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
 | `energy` | [Energy (solar, battery, grid)](plugins/energy.md) | Solar, battery and grid power flow from the energy sensors of a Home Assistant source. |
+| `enphase` | [Enphase gateway](plugins/enphase.md) | Solar production, house load and grid power from an Enphase IQ Gateway (Envoy) local API. |
 | `fronius` | [Fronius inverter](plugins/fronius.md) | Solar, battery and grid power from a Fronius inverter's local Solar API. |
 | `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
 | `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
