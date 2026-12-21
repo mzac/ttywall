@@ -188,8 +188,9 @@ at most `once` (a `repeat` display does not repeat; messages and timers still ri
 problem: a message posted with `bell: true` (docs/messages.md) rings the displays it is shown on, and a timer with
 `bell: true` (docs/plugins/timer.md; quick timers ring) rings every display when it finishes. They use the same `C {"bell"}`
 frame, the same 10 s gap, quiet hours and mute, and only displays whose `bell` is not `off`; what happened before the
-display attached never rings. Not built: a buzzer on a GPIO pin (configured on the device, needs hardware), per-display
-pattern options (count, repeat interval, limit).
+display attached never rings. Pattern (#543): `displays.<id>.bell_pattern: {count: 1-5, every: 10-3600, max: 1-50}`
+replaces the `count` 3, the 60 s and the 10 rings above per display (missing parts keep those defaults); messages and
+timers ring with the same `count`. Not built: a buzzer on a GPIO pin (configured on the device, needs hardware).
 
 ### 2.6 `S` payload
 
