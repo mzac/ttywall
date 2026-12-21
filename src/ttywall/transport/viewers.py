@@ -107,7 +107,7 @@ class Viewer:
     mirror_at: float = 0.0
     mirror_wanted_until: float = 0.0  # the mirror is only kept current while someone looks at it (want_mirror)
     last_key: tuple | None = None  # what the last diffed grid was rendered from (render skip)
-    last_version: int = -1  # the store version of that render
+    last_version: tuple[int, ...] = ()  # the store version of that render
     cam_override: Any = None  # CamOverride: a camera command is showing one camera on every page (docs/plugins/camera.md)
     msg_banner: tuple = ()  # the message banner shown now (core.messages.banner_for), () when none (#130)
     msg_dismissed: set = field(default_factory=set)  # ids of messages put away on this display (memory only)
@@ -934,7 +934,7 @@ class ViewerRegistry:
                     v.last_grid = None
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
                 if (v.last_grid is not None and key == v.last_key and v.keys is None and penv is None
-                        and self.store.version == v.last_version and now < v.next_full):
+                        and self.store.page_stamp(self._page_sources(v.page)) == v.last_version and now < v.next_full):
                     continue  # the same page from the same data in the same second: the differ would find nothing
                 grid = cache.get(key)
                 if grid is None:
@@ -966,7 +966,7 @@ class ViewerRegistry:
                 if data:
                     self._safe_send(v, data)
                 v.last_grid = grid
-                v.last_key, v.last_version = key, self.store.version
+                v.last_key, v.last_version = key, self.store.page_stamp(self._page_sources(v.page))
             except Exception:
                 log.exception("render for viewer %s failed", v.display_id)
             if v.gfx_pump is not None and v.last_grid is not None and not self._is_layer(v):
@@ -975,6 +975,26 @@ class ViewerRegistry:
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    def _page_sources(self, page: str) -> frozenset[str] | None:
+        """The sources a page shows when every box is a plain ``<source>.<widget>`` of a known source (#543); None = it may read anything, the whole store version decides. Counts in the header and footer
+        follow the problem counts, which the store stamp covers."""
+        raw = self.config.pages.get(page)
+        boxes = raw.get("boxes") if isinstance(raw, dict) else None
+        if not boxes:
+            return None
+        known = set(self.store.source_ids())
+        out: set[str] = set()
+        for b in boxes:
+            w = str(b.get("widget", ""))
+            opts = b.get("options") or {}
+            sid, dot, name = w.partition(".")
+            if not dot or sid not in known or (isinstance(opts, dict) and {"source", "sources", "values"} & set(opts)):
+                return None
+            if getattr(self.store.widget_factories(sid).get(name), "group", None):
+                return None
+            out.add(sid)
+        return frozenset(out)
 
     # ---- screensavers (#89) -----------------------------------------------------------------------------------
 

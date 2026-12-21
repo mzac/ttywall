@@ -21,7 +21,7 @@ import os
 import time
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from ttywall.core import backups as BK
 from ttywall.core.backups import BackupPolicy
@@ -271,6 +271,9 @@ class Store:
         self.webhook_state: dict[str, Any] = {}  # core/webhooks.py: pending `for:` returns, message/problem keys (#525)
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self._version = 0
+        self._other_version = 0   # bumps that are not one source's data (#543)
+        self._problems_version = 0   # bumps that can change the problem counts
+        self._src_version: dict[str, int] = {}
         self._problems_cache: tuple[tuple[int, int, int], list[Problem], dict[str, int]] | None = None
         # newest good backup per job (core/backups.py), rebuilt when items change; and the late-job state the last
         # tick saw, so a job that becomes late with time alone (no new snapshot) still wakes renders and MQTT
@@ -313,8 +316,22 @@ class Store:
         """Wake everything waiting for a change (a keyboard became active or idle: MQTT, render loop)."""
         self._bump()
 
-    def _bump(self) -> None:
+    def page_stamp(self, sources: Iterable[str] | None) -> tuple[int, ...]:
+        """What a page's picture depends on (#543): the whole store version, or, for a page that shows only the named
+        sources, the changes that are not one source's data, the problem counts and the versions of those sources."""
+        if sources is None:
+            return (self._version,)
+        return (-1, self._other_version, self._problems_version, *(self._src_version.get(s, 0) for s in sorted(sources)))
+
+    def _bump(self, source: str | None = None, problems: bool = True) -> None:
+        """``source`` = only that source's data changed; ``problems`` = the problem counts may have changed too."""
         self._version += 1
+        if source is None:
+            self._other_version += 1
+        else:
+            self._src_version[source] = self._src_version.get(source, 0) + 1
+            if problems:
+                self._problems_version += 1
         ev, self._event = self._event, asyncio.Event()
         ev.set()
 
@@ -407,6 +424,7 @@ class Store:
         if source_id not in self._status:
             self.register_source(source_id)
         old = self._items.get(source_id, {})
+        old_sig = self._problem_sig(source_id)
         if snapshot.partial:
             new = dict(old)
             for k in snapshot.removed:
@@ -448,6 +466,7 @@ class Store:
         self._facts_ro[source_id] = MappingProxyType(facts)
         st = self._status[source_id]
         was_state = st.state
+        state_changed = False
         if refresh:
             self._status[source_id] = replace(
                 st,
@@ -458,11 +477,17 @@ class Store:
             )
             if was_state is not SourceState.FRESH:
                 changed = True
-        if self._expire(now):
-            changed = True
+                state_changed = True
+        expired = self._expire(now)
         self._observe(source_id, now)
-        if changed:
-            self._bump()
+        if expired:
+            self._bump()  # an expiry can touch any source: the whole store
+        elif changed:
+            self._bump(source_id, problems=(state_changed or self._problem_sig(source_id) != old_sig))
+
+    def _problem_sig(self, source_id: str) -> frozenset:
+        return frozenset((k, it.severity, it.upstream_ack) for k, it in self._items.get(source_id, {}).items()
+                         if is_problem(it.severity))
 
     def _level(self, sid: str, now: float) -> int:
         """The incident level of a source (core/timeline.py): crit, stale/unknown, warn or 0."""

@@ -387,3 +387,75 @@ def test_key_parser_equals_client_table():
             i += n
             if rnd.random() < 0.2:
                 assert server.timeout() == client.timeout(), blob
+
+
+# ---- custom, go-to and picture keys, Ctrl-C (#543, from #487) ---------------------------------------------
+
+
+def _dashboard(env, **kw):
+    from ttywall.core.dashboards import Dashboard
+    from ttywall.core.keyboard import KeyBinding
+
+    env.cfg.dashboards["dash"] = Dashboard("dash", ("p1", "p2", "p3"), keys={"x": KeyBinding("page", "p3")}, **kw)
+    env.store.set_display_state("viewer:d1", dashboard="dash")
+
+
+async def test_custom_key_of_the_dashboard_works_in_operate_and_not_in_view_only(env):
+    _dashboard(env)
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        chan.write(b"x")
+        await settle(lambda: v.page == "p3")
+        env.modes["d1"] = "off"
+        chan.write(b"1")
+        await asyncio.sleep(0.2)
+        chan.write(b"x")
+        await asyncio.sleep(0.2)
+        assert v.page == "p3"  # view only: neither a page key nor a custom key acts
+
+
+async def test_goto_key_opens_the_list_and_a_digit_picks_a_page(env):
+    _dashboard(env, goto_key="t")
+    env.modes["d1"] = "navigate"
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        chan.write(b"t")  # the dashboard's own go-to key
+        await settle(lambda: v.keys is not None and v.keys.overlay is not None)
+        assert v.keys.overlay.kind == "goto"
+        chan.write(b"2")
+        await settle(lambda: v.page == "p2" and v.keys.overlay is None)
+        chan.write(b"G")  # G always works
+        await settle(lambda: v.keys.overlay is not None)
+
+
+async def test_picture_keys_do_nothing_on_a_text_viewer(env):
+    from ttywall.core import keyboard as K
+
+    pic = [k for k in K.NAMES if K.resolve(k, K.PAGE, graphics=True) and not K.resolve(k, K.PAGE)
+           and k not in ("q", "Q")]
+    assert pic  # zoom, sweep and the like exist as picture keys
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        v = env.registry.get("viewer:d1")
+        before = dict(env.store.display_state("viewer:d1"))
+        for k in pic:
+            chan.write(k.encode() if len(k) == 1 else b"")
+        await asyncio.sleep(0.3)
+        assert v.page == "p1" and v.keys.overlay is None and v.gfx_pump is None
+        assert dict(env.store.display_state("viewer:d1")) == before
+
+
+@pytest.mark.parametrize("mode", ["off", "navigate", "operate"])
+async def test_ctrl_c_quits_in_every_mode(env, mode):
+    env.modes["d1"] = mode
+    async with await env.connect() as conn:
+        chan, s = await pty(conn)
+        await settle(lambda: env.registry.get("viewer:d1") is not None)
+        chan.write(b"\x03")
+        await asyncio.wait_for(s.closed.wait(), 3)
+        await settle(lambda: env.registry.get("viewer:d1") is None)
