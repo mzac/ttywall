@@ -62,7 +62,10 @@ def _text(v: Any, n: int = 60) -> str:
 def _when(v: Any) -> float | None:
     """A time from the console as epoch seconds: epoch milliseconds or an ISO 8601 string. VERIFY the format."""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return float(v) / 1000.0 if v > 1e11 else float(v)
+        try:
+            return float(v) / 1000.0 if v > 1e11 else float(v)
+        except OverflowError:
+            return None
     if isinstance(v, str) and v:
         from datetime import datetime, timezone
         try:
@@ -449,7 +452,7 @@ class ProtectPlugin(Plugin):
         if not re.fullmatch(_ID, eid):
             return
         old = self._events.get(eid) or {}       # an update may carry only the changed fields (VERIFY): merge
-        etype = str(item.get("type") or old.get("type") or "")
+        etype = _text(item.get("type"), 40) or old.get("type") or ""
         kind = self._event_kind(etype)
         if kind is None or kind not in (ctx.config.get("event_kinds") or ["ring", "smart"]):
             return
@@ -483,7 +486,7 @@ class ProtectPlugin(Plugin):
                 if m.type.name == "TEXT":
                     try:
                         self._on_event(ctx, json.loads(m.data))
-                    except (ValueError, RecursionError):
+                    except (ValueError, RecursionError, OverflowError, TypeError):    # untrusted input: skip the message
                         continue
             raise ConnectionError("the Protect event stream closed")
 

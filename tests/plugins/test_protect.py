@@ -534,3 +534,12 @@ def test_event_update_with_only_the_changed_fields_keeps_the_event():
                                    "at": 1_800_000_000 - 120, "smart": ["package"]}
     p._on_event(ctx, {"type": "update", "item": {"id": "ev0099", "modelKey": "event", "end": 1}})   # unknown, no type
     assert "ev0099" not in p._events
+
+
+def test_event_untrusted_type_is_cleaned_and_bad_numbers_skip_the_message():
+    p = ProtectPlugin(now=lambda: 1_800_000_000.0)
+    ctx = Harness(p, {"url": "https://protect.example.com", "events": True, "event_kinds": ["sensor"]}, {"api_key": KEY}).ctx
+    p._on_event(ctx, _ev("ev0008", "sensor\x1b[2JOpened\x07"))
+    assert p._events["ev0008"]["type"] == "sensor[2JOpened"
+    p._on_event(ctx, _ev("ev0009", "sensorOpened", start=10 ** 400))     # too big for a float: taken as now
+    assert p._events["ev0009"]["at"] == 1_800_000_000.0
