@@ -36,6 +36,8 @@ NODE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,252}$"
 NODE_RE = re.compile(NODE_PATTERN)  # an address or host name; never starts with '-'
 MAX_OUTPUT = 4 * 1024 * 1024
 MAX_PARALLEL = 2
+SUMMARY_FORMAT = 1
+SUMMARY_MAX = 16 * 1024 * 1024
 SEVERITY_DEFAULTS = {"node_unreachable": "crit", "stage": "warn", "not_ready": "warn", "service": "warn",
                      "etcd_member": "crit", "drift": "warn", "volume": "warn", "vip": "crit"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -179,6 +181,15 @@ class TalosPlugin(Plugin):
                        "description": "talosctl, or an absolute path ending in /talosctl (no other program can be chosen "
                                       "here: which executables run is not something the web interface decides)",
                        "x-ttywall": {"order": 5, "group": "Connection", "advanced": True}},
+            "summary_path": {"type": "string", "pattern": "^/.*\\.json$", "maxLength": 512,
+                             "title": "Sidecar summary file",
+                             "description": "Absolute path of the JSON summary written by the `ttywall talos-sidecar` "
+                                            "container (shared emptyDir, /run/talos/summary.json). When set, no talosctl "
+                                            "runs here and no credential is needed in this container",
+                             "x-ttywall": {"order": 5, "group": "Connection", "advanced": True}},
+            "summary_max_age": {"type": "integer", "minimum": 10, "default": 120, "title": "Summary maximum age",
+                                "description": "Older than this the source fails (the sidecar is stuck or gone)",
+                                "x-ttywall": {"order": 5, "group": "Connection", "unit": "s", "advanced": True}},
             "vip": {"type": "string", "title": "API virtual IP",
                     "description": "Control plane VIP (192.0.2.10); a problem if no control plane node holds it",
                     "x-ttywall": {"order": 6, "group": "Problems"}},
@@ -223,7 +234,7 @@ class TalosPlugin(Plugin):
 
     def _pasted(self, ctx: Context) -> str | None:
         """The pasted talosconfig, with the chosen context made the default; None if a file path is used."""
-        if ctx.config.get("talosconfig_path"):
+        if ctx.config.get("talosconfig_path") or ctx.config.get("summary_path"):
             return None
         text = ctx.secret("talosconfig")
         if not text:
@@ -232,7 +243,7 @@ class TalosPlugin(Plugin):
 
     def _nodes(self, ctx: Context) -> list[str]:
         nodes = [str(n) for n in ctx.config.get("nodes") or []]
-        if nodes:
+        if nodes or ctx.config.get("summary_path"):
             return nodes
         text = self._pasted(ctx)
         if text is not None:
@@ -313,15 +324,34 @@ class TalosPlugin(Plugin):
     # -- collecting ------------------------------------------------------------------------------------------
 
     async def poll(self, ctx: Context) -> Snapshot:
-        nodes = self._nodes(ctx)
-        slow = self._polls % int(ctx.config.get("slow_every", 10)) == 0
-        self._polls += 1
+        if ctx.config.get("summary_path"):
+            nodes, data, members, etcd = self._read_summary(ctx)
+        else:
+            nodes = self._nodes(ctx)
+            slow = self._polls % int(ctx.config.get("slow_every", 10)) == 0
+            self._polls += 1
+
+            async def one(node: str, res: str) -> list[dict[str, Any]]:
+                return await self._run(ctx, node, res)
+
+            nodes, data, members, etcd = await self.gather_resources(nodes, one, slow, bool(ctx.config.get("vip")))
+        for n, d in data.items():
+            if "extensions" in d:
+                self._ext[n] = sorted(f"{_id(e)}:{_spec(e).get('metadata', {}).get('version', '')}" for e in d["extensions"])
+        try:
+            return self._build(ctx, nodes, data, members, etcd)
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ValueError(f"unexpected talosctl output ({type(e).__name__})") from None
+
+    async def gather_resources(self, nodes: list[str], run: Callable[[str, str], Any], slow: bool, want_addr: bool
+                      ) -> tuple[list[str], dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+        """Read every allowed resource through ``run(node, resource)``: the raw documents, per node (used by
+        :meth:`poll` and by the sidecar, which writes them to the summary file)."""
         sem = asyncio.Semaphore(MAX_PARALLEL)
-        want_addr = bool(ctx.config.get("vip"))
 
         async def one(node: str, res: str) -> list[dict[str, Any]]:
             async with sem:
-                return await self._run(ctx, node, res)
+                return await run(node, res)
 
         async def node_data(node: str) -> dict[str, Any]:
             names = ["machinestatus", "services", "volumestatus"] + (["extensions"] if slow or node not in self._ext else []) \
@@ -367,13 +397,44 @@ class TalosPlugin(Plugin):
                 return None  # this node stopped answering: its node item says so
 
         etcd = dict(zip(etcd_nodes, await asyncio.gather(*(etcd_of(n) for n in etcd_nodes))))
-        for n, d in data.items():
-            if "extensions" in d:
-                self._ext[n] = sorted(f"{_id(e)}:{_spec(e).get('metadata', {}).get('version', '')}" for e in d["extensions"])
+        return nodes, data, members, etcd
+
+    # -- the sidecar's summary file --------------------------------------------------------------------------
+
+    def _read_summary(self, ctx: Context) -> tuple[list[str], dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+        """The file the sidecar writes (``ttywall talos-sidecar``): no talosctl, no credential in this process."""
+        path = Path(str(ctx.config["summary_path"]))
         try:
-            return self._build(ctx, nodes, data, members, etcd)
-        except (KeyError, TypeError, AttributeError, ValueError) as e:
-            raise ValueError(f"unexpected talosctl output ({type(e).__name__})") from None
+            if path.stat().st_size > SUMMARY_MAX:
+                raise ValueError("the sidecar summary is too large")
+            doc = json.loads(path.read_text("utf-8"))
+        except FileNotFoundError:
+            raise ConnectionError("the sidecar summary does not exist yet (is the sidecar running?)") from None
+        except (OSError, json.JSONDecodeError):
+            raise ConnectionError("the sidecar summary is not readable") from None
+        if not isinstance(doc, dict) or doc.get("format") != SUMMARY_FORMAT:
+            raise ValueError("the sidecar summary has an unknown format (sidecar and server versions differ)")
+        gen = doc.get("generated")
+        age = self._now() - (float(gen) if isinstance(gen, (int, float)) else 0.0)
+        max_age = float(ctx.config.get("summary_max_age", 120))
+        err = doc.get("error")
+        if isinstance(err, dict):  # the sidecar could not collect: same classes as a failed talosctl run
+            msg = str(err.get("message") or "the sidecar could not read the cluster")[:200]
+            if err.get("kind") == "auth":
+                raise AuthError(msg)
+            raise ConnectionError(msg)
+        if age > max_age:
+            raise ConnectionError(f"the sidecar summary is {int(age)} s old (limit {int(max_age)} s); is the sidecar stuck?")
+        nodes = [str(n) for n in doc.get("nodes") or []]
+        want = [str(n) for n in ctx.config.get("nodes") or []]
+        if want:
+            nodes = [n for n in want if n in nodes] or nodes
+        data = doc.get("data")
+        if not nodes or not isinstance(data, dict) or not all(isinstance(data.get(n), dict) for n in nodes):
+            raise ValueError("the sidecar summary lists no nodes")
+        etcd = doc.get("etcd") if isinstance(doc.get("etcd"), dict) else {}
+        members = doc.get("members") if isinstance(doc.get("members"), list) else []
+        return nodes, data, members, etcd
 
     # -- evaluation ------------------------------------------------------------------------------------------
 
@@ -487,6 +548,10 @@ class TalosPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
+        if ctx.config.get("summary_path"):
+            nodes, data, _m, _e = self._read_summary(ctx)
+            ok = sum(1 for n in nodes if "error" not in data.get(n, {"error": 1}))
+            return f"summary read; {ok} of {len(nodes)} nodes answered"
         node = self._nodes(ctx)[0]
         ms = await self._run(ctx, node, "machinestatus")
         stage = next((_spec(x).get("stage") for x in ms), "?")

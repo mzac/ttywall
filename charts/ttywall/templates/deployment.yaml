@@ -1,4 +1,10 @@
 {{- $secrets := .Values.secrets }}
+{{- $sidecar := .Values.talos.sidecar }}
+{{- /* the Secret Talos writes for the chart's Talos ServiceAccount has the ServiceAccount's name */}}
+{{- $talosSecret := $sidecar.existingSecret }}
+{{- if and (not $talosSecret) .Values.talos.serviceAccount.create }}
+{{- $talosSecret = default (printf "%s-talos" (include "ttywall.fullname" .)) .Values.talos.serviceAccount.name }}
+{{- end }}
 {{- $hasConfig := or .Values.existingConfigMap .Values.config }}
 {{- /* the SSH pty viewer is optional: its host key Secret is mounted only when given */}}
 {{- $hostKeySecret := .Values.sshHostKey.existingSecret }}
@@ -110,6 +116,9 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
+            {{- if $sidecar.enabled }}
+            - {name: talos-summary, mountPath: /run/talos, readOnly: true}
+            {{- end }}
             {{- if $hasConfig }}
             - {name: config, mountPath: /config, readOnly: true}
             {{- end }}
@@ -121,7 +130,43 @@ spec:
             {{- range $id, $s := $secrets }}
             - {name: {{ printf "secret-%s" $id }}, mountPath: {{ printf "/secrets/%s" $id }}, readOnly: true}
             {{- end }}
+        {{- if $sidecar.enabled }}
+        - name: talos-sidecar
+          image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # the image has no ENTRYPOINT (CMD is `python -m ttywall`): the whole command line is given here
+          command: ["python", "-m", "ttywall", "talos-sidecar"]
+          args:
+            - --talosconfig=/secrets/talos/{{ $sidecar.key }}
+            - --out=/run/talos/summary.json
+            - --interval={{ $sidecar.interval }}
+            - --timeout={{ $sidecar.commandTimeout }}
+            {{- if $sidecar.nodes }}
+            - --nodes={{ join "," $sidecar.nodes }}
+            {{- end }}
+            {{- if $sidecar.endpoint }}
+            - --endpoint={{ $sidecar.endpoint }}
+            {{- end }}
+          resources:
+            {{- toYaml $sidecar.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: talos-summary, mountPath: /run/talos}
+            - {name: talos-credential, mountPath: /secrets/talos, readOnly: true}
+        {{- end }}
       volumes:
+        {{- if $sidecar.enabled }}
+        - name: talos-summary
+          emptyDir: {}
+        - name: talos-credential
+          secret:
+            secretName: {{ required "talos.sidecar.existingSecret is required (the Secret Talos writes for the ServiceAccount), or set talos.serviceAccount.create" $talosSecret }}
+            defaultMode: 0440
+        {{- end }}
         {{- if $hasConfig }}
         - name: config
           configMap:

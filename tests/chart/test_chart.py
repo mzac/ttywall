@@ -349,3 +349,57 @@ def test_helm_render_clock_skew_alert():
     assert alerts("--set", "prometheusRule.clockSkewSeconds=300")["TtywallDisplayClockOff"]["expr"].endswith("> 300")
     off = alerts("--set", "prometheusRule.clockSkewSeconds=0")
     assert "TtywallDisplayClockOff" not in off and "TtywallMqttDisconnected" in off
+
+
+def test_talos_sidecar_is_off_by_default_and_validated():
+    v = load("values.yaml")
+    assert v["talos"]["sidecar"]["enabled"] is False and v["talos"]["sidecar"]["existingSecret"] == ""
+    jsonschema.validate(v, schema())
+    v["talos"]["sidecar"].update(enabled=True, existingSecret="ttywall-talos", nodes=["192.0.2.11"])
+    jsonschema.validate(v, schema())
+    for bad in ({"nodes": ["a b"]}, {"endpoint": "-x"}, {"interval": 1}, {"surprise": 1}):
+        w = copy.deepcopy(v)
+        w["talos"]["sidecar"].update(bad)
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(w, schema())
+
+
+def test_talos_sidecar_template_is_hardened_and_holds_the_only_credential_mount():
+    text = (CHART / "templates" / "deployment.yaml").read_text()
+    side = text[text.index("name: talos-sidecar"):text.index("      volumes:")]
+    for needle in ("readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false", "drop: [ALL]",
+                   "{name: talos-credential, mountPath: /secrets/talos, readOnly: true}",
+                   'command: ["python", "-m", "ttywall", "talos-sidecar"]'):
+        assert needle in side, needle
+    main = text[:text.index("name: talos-sidecar")]
+    assert "talos-credential" not in main  # the ttywall container never mounts the credential
+    assert "{name: talos-summary, mountPath: /run/talos, readOnly: true}" in main
+    assert "if $sidecar.enabled" in text and "subPath" not in text
+
+
+@pytest.mark.skipif(not HELM, reason="helm not installed")
+def test_helm_render_talos_sidecar():
+    def render(*extra):
+        cmd = [HELM, "template", "ttywall", str(CHART), "--set", "secretKey.existingSecret=k",
+               "--set", "adminPasswordSecret.existingSecret=a", *extra]
+        return next(d for d in yaml.safe_load_all(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+                    if d and d["kind"] == "Deployment")["spec"]["template"]["spec"]
+    off = render()
+    assert [c["name"] for c in off["containers"]] == ["ttywall"]
+    on = render("--set", "talos.sidecar.enabled=true", "--set", "talos.sidecar.existingSecret=ttywall-talos",
+                "--set", "talos.sidecar.nodes={192.0.2.11,192.0.2.12}")
+    main, side = on["containers"]
+    assert side["name"] == "talos-sidecar" and "--nodes=192.0.2.11,192.0.2.12" in side["args"]
+    # the image has no ENTRYPOINT: the full command line, not only args (else the kubelet runs "talos-sidecar")
+    assert side["command"] == ["python", "-m", "ttywall", "talos-sidecar"]
+    assert side["securityContext"]["readOnlyRootFilesystem"] is True
+    vols = {v["name"]: v for v in on["volumes"]}
+    assert vols["talos-credential"]["secret"]["secretName"] == "ttywall-talos"
+    assert not [m for m in main["volumeMounts"] if m["name"] == "talos-credential"]
+    assert [m for m in main["volumeMounts"] if m["name"] == "talos-summary"][0]["readOnly"] is True
+    # no existingSecret but the chart's Talos ServiceAccount: Talos writes its Secret under the same name
+    sa = render("--set", "talos.sidecar.enabled=true", "--set", "talos.serviceAccount.create=true")
+    assert {v["name"]: v for v in sa["volumes"]}["talos-credential"]["secret"]["secretName"] == "ttywall-talos"
+    cmd = [HELM, "template", "ttywall", str(CHART), "--set", "secretKey.existingSecret=k",
+           "--set", "adminPasswordSecret.existingSecret=a", "--set", "talos.sidecar.enabled=true"]
+    assert subprocess.run(cmd, capture_output=True, text=True).returncode != 0  # no Secret at all: refused
