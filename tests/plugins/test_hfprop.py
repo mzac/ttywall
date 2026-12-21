@@ -106,6 +106,19 @@ async def test_untrusted_values_are_cleaned_and_bounded(hq):
     assert all(i.key.isascii() and i.title.isascii() for i in snap.items)
 
 
+async def test_rows_from_one_answer_are_capped_and_unique(hq):
+    many = "".join(f'<band name="{n}m" time="day">Good</band>' for n in range(1, 60))
+    vhf = "".join(f'<phenomenon name="x/{n}" location="a">Open</phenomenon>' for n in range(40))
+    vhf += '<phenomenon name="E-Skip" location="europe">Open</phenomenon>'
+    hq.xml = XML.replace("</calculatedconditions>", many + "</calculatedconditions>").replace(
+        "</calculatedvhfconditions>", vhf + "</calculatedvhfconditions>")
+    snap = await poll(hq)
+    keys = [i.key for i in snap.items]
+    assert len(keys) == len(set(keys))
+    assert sum(1 for k in keys if k.startswith("band/")) == 16 and sum(1 for k in keys if k.startswith("vhf/")) == 16
+    assert all(k.count("/") == 2 for k in keys if k.startswith("vhf/"))
+
+
 async def test_read_only_polite_and_test_method(hq):
     await poll(hq)
     assert hq.violations == [] and all(m == "GET" for m, _ in hq.requests) and hq.count() == 1

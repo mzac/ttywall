@@ -28,6 +28,7 @@ XRAY_RE = re.compile(r"^([ABCMX])([0-9]{1,2}(?:\.[0-9])?)$")
 XRAY_BASE = {"A": 1e-8, "B": 1e-7, "C": 1e-6, "M": 1e-5, "X": 1e-4}
 XRAY_CHOICES = ["M1", "M5", "X1", "X10"]
 GEOMAG_WORDS = 40
+MAX_ROWS = 16  # band groups and VHF phenomena kept from one answer (the feed has 4 and about 6)
 MIN_FETCH = 3600.0  # seconds: HAMQSL asks for no more than hourly polling; a shorter interval reuses the last answer
 
 
@@ -204,17 +205,19 @@ class HfPropPlugin(Plugin):
             q = QUALITY.get(text.strip().lower())
             if not BAND_RE.match(name) or when not in ("day", "night") or q is None:
                 continue
+            if name not in groups and len(groups) >= MAX_ROWS:
+                continue
             groups.setdefault(name, {})[when] = text.strip().lower()
             facts[_fact_key(name, when)] = q
         for name, d in groups.items():
             items.append(Item(f"band/{name}", name, Severity.OK,
                               f"day {d.get('day', '?')}, night {d.get('night', '?')}",
                               labels={"kind": "band", "day": d.get("day", ""), "night": d.get("night", "")}))
-        vhf = []
+        vhf: set[str] = set()
         for name, loc, text in doc["vhf"]:
-            n, l, t = clean(name, 24), clean(loc, 24), clean(text, 24)
-            if n and t:
-                vhf.append(f"{n}/{l}={t}")
+            n, l, t = clean(name, 24).replace("/", "-"), clean(loc, 24).replace("/", "-"), clean(text, 24)
+            if n and t and len(vhf) < MAX_ROWS and f"{n}/{l}" not in vhf:
+                vhf.add(f"{n}/{l}")
                 items.append(Item(f"vhf/{n}/{l}", f"{n} {l}".strip(), Severity.OK, t,
                                   labels={"kind": "vhf", "name": n, "location": l, "state": t}))
         if not items:
