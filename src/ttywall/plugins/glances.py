@@ -1,12 +1,13 @@
 """glances plugin: host alerts and load from the Glances REST API (docs/plugins/glances.md).
 
-Read-only: only ``GET /api/4/quicklook``, ``/api/4/alert`` and ``/api/4/system`` (Glances web server mode,
+Read-only: only ``GET /api/4/quicklook``, ``/api/4/alert``, ``/api/4/system`` and ``/api/4/sensors`` (Glances web server mode,
 ``glances -w``). One source per host; Glances itself decides when a value is careful, warning or critical.
 """
 
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
@@ -55,7 +56,7 @@ def _sensor(host: str, raw: Any) -> Item | None:
         return None
     if not kind or not label or value is None:
         return None
-    unit = "rpm" if kind == "fan" else "\u00b0C"
+    unit = "rpm" if kind == "fan" else "\u00b0F" if str(raw.get("unit") or "").upper() == "F" else "\u00b0C"
     sev = "crit" if crit and value >= crit else "warn" if warn and value >= warn else "ok"
     return Item(f"sensor/{label}", f"{host}: {label}", Severity.OK, f"{value:.0f} {unit}",
                 labels={"host": host, "kind": "sensor", "type": kind, "level": sev, "value": f"{value:.1f}"})
@@ -168,10 +169,18 @@ class GlancesPlugin(Plugin):
                               labels={"host": host, "kind": "alert", "type": typ}))
         facts["alerts"] = len(active)
         temps = fans = 0
+        seen: set[str] = set()
         for raw in sensors if isinstance(sensors, list) else ():
             it = _sensor(host, raw)
             if it is None:
                 continue
+            if it.key in seen:  # chips often repeat a label ("Composite", "temp1"): keep keys unique
+                label = it.key.split("/", 1)[1]
+                n = 2
+                while f"sensor/{label} ({n})" in seen:
+                    n += 1
+                it = replace(it, key=f"sensor/{label} ({n})", title=f"{host}: {label} ({n})")
+            seen.add(it.key)
             items.append(it)
             if it.labels["type"] == "fan":
                 fans += 1

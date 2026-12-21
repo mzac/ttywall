@@ -212,3 +212,12 @@ async def test_widgets_survive_tiny_empty_and_stale_views(gl):
         for w in GlancesPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_sensors_duplicate_labels_and_fahrenheit(gl):
+    gl.sensors = [{"label": "Composite", "value": 40, "unit": "C", "type": "temperature_hdd"},
+                  {"label": "Composite", "value": 45, "unit": "C", "type": "temperature_hdd"},
+                  {"label": "cpu", "value": 150, "unit": "F", "type": "temperature_core"}]
+    k = by_key(await poll(gl))
+    assert k["sensor/Composite"].detail == "40 \u00b0C" and k["sensor/Composite (2)"].detail == "45 \u00b0C"
+    assert k["sensor/cpu"].detail == "150 \u00b0F"
