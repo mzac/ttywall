@@ -14,7 +14,7 @@
 #
 # Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
 #   --blank-method M  --video MODE  --rotate N  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
-#   --keep-console-keys  --keep-sleep  --keep-lid-switch  --firewall [--ssh-from NET]  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
+#   --readonly-root  --overlay on|off|status  --keep-console-keys  --keep-sleep  --keep-lid-switch  --firewall [--ssh-from NET]  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
 # Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
 #   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
 # The API key is never taken as an argument (process list, shell history): use --key-file.
@@ -42,6 +42,8 @@ ttywall-client-install $VERSION
 
   enrollment         --key-file F|-  (a key made in the web interface)   --no-pair   --pair-timeout S
   device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --rotate 0|1|2|3  --allow-plaintext
+  read-only root     --readonly-root  (after installing and pairing: root on an overlay, a power cut cannot corrupt the card)
+                     --overlay on|off|status  (maintenance: off, reboot, --upgrade, on, reboot)
   skip steps         --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
                      --keep-console-keys  (leave SysRq, Ctrl-Alt-Del and the power keys as they are)
                      --keep-sleep         (do not mask sleep, suspend, hibernate)
@@ -206,7 +208,7 @@ kv_del() {
 parse_args() {
   MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
   TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
-  PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE= KEEPSLEEP=0 KEEPLID=0 SSHFROM=
+  READONLY=0 OVERLAYCMD= PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE= KEEPSLEEP=0 KEEPLID=0 SSHFROM=
   while [ $# -gt 0 ]; do
     case "$1" in
       --server) need_arg "$@"; SERVER=$2; shift 2 ;;
@@ -233,6 +235,8 @@ parse_args() {
       --no-boot-config) BOOTCFG=0; shift ;;
       --no-low-write) LOWWRITE=0; shift ;;
       --keep-console-keys) KEEPKEYS=1; shift ;;
+      --readonly-root) READONLY=1; shift ;;
+      --overlay) need_arg "$@"; MODE=overlay; OVERLAYCMD=$2; shift 2 ;;
       --no-login-console) LOGINCONSOLE=0; shift ;;
       --no-pair) PAIR=0; shift ;;
       --no-start) START=0; shift ;;
@@ -275,6 +279,8 @@ validate_args() {
   case "$NAME" in *[!A-Za-z0-9_.-]*) die 2 "--name is letters, digits, '.', '_' or '-'" ;; esac
   v=$(printf '%s' "$SERVER$PIN" | tr -d '[]')  # IPv6 literals: https://[2001:db8::1]:8443
   case "$v" in *[!A-Za-z0-9:/._~%@-]*) die 2 "--server and --pin contain characters a URL or pin never has" ;; esac
+  case "$OVERLAYCMD" in ''|on|off|status) ;; *) die 2 "--overlay is on, off or status" ;; esac
+  [ "$MODE" != overlay ] || [ -n "$OVERLAYCMD" ] || die 2 "--overlay is on, off or status"
   case "$BLANK" in auto|ioctl|setterm|fb|backlight|black) ;; *) die 2 "--blank-method is auto, ioctl, setterm, fb, backlight or black" ;; esac
   case "$PAIR_TIMEOUT" in ''|*[!0-9]*) die 2 "--pair-timeout wants seconds" ;; esac
   [ -z "$PIN" ] || case "$PIN" in sha256:????????????????????????????????????????????????????????????????) ;; *) die 2 "--pin looks like sha256:<64 hex digits>" ;; esac
@@ -702,6 +708,130 @@ step_lowwrite() {
   return 0
 }
 
+# ------------------------------------------------------------------ read-only root (docs/display-device.md)
+
+# Which mechanism this system has: raspi (Raspberry Pi OS: raspi-config) or overlayroot (the Debian/Ubuntu package).
+overlay_kind() {
+  if is_pi && { [ "$REAL" = 0 ] || have raspi-config; }; then echo raspi; return 0; fi
+  if [ -f "$ROOT/etc/overlayroot.conf" ]; then echo overlayroot; return 0; fi
+  return 1
+}
+
+overlay_refuse() {
+  die 3 "a read-only root needs Raspberry Pi OS (raspi-config) or the overlayroot package (apt install overlayroot) on Debian/Ubuntu: not available here, nothing was changed"
+}
+
+overlay_active() {  # the root file system is an overlay right now: changes made now are lost at the next reboot
+  awk '$2 == "/" && $3 == "overlay" { f = 1 } END { exit !f }' "$ROOT/proc/mounts" 2>/dev/null && return 0
+  [ -z "$ROOT" ] && grep -Eq '(^|[ ])overlayroot=(tmpfs|device)' /proc/cmdline 2>/dev/null && return 0
+  return 1
+}
+
+boot_readonly() {  # the Pi boot partition is mounted read-only right now (raspi-config enable_bootro)
+  awk '($2 == "/boot" || $2 == "/boot/firmware") && $4 ~ /(^|,)ro(,|$)/ { f = 1 } END { exit !f }' "$ROOT/proc/mounts" 2>/dev/null
+}
+
+overlay_configured() {  # set up to be an overlay at the next boot
+  case "$(overlay_kind)" in
+    raspi) grep -Eq '(^|[ ])(overlayroot=tmpfs|boot=overlay)' "$(pi_cmdline)" 2>/dev/null ;;
+    overlayroot) grep -Eq '^[[:space:]]*overlayroot="?[^"[:space:]]' "$ROOT/etc/overlayroot.local.conf" 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+overlay_guard() {  # installing, upgrading or pairing on an active overlay would be undone by the next reboot
+  if overlay_active; then
+    die 1 "the root file system is a read-only overlay: changes made now are lost at reboot (the key too). Run  sh $0 --overlay off , reboot, run this again, then --overlay on and reboot"
+  fi
+  if [ "$MODE" != pair ] && boot_readonly; then
+    die 1 "the boot partition is read-only: run  sh $0 --overlay off  (again, now that the overlay is gone) to make it writable, then run this again"
+  fi
+}
+
+overlayroot_conf() {  # overlayroot_conf VALUE: the file the overlayroot package reads at boot
+  printf '# ttywall: %s\noverlayroot="%s"\n' "managed by ttywall-client-install --overlay" "$1"
+}
+
+overlay_set() {  # overlay_set on|off
+  want=$1 kind=$(overlay_kind) || overlay_refuse
+  case "$kind" in
+    raspi)
+      # raspi-config cannot change /etc/fstab (the boot partition's ro flag) while the overlay is active:
+      # the overlay itself is switched in cmdline.txt on the boot partition, which outlives the reboot
+      if [ "$want" = on ]; then
+        sysrun raspi-config nonint enable_overlayfs || die 1 "raspi-config nonint enable_overlayfs failed"
+        if overlay_active; then note "boot partition: left as it is (it cannot change while the overlay is active)"
+        else sysrun raspi-config nonint enable_bootro || die 1 "raspi-config nonint enable_bootro failed"; fi
+      else
+        sysrun raspi-config nonint disable_overlayfs || die 1 "raspi-config nonint disable_overlayfs failed"
+        if overlay_active; then
+          note "the boot partition stays read-only until the overlay is gone: after the reboot run --overlay off once more"
+        else sysrun raspi-config nonint disable_bootro || die 1 "raspi-config nonint disable_bootro failed"; fi
+      fi ;;
+    overlayroot)
+      if [ "$want" = on ]; then v='tmpfs:recurse=0'; else v=''; fi
+      if overlay_active; then
+        # /etc is the overlay now: write the file in the real root underneath (overlayroot-chroot ships with the package)
+        if [ "$DRY" = 1 ]; then note "+ overlayroot-chroot: write /etc/overlayroot.local.conf (overlayroot=\"$v\")"
+        elif [ -n "$ROOT" ]; then note "skipped under --root: overlayroot-chroot (write /etc/overlayroot.local.conf)"
+        else
+          have overlayroot-chroot || die 1 "overlayroot-chroot is missing: set overlayroot=\"$v\" in /etc/overlayroot.local.conf of the real root by hand"
+          overlayroot_conf "$v" | overlayroot-chroot sh -c 'cat > /etc/overlayroot.local.conf' \
+            || die 1 "overlayroot-chroot failed: set overlayroot=\"$v\" in /etc/overlayroot.local.conf of the real root by hand"
+          note "wrote      /etc/overlayroot.local.conf (in the real root)"
+        fi
+      else
+        overlayroot_conf "$v" | put "$ROOT/etc/overlayroot.local.conf" 0644 shared
+      fi ;;
+  esac
+  REBOOT=1
+}
+
+step_readonly() {
+  [ "$READONLY" = 1 ] || return 0
+  kind=$(overlay_kind) || overlay_refuse
+  if [ "$DRY" = 0 ] && ! have_key; then
+    die 1 "the display is not paired, so the key would be lost at reboot: pair it first (--pair), then  sh $0 --overlay on"
+  fi
+  say "read-only root ($kind): the key and settings made so far are kept; later changes are lost at reboot"
+  overlay_set on
+  manifest_add "$(printf 'overlay\t%s' "$kind")"
+}
+
+do_overlay() {
+  [ -f "$CONF" ] || die 2 "not installed here: run the installer with --server first"
+  kind=$(overlay_kind) || overlay_refuse
+  say "ttywall display client: read-only root (overlay), $kind${ROOT:+ (under $ROOT)}"
+  case "$OVERLAYCMD" in
+    status)
+      if overlay_active; then note "overlay             active now (changes are lost at reboot)"; else note "overlay             not active now"; fi
+      if overlay_configured; then note "at next boot        on"; else note "at next boot        off"; fi
+      [ "$kind" != raspi ] || { if boot_readonly; then note "boot partition      read-only"; else note "boot partition      writable"; fi; }
+      return 0 ;;
+    on)
+      [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --overlay on)"
+      if overlay_active && overlay_configured; then say "Already active."; return 0; fi
+      if [ "$DRY" = 0 ] && ! have_key; then die 1 "the display is not paired, so the key would be lost at reboot: pair it first (--pair)"; fi
+      overlay_set on
+      overlay_active || manifest_add "$(printf 'overlay\t%s' "$kind")" ;;
+    off)
+      [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --overlay off)"
+      overlay_set off ;;
+  esac
+  say "Done. Reboot to apply it$([ "$OVERLAYCMD" = off ] && echo '; then run --upgrade (or pair, rotate keys) and switch it on again with --overlay on')."
+  [ "$NONINT" = 1 ] && exit 6
+  return 0
+}
+
+uninstall_overlay() {  # a Raspberry Pi overlay we switched on (an overlayroot file is restored with the manifest's other files)
+  [ "$1" = raspi ] || return 0
+  if [ "$DRY" = 1 ]; then note "would switch the overlay off (raspi-config)"; return 0; fi
+  [ "$REAL" = 1 ] && have raspi-config || { note "skipped under --root: raspi-config nonint disable_overlayfs"; return 0; }
+  raspi-config nonint disable_overlayfs || warn "raspi-config disable_overlayfs failed"
+  raspi-config nonint disable_bootro || warn "raspi-config disable_bootro failed"
+  REBOOT=1; note "overlay switched off (takes effect at the next boot)"
+}
+
 have_key() { [ -f "$STATE/credentials.json" ] && grep -q '"api_key": "ttw_' "$STATE/credentials.json"; }
 
 client_cmd() {  # the installed client, with this install's configuration and state directory
@@ -751,6 +881,7 @@ step_start() {
 # ------------------------------------------------------------------ modes
 
 do_install() {
+  overlay_guard
   if [ "$MODE" = upgrade ] && [ ! -f "$CONF" ]; then die 2 "nothing to upgrade: $CONF does not exist (run the installer with --server first)"; fi
   if [ -z "$SERVER" ] && [ -z "$(kv_get "$CONF" server)" ]; then
     if [ "$NONINT" = 0 ] && [ -t 0 ]; then
@@ -763,6 +894,10 @@ do_install() {
     fi
   fi
   check_system
+  if [ "$READONLY" = 1 ]; then
+    overlay_kind >/dev/null || overlay_refuse
+    [ "$PAIR" = 1 ] || [ -n "$KEYFILE" ] || [ "$DRY" = 1 ] || have_key || die 2 "--readonly-root needs a paired display: drop --no-pair or give --key-file (the key must be on the card before the overlay)"
+  fi
   say "ttywall display client $VERSION: $MODE${ROOT:+ (under $ROOT)}$([ "$DRY" = 1 ] && echo ' (dry run: nothing is changed)')"
   step_packages
   step_user
@@ -783,6 +918,7 @@ do_install() {
   fi
   step_enroll
   step_start
+  step_readonly
   if [ "$REBOOT" = 1 ]; then
     say "Done. Boot settings changed: reboot to apply them."
     [ "$NONINT" = 1 ] && exit 6
@@ -794,6 +930,7 @@ do_install() {
 
 do_pair() {
   [ -f "$CONF" ] || die 2 "not installed here: run the installer with --server first"
+  overlay_guard
   check_system
   if [ "$DRY" = 1 ]; then say "would forget the stored key and pair again"; return 0; fi
   service_active && run systemctl stop ttywall-display.service
@@ -861,6 +998,10 @@ do_status() {
     [ -r "$(kv_get "$CONF" tty)" ] && note "console size        $(stty size < "$(kv_get "$CONF" tty)" 2>/dev/null || echo unknown)"
   fi
   console_keys_status
+  if k=$(overlay_kind); then
+    if overlay_active; then o="active now"; elif overlay_configured; then o="on at the next boot"; else o="off ($k available: --readonly-root / --overlay on)"; fi
+  else o="not available here"; fi
+  note "read-only root      $o"
   fb="$ROOT/sys/class/graphics/fb0/blank"; bl="$ROOT/sys/class/backlight"
   if [ -w "$fb" ]; then m="fb (/sys/class/graphics/fb0/blank is writable)"
   elif [ -d "$bl" ] && [ -n "$(ls "$bl" 2>/dev/null)" ]; then m="backlight"
@@ -882,6 +1023,7 @@ do_uninstall() {
     say "Nothing is installed here (the configuration and key are kept: --uninstall --purge deletes them)."; return 0
   fi
   check_uninstall_root
+  overlay_guard
   say "removing the ttywall display client${ROOT:+ (under $ROOT)}"
   if [ "$REAL" = 1 ] && have systemctl; then
     systemctl disable --now ttywall-display.service >/dev/null 2>&1 || true
@@ -898,6 +1040,7 @@ do_uninstall() {
         modified) restore_path "$path" ;;
         link) if [ -L "$path" ]; then [ "$DRY" = 1 ] && note "would remove $path" || { rm -f "$path"; note "removed    $path"; }; fi ;;
         dir) if [ -d "$path" ]; then [ "$DRY" = 1 ] || rmdir "$path" 2>/dev/null || true; fi ;;
+        overlay) uninstall_overlay "$path" ;;
         user) [ "$REAL" = 0 ] || { userdel ttywall 2>/dev/null && note "removed user ttywall"; } ;;
         keep) [ "$PURGE" = 0 ] || { [ "$DRY" = 1 ] && note "would delete $path" || { rm -rf "$path"; note "deleted    $path"; }; } ;;
       esac
@@ -928,6 +1071,7 @@ do_uninstall() {
   [ "$REAL" = 0 ] || { systemctl daemon-reload || true; }
   if [ "$PURGE" = 1 ]; then say "Done (configuration and key deleted). Reboot to return to the old console settings."
   else say "Done. The configuration and the key were kept ($CONF_DIR, $STATE): add --purge to delete them. Reboot to return to the old console settings."; fi
+  [ "$REBOOT" = 0 ] || say "The read-only root was switched off: reboot to apply it."
 }
 
 check_uninstall_root() { [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --uninstall)"; }
@@ -966,6 +1110,7 @@ ttywall_install_main() {
     pair) do_pair ;;
     status) do_status ;;
     uninstall) do_uninstall ;;
+    overlay) do_overlay ;;
   esac
 }
 
