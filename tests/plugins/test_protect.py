@@ -251,7 +251,8 @@ async def test_widgets_render_and_survive_tiny_and_empty(pr):
         await h.stop()
     check_golden("protect_nvr", ProtectPlugin.widgets["nvr"]({}), view)
     check_golden("protect_sensors", ProtectPlugin.widgets["sensors"]({}), view)
-    for name in ("nvr", "sensors"):
+    check_golden("protect_cameras", ProtectPlugin.widgets["cameras"]({}), view)
+    for name in ("nvr", "sensors", "cameras"):
         for v in (view, view_of(Snapshot(items=(), facts={}))):
             for w, hh in ((40, 8), (20, 3), (1, 1)):
                 render(ProtectPlugin.widgets[name]({}), v, w, hh, LINUX)
@@ -305,3 +306,50 @@ async def test_snapshots_go_to_the_console_one_at_a_time(pr):
     finally:
         await h.sessions.close()
     assert len(pics) == 4 and pr.max_in_flight == 1
+
+
+async def test_offline_grace_delays_the_problem(pr):
+    clock = [1_800_000_000.0]
+    h = Harness(ProtectPlugin(now=lambda: clock[0]), {"url": pr.url, "offline_grace": 120}, {"api_key": KEY}, interval=0.05)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert h.item("camera/cam0002").severity.label == "ok" and "grace" in h.item("camera/cam0002").detail
+        clock[0] += 121
+        n = len(h.snaps)
+        await h.until(lambda: len(h.snaps) > n + 1)
+        assert h.item("camera/cam0002").severity.label == "warn"
+    finally:
+        await h.stop()
+
+
+async def test_not_recording_update_and_nvr_health(pr):
+    pr.cameras[0].update(isRecording=False, updateAvailable=True, recordingSettings={"mode": "always"})
+    pr.cameras.append({"id": "cam0003", "name": "Side", "state": "CONNECTED", "modelKey": "camera",
+                       "isRecording": False, "recordingSettings": {"mode": "detections"}})
+    pr.nvrs[0].update(storageUsedPercent=96, retentionDays=3,
+                      disks=[{"name": "HDD 1", "state": "healthy"}, {"name": "HDD 2", "state": "failed"}])
+    h = mk(pr, retention_warn_days=7)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        by = {i.key: i for i in h.last.items}
+        assert by["camera/cam0001"].detail.startswith("not recording") and "update available" in by["camera/cam0001"].detail
+        assert by["camera/cam0001"].severity.label == "info"
+        assert by["camera/cam0003"].severity.label == "ok" and by["camera/cam0003"].detail == "connected"
+        assert by["nvr/storage"].severity.label == "crit" and by["nvr/retention"].severity.label == "warn"
+        assert by["nvr/disk/0"].severity.label == "ok" and by["nvr/disk/1"].severity.label == "crit"
+    finally:
+        await h.stop()
+    assert pr.violations == []
+
+
+async def test_cameras_widget_renders():
+    from tests.plugins.harness import render
+    from ttywall.plugin_api import Item, Severity
+    from ttywall.render.term import LINUX
+    v = view_of(Snapshot(items=(Item("camera/a", "Front", Severity.OK, "connected"), Item("camera/b", "Rear", Severity.WARN, "offline")), facts={}))
+    out = render(ProtectPlugin.widgets["cameras"]({}), v, 40, 8, LINUX)
+    assert out.index("Rear") < out.index("Front")
+    for w, hh in ((20, 3), (1, 1)):
+        render(ProtectPlugin.widgets["cameras"]({}), v, w, hh, LINUX)
