@@ -145,6 +145,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `aws` | [AWS](plugins/aws.md) | CloudWatch alarms and AWS Health events. |
 | `statuspage` | [Status pages](plugins/statuspage.md) | Status of the SaaS services you depend on, from their public status pages. |
 
 **Generic**

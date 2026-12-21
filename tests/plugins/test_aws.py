@@ -1,0 +1,260 @@
+"""aws plugin against the fake AWS endpoint (synthetic data only; the fake verifies the SigV4 signature)."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import jsonschema
+import pytest
+
+from tests.plugins.fakes.aws import ACCESS, SECRET, FakeAws
+from tests.plugins.harness import Harness, check_golden, view_of
+from tests.plugins.s2_helpers import Clock, scheduled, wait_state
+from ttywall.core.state import SourceState
+from ttywall.plugin_api import AuthError, Severity
+from ttywall.plugins._sigv4 import canonical_query, sign
+from ttywall.plugins.aws import ALLOWED_TARGETS, AwsPlugin, parse_rules
+from ttywall.plugins.base import validate_options
+
+NOW = 1797847200.0 + 3600
+SECRETS = {"access_key_id": ACCESS, "secret_access_key": SECRET}
+
+
+@pytest.fixture
+async def aws():
+    f = FakeAws()
+    await f.start()
+    yield f
+    await f.stop()
+
+
+def cfg(aws: FakeAws, **kw):
+    return {"region": "eu-west-1", "endpoint": aws.url, "health_endpoint": aws.url, **kw}
+
+
+async def poll(aws: FakeAws, secrets=None, **config):
+    h = Harness(AwsPlugin(now=lambda: NOW), cfg(aws, **config), SECRETS if secrets is None else secrets)
+    try:
+        return await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def by_key(snap):
+    return {i.key: i for i in snap.items}
+
+
+def test_schema_is_valid_and_strict():
+    jsonschema.Draft202012Validator.check_schema(AwsPlugin.config_schema)
+    validate_options(AwsPlugin, {"id": "a", "type": "aws", "region": "eu-west-1", "access_key_id_env": "K",
+                                "secret_access_key_file": "/run/secrets/k", "health": True,
+                                "alarm_severity": ["prod-*=crit"], "insufficient_data": "unknown"})
+    for bad in ({"id": "a", "type": "aws"}, {"id": "a", "type": "aws", "region": "x"},
+                {"id": "a", "type": "aws", "region": "eu-west-1", "secret_access_key": "clear"},
+                {"id": "a", "type": "aws", "region": "eu-west-1", "insufficient_data": "crit"}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(AwsPlugin, bad)
+    assert AwsPlugin.api == 1 and set(AwsPlugin.secrets) == {"access_key_id", "secret_access_key", "session_token"}
+
+
+def test_sigv4_matches_the_published_get_vanilla_style_vector():
+    # AWS's documented GET example (iam ListUsers, "AKIDEXAMPLE", 2015-08-30): the signature is a fixed value.
+    from datetime import datetime, timezone
+    h = sign("GET", "https://iam.amazonaws.com/", {"Action": "ListUsers", "Version": "2010-05-08"}, b"",
+             region="us-east-1", service="iam", access_key="AKIDEXAMPLE",
+             secret_key="wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", headers={"Content-Type":
+             "application/x-www-form-urlencoded; charset=utf-8"}, when=datetime(2015, 8, 30, 12, 36, tzinfo=timezone.utc))
+    assert h["Authorization"].endswith("Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7")
+    assert canonical_query({"b": "a b", "a": "~x/y"}) == "a=~x%2Fy&b=a%20b"
+
+
+def test_rules_are_parsed_and_checked():
+    assert parse_rules(["Prod-*=crit", " ", "x=warn"]) == [("prod-*", Severity.CRIT), ("x", Severity.WARN)]
+    for bad in (["nothing"], ["a=loud"], ["=crit"]):
+        with pytest.raises(ValueError, match="alarm_severity"):
+            parse_rules(bad)
+
+
+def test_only_the_read_target_is_allowed():
+    assert ALLOWED_TARGETS == {"AWSHealth_20160804.DescribeEvents"}
+
+
+async def test_healthy_signed_and_read_only(aws):
+    snap = await poll(aws, health=True)
+    assert snap.items == () and snap.facts["alarms_alarm"] == 0 and snap.facts["health_open"] == 0
+    assert aws.violations == [] and set(aws.actions) == {"DescribeAlarms", "AWSHealth_20160804.DescribeEvents"}
+    assert aws.last_scope == ("us-east-1", "health")
+    assert {m for m, _ in aws.requests} == {"GET", "POST"}
+
+
+async def test_alarm_appears_and_clears_with_rules(aws):
+    aws.alarm("prod-db-cpu", reason="Threshold Crossed: 1 datapoint [91.0] > 80", updated="2026-12-21T10:00:00.000Z")
+    aws.alarm("dev-queue-depth")
+    aws.alarm("batch-lowprio", actions=False, composite=True)
+    aws.alarm("quiet", state="OK")
+    snap = await poll(aws, alarm_severity=["batch-*=warn", "prod-*=crit"], alarm_default="info")
+    k = by_key(snap)
+    assert set(k) == {"alarm/prod-db-cpu", "alarm/dev-queue-depth", "alarm/batch-lowprio"}
+    assert k["alarm/prod-db-cpu"].severity is Severity.CRIT and k["alarm/dev-queue-depth"].severity is Severity.INFO
+    b = k["alarm/batch-lowprio"]
+    assert b.severity is Severity.WARN and b.upstream_ack is True and b.labels["type"] == "CompositeAlarm"
+    assert k["alarm/prod-db-cpu"].since == 1797847200.0
+    assert "91.0" in k["alarm/prod-db-cpu"].detail and snap.facts["alarms_alarm"] == 3
+    aws.clear_alarm("prod-db-cpu")
+    assert "alarm/prod-db-cpu" not in by_key(await poll(aws))
+
+
+async def test_insufficient_data_option(aws):
+    aws.alarm("sparse", state="INSUFFICIENT_DATA")
+    assert by_key(await poll(aws)) == {}
+    snap = await poll(aws, insufficient_data="unknown")
+    assert by_key(snap)["alarm/sparse"].severity is Severity.UNKNOWN and snap.facts["alarms_insufficient"] == 1
+
+
+async def test_name_prefix_and_pagination(aws):
+    aws.page = 2
+    for n in range(5):
+        aws.alarm(f"app-{n}")
+    aws.alarm("other-1")
+    snap = await poll(aws, name_prefix="app-")
+    assert len(snap.items) == 5 and len([q for q in aws.queries if q.get("NextToken")]) == 2
+    assert all(q["AlarmNamePrefix"] == "app-" for q in aws.queries)
+
+
+async def test_health_events_and_categories(aws):
+    aws.event("arn:aws:health:eu-west-1::event/EC2/1", start=1797500000.0)
+    aws.event("arn:aws:health:global::event/IAM/2", service="IAM", category="accountNotification", region="global",
+              code="AWS_IAM_CHANGE")
+    aws.event("arn:aws:health:eu-west-1::event/RDS/3", service="RDS", category="scheduledChange", status="upcoming")
+    aws.event("arn:aws:health:eu-west-1::event/RDS/4", service="RDS", status="closed")
+    snap = await poll(aws, alarms=False, health=True)
+    k = by_key(snap)
+    assert len(k) == 3 and snap.facts == {"health_open": 2, "health_upcoming": 1}
+    ec2 = k["health/arn:aws:health:eu-west-1::event/EC2/1"]
+    assert ec2.severity is Severity.WARN and ec2.since == 1797500000.0 and ec2.title == "EC2 (eu-west-1)"
+    assert k["health/arn:aws:health:global::event/IAM/2"].severity is Severity.INFO
+    snap = await poll(aws, alarms=False, health=True, health_regions=["global"],
+                      health_severity={"accountNotification": "crit"})
+    assert [i.severity for i in snap.items] == [Severity.CRIT]
+    assert aws.health_bodies[-1]["filter"]["regions"] == ["global"]
+    assert aws.violations == []
+
+
+async def test_health_without_support_plan_says_so(aws):
+    aws.health_error = (400, "SubscriptionRequiredException", "need support")
+    with pytest.raises(ValueError, match="support plan"):
+        await poll(aws, alarms=False, health=True)
+
+
+async def test_session_token_is_signed(aws):
+    aws.token = "synthetic-session-token-1"
+    aws.alarm("a1")
+    with pytest.raises(AuthError):
+        await poll(aws)
+    snap = await poll(aws, secrets={**SECRETS, "session_token": aws.token})
+    assert "alarm/a1" in by_key(snap)
+
+
+async def test_wrong_credentials_are_auth_errors_without_the_secret(aws, caplog):
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(AuthError) as e:
+        await poll(aws, secrets={"access_key_id": ACCESS, "secret_access_key": "wrong-marker-secret-9999"})
+    assert "wrong-marker-secret-9999" not in str(e.value) + caplog.text
+    with pytest.raises(AuthError):
+        await poll(aws, secrets={"access_key_id": "AKIAOTHER", "secret_access_key": SECRET})
+    with pytest.raises(AuthError):
+        await poll(aws, alarms=False, health=True, secrets={"access_key_id": ACCESS, "secret_access_key": "wrong"})
+
+
+async def test_scheduler_shows_auth_failed(aws):
+    c = {"id": "aws1", "type": "aws", "region": "eu-west-1", "endpoint": aws.url,
+         "access_key_id_env": "AWS_T_K", "secret_access_key_env": "AWS_T_S"}
+    async with scheduled(Clock(), c, {"AWS_T_K": ACCESS, "AWS_T_S": "wrong-marker-secret-9999"}) as store:
+        await wait_state(store, "aws1", SourceState.AUTH_FAILED)
+
+
+async def test_unreachable_is_failed(aws):
+    url = aws.url
+    await aws.stop()
+    c = {"id": "aws1", "type": "aws", "region": "eu-west-1", "endpoint": url,
+         "access_key_id_env": "AWS_T_K", "secret_access_key_env": "AWS_T_S"}
+    async with scheduled(Clock(), c, {"AWS_T_K": ACCESS, "AWS_T_S": SECRET}) as store:
+        await wait_state(store, "aws1", SourceState.FAILED)
+        assert not store.view("aws1").items
+
+
+async def test_malformed_answers_raise_nothing_invented(aws):
+    for raw in ((200, "text/xml", "<html>oops</html>"), (200, "text/xml", "not xml"),
+                (200, "text/xml", "<Other/>"),
+                (200, "text/xml", '<!DOCTYPE x [<!ENTITY a "b">]><DescribeAlarmsResponse/>'),
+                (200, "text/xml", "<R><DescribeAlarmsResult><MetricAlarms><member><StateValue>ALARM</StateValue>"
+                                  "</member></MetricAlarms></DescribeAlarmsResult></R>")):
+        aws.raw = raw
+        with pytest.raises(ValueError):
+            await poll(aws)
+    for raw in ("<html>", "[1]", "{}", '{"events": [{"service": "EC2"}]}'):
+        aws.raw = (200, "application/json", raw)
+        with pytest.raises(ValueError):
+            await poll(aws, alarms=False, health=True)
+    aws.raw = (503, "text/xml", "<ErrorResponse><Error><Code>ServiceUnavailable</Code></Error></ErrorResponse>")
+    with pytest.raises(ConnectionError, match="503"):
+        await poll(aws)
+
+
+async def test_only_reads_and_secret_never_leaks(aws, caplog):
+    caplog.set_level(logging.DEBUG)
+    marker = "marker-secret-aws-4242"
+    aws.secret = marker
+    aws.alarm("prod-1")
+    aws.event("arn:aws:health:eu-west-1::event/EC2/1")
+    snap = await poll(aws, health=True, secrets={"access_key_id": ACCESS, "secret_access_key": marker})
+    blob = json.dumps([[i.__dict__ for i in snap.items], dict(snap.facts)], default=str) + caplog.text
+    assert marker not in blob and aws.violations == []
+    assert all(m == "GET" or t == "AWSHealth_20160804.DescribeEvents"
+               for (m, _), t in zip(aws.requests, aws.actions))
+    assert not any(a for a in aws.actions if a.startswith(("Put", "Set", "Delete", "Enable", "Disable")))
+
+
+async def test_test_method(aws):
+    h = Harness(AwsPlugin(), cfg(aws, health=True), SECRETS)
+    try:
+        assert await h.plugin.test(h.ctx) == "connected; CloudWatch and Health (eu-west-1)"
+    finally:
+        await h.sessions.close()
+
+
+async def test_untrusted_text_is_capped(aws):
+    aws.alarm("x", reason="<b>red</b> & " + "y" * 500)
+    assert len(by_key(await poll(aws))["alarm/x"].detail) <= 120
+
+
+# ---- widgets ---------------------------------------------------------------------------------------------------
+
+
+async def _view(aws):
+    aws.alarm("prod-db-cpu", reason="Threshold Crossed: 1 datapoint [91.0] > 80", updated="2026-12-21T10:00:00.000Z")
+    aws.alarm("web-5xx-rate", reason="Threshold Crossed: 3 of 3 datapoints > 5")
+    aws.alarm("batch-lag", actions=False)
+    aws.event("arn:aws:health:eu-west-1::event/EC2/1", start=1797500000.0)
+    aws.event("arn:aws:health:eu-west-1::event/RDS/3", service="RDS", code="AWS_RDS_MAINTENANCE_SCHEDULED",
+              category="scheduledChange", status="upcoming")
+    return view_of(await poll(aws, health=True, alarm_severity=["web-*=warn"]), now=NOW)
+
+
+async def test_widget_golden_frames(aws):
+    view = await _view(aws)
+    for name in ("alarms", "health"):
+        check_golden(f"aws_{name}", AwsPlugin.widgets[name]({}), view)
+
+
+async def test_widgets_survive_tiny_empty_and_stale_views(aws):
+    from tests.plugins.harness import render
+    from ttywall.core.state import Snapshot
+    from ttywall.render.term import LINUX
+
+    for view in (view_of(Snapshot()), view_of(Snapshot(), state=SourceState.STALE, age=300),
+                 view_of(await poll(aws)), view_of(await poll(aws, health=True)), await _view(aws)):
+        for w in AwsPlugin.widgets.values():
+            for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
+                render(w({}), view, *size, LINUX)
