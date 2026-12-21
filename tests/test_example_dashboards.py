@@ -163,19 +163,21 @@ async def test_weather_pages_with_data():
         await w.stop()
         await h.stop()
     wf = twf._full_view()     # the weatherflow golden's station: 6 h of history, wind, lightning
-    snaps["wf"] = Snapshot(items=tuple(wf.items), facts=dict(wf.facts))
+    # the sun times wf publishes when it has a latitude and longitude (the Around page's Sun box)
+    snaps["wf"] = Snapshot(items=tuple(wf.items), facts=dict(wf.facts) | {"sunrise": "07:51", "sunset": "16:22"})
     s = _store(FakeClock(T0))
     for sid, snap in snaps.items():
         s.publish(sid, snap)
     s.tick()
     expect = {"example-weather-now": ("Null Island", "Garden", "gust 32.8", "Kp", "Synthetic Warning 1"),
               "example-weather-hours": ("14:00", "Overcast", "pressure 1016", "Synthetic Warning 1"),
-              "example-weather-days": ("Thu 17", "Example Ridge", "Geomagnetic storm", "Synthetic Warning 1")}
+              "example-weather-days": ("Thu 17", "Example Ridge", "Geomagnetic storm", "Synthetic Warning 1"),
+              "example-weather-around": ("07:51", "16:22", "falling", "Example Ridge", "Geomagnetic storm", "Synthetic Warning 1")}
     for name, words in expect.items():
         for cols, rows in ((240, 67), (160, 45), (80, 24), (40, 8)):
             g = render_page(s, name, cols, rows, LINUX, 0, info(page_name=name, page_count=1, now=s.clock()))
             text = "\n".join(g.text_lines())
-            for bad in ("render error", "widget error", "no data", "waiting for packets", "no forecast"):
+            for bad in ("render error", "widget error", "no data", "waiting for packets", "no forecast", "no sun times"):
                 assert bad not in text, f"{name} {cols}x{rows}: {bad}"
             if cols >= 160:
                 assert all(w_ in text for w_ in words), (name, cols, [w_ for w_ in words if w_ not in text])
