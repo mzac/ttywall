@@ -559,6 +559,13 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"lock_vt": False})
     assert st == 200 and "lock_vt" not in d and e.ctx.config_getter().displays[row.id].lock_vt is False
     assert "lock_vt" not in e.store.display_state(row.id)   # the saved setting replaces the MQTT switch
+    assert (await call(e, "get", f"displays/{row.id}"))[1]["jitter"] is False   # #85: off by default
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"jitter": True})
+    assert st == 200 and d["jitter"] is True and e.ctx.config_getter().displays[row.id].jitter is True
+    assert (await call(e, "get", f"displays/{row.id}"))[1]["jitter"] is True
+    assert (await call(e, "put", f"displays/{row.id}/assignment", {"jitter": "maybe"}))[0] in (400, 422)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"jitter": False})
+    assert st == 200 and "jitter" not in d and e.ctx.config_getter().displays[row.id].jitter is False
     st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "mode", "mode": "text"})
     assert st == 200 and e.store.display_state(row.id)["mode"] == "text"
     st, d = await call(e, "get", f"displays/{row.id}")

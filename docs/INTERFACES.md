@@ -952,6 +952,9 @@ Design: architecture.md sections 9 (M11) and 17.
   (with an MQTT override) and `console_lock` (`supported`: the client lists `vtlock`; `owned`; `locked`: in force at the last `S`, null
   when not reported; `local`: client.conf decides); saving `lock_vt` drops the MQTT override, and the web form sends it only when
   the box was changed. #147: `console_rotate` (0-3, the fbcon rotation the client reported in its hello; not `rotate`, the page rotation interval). A client without `vtlock` (on a display whose lock is off) shows "lacks the console switching setting" (`core.clientver`).
+  #85: `jitter` (setting `displays.<id>.jitter`, default false): `ViewerRegistry.render_pass` moves the finished text grid by
+  `render.jitter.jitter_offset(now)` (one cell, cycle (0,0) (1,0) (1,1) (0,1) by epoch hour) with `shift_grid` just before the differ;
+  never on graphics pictures or pages with pixel boxes; the offset is part of the render-skip key, not of the shared grid cache key.
 - **Page editor** (issues #6, #15): `Displays > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
   on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
   (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,
