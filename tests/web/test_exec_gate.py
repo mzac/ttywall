@@ -40,3 +40,19 @@ async def test_stored_exec_does_not_break_the_configuration(wenv, monkeypatch): 
     r = await e.client.put("/api/v1/plugins/cmd", headers=e.hdr(), json={"config": {"command": ["/bin/false"]}})
     assert r.status == 422
     assert e.settings.get_object("plugins", "cmd").doc["command"] == ["/bin/true"]
+
+
+QUEUES = [f"q{n} | | is:issue" for n in range(10)]
+
+
+async def test_github_anonymous_search_budget_at_save_time(wenv):  # noqa: F811
+    """Issue #540: without a token GitHub allows fewer searches a minute; the save says so, a token lifts it."""
+    e = wenv
+    cfg = {"queues": QUEUES[:5], "interval": "60s"}  # 5 a minute: fine anonymously
+    r = await e.client.post("/api/v1/plugins", headers=e.hdr(), json={"id": "gh", "type": "github", "config": cfg})
+    assert r.status == 201
+    cfg = {"queues": QUEUES, "interval": "60s"}  # 10 a minute: too many without a token
+    r = await e.client.put("/api/v1/plugins/gh", headers=e.hdr(), json={"config": cfg})
+    assert r.status == 422 and "without a token" in (await r.json())["error"]["message"]
+    r = await e.client.put("/api/v1/plugins/gh", headers=e.hdr(), json={"config": cfg, "secrets": {"token": "t0k"}})
+    assert r.status == 200
