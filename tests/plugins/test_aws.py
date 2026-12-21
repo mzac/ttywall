@@ -283,3 +283,12 @@ async def test_widgets_survive_tiny_empty_and_stale_views(aws):
         for w in AwsPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_alarms_widget_says_when_alarms_are_off(aws):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+
+    view = view_of(await poll(aws, alarms=False, health=True))
+    text = render(AwsPlugin.widgets["alarms"]({}), view, 40, 8, LINUX)
+    assert "alarms are off" in text

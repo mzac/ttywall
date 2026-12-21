@@ -363,8 +363,11 @@ class AlarmsWidget:
                          key=lambda i: (i.upstream_ack, -int(i.severity), i.since or 0.0, i.key))
         if self.max:
             rows_in = rows_in[: self.max]
+        if "alarms_alarm" not in view.facts:
+            notice(canvas, view, "alarms are off" if view.facts else "no data")
+            return
         if not rows_in:
-            notice(canvas, view, "no alarms" if view.facts else "no data")
+            notice(canvas, view, "no alarms")
             return
         rows = [(_sev_cell(i), Cell(i.title, C_WHITE), Cell(i.detail, C_GREY),
                  fmt_age(view.now - i.since) if i.since else "-") for i in rows_in]
