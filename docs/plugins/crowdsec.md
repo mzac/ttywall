@@ -26,7 +26,8 @@ Optional. Set `metrics_url` to CrowdSec's Prometheus endpoint (`:6060/metrics`, 
 not move for `bouncer_stale_after` seconds (default 900) becomes an `unknown` problem, because a bouncer that stopped
 pulling keeps enforcing old decisions. The clock starts when ttywall first sees the bouncer (a ttywall restart does not
 raise it), and a counter reset counts as a pull. Set the stale time above the slowest bouncer's pull interval. When
-the metrics cannot be read, one `unknown` item says so; the decisions still work.
+the metrics cannot be read, one `unknown` item says so; the decisions still work. A deleted bouncer keeps its counter in the
+metrics until CrowdSec restarts, so it shows as stale until then. At most 50 bouncers are listed.
 
 ## Source addresses
 

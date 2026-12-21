@@ -232,12 +232,15 @@ class CrowdsecPlugin(Plugin):
         except Exception as e:  # aiohttp errors: timeouts, resets
             return [Item("bouncers", "bouncers", Severity.UNKNOWN, f"metrics not readable ({type(e).__name__})",
                          labels={"kind": "crowdsec"})]
-        for name, total in list(totals.items())[:MAX_BOUNCERS]:
+        names = sorted(totals)[:MAX_BOUNCERS]
+        for name in names:
             old = self._bouncers.get(name)
-            if old is None or total != old[0]:  # a counter that dropped (restart) moved too
-                self._bouncers[name] = (total, now)
+            if old is None or totals[name] != old[0]:  # a counter that dropped (restart) moved too
+                self._bouncers[name] = (totals[name], now)
+        for gone in set(self._bouncers) - set(names):  # bounded: only bouncers still reported are kept
+            del self._bouncers[gone]
         out = []
-        for name in sorted(totals)[:MAX_BOUNCERS]:
+        for name in names:
             idle = now - self._bouncers[name][1]
             stale = idle >= limit
             out.append(Item(f"bouncer/{name}", f"bouncer {name}", Severity.UNKNOWN if stale else Severity.OK,
@@ -324,7 +327,7 @@ class SummaryWidget:
         if f.get("alerts_enabled"):
             n = f["alerts"]
             tiles.append(Tile("alerts", f"{n}{'+' if f.get('alerts_capped') else ''}",
-                              C_YELLOW if any(i.severity >= Severity.WARN for i in view.items) else C_WHITE,
+                              C_YELLOW if any(i.key == "alert_rate" and i.severity >= Severity.WARN for i in view.items) else C_WHITE,
                               f"last {fmt_age(f['alert_window'])}"))
         if origins:
             top = next(iter(origins))

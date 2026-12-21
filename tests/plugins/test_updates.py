@@ -243,6 +243,7 @@ async def test_gitlab_conditional_requests(fake):
         fake.projects["example/app"] = {**fake.projects["example/app"], "tag_name": "v9.9.9"}
         third = by_key(await h.plugin.poll(h.ctx))
         assert "v9.9.9" in third["gitlab/example/app"].detail  # a new release is seen
+        assert len(h.plugin._gl_etags) == 1  # one cache entry per project: the new release replaced the old one
     finally:
         await h.sessions.close()
 

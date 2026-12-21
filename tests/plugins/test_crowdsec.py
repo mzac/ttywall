@@ -209,3 +209,22 @@ async def test_bouncer_metrics_unreadable_is_unknown_not_a_failure(cs):
     k = by_key(await poll(cs, metrics_url=f"{cs.url}/nope"))
     assert k["bouncers"].severity is Severity.UNKNOWN and k["decisions"].severity is Severity.OK
     assert "bouncers" not in by_key(await poll(cs))
+
+
+async def test_many_bouncers_are_capped_without_error(cs):
+    # more bouncers than shown, inserted in an order that differs from the sorted one
+    cs.requests_total = {f"b{n:03d}": n for n in range(80, 0, -1)}
+    k = by_key(await poll(cs, metrics_url=f"{cs.url}/metrics"))
+    shown = sorted(x for x in k if x.startswith("bouncer/"))
+    assert len(shown) == 50 and shown[0] == "bouncer/b001"
+
+
+async def test_stale_bouncer_does_not_colour_the_alerts_tile(cs):
+    from ttywall.core.state import Item
+    from ttywall.render.term import LINUX
+
+    snap = await poll(cs, **MACHINE)
+    stale = Snapshot(items=snap.items + (Item("bouncer/fw", "bouncer fw", Severity.UNKNOWN, "no request for 1h"),),
+                     facts=snap.facts)
+    w = CrowdsecPlugin.widgets["summary"]({})
+    assert render(w, view_of(stale, now=NOW), 80, 24, LINUX) == render(w, view_of(snap, now=NOW), 80, 24, LINUX)
