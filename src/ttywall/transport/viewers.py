@@ -1026,7 +1026,9 @@ class ViewerRegistry:
 
         c = self.config.displays.get(lead.display_id)
         mode = c.messages if c else "banner"
-        lead.msg_banner = ()
+        members = [m for d in wall.members() if (m := self._viewers.get(d)) is not None]
+        for m in members:
+            m.msg_banner = ()
         if mode == "off":
             return (), ()
         targets = [(d, dash.id if (dash := self.dashboard_for(d)) else None) for d in wall.members()]
@@ -1038,6 +1040,8 @@ class ViewerRegistry:
         live = [m for m in msgs if m.id not in lead.msg_dismissed]
         flash_ok = not no_flash and self.store.flashing_enabled and not self.store.is_muted
         lead.msg_banner = banner_for(live, now, flash_ok=flash_ok)
+        for m in members:  # ``x`` on any member of the wall reaches the banner (dismissed for the whole wall)
+            m.msg_banner = lead.msg_banner
         return msgs, lead.msg_banner
 
     def _wall_identify(self, v: Viewer, now: float, phase: int, theme: themes.Theme, page: str, pages: list[str],
@@ -1375,15 +1379,29 @@ class ViewerRegistry:
         v.msg_banner = banner_for(live, now, flash_ok=flash_ok)
         return msgs, v.msg_banner
 
+    def _wall_peers(self, v: Viewer) -> list[Viewer]:
+        """``v`` and, when it belongs to a wall, every connected member: a banner is one for the whole wall (#134), so
+        putting it away on one member puts it away on all of them and the boxes stay lined up."""
+        wall = W_.wall_of(self.config.walls, v.display_id) if self.config.walls else None
+        if wall is None:
+            return [v]
+        return [m for d in wall.members() if (m := self._viewers.get(d)) is not None] or [v]
+
+    def in_wall(self, v: Viewer) -> bool:
+        return bool(self.config.walls) and W_.wall_of(self.config.walls, v.display_id) is not None
+
     def dismiss_message(self, v: Viewer, mid: str) -> None:
-        v.msg_dismissed.add(mid)
-        v.last_grid = None
+        for m in self._wall_peers(v):
+            m.msg_dismissed.add(mid)
+            m.last_grid = None
         self._wake.set()
 
     def dismiss_messages(self, v: Viewer) -> None:
         """Put away every banner message of this display (going to another page by key)."""
         if v.msg_banner or self.store.messages.active(self.clock()):
-            v.msg_dismissed |= {m.id for m in self.store.messages.active(self.clock())}
+            ids = {m.id for m in self.store.messages.active(self.clock())}
+            for m in self._wall_peers(v):
+                m.msg_dismissed |= ids
             self._wake.set()
 
     # ---- graphics pages (D26) ---------------------------------------------------------------------------------
