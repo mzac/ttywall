@@ -242,7 +242,7 @@ The display holds nothing worth keeping, so the aim is only to wear the card lit
   `journalctl -u ttywall-display` while the device runs), `noatime` on an ext2/3/4 root in `/etc/fstab`, and on a Pi the
   hardware watchdog: `dtparam=watchdog=on` in `config.txt` and `RuntimeWatchdogSec=15s`, `RebootWatchdogSec=2min` for
   systemd. A hung kernel reboots the Pi; a hung client is restarted by the unit's `WatchdogSec=30`. The client itself
-  writes one small file, at pairing, at key rotation and when the font changes.
+  writes only small files in `/var/lib/ttywall`: the key at pairing and at key rotation, the font when it changes.
 - **By hand: no swap file and `/tmp` on tmpfs.** Raspberry Pi OS Lite can have `dphys-swapfile` disabled; recent Debian
   mounts `/tmp` on tmpfs.
 - **By hand: security updates.** Use `unattended-upgrades` (security and the Raspberry Pi archive) with an automatic
@@ -271,8 +271,9 @@ The display sits on a desk, so the installer keeps it small:
 - The server cannot make the device do anything outside the closed control set (`docs/wire.md`) and never updates the
   client: an upgrade is a person, or their automation, running the installer.
 - **A lost or stolen device: revoke its key.** In the web interface open Displays, the display, and revoke the key
-  (API: `DELETE /api/v1/displays/{id}/key`). The live session closes at once and the key never works again; install and
-  pair again to reuse the hardware.
+  (API: `DELETE /api/v1/displays/{id}/key`). The live session closes at once and the key never works again; a device that
+  is still running shows `key revoked`, forgets the key and goes back to pairing, so to reuse the hardware approve its
+  new code (or delete the display and add it again).
 - A plugged-in keyboard reaches no shell. The installer closes SysRq, Ctrl-Alt-Del (also seven presses within two
   seconds) and the power, suspend and reboot keys (`--keep-console-keys` skips this); what a keyboard may do on the
   dashboard is described under "Keyboard".
