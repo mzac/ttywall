@@ -72,7 +72,7 @@ async def snow(request):
 
 def test_schema_and_check_config():
     jsonschema.Draft202012Validator.check_schema(ServiceNowPlugin.config_schema)
-    ok = {"id": "s", "type": "servicenow", "url": "https://example.service-now.com", **BASIC, "queues": QUEUES}
+    ok = {"id": "s", "type": "servicenow", "url": "https://snow.example.com", **BASIC, "queues": QUEUES}
     validate_options(ServiceNowPlugin, ok)
     validate_options(ServiceNowPlugin, {"id": "s", "type": "servicenow", "url": ok["url"], **OAUTH,
                                         "queues": ["c | table=change_request | state=-1"], "sla": True,

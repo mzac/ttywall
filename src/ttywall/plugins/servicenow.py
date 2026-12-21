@@ -78,7 +78,7 @@ class ServiceNowPlugin(Plugin):
         "type": "object", "additionalProperties": False,
         "properties": {
             "url": {"type": "string", "format": "uri", "title": "Instance URL",
-                    "description": "https://example.service-now.com", "x-ttywall": {"order": 1}},
+                    "description": "https://snow.example.com", "x-ttywall": {"order": 1}},
             "auth": {"enum": ["basic", "oauth"], "default": "basic", "title": "Sign-in",
                      "description": "basic: user name + password; oauth: OAuth 2.0 client credentials",
                      "x-ttywall": {"order": 2}},

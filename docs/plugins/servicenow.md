@@ -17,14 +17,14 @@ would allow them. Either:
   id in `client_id`, the secret `client_secret`. The password grant is not offered. The access token is kept in memory
   only and is fetched again when it expires or the instance rejects it.
 
-The URL is the instance: `https://example.service-now.com`.
+The URL is the address of the instance as it appears in the browser, such as `https://snow.example.com`.
 
 ## Options
 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `url` * | string (uri) |  | **Instance URL.** https://example.service-now.com |
+| `url` * | string (uri) |  | **Instance URL.** https://snow.example.com |
 | `auth` | `basic` / `oauth` | `"basic"` | **Sign-in.** basic: user name + password; oauth: OAuth 2.0 client credentials |
 | `username` | string |  | **User name.** Basic auth: the integration user |
 | `client_id` | string |  | **OAuth client id.** OAuth: the client id of the OAuth application |
