@@ -19,6 +19,7 @@ from ttywall.config import KeyboardConfig
 from ttywall.core import dashboards as dash
 from ttywall.core import games
 from ttywall.core import keyboard as K
+from ttywall.core.games.maze import Maze
 from ttywall.core.games.paddle import Paddle
 from ttywall.core.games.snake import OVER, PAUSED, READY, RUNNING, Snake
 from ttywall.core.problemgroups import GROUP_PREFIX, ProblemGroup, find_group, group_problems
@@ -737,6 +738,8 @@ class Keyboard:
             if opts["name"] == "paddle":
                 eng = Paddle(size[0], size[1], seed=seed, speed=opts["speed"], players=opts["players"],
                              skill=opts["skill"], points=opts["points"])
+            elif opts["name"] == "maze":
+                eng = Maze(size[0], size[1], seed=seed, speed=opts["speed"], guards=opts["guards"], lives=opts["lives"])
             else:
                 eng = Snake(size[0], size[1], seed=seed, speed=opts["speed"], walls=opts["walls"])
             eng.high = self.reg.store.game_high(v.display_id, opts["name"])
