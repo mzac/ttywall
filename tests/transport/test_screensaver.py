@@ -283,3 +283,20 @@ def test_option_overrides_from_state(keys, clock):  # #556
     assert ss.settings(cfg, "d1", {}).after == 5
     store.set_display_state("d1", ss_after=3, by="test")
     assert store.display_state("d1")["ss_after"] == 3.0
+
+
+def test_dashboard_default_from_config_and_runtime_after(keys, clock):  # #556
+    import pytest
+
+    from ttywall.config import ConfigError
+
+    cfg = build_config({"pages": {"main": {"boxes": []}}, "dashboards": {"dd": {"pages": ["main"], "screensaver": "life"}},
+                       "displays": {"d1": {"dashboard": "dd"}}})
+    assert cfg.dashboards["dd"].screensaver == "life" and ss.effective(cfg, {}, "d1") == ("life", False)
+    with pytest.raises(ConfigError):
+        build_config({"pages": {"main": {"boxes": []}}, "dashboards": {"dd": {"pages": ["main"], "screensaver": "nope"}}})
+    # the MQTT "after" override shortens the quiet time of a showing registry
+    store, reg, v, out = setup(keys, clock, after=10.0)
+    store.set_display_state("d1", ss_after=1, by="mqtt")
+    run(reg, clock, 70)
+    assert v.saver is not None
