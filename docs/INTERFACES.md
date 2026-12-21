@@ -896,8 +896,8 @@ Design: architecture.md sections 9 (M11) and 17.
 - **Objects** (settings store kinds `dashboards`, `themes`, `schedules`, plus `pages`; YAML keys of the same names; per-display
   `dashboard`, `font`, `theme`, `schedules` live in `displays.<id>` / the `display_configs` object). Cross references are
   checked in `config._layout_objects` (unknown page, theme or dashboard raises `ConfigError`). Times are quoted `"HH:MM"`.
-- **`core/dashboards.py`**: `Dashboard` (`pages`, `every`, `rotate_pages`, `dwell`, `hold_on_problem` default on, `theme`),
-  `effective_dashboard/effective_theme_name`, `holding_pages(store, config, pages)` (pages holding an unacknowledged crit),
+- **`core/dashboards.py`**: `Dashboard` (`pages`, `every`, `rotate_pages`, `dwell`, `hold_on_problem` default on, `theme`,
+  `screensaver` (#556: default saver style for displays whose own style is `off`)), `effective_dashboard/effective_theme_name`, `holding_pages(store, config, pages)` (pages holding an unacknowledged crit),
   `font_cell(name)` and `grid_for_font((w, h), name)` (cell size from the Terminus name: `Uni2-Terminus24x12` is 12 wide, 24 high).
 - **`core/schedules.py`**: `Schedule`, `boundaries`, `ScheduleEngine(store, controller, config_getter, clock).evaluate(now)` and
   `explain(display, now)`. A boundary is applied to a display property (`screen`, `dashboard`, `page`, `theme`, `rotate`, `flash`)
@@ -1620,15 +1620,18 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
 
 - `core/screensaver.py`: names (`SAVERS`, `STYLES` = off + savers + random), `ScreensaverConfig` (`displays.<id>.screensaver`:
   `style`, `after` minutes, `fps`, `max_kbytes`, `blocked_by`, `interrupt_on`, `resume_after`, `allow_heavy`, `playlist`, `every` (#556); JSON schema in `SCHEMA`), `effective(config, state, display)` -> (style, forced):
-  the display-state override `screensaver` (command, MQTT select, schedule) wins over the setting; an override starts the saver
-  after `FORCED_AFTER` (30 s) quiet, the setting after `after` minutes.
+  the display-state override `screensaver` (command, MQTT select, schedule) wins over the setting, which wins over the effective
+  dashboard's `screensaver` when the display's own style is `off` (#556); an override starts the saver after `FORCED_AFTER` (30 s)
+  quiet, the setting after `after` minutes. `settings(config, display, state=None)`: the display's options with the display-state
+  overrides `ss_after`, `ss_resume_after` (minutes, 0-1440) and `ss_blocked_acked` (bool) applied (#556).
 - `render/savers.py`: `Saver(cols, rows, glyphs, seed)` with `step()` (one tick, no clock) and `draw(grid, top)`; `REGISTRY`,
   `make(name, ...)`, `status_row`. Seeded `random.Random`; glyphs per profile (7-bit: ASCII only); console colours 0-15 only.
 - `transport/viewers.py` `ViewerRegistry._screensaver` (called per viewer in `render_pass` before any page work): blocking
   conditions in `_saver_blocked`, frame clock `Viewer.ss_next` (the run loop wakes for `saver_due`), byte budget over a 5 s
   window, `end_saver` (called by `Keyboard.on_key`: the key is swallowed), `saver_state(display)` for the web interface.
-- Controller `set_screensaver(display, style|None)`; schedule property `screensaver`; MQTT select `screensaver`
-  (`<prefix>/display/<id>/screensaver/set|state`); API: assignment field `screensaver` (object or null), display command
+- Controller `set_screensaver(display, style|None)`, `set_screensaver_option(display, after|resume_after|blocked_acked, value|None)`
+  (#556); schedule property `screensaver`; MQTT select `screensaver` (`<prefix>/display/<id>/screensaver/set|state`), numbers
+  `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked` (same topic pattern, #556); API: assignment field `screensaver` (object or null), display command
   `screensaver`, display document fields `screensaver` and `effective.screensaver` (`style`, `showing`, `reason`:
   `off|not_connected|failed|problem|waiting`).
 

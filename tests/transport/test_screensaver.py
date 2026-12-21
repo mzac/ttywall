@@ -260,3 +260,43 @@ def test_pick_never_falls_back_to_a_heavy_saver():
     light = {n for n in ss.SAVERS if n != "rain"}
     assert all(ss.pick(cfg, n, frozenset({"rain"})) in light for n in range(9)) and {ss.pick(cfg, n, frozenset({"rain"})) for n in range(9)} == light
     assert ss.pick(ss.parse({"style": "random", "playlist": ["rain"], "allow_heavy": True}), 0, frozenset({"rain"})) == "rain"
+
+
+def test_dashboard_default_saver(keys, clock):  # #556
+    from ttywall.core.dashboards import Dashboard
+
+    store, cfg, reg = mk(keys, clock)
+    cfg.dashboards["dd"] = Dashboard(id="dd", pages=("main",), screensaver="starfield")
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], dashboard="dd")
+    assert ss.effective(cfg, {}, "d1") == ("starfield", False)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], screensaver=ss.ScreensaverConfig(style="rain"))
+    assert ss.effective(cfg, {}, "d1") == ("rain", False)  # the display's own style wins
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], screensaver=ss.ScreensaverConfig())
+    assert ss.effective(cfg, {"screensaver": "off"}, "d1") == ("off", False)  # a command wins
+
+
+def test_option_overrides_from_state(keys, clock):  # #556
+    store, cfg, reg = mk(keys, clock)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], screensaver=ss.ScreensaverConfig(style="rain", after=5, blocked_by=("acked",)))
+    s = ss.settings(cfg, "d1", {"ss_after": 2.0, "ss_resume_after": 1.0, "ss_blocked_acked": False})
+    assert (s.after, s.resume_after, s.blocked_by) == (2.0, 1.0, ())
+    assert ss.settings(cfg, "d1", {}).after == 5
+    store.set_display_state("d1", ss_after=3, by="test")
+    assert store.display_state("d1")["ss_after"] == 3.0
+
+
+def test_dashboard_default_from_config_and_runtime_after(keys, clock):  # #556
+    import pytest
+
+    from ttywall.config import ConfigError
+
+    cfg = build_config({"pages": {"main": {"boxes": []}}, "dashboards": {"dd": {"pages": ["main"], "screensaver": "life"}},
+                       "displays": {"d1": {"dashboard": "dd"}}})
+    assert cfg.dashboards["dd"].screensaver == "life" and ss.effective(cfg, {}, "d1") == ("life", False)
+    with pytest.raises(ConfigError):
+        build_config({"pages": {"main": {"boxes": []}}, "dashboards": {"dd": {"pages": ["main"], "screensaver": "nope"}}})
+    # the MQTT "after" override shortens the quiet time of a showing registry
+    store, reg, v, out = setup(keys, clock, after=10.0)
+    store.set_display_state("d1", ss_after=1, by="mqtt")
+    run(reg, clock, 70)
+    assert v.saver is not None

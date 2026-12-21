@@ -28,6 +28,8 @@ from datetime import date, datetime, time as dtime, timedelta
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
+from ttywall.core.screensaver import effective as ss_effective
+
 log = logging.getLogger(__name__)
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -236,7 +238,7 @@ class ScheduleEngine:
         d = cfg.displays.get(display)
         base = {"screen": True, "dashboard": d.dashboard if d else None, "page": None,
                 "theme": d.theme if d else None, "rotate": None, "flash": True,
-                "screensaver": d.screensaver.style if d else "off"}
+                "screensaver": ss_effective(cfg, {k: v for k, v in state.items() if k != "screensaver"}, display)[0]}
         props = {}
         for p in PROPERTIES:
             v = state.get(p, base[p])

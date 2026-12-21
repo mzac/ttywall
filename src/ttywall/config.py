@@ -309,6 +309,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "dwell": {"type": "object", "additionalProperties": {"$ref": "#/$defs/duration"}},
                     "rotate_pages": {"type": "array", "items": {"type": "string"}},
                     "hold_on_problem": {"type": "boolean"},
+                    "screensaver": {"enum": list(_SS_STYLES)},  # #556: the saver of displays that set none themselves
                     "theme": {"type": "string", "minLength": 1},
                     "keys": _KEYS_SCHEMA,
                     "goto_key": _GOTO_KEY_SCHEMA,
