@@ -58,15 +58,18 @@ class Timeline:
         cur = s.segs[-1] if s.segs and s.segs[-1][1] is None else None
         if cur is not None and cur[2] == level:
             return changed
+        if cur is None and not level:  # ok and still ok: only history that aged out goes (saved on transitions only)
+            if _age_out(s, now):
+                self._cache.clear()
+                return True
+            return changed
         if cur is not None:
             cur[1] = max(cur[0], now)
         if level:
             s.segs.append([now, None, level])
         if len(s.segs) > self._max_seg:
             _trim(s, len(s.segs) - self._max_seg)
-        horizon = now - RETENTION
-        while s.segs and s.segs[0][1] is not None and s.segs[0][1] < horizon:
-            s.segs.pop(0)
+        _age_out(s, now)
         self._cache.clear()
         return True
 
@@ -77,6 +80,14 @@ class Timeline:
     def forget(self, sid: str) -> None:
         self._src.pop(sid, None)
         self._cache.clear()
+
+    def has(self, sid: str) -> bool:
+        return sid in self._src
+
+    def has_history(self, sid: str) -> bool:
+        """True while ``sid`` has a segment (open or closed) within the retention."""
+        s = self._src.get(sid)
+        return bool(s and s.segs)
 
     def sources(self) -> list[str]:
         return list(self._src)
@@ -163,13 +174,14 @@ class Timeline:
 OBJ_SEP = "\x1f"
 MAX_OBJECTS = 300
 MAX_OBJECT_SEGMENTS = 30
+MAX_OBJECT_KEY = 300
 
 
 def object_timeline() -> "Timeline":
     """History per object (an item key of a source), kept under the key ``source`` + ``OBJ_SEP`` + ``key``. Only objects
     that had a problem are tracked (from their first one on, with the source's first-seen time as their start), and
     their closed history is dropped once they have been ok for ``RETENTION``; bounded to ``MAX_OBJECTS``."""
-    return Timeline(MAX_OBJECTS, MAX_OBJECT_SEGMENTS, 300)
+    return Timeline(MAX_OBJECTS, MAX_OBJECT_SEGMENTS, MAX_OBJECT_KEY)
 
 
 def object_key(sid: str, key: str) -> str:
@@ -180,6 +192,17 @@ def objects_of(tl: "Timeline", sid: str) -> list[str]:
     """The object keys of ``sid`` that have history."""
     pre = sid + OBJ_SEP
     return [k[len(pre):] for k in tl.sources() if k.startswith(pre)]
+
+
+def _age_out(s: _Src, now: float) -> bool:
+    """Drop closed segments older than ``RETENTION``; True when one went."""
+    horizon = now - RETENTION
+    n = 0
+    while n < len(s.segs) and s.segs[n][1] is not None and s.segs[n][1] < horizon:
+        n += 1
+    if n:
+        del s.segs[:n]
+    return bool(n)
 
 
 def _trim(s: _Src, n: int) -> None:

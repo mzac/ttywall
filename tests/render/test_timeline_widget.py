@@ -308,3 +308,25 @@ def test_object_rows_and_history_persist(tmp_path):
                                                      "options": {"objects": True}}]}}}, {}) == []
     _, lines = draw(Store(clock=FakeClock(T0)), {"objects": True}, 40, 4)
     assert "no incidents" in lines[0]
+
+
+def test_saves_on_transitions_only_and_gone_objects_age_out(tmp_path, monkeypatch):
+    clk = FakeClock(T0)
+    s = Store(path=tmp_path / "state.json", clock=clk)
+    s.register_source("k8s", 7200, widgets={})
+    long_key = "p" * (TL.MAX_OBJECT_KEY + 1)
+    s.publish("k8s", Snapshot(items=(Item("pod-a", "pod-a", Severity.CRIT, "d"), Item(long_key, "long", Severity.CRIT, "d"))))
+    s.tick()
+    assert TL.objects_of(s.object_timeline, "k8s") == ["pod-a"]  # a key that would not survive a save is not tracked
+    clk.advance(60)
+    s.publish("k8s", Snapshot(items=()))  # pod-a is gone: its problem ended
+    s.tick()
+    saves = []
+    monkeypatch.setattr(s, "save", lambda: saves.append(1))
+    for _ in range(5):  # nothing changes: no save every tick
+        clk.advance(1)
+        s.tick()
+    assert saves == []
+    clk.advance(TL.RETENTION + 60)
+    s.tick()
+    assert TL.objects_of(s.object_timeline, "k8s") == []  # aged out and forgotten: its place is free again

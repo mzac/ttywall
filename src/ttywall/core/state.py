@@ -391,9 +391,10 @@ class Store:
         self._widgets.pop(source_id, None)
         self._facts_up.pop(source_id, None)
         self.timeline.forget(source_id)
-        for k in self.object_timeline.sources():
-            if k.startswith(source_id + "\x1f"):
-                self.object_timeline.forget(k)
+        from ttywall.core.timeline import object_key, objects_of
+
+        for k in objects_of(self.object_timeline, source_id):
+            self.object_timeline.forget(object_key(source_id, k))
         if self.plugin_state.pop(source_id, None) is not None:
             self._dirty_save()
         acks = [k for k, a in self._acks.items() if a.source_id == source_id]
@@ -538,17 +539,23 @@ class Store:
             sev = self._effective(sid, it, now, newest)[0]
             lv = TL.CRIT if sev >= Severity.CRIT else TL.STALE if sev is Severity.UNKNOWN else TL.WARN if sev is Severity.WARN else 0
             k = TL.object_key(sid, it.key)
+            if len(k) > TL.MAX_OBJECT_KEY:
+                continue  # would not survive a save (load cuts keys): not tracked
             seen.add(k)
-            if lv == 0 and k not in ot.sources():
+            if lv == 0 and not ot.has(k):
                 continue
             if ot.observe(k, lv, now, first):
                 changed = True
-            if not lv and not ot.segments(k, 0.0, float("inf")):
+            if not lv and not ot.has_history(k):
                 ot.forget(k)  # ok again and its closed history aged out
         for k in TL.objects_of(ot, sid):  # gone items: the problem ended
             ok = TL.object_key(sid, k)
-            if ok not in seen and ot.observe(ok, 0, now):
+            if ok in seen:
+                continue
+            if ot.observe(ok, 0, now):
                 changed = True
+            if not ot.has_history(ok):
+                ot.forget(ok)  # gone and aged out: frees its place (at most MAX_OBJECTS are kept)
         return changed
 
     def set_source_status(

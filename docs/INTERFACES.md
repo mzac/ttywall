@@ -1385,7 +1385,7 @@ header row (span, ticks, `now`), one row per source (label, bar of cells = worst
 `strict`, `hide_ok`, `uptime`, `objects`, `target`; checked by `core/pageoptions.py`, sources found by `settings/refs.py`.
 The box `sla` (`draw_sla`, `_draw_sla_box`, `SLA_OPTIONS_SCHEMA`: `sources`, `window` 24h|7d|30d, `target`, `strict`,
 `size`) draws one `KpiTile` per source (`plugins/_common.draw_tile_grid`) with `Timeline.uptime` of the window, green
-at or above the target (default 99.9) and red below; one line per source when tiles do not fit. `Store.object_timeline` (a second `Timeline`, keys `source` + `\x1f` + item key, 300 objects of 30 segments, saved as `object_timeline` in the runtime state) records an object from its first problem on; `objects: true` draws a row per object with a problem in the window (label = item title, `SRC/title` with several sources). Tests:
+at or above the target (default 99.9) and red below; one line per source when tiles do not fit. `Store.object_timeline` (a second `Timeline`, keys `source` + `\x1f` + item key, 300 objects of 30 segments, saved as `object_timeline` in the runtime state) records an object from its first problem on (keys longer than `MAX_OBJECT_KEY` are not tracked) and forgets it once it is ok or gone and its history aged out (31 days); both histories are written on transitions only, an ok source or object that stays ok causes no save; `objects: true` draws a row per object with a problem in the window (label = item title, `SRC/title` with several sources). Tests:
 `tests/render/test_timeline_widget.py`, goldens `tests/golden/timeline_*.txt`.
 
 ### 16.z4 Core `backups` widget (issue #49)
