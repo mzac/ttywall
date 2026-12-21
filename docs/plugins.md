@@ -117,6 +117,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
 | `rtl433` | [rtl_433 sensors](plugins/rtl433.md) | 433/868/915 MHz sensors (weather stations, thermometers, leak and door sensors) decoded by rtl_433. |
 | `shelly_em` | [Shelly energy meter](plugins/shelly_em.md) | Grid or solar power from a Shelly EM / 3EM / Pro EM over the local API. |
+| `transit` | [Transit departures (GTFS-realtime)](plugins/transit.md) | Next departures, delays, cancellations and service alerts for your stops (GTFS-realtime). |
 | `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API. |
 
 **Ticketing**

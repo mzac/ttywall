@@ -114,6 +114,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "technitium": "ttywall.plugins.technitium:TechnitiumPlugin",
     "timer": "ttywall.plugins.timer:TimerPlugin",
     "traefik": "ttywall.plugins.traefik:TraefikPlugin",
+    "transit": "ttywall.plugins.transit:TransitPlugin",
     "truenas": "ttywall.plugins.truenas:TruenasPlugin",
     "unifi": "ttywall.plugins.unifi:UnifiPlugin",
     "unraid": "ttywall.plugins.unraid:UnraidPlugin",
