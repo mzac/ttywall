@@ -127,7 +127,7 @@ class Viewer:
     keys: Any = None
     marks: list = field(default_factory=list)
     sent_keys: tuple[str, ...] = ()
-    sent_any: bool = False  # the client was told to send K "any" (a saver shows; wire 4.5)
+    sent_any: bool = False  # the client was told to send K "any" (a saver shows; wire 4.3a)
     vt_sent: bool | None = None  # the console-switching lock last sent to the client (#272); None: not yet
     label: str = ""
     client: str = ""

@@ -367,8 +367,9 @@ path, a setting or text: the set above is all there is, and what each name means
 While a screensaver shows (docs/screensavers.md) the server adds a field to the key frame it already sends:
 `C {"keys": {"send": [...], "any": true}}`. `send` repeats the current list, because an older client reads only that
 field and would otherwise clear its key set. While `any` is true the client sends `K {"k": "any"}` for a key press
-that is not one of the names in `send` (an unknown key, a control character, a bare Esc prefix), at most once per
-input chunk and inside the same 20 a second. The server ends the saver (as the keys of the key set do, honouring
+that is not one of the names in `send` (an unknown key or sequence, a control character, an Esc not in `send`), at most
+once per read from the terminal and inside the same 20 a second. While an escape sequence is unfinished it waits for its
+end or the 50 ms Esc timeout, so a key split over two reads is reported once. The server ends the saver (as the keys of the key set do, honouring
 `interrupt_on`) and answers with the ordinary `D` frames; `any` carries no other meaning. It works with the keyboard
 setting `off` too. When the saver ends the server sends `any: false`; any other `C {"keys"}` without `any` also
 switches it off, and a new connection starts with it off.

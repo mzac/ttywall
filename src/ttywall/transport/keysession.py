@@ -278,7 +278,7 @@ class Keyboard:
                 self.reg._safe_control(v, {"keys": {"send": names}})
 
     def sync_any(self, v: "Viewer") -> None:
-        """While a screensaver shows, ask the client for every key press (``K "any"``, wire 4.5), whatever the keyboard
+        """While a screensaver shows, ask the client for every key press (``K "any"``, wire 4.3a), whatever the keyboard
         setting; stop asking when it ends. Only to a client with ``keys`` and a control channel (an older one never
         sends it: its saver ends on the keys of the display's key set only). The frame repeats ``send`` because
         an older client reads that field and would otherwise clear its key set."""
@@ -308,12 +308,13 @@ class Keyboard:
 
     def on_key(self, v: "Viewer", name: str) -> str:
         """Handle one key name from the client; returns ``accepted``, ``ignored`` or ``rate_limited``."""
-        if name == "any":  # wire 4.5: a key press of no name, sent only while a saver shows
+        if name == "any":  # wire 4.3a: a key press of no name, sent only while a saver shows
             if v.saver is None or "keys" not in v.caps:
                 return self._count(v, "ignored")
             self._count(v, "accepted")
-            self.reg.end_saver(v)
-            self.reg._wake.set()
+            self.reg.end_saver(v)  # with interrupt_on lacking "key" the saver stays: nothing to redraw
+            if v.saver is None:
+                self.reg._wake.set()
             return "accepted"
         ks = v.keys
         if ks is None or ks.cfg.mode == K.OFF or name not in ks.sent or name not in K.NAMES:
