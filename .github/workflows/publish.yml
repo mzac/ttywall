@@ -2,7 +2,9 @@ name: Publish image
 # ghcr.io/mzac/ttywall for linux/amd64 and linux/arm64 (Home Assistant calls the second aarch64).
 #   push to main  -> :edge
 #   tag vX.Y.Z    -> :X.Y.Z, :X.Y and :latest, and the Helm chart as oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z,
-#                    and the GitHub release assets ttywall-client-install.sh, ttywall-tty and SHA256SUMS
+#                    and the GitHub release assets ttywall-client-install.sh, ttywall-tty, SHA256SUMS and their .sigstore.json bundles
+# Signing (cosign keyless, Sigstore): the image digest (every push) and, on a tag, SHA256SUMS and the installer
+# (.sigstore.json bundles next to them). `id-token: write` is granted to those two jobs only. Verify: docs/docker.md.
 on:
   push:
     branches: [main]
@@ -40,6 +42,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write   # cosign keyless signing (OIDC token for Fulcio); only this job and release-assets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,6 +80,11 @@ jobs:
           set -eu
           docker buildx imagetools inspect "$IMAGE@${{ steps.push.outputs.digest }}" | tee /dev/stderr | grep -q "linux/amd64"
           docker buildx imagetools inspect "$IMAGE@${{ steps.push.outputs.digest }}" | grep -q "linux/arm64"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the image (keyless, by digest)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
   chart:
     name: Push the Helm chart
     needs: test
@@ -128,6 +136,7 @@ jobs:
     permissions:
       contents: write   # create the release and upload assets; nothing else
       packages: read    # pull the image that was just pushed
+      id-token: write   # cosign keyless signing of the release assets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,6 +182,12 @@ jobs:
           cmp .served/ttywall-tty dist/ttywall-tty
           cmp .served/SHA256SUMS dist/SHA256SUMS
           (cd dist && sha256sum -c SHA256SUMS)
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the release assets (keyless)
+        run: |
+          set -eu
+          cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+          cosign sign-blob --yes --bundle dist/ttywall-client-install.sh.sigstore.json dist/ttywall-client-install.sh
       - name: Attach to the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -183,4 +198,5 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
           fi
-          gh release upload "$TAG" dist/ttywall-client-install.sh dist/ttywall-tty dist/SHA256SUMS --clobber
+          gh release upload "$TAG" dist/ttywall-client-install.sh dist/ttywall-tty dist/SHA256SUMS \
+            dist/SHA256SUMS.sigstore.json dist/ttywall-client-install.sh.sigstore.json --clobber
