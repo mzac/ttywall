@@ -2573,6 +2573,7 @@ class Client:
         self._backoff = backoff
         self._probes = probes
         self._tcp_probe = tcp_probe or tcp_reachable
+        self._port_down = False  # the last TCP probe found the server's port closed (kept across waits)
         self._net: dict[str, bool | None] = {}  # last result of net_checks, kept across DISCONNECTED screens
         self._net_check: asyncio.Future | None = None  # at most one check in flight
         self._net_next = 0.0
@@ -3259,11 +3260,18 @@ class Client:
             await self._sleep(min(1.0, remaining))
             if self.stop.is_set() or end - self._clock() <= 0:
                 break
-            try:  # one cheap TCP connect a second: retry at once when the server's port answers
-                if await self._tcp_probe(self.target):
-                    break
+            # One cheap TCP connect a second: retry at once when the server's port answers again after it was seen
+            # closed. A port that answers all along (a reverse proxy in front, a server that refuses or rate-limits
+            # this display) does not cut the wait short, so such a server is not retried every second.
+            try:
+                up = bool(await self._tcp_probe(self.target))
             except Exception:
-                pass
+                continue
+            if not up:
+                self._port_down = True
+            elif self._port_down:
+                self._port_down = False
+                break
 
     def _poll_net(self) -> dict[str, bool | None]:
         """Clock, gateway and DNS checks in a thread, at most every 5 s and one at a time (a hanging DNS lookup

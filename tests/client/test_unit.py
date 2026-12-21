@@ -560,3 +560,34 @@ def test_server_back_is_reconnected_within_the_target(tt, tmp_path, monkeypatch,
 
 def test_wait_never_exceeds_five_seconds(tt):
     assert max(tt.backoff_delay(n) for n in range(1, 40)) == 5
+
+
+def test_port_that_answers_all_along_does_not_shorten_the_wait(tt, tmp_path, monkeypatch):
+    """A reverse proxy in front, or a server that refuses this display: the port answers, but the full wait runs."""
+    s, _ = tt.load_settings(["--server", "https://192.0.2.10:8443", "--tty", str(tmp_path / "tty")])
+    (tmp_path / "tty").write_text("")
+    now = [0.0]
+    up = [True]
+
+    async def probe(target):
+        return up[0]
+
+    c = tt.Client(s, tt.Tty(str(tmp_path / "tty"), "black"), probes=False, clock=lambda: now[0], tcp_probe=probe)
+
+    async def fake_sleep(seconds):
+        now[0] += seconds
+
+    async def no_draw(data):
+        pass
+
+    monkeypatch.setattr(c, "_sleep", fake_sleep)
+    monkeypatch.setattr(c, "_draw", no_draw)
+    monkeypatch.setattr(tt, "sd_notify", lambda *a: None)
+    asyncio.run(c.disconnected(5))
+    assert now[0] == 5
+    up[0] = False                      # port closes during the next wait, then answers again: retried at once
+    asyncio.run(c.disconnected(5))
+    assert now[0] == 10
+    up[0] = True
+    asyncio.run(c.disconnected(5))
+    assert now[0] == 11

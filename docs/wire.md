@@ -127,7 +127,7 @@ optional `X-Ttywall-Protocol` request header is present and is not `2`.
 | `A` ack | client -> server | Binary `<IH`: `seq` and milliseconds of the picture just drawn (section 5) |
 
 A client that sees no frame for 10 s treats the connection as dead, closes it, and draws its own DISCONNECTED
-screen. Reconnect back-off: 1, 2, 3, 5 s, then every 5 s, with one TCP connect a second during the wait that ends it early once the port answers. A second connection with the same key replaces the
+screen. Reconnect back-off: 1, 2, 3, 5 s, then every 5 s, with one TCP connect a second during the wait that ends it early once the port answers again after it was seen closed (a port that answers all along, such as a reverse proxy's, does not shorten the wait). A second connection with the same key replaces the
 first. The server closes sessions whose write buffer exceeds 256 kB.
 
 ### 2.4 `J` payload
