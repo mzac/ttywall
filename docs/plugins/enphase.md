@@ -4,13 +4,16 @@ Solar production, house consumption and grid power of an Enphase IQ Gateway (Env
 The facts are those of the [energy](energy.md) source (`pv_w`, `load_w`, `grid_w` with positive = import,
 `pv_today_kwh`, `load_today_kwh`, sparkline series), so the widgets `flow`, `today` and `power` work unchanged.
 
-Read-only: one `GET /production.json?details=1` per poll. It never changes the gateway's configuration.
+Read-only: one `GET /production.json?details=1` per poll (every 15 s by default; the gateway updates its figures
+about that often). It never changes the gateway's configuration.
 
 ## The account to create
 
 Firmware 7 and newer wants an access token. Sign in at Enphase Enlighten, create a token for your gateway's serial
 number (valid for one year) and store it as the `token` secret. Old firmware answers without a token: leave it empty.
-The gateway's certificate is self-signed: give its `fingerprint` or turn `verify` off for this source.
+The gateway's certificate is self-signed: give its `fingerprint` or turn `verify` off for this source. Use an
+`https://` URL when a token is set: the token is sent as a bearer token, and a redirect from `http://` to `https://`
+drops it (the source then shows `auth_failed`).
 
 ```yaml
 sources:
