@@ -287,11 +287,10 @@ class Store:
         from ttywall.core.timeline import Timeline
 
         self.timeline = Timeline()  # incident history (#133), kept in the runtime state
-        from ttywall.core.timeline import object_timeline
+        from ttywall.core.timeline import Annotations, object_timeline
 
-        from ttywall.core.timeline import Annotations
-        self.annotations = Annotations()  # marks for acks, mutes and schedule boundaries on the timeline (#133)
         self.object_timeline = object_timeline()  # the same per object (item), only objects that had a problem
+        self.annotations = Annotations()  # marks for acks, mutes and schedule boundaries on the timeline (#133)
         self._facts_up: dict[str, tuple[Any, int, Mapping[str, Any]]] = {}
         self._saved_at = self.clock()
         if self.path or self._runtime is not None:
@@ -1294,7 +1293,7 @@ class Store:
             self.messages.load(data.get("messages"))
             self.timeline.load(data.get("timeline"), self.clock())
             self.object_timeline.load(data.get("object_timeline"), self.clock())
-            self.annotations.load(data.get("annotations"))
+            self.annotations.load(data.get("annotations"), self.clock())
             if isinstance(data.get("display_missing"), dict):
                 for k, v in data["display_missing"].items():
                     if isinstance(v, (int, float)) and not isinstance(v, bool):  # a bad entry only restarts its grace

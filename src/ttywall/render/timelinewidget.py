@@ -15,7 +15,7 @@ without a problem in the window), ``uptime`` (show the percentage, default true)
 window, instead of one per source; the label is the item's title, prefixed with the source when several are listed; an
 object is tracked from its first problem on), ``annotations`` (a row of marks under the header for ttywall's own acks ``A`` (of the listed sources), a mute
 ``M`` and its end ``m``, and applied schedule boundaries ``S``; one mark per cell, the first of ack, mute, schedule wins;
-shown when there is room for it and one more row), ``target`` (percent: the uptime is
+shown only with the header and room for two rows below it), ``target`` (percent: the uptime is
 green at or above it, red below; without it green from 99.9, amber from 99, else red).
 Rows that do not fit are replaced by ``+N more``. Needs 3 rows for the header; with 1 or 2 only the rows.
 """

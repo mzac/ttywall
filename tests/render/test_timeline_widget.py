@@ -376,3 +376,16 @@ def test_store_records_acks_mutes_and_schedule_boundaries(tmp_path):
     t.load("junk")
     t.load([[1, "bogus", ""], "x", [2, "ack", 3]])
     assert len(t.to_doc()) == 5
+
+
+def test_annotations_fit_minimum_and_large_sizes_and_age_out_on_load():
+    s = mk_store()
+    now = s.clock()
+    s.annotations.add(now - 2 * H, TL.SCHED)
+    for w, h in ((40, 8), (160, 45), (240, 67)):
+        _, lines = draw(s, {"annotations": True}, w, h)
+        assert len(lines) == h and all(len(x) == w for x in lines)
+        assert lines[1].startswith("notes") and "S" in lines[1][5:]
+    t = TL.Annotations()
+    t.load([[now - TL.RETENTION - 10, TL.SCHED, ""], [now - 60, TL.MUTE, ""]], now)
+    assert [k for _, k, _ in t.between(0, now + 1)] == [TL.MUTE]

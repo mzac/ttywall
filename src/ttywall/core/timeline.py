@@ -273,10 +273,12 @@ class Annotations:
     def to_doc(self) -> list[list[Any]]:
         return [list(x) for x in self._n]
 
-    def load(self, doc: Any) -> None:
+    def load(self, doc: Any, now: float | None = None) -> None:
+        """Read the saved marks; a bad entry is dropped, marks older than ``RETENTION`` are forgotten."""
         if not isinstance(doc, list):
             return
         for e in doc[-self._limit:]:
             if isinstance(e, (list, tuple)) and len(e) == 3 and _num(e[0]) and e[1] in KINDS and isinstance(e[2], str):
-                self._n.append([round(e[0]), e[1], e[2][:100]])
+                if now is None or e[0] >= now - RETENTION:
+                    self._n.append([round(e[0]), e[1], e[2][:100]])
         self._n.sort(key=lambda x: x[0])
