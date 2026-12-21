@@ -1,0 +1,300 @@
+"""Shared part of the chat feed plugins (``slack``, ``mattermost``; issue #136): the options, the privacy
+rules, the message model, items/facts and the ``feed`` and ``channels`` widgets.
+
+Read-only: a subclass only fetches (HTTP ``GET``) and returns messages; nothing is ever posted. Message text is
+untrusted (printable characters only, cut); it lives in memory only and reaches no metric, MQTT topic or log.
+"""
+
+from __future__ import annotations
+
+import re
+import textwrap
+import time
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+from ttywall.plugin_api import (Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView,
+                                TermProfile)
+from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, draw_table, fmt_age, notice,
+                                     parse_options)
+from ttywall.plugins._tickets import clean, parse_duration
+
+MAX_CHANNELS = 10
+TEXT_MAX = 400
+AUTHOR_MAX = 24
+CHANNEL_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+SHOW = ("text", "counts")
+NAMES = ("full", "initials", "hidden")
+SEV_CHOICES = ["info", "warn", "crit"]
+LINE_OPTIONS: dict[str, Any] = {"title": str, "show": SHOW}
+
+
+@dataclass(frozen=True)
+class ChannelLine:
+    id: str
+    title: str = ""
+    show: str = ""  # "" = the instance's setting; a channel may be stricter, never looser
+
+
+@dataclass(frozen=True)
+class Msg:
+    id: str
+    ts: float
+    author: str  # already under the names setting
+    text: str    # cleaned
+
+
+def parse_channels(lines: Any) -> list[ChannelLine]:
+    """``ID | title=general show=counts`` per line (the options part is optional)."""
+    out: list[ChannelLine] = []
+    for n, line in enumerate(lines or [], 1):
+        where = f"channels line {n}"
+        cid, _, opts = str(line).partition("|")
+        cid = cid.strip()
+        if not CHANNEL_ID.match(cid):
+            raise ValueError(f"{where}: expected a channel id (letters, digits, - and _), then optional options")
+        if any(c.id == cid for c in out):
+            raise ValueError(f"{where}: channel listed twice")
+        o = parse_options(opts, LINE_OPTIONS, where)
+        out.append(ChannelLine(cid, clean(o.get("title") or "", 30), o.get("show") or ""))
+    if len(out) > MAX_CHANNELS:
+        raise ValueError(f"channels: at most {MAX_CHANNELS} per source")
+    return out
+
+
+def person(name: str, mode: str) -> str:
+    """A person's name under the privacy mode (``hidden``: none)."""
+    name = clean(name, AUTHOR_MAX)
+    if mode == "hidden" or not name:
+        return ""
+    if mode == "initials":
+        return "".join(w[0].upper() + "." for w in re.split(r"[^A-Za-z0-9]+", name)[:3] if w)
+    return name
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:24] or "channel"
+
+
+def common_schema(first_order: int = 2) -> dict[str, Any]:
+    o = first_order
+    return {
+        "channels": {"type": "array", "minItems": 1, "maxItems": MAX_CHANNELS,
+                     "items": {"type": "string", "pattern": r"^\s*[A-Za-z0-9_-]{1,40}\s*(\|.*)?$"},
+                     "title": "Channels",
+                     "description": "Only these are read (nothing else, no direct messages). One per line: channel "
+                                    "id, optionally | title=name show=text/counts (counts: no message text is kept)",
+                     "x-ttywall": {"order": o}},
+        "show": {"enum": list(SHOW), "default": "text", "title": "What to show",
+                 "description": "text: messages on the wall (anyone in the room can read them); counts: only "
+                                "numbers per channel, message text is dropped at once",
+                 "x-ttywall": {"order": o + 1}},
+        "names": {"enum": list(NAMES), "default": "full", "title": "People's names",
+                  "description": "How authors appear: full, initials or not at all", "x-ttywall": {"order": o + 2}},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 15, "default": 10, "title": "Messages per channel",
+                  "description": "The newest messages kept per channel (memory only)",
+                  "x-ttywall": {"order": o + 3}},
+        "max_age": {"type": "string", "pattern": r"^\s*\d+(\.\d+)?\s*[smhd]?\s*$", "default": "6h",
+                    "title": "Forget messages older than", "description": "e.g. 30m, 6h, 1d",
+                    "x-ttywall": {"order": o + 4}},
+        "mentions": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 60}, "maxItems": 20,
+                     "title": "Words that raise a problem",
+                     "description": "A message containing one of these (case-insensitive), such as @here or a name, "
+                                    "becomes a problem item so it can flash the wall; empty: never",
+                     "x-ttywall": {"order": o + 5}},
+        "mention_severity": {"enum": SEV_CHOICES, "default": "info", "title": "Severity of a match",
+                             "x-ttywall": {"order": o + 6, "advanced": True}},
+        "mention_for": {"type": "string", "pattern": r"^\s*\d+(\.\d+)?\s*[smhd]?\s*$", "default": "1h",
+                        "title": "A match counts for",
+                        "description": "A matching message older than this is an ordinary message again",
+                        "x-ttywall": {"order": o + 7, "advanced": True}},
+    }
+
+
+class ChatPlugin(Plugin):
+    """Subclasses set the metadata and implement ``channel_info`` and ``history`` (GET requests only)."""
+
+    api = 1
+    category = "ticketing"
+    default_interval = 60.0
+
+    def __init__(self) -> None:
+        self.now = time.time
+
+    # ---- what a service adapter provides ---------------------------------------------------------------------
+
+    async def channel_title(self, ctx: Context, cid: str) -> str:
+        """The channel's name; raises ``ValueError`` for a direct message or group."""
+        raise NotImplementedError
+
+    async def history(self, ctx: Context, cid: str, limit: int, oldest: float, names: str) -> list[Msg]:
+        raise NotImplementedError
+
+    # ---- configuration ----------------------------------------------------------------------------------------
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
+        try:
+            parse_channels(options.get("channels"))
+        except ValueError as e:
+            return ["channels"], str(e)
+        for f in ("max_age", "mention_for"):
+            v = str(options.get(f) or "").strip()
+            if v:
+                try:
+                    parse_duration(v, f)
+                except ValueError as e:
+                    return [f], str(e)
+        return None
+
+    # ---- the poll -----------------------------------------------------------------------------------------------
+
+    async def poll(self, ctx: Context) -> Snapshot:
+        cfg = ctx.config
+        lines = parse_channels(cfg.get("channels"))
+        if not lines:
+            raise ValueError("no channels configured")
+        mode = cfg.get("show") or "text"
+        names = cfg.get("names") or "full"
+        limit = int(cfg.get("limit") or 10)
+        max_age = parse_duration(cfg.get("max_age") or "6h")
+        mention_for = parse_duration(cfg.get("mention_for") or "1h")
+        words = [str(w).lower() for w in (cfg.get("mentions") or []) if str(w).strip()]
+        sev = Severity.parse(cfg.get("mention_severity") or "info")
+        now = self.now()
+        items: list[Item] = []
+        facts: dict[str, Any] = {}
+        total = mention_total = 0
+        used: set[str] = set()
+        for line in lines:
+            title = line.title or await self.channel_title(ctx, line.id)
+            show = "counts" if "counts" in (mode, line.show) else "text"
+            msgs = await self.history(ctx, line.id, limit, now - max_age, names)
+            msgs = sorted((m for m in msgs if now - max_age <= m.ts <= now + 300), key=lambda m: m.ts)[-limit:]
+            name = base = slug(title)
+            n = 1
+            while name in used:
+                n += 1
+                name = f"{base}_{n}"
+            used.add(name)
+            hits = 0
+            for m in msgs:
+                hit = bool(words) and any(w in m.text.lower() for w in words) and now - m.ts <= mention_for
+                hits += hit
+                if show == "counts" and not hit:
+                    continue  # the text is dropped here: counts mode keeps nothing but the numbers
+                label = {"kind": "message", "channel": title, "ts": f"{m.ts:.0f}",
+                         "author": "" if show == "counts" else m.author}
+                if hit:
+                    label["mention"] = "1"
+                items.append(Item(
+                    key=f"msg/{line.id}/{m.id}",
+                    title=(f"mention in #{title}" if show == "counts" else f"#{title} {m.author}".strip())[:80],
+                    severity=sev if hit else Severity.OK,
+                    detail="" if show == "counts" else m.text, labels=label))
+            last = max((m.ts for m in msgs), default=0.0)
+            items.append(Item(key=f"channel/{line.id}", title=f"#{title}", severity=Severity.OK,
+                              labels={"kind": "channel", "channel": title, "count": str(len(msgs)),
+                                      "mentions": str(hits), "last": f"{last:.0f}" if last else ""}))
+            facts[f"{name}_messages"] = len(msgs)
+            facts[f"{name}_mentions"] = hits
+            total += len(msgs)
+            mention_total += hits
+        facts["messages"] = total
+        facts["mentions"] = mention_total
+        facts["strip"] = f"{total} msg" if not mention_total else f"{mention_total} @"
+        return Snapshot(items=tuple(items), facts=facts)
+
+    async def test(self, ctx: Context) -> str:
+        snap = await self.poll(ctx)
+        n = sum(1 for i in snap.items if i.labels.get("kind") == "channel")
+        return f"connected; {n} channel(s), {snap.facts['messages']} recent message(s)"
+
+
+# ---- widgets ------------------------------------------------------------------------------------------------------
+
+def _messages(view: SourceView, channel: str) -> list[Item]:
+    its = [i for i in view.items if i.labels.get("kind") == "message"
+           and (not channel or i.labels.get("channel") == channel)]
+    return sorted(its, key=lambda i: (float(i.labels.get("ts") or 0), i.key))
+
+
+class FeedWidget:
+    """Newest message at the bottom, wrapped; a matching message is highlighted. Options: ``channel`` (only this
+    channel's title), ``max`` (messages). Nothing is shown for channels in ``counts`` mode."""
+
+    size_hints = SizeHints((30, 4), (80, 16), None, "both")
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.channel = str(o.get("channel") or "").lstrip("#")
+        self.max = int(o["max"]) if o.get("max") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        its = [i for i in _messages(view, self.channel) if i.detail or i.labels.get("mention")]
+        if self.max:
+            its = its[-self.max:]
+        if not its:
+            notice(canvas, view, "no messages")
+            return
+        multi = len({i.labels.get("channel") for i in its}) > 1 and not self.channel
+        rows: list[list[tuple[str, int, bool]]] = []
+        for i in its:
+            lb = i.labels
+            hit = bool(lb.get("mention"))
+            age = fmt_age(view.now - float(lb.get("ts") or view.now)).rjust(4)
+            who = (lb.get("author") or "")[:AUTHOR_MAX]
+            head = age + " "
+            if multi:
+                head += "#" + (lb.get("channel") or "")[:12] + " "
+            if who:
+                head += who + ": "
+            text = i.detail or i.title
+            width = max(8, canvas.w - len(head))
+            parts = textwrap.wrap(text, width, break_long_words=True) or [""]
+            fg = SEV_FG.get(i.severity, C_WHITE) if hit else C_WHITE
+            rows.append([(head, C_DIM, False), (parts[0], fg, hit)])
+            for p in parts[1:]:
+                rows.append([(" " * len(head), C_DIM, False), (p, fg, hit)])
+        for y, row in enumerate(rows[-canvas.h:]):
+            x = 0
+            for s, fg, bold in row:
+                canvas.text(x, y, s, fg, bold=bold, max_w=max(0, canvas.w - x))
+                x += len(s)
+
+
+CHANNEL_COLUMNS = (
+    Column("CHANNEL", 8, 10, "l", 30),
+    Column("MSGS", 4, 8, "r"),
+    Column("@", 1, 6, "r"),
+    Column("LAST", 4, 6, "r"),
+)
+
+
+class ChannelsWidget:
+    """Recent message count and matches per channel (read state of the account is never touched)."""
+
+    size_hints = SizeHints((24, 3), (50, 10), None, "both")
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        self.max = int((options or {}).get("max") or 0) or None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        its = sorted((i for i in view.items if i.labels.get("kind") == "channel"), key=lambda i: i.title)
+        if self.max:
+            its = its[: self.max]
+        if not its:
+            notice(canvas, view, "no channels")
+            return
+        rows = []
+        for i in its:
+            lb = i.labels
+            hits = int(lb.get("mentions") or 0)
+            last = float(lb["last"]) if lb.get("last") else None
+            rows.append((Cell(i.title, C_WHITE), Cell(lb.get("count") or "0", C_GREY),
+                         Cell(str(hits) if hits else "", SEV_FG[Severity.WARN], True),
+                         Cell(fmt_age(view.now - last) if last else "-", C_DIM)))
+        draw_table(canvas, CHANNEL_COLUMNS, rows)
+
+
+WIDGETS = {"feed": FeedWidget, "channels": ChannelsWidget}

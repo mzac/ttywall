@@ -53,6 +53,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._aircraftdb",
     "ttywall.plugins._caldav",
     "ttywall.plugins._camera",
+    "ttywall.plugins._chat",
     "ttywall.plugins._common",
     "ttywall.plugins._dnsblock",
     "ttywall.plugins._energy_direct",
