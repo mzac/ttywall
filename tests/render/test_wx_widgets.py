@@ -370,14 +370,36 @@ def test_precip_kinds_and_next_rain():
 
 
 def test_precip_flash_on_rain_start_only():
-    box = WX.WxBox("precip", OPT)
+    WX._rain_seen.clear()
     dry, wet = mk(rain_rate=0).view("wx"), mk(rain_rate=2.0).view("wx")
-    assert box._rain_start(wet, 0.0) is None            # a first look at a wet source never flashes
+    assert WX.WxBox("precip", OPT)._rain_start(wet, 0.0) is None      # a first look at a wet source never flashes
+    WX._rain_seen.clear()
+    # the render pass makes a new box on every data change (when rain starts): the dry look must survive that
+    assert WX.WxBox("precip", OPT)._rain_start(dry, 0.0) is None
     box = WX.WxBox("precip", OPT)
-    assert box._rain_start(dry, 0.0) is None
     assert box._rain_start(wet, 1.0) in (0, 1)
     assert box.pixel_motion(wet, ENV, 2.0) == 2.0
+    assert WX.WxBox("precip", OPT).render_pixels(wet, ENV, 480, 260, 2.6).size == (480, 260)
     assert box._rain_start(wet, 1.0 + WX.RAIN_START_S + 1) is None
+    # a dry look long ago (nobody showed the source) does not make the next wet look "starting"
+    WX._rain_seen.clear()
+    WX.WxBox("precip", OPT)._rain_start(dry, 0.0)
+    assert WX.WxBox("precip", OPT)._rain_start(wet, WX.RAIN_LOOK_S + 5) is None
+    # the Tempest's rain-start event (``raining``) starts it before the rate shows rain
+    WX._rain_seen.clear()
+    WX.WxBox("precip", OPT)._rain_start(mk(rain_rate=0, raining=False).view("wx"), 0.0)
+    assert WX.WxBox("precip", OPT)._rain_start(mk(rain_rate=0, raining=True).view("wx"), 1.0) in (0, 1)
+    WX._rain_seen.clear()
+
+
+def test_precip_type_wins_over_condition():
+    box = WX.WxBox("precip", OPT)
+    d = box.values(mk(condition_code="rain", precip_type="none", rain_rate=0).view("wx"))
+    assert d["kind"] == "none" and d["word"] == "No precipitation"
+    d = box.values(mk(condition_code="clear", precip_type="rain+hail", rain_rate=3.0).view("wx"))
+    assert d["kind"] == "rain+hail" and d["word"] == "Rain and hail"
+    assert box.render_pixels(mk(precip_type="rain+hail", rain_rate=3.0).view("wx"), ENV, 480, 260, 0).size == (480, 260)
+    assert box.values(mk(condition_code="clear", rain_rate=0, raining=True).view("wx"))["kind"] == "rain"
 
 
 def test_today_values_and_pictures():

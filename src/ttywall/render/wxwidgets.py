@@ -43,7 +43,13 @@ VIS_WORDS = ((0.0, "Fog"), (1.0, "Poor"), (5.0, "Moderate"), (10.0, "Good"), (20
 TO_KM = {"km": 1.0, "m": 0.001, "mi": 1.609344, "miles": 1.609344, "ft": 0.0003048, "nmi": 1.852, "nm": 1.852}
 PRECIP_KINDS = {"drizzle": "drizzle", "rain": "rain", "heavy_rain": "rain", "thunderstorm": "rain", "snow": "snow",
                 "sleet": "sleet", "hail": "hail"}
-PRECIP_WORDS = {"drizzle": "Drizzle", "rain": "Rain", "snow": "Snow", "sleet": "Sleet", "hail": "Hail", "none": "No precipitation"}
+PRECIP_WORDS = {"drizzle": "Drizzle", "rain": "Rain", "snow": "Snow", "sleet": "Sleet", "hail": "Hail", "rain+hail": "Rain and hail",
+                "none": "No precipitation"}
+# the observed type (``precip_type``: the Tempest's none/rain/hail/rain+hail, other sources may say snow etc.) wins over
+# the condition, which can come from a forecast
+PRECIP_TYPES = {"none": "none", "rain": "rain", "hail": "hail", "rain+hail": "rain+hail", "drizzle": "drizzle", "snow": "snow",
+                "sleet": "sleet"}
+RAIN_LOOK_S = 120.0    # a dry look older than this (nobody showed the source) does not make a later wet one "starting"
 PULSE_NEW_S = 30.0     # a strike older than this when first seen (a restart, a page change) does not pulse
 KT = 0.514444                         # m/s per knot
 MAX_STEP = 40.0                       # degrees a frame: three cups look like turning backwards from 60
@@ -61,6 +67,10 @@ RAIN_TEXT = {"Light": W.C_CYAN, "Moderate": W.C_BLUE, "Heavy": W.C_AMBER, "Viole
 
 _phase_lock = threading.Lock()
 _phases: dict[tuple[str, str], tuple[float, float, float]] = {}     # (source, kind) -> (time, phase, rate)
+# precip (#565): source -> (pump time of the last look, wet then, pump time rain was seen starting or None). Kept here,
+# not in the box: the page's render pass makes a new box on every data change, which is when rain starts.
+_rain_seen: dict[str, tuple[float, bool, float | None]] = {}
+_rain_seen_lock = threading.Lock()
 
 
 def _f(x: Any) -> float | None:
@@ -102,8 +112,6 @@ class WxBox:
         self.pixels = "off" if px is False or px == "off" else "auto"
         self.source = str(self.o.get("source") or "")
         self._pulse: tuple[float, float] | None = None      # (strike time, pump time it was first seen)
-        self._wet: bool | None = None                         # precip: the rate was wet at the last look
-        self._rain_t: float | None = None
         self._asked = -1e9                                    # pump time pixel_motion was last asked (lightning)
 
     # ---- reading ------------------------------------------------------------------------------------------------
@@ -330,8 +338,12 @@ class WxBox:
         rate = g("rain_rate")
         unit = str(f.get("rain_unit") or "mm")[:8]
         to_mm = 25.4 if unit.lower().startswith("in") else 1.0
-        kind = PRECIP_KINDS.get(str(wx.get(f, "condition_code") or ""), "none")
-        if kind == "none" and rate is not None and rate > 0:
+        ptype = str(f.get("precip_type") or "").lower()
+        if ptype in PRECIP_TYPES:
+            kind = PRECIP_TYPES[ptype]
+        else:
+            kind = PRECIP_KINDS.get(str(wx.get(f, "condition_code") or ""), "none")
+        if kind == "none" and ((rate is not None and rate > 0) or f.get("raining") is True):
             kind = "rain"
         d.update(kind=kind, rate=_round(rate, 2), unit=unit, band="", bcol=None, next=None)
         d["word"] = PRECIP_WORDS[kind] if (kind != "none" or rate is not None or f) else ""
@@ -486,19 +498,26 @@ class WxBox:
         return fps if d.get("speed") and not d.get("calm") and d.get("ms") is not None else 0.0
 
     def _rain_start(self, view: SourceView | None, now: float) -> int | None:
-        """The frame (0 or 1) of the flash of rain that began while this box was shown: the rate going from dry (seen)
-        to wet. A first look at a wet source never flashes; the flash lasts ``RAIN_START_S`` on the pump's clock."""
+        """The frame (0 or 1) of the flash of rain that began while the source was shown: from dry (seen within
+        ``RAIN_LOOK_S``) to wet, where wet is a rate above 0 or the source's ``raining`` (the Tempest's rain-start
+        event). A first look at a wet source never flashes; the flash lasts ``RAIN_START_S`` on the pump's clock."""
         if view is None or not WW.is_live(view, float(self.o.get("stale") or WW.STALE_OBS)):
             return None
         rate = _f(wx.get(view.facts, "rain_rate"))
-        if rate is None:
+        raining = view.facts.get("raining")
+        if rate is None and not isinstance(raining, bool):
             return None
-        wet = rate > 0
-        prev = self._wet
-        self._wet = wet
-        if wet and prev is False:
-            self._rain_t = now
-        t = self._rain_t
+        wet = (rate is not None and rate > 0) or raining is True
+        with _rain_seen_lock:
+            if len(_rain_seen) > 64:
+                _rain_seen.clear()
+            last, prev, t = _rain_seen.get(self.source, (None, None, None))
+            if not wet:
+                t = None
+            elif prev is False and last is not None and 0.0 <= now - last <= RAIN_LOOK_S:
+                t = now
+            if last is None or now >= last:          # (several pumps share it: keep the latest look)
+                _rain_seen[self.source] = (now, wet, t)
         if t is None or not wet:
             return None
         age = now - t

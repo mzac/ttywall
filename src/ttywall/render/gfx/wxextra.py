@@ -431,10 +431,10 @@ def _particles(a: Art, kind: str, cx: float, y: float, s: float, col: RGB, pal: 
     pts = [(-0.24, 0.0), (0.0, 0.07), (0.24, 0.0), (-0.12, 0.2), (0.12, 0.27)]
     for i, (dx, dy) in enumerate(pts):
         x, yy = cx + dx * s, y + dy * s
-        k = kind if kind != "sleet" else ("snow" if i % 2 else "rain")
-        if kind == "snow" or k == "snow":
+        k = ("snow" if i % 2 else "rain") if kind == "sleet" else ("hail" if i % 2 else "rain") if kind == "rain+hail" else kind
+        if k == "snow":
             a.circle(x, yy, s * 0.035, fill=pal.fg)
-        elif kind == "hail":
+        elif k == "hail":
             a.circle(x, yy, s * 0.04, fill=(214, 226, 244))
         elif kind == "drizzle":
             a.line([(x, yy), (x - s * 0.02, yy + s * 0.07)], col, max(2.0, s * 0.03))
@@ -443,7 +443,7 @@ def _particles(a: Art, kind: str, cx: float, y: float, s: float, col: RGB, pal: 
 
 
 def precip_gauge(w: int, h: int, d: Mapping[str, Any], pal: Pal, pulse: int | None = None) -> Image.Image:
-    """The kind of precipitation (rain, drizzle, snow, sleet, hail, none) as a cloud with its particles, the word, the
+    """The kind of precipitation (rain, drizzle, snow, sleet, hail, rain+hail, none) as a cloud with its particles, the word, the
     rate with its band and, when it is dry, the next rain of the forecast. ``d``: ``kind``, ``word``, ``rate``,
     ``unit``, ``band``, ``bcol`` (a tuple), ``next`` (text or None). ``pulse``: None, or 0/1 the frame of the flash of
     rain that just started (a bright border and a label on frame 1)."""
