@@ -57,3 +57,29 @@ class FakeShelly(FakeBase):
                     return web.Response(status=401)
             return web.json_response({"emeters": [{"power": self.power / 2}, {"power": self.power / 2}, {"power": 0.0}]})
         return web.Response(status=404)
+
+
+class FakeEnphase(FakeBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.status = 200
+        self.raw: str | None = None
+        self.token = ""  # bearer token required when set
+        self.eim = True
+        self.pv = 2400.0
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        if request.path != "/production.json":
+            return web.Response(status=404)
+        if self.token and request.headers.get("Authorization") != "Bearer " + self.token:
+            return web.Response(status=401)
+        if self.status != 200:
+            return web.Response(status=self.status)
+        if self.raw is not None:
+            return web.Response(text=self.raw, content_type="application/json")
+        prod = [{"type": "inverters", "activeCount": 10, "wNow": self.pv - 50, "whLifetime": 9000000}]
+        if self.eim:
+            prod.append({"type": "eim", "activeCount": 1, "measurementType": "production", "wNow": self.pv, "whToday": 11200.0})
+        return web.json_response({"production": prod, "consumption": [
+            {"type": "eim", "measurementType": "total-consumption", "wNow": 900.0, "whToday": 8400.0},
+            {"type": "eim", "measurementType": "net-consumption", "wNow": -1500.0, "whToday": 0}]})
