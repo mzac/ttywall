@@ -123,6 +123,7 @@
     ev.preventDefault(); clearErr();
     var id = editing || $('w-id').value.trim();
     if (!id) { err('Give the wall an id'); return; }
+    if (!editing && state.walls.some(function (w) { return w.id === id; })) { err('A wall ' + id + ' exists already: use its Edit button'); return; }
     var doc = readDoc();
     if (doc.grid.some(function (r) { return r.some(function (d) { return !d; }); })) { err('Choose a display for every place'); return; }
     var all = allDocs(); all[id] = doc;

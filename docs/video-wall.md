@@ -64,9 +64,12 @@ One command reaches every member: **screen** on/off, **page**, **next** and **pr
 
 ## One PC with several monitors
 
-Run one client per console (or per seat) and pair each as its own display. Each client needs its own state directory
-and its own tty/framebuffer; the installer's `--root` and service name options keep them apart. Then put the displays
-in a wall as above.
+Run one client per console (or per seat) and pair each as its own display. The installer sets up one client (the
+`ttywall-display.service` unit on `--tty`, default tty1); for every further monitor, copy that unit under another name
+and give its client its own console and files: `--tty /dev/ttyN`, `--config` (a copy of `client.conf` with its own
+`framebuffer: /dev/fbN` when graphics are used) and `--state-dir` (its own key and pin). Pair each one with
+`ttywall-tty --config ... --state-dir ... --pair`, then put the displays in a wall as above. The installer has no option
+for a second instance yet, and this has not been tried on real hardware.
 
 ## Left open
 
