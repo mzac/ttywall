@@ -105,3 +105,17 @@ def test_text_version_of_a_page_with_and_without_boxes():
     assert "Boxed" in out and "21.4 °C" not in out
     for cols, rows in ((20, 4), (12, 3), (40, 3)):
         render_page(store, "wx", cols, rows, LINUX_BLOCKS, 0, info(page_name="wx"))
+
+
+def test_fallback_sources_fill_the_fields_the_source_lacks(rig):
+    """#587: the page's ``fallback`` sources fill missing contract fields; a change in a fallback feeds the scene."""
+    r = rig(cfg({"fallback": ["wx"]}))
+    r.store.publish("wf", Snapshot(facts={"temperature": 3.0, "temp_unit": "C"}))
+    r.store.publish("wx", Snapshot(facts={"temperature": 9.0, "temp_unit": "C", "humidity": 55}))
+    r.go("wx")
+    sc = r.pumps[0].scene
+    assert sc._facts["temperature"] == 3.0 and sc._facts["humidity"] == 55
+    r.clock.advance(1)
+    r.store.publish("wx", Snapshot(facts={"temp_unit": "C", "humidity": 70}))
+    r.reg.render_pass()
+    assert sc._facts["humidity"] == 70

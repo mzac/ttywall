@@ -56,6 +56,29 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 | `timer_bell` | boolean | `false` | **Ring the bell when a timer finishes.** timer.* entities shown through the timer widgets (from: this source) ring the console bell of displays that have a bell setting when they run out (not when cancelled; quiet hours and mute apply). Uses Home Assistant's timer.finished event when this user may subscribe to it (administrators only); a timer seen going from active to idle at its end rings too |
 | `timer_bell_entities` | list of text |  | **Only these timers ring.** timer.* entity ids; empty: every timer of this source (with Ring the bell when a timer finishes) *Advanced.* |
 | `weather_entity` | string |  | **Weather entity.** weather.* entity id |
+| `weather_sensors` | group |  | **Weather sensors.** Optional sensor entities (a station integrated in Home Assistant: Ecowitt, Davis, Netatmo, Ambient ...) for fields of the weather data contract; a sensor wins over the weather entity's attribute. Units come from the sensor's unit_of_measurement *Advanced.* |
+| `weather_sensors.temperature` | string |  | **Temperature.** |
+| `weather_sensors.feels_like` | string |  | **Feels like.** |
+| `weather_sensors.dew_point` | string |  | **Dew point.** |
+| `weather_sensors.humidity` | string |  | **Humidity.** |
+| `weather_sensors.pressure` | string |  | **Pressure (sea level).** |
+| `weather_sensors.pressure_station` | string |  | **Pressure (station).** |
+| `weather_sensors.wind` | string |  | **Wind speed.** |
+| `weather_sensors.wind_gust` | string |  | **Wind gust.** |
+| `weather_sensors.wind_lull` | string |  | **Wind lull.** |
+| `weather_sensors.wind_dir` | string |  | **Wind direction.** |
+| `weather_sensors.rain_rate` | string |  | **Rain rate.** |
+| `weather_sensors.rain_today` | string |  | **Rain today.** |
+| `weather_sensors.rain_yesterday` | string |  | **Rain yesterday.** |
+| `weather_sensors.rain_month` | string |  | **Rain this month.** |
+| `weather_sensors.rain_year` | string |  | **Rain this year.** |
+| `weather_sensors.uv` | string |  | **UV index.** |
+| `weather_sensors.solar` | string |  | **Solar radiation.** |
+| `weather_sensors.illuminance` | string |  | **Illuminance.** |
+| `weather_sensors.lightning_count` | string |  | **Lightning strikes (last hour).** |
+| `weather_sensors.lightning_dist` | string |  | **Lightning distance.** |
+| `weather_sensors.visibility` | string |  | **Visibility.** |
+| `weather_sensors.cloud_cover` | string |  | **Cloud cover.** |
 | `weather_interval` | integer | `1800` | **Forecast interval.** (s) *Advanced.* |
 | `energy` | group |  | **Energy sensors.** |
 | `energy.power` | string |  | **Power now.** |
@@ -146,3 +169,24 @@ hung connection (it then fails and reconnects with back-off). The forecast is re
 ## Weather data contract
 
 This source fills the shared weather facts described in [weather-contract.md](../weather-contract.md) (the fields it fills are its `weather_fields`), so the core `wind`, `trend` and `forecast` widgets and the weather pages work with it.
+
+Besides the `weather_entity`, `weather_sensors` maps sensor entities to contract fields, so a station that Home
+Assistant integrates (Ecowitt, Davis, Netatmo, Ambient, ...) feeds the weather pages with its own readings:
+
+```yaml
+weather_entity: weather.home
+weather_sensors:
+  temperature: sensor.station_temperature
+  humidity: sensor.station_humidity
+  wind: sensor.station_wind_speed
+  wind_gust: sensor.station_wind_gust
+  wind_dir: sensor.station_wind_direction
+  rain_rate: sensor.station_rain_rate
+  rain_today: sensor.station_rain_today
+```
+
+A sensor's value wins over the weather entity's attribute; the unit is the sensor's `unit_of_measurement` (`mm/h`
+counts as the rain unit `mm`). Values are never converted in the source: within one unit group (temperatures, wind
+speeds, pressures, rain, distances) the first sensor sets the unit and a sensor in another unit is left out; when the
+sensors' unit differs from the weather entity's, the entity's values of that group (and its forecast, for temperature
+and rain) are left out. A sensor that is unavailable or not a number leaves its field empty (`---`).

@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ttywall.core import weatheropts
+from ttywall.plugins import _weather as wx
 from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas
 from ttywall.render.gfx.weatherdata import Metric, condition_of, num  # pure helpers: Pillow is not needed here
@@ -37,6 +38,10 @@ def draw_weather_text(store: Any, area: Canvas, graphics: Mapping[str, Any], def
     if o["source"] not in store.source_ids():
         area.text_ellipsis(0, 0, f"weather source {o['source']!r} not found", area.w, W.C_RED)
         return
-    rows = lines_of(dict(store.view(o["source"]).facts), o["title"] or "Weather")
+    facts = dict(store.view(o["source"]).facts)
+    if o["fallback"]:   # #587: fields the source lacks from the fallback sources
+        ids = store.source_ids()
+        facts = wx.merge(facts, *(store.view(i).facts for i in o["fallback"] if i in ids))
+    rows = lines_of(facts, o["title"] or "Weather")
     for i, (text, fg) in enumerate(rows[:area.h]):
         area.text_ellipsis(0, i, text, area.w, fg)

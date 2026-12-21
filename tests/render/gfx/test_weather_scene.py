@@ -69,15 +69,43 @@ def test_options_defaults_and_errors():
             WO.normalise(bad)
 
 
+def test_fallback_option():
+    """#587: up to three fallback sources, a single id as text; the source itself is not its own fallback."""
+    assert WO.normalise({"source": "wf"})["fallback"] == ()
+    assert WO.normalise({"source": "wf", "fallback": "om"})["fallback"] == ("om",)
+    assert WO.normalise({"source": "wf", "fallback": ["om", "ha", "om"]})["fallback"] == ("om", "ha")
+    assert WO.normalise({"source": "wf", "fallback": ["wf", "om"]})["fallback"] == ("om",)
+    for bad in (["a", "b", "c", "d"], [""], 3, ["x" * 65]):
+        with pytest.raises(ValueError, match="fallback"):
+            WO.normalise({"source": "wf", "fallback": bad})
+
+
+def test_text_version_fills_from_the_fallback():
+    from types import SimpleNamespace
+
+    from ttywall.render.cells import Canvas, Grid
+    from ttywall.render.weathertext import draw_weather_text
+
+    facts = {"wf": {"temperature": 21.4, "temp_unit": "C"},
+             "om": {"humidity": 61, "temperature": 5.0, "temp_unit": "C", "pressure": 1001.5, "pressure_unit": "hPa"}}
+    store = SimpleNamespace(source_ids=lambda: set(facts), view=lambda i: SimpleNamespace(facts=facts[i]))
+    g = Grid(80, 10)
+    draw_weather_text(store, Canvas(g), {"scene": "weather", "source": "wf", "fallback": ["om", "gone"]}, "UTC")
+    text = "\n".join(g.text_lines())
+    assert "21.4" in text and "1001.5 hPa" in text and "61 %" in text
+
+
 def test_config_accepts_and_checks_the_page_option():
     from ttywall.config import ConfigError, build_config
 
     def data(g):
         return {"plugins": [{"id": "wf", "type": "clock"}], "pages": {"w": {"boxes": [], "graphics": g}}}
 
-    ok = {"scene": "weather", "style": "pro", "source": "wf", "forecast": "wx", "title": "Home", "latitude": 1.5, "longitude": 2.5}
+    ok = {"scene": "weather", "style": "pro", "source": "wf", "forecast": "wx", "fallback": ["wx"], "title": "Home",
+          "latitude": 1.5, "longitude": 2.5}
     assert build_config(data(ok)).pages["w"]["graphics"]["style"] == "pro"
-    for bad in ({"scene": "weather", "source": "wf", "style": "studio"}, {"scene": "weather"}, {"scene": "weather", "source": "wf", "latitude": 5}):
+    for bad in ({"scene": "weather", "source": "wf", "style": "studio"}, {"scene": "weather"}, {"scene": "weather", "source": "wf", "latitude": 5},
+                {"scene": "weather", "source": "wf", "fallback": ["a", "b", "c", "d"]}):
         with pytest.raises(ConfigError):
             build_config(data(bad))
 

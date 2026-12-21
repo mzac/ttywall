@@ -8,10 +8,11 @@ from typing import Any, Mapping
 
 STYLES = ("dashboard", "pro")
 HOUR_FORMATS = ("inherit", "24h", "12h")
-KEYS = ("scene", "style", "source", "forecast", "title", "forecast_label", "tz", "hour_format", "latitude", "longitude",
+KEYS = ("scene", "style", "source", "forecast", "fallback", "title", "forecast_label", "tz", "hour_format", "latitude", "longitude",
         "wind_warn", "wind_alarm", "alerts", "hours")
 SPANS = (6, 12, 24, 48)              # hours of history the graphs show (#623); the display's keys step through them
 DEFAULT_SPAN = 24
+MAX_FALLBACK = 3                     # sources that fill the fields the page's source lacks (#587)
 
 
 def _num(v: Any, where: str, lo: float, hi: float) -> float:
@@ -32,6 +33,13 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
     fc = g.get("forecast")
     if fc is not None and (not isinstance(fc, str) or not fc.strip()):
         raise ValueError(f"{where}.forecast: the id of a source that has a forecast (optional)")
+    fb = g.get("fallback", ())
+    if isinstance(fb, str):
+        fb = (fb,)
+    if (not isinstance(fb, (list, tuple)) or len(fb) > MAX_FALLBACK
+            or any(not isinstance(x, str) or not x.strip() or len(x) > 64 for x in fb)):
+        raise ValueError(f"{where}.fallback: up to {MAX_FALLBACK} source ids that fill the fields the source lacks (optional)")
+    fallback = tuple(dict.fromkeys(x.strip() for x in fb if x.strip() != src.strip()))
     title = g.get("title", "")
     if not isinstance(title, str) or len(title) > 40:
         raise ValueError(f"{where}.title: the place name to show, at most 40 characters (never taken from the source)")
@@ -55,6 +63,6 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
     hours = g.get("hours", DEFAULT_SPAN)
     if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours not in SPANS:
         raise ValueError(f"{where}.hours: one of {', '.join(str(h) for h in SPANS)} (the time span of the graphs)")
-    return {"style": style, "source": src.strip(), "forecast": (fc or "").strip(), "title": title.strip(),
+    return {"style": style, "source": src.strip(), "forecast": (fc or "").strip(), "fallback": fallback, "title": title.strip(),
             "forecast_label": label.strip(), "tz": tz, "hour_format": hf, "latitude": lat, "longitude": lon,
             "wind_warn": warn, "wind_alarm": alarm, "alerts": bool(g.get("alerts", True)), "hours": int(hours)}

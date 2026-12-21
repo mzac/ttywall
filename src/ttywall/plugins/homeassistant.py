@@ -53,6 +53,15 @@ BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
 }
 NUMERIC_DOMAINS = {"sensor", "number", "input_number", "counter"}
 DOWN = {"unavailable", "unknown"}
+# weather data contract fields a sensor entity can fill (option weather_sensors, docs/weather-contract.md) -> form title
+WEATHER_SENSOR_FIELDS = {
+    "temperature": "Temperature", "feels_like": "Feels like", "dew_point": "Dew point", "humidity": "Humidity",
+    "pressure": "Pressure (sea level)", "pressure_station": "Pressure (station)", "wind": "Wind speed",
+    "wind_gust": "Wind gust", "wind_lull": "Wind lull", "wind_dir": "Wind direction", "rain_rate": "Rain rate",
+    "rain_today": "Rain today", "rain_yesterday": "Rain yesterday", "rain_month": "Rain this month",
+    "rain_year": "Rain this year", "uv": "UV index", "solar": "Solar radiation", "illuminance": "Illuminance",
+    "lightning_count": "Lightning strikes (last hour)", "lightning_dist": "Lightning distance",
+    "visibility": "Visibility", "cloud_cover": "Cloud cover"}
 # units of a duration sensor (a UPS runtime) in seconds, for the strip text
 _DURATION_UNITS = {"s": 1, "min": 60, "h": 3600, "d": 86400}
 CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
@@ -282,7 +291,8 @@ class HomeAssistantPlugin(Plugin):
     provides = ("weather",)   # from the weather_entity, see docs/weather-contract.md
     weather_fields = frozenset({
         "temperature", "feels_like", "dew_point", "humidity", "pressure", "wind", "wind_gust", "wind_dir", "uv",
-        "visibility", "cloud_cover", "condition", "condition_code", "temp_high", "temp_low", "hourly", "daily"})
+        "visibility", "cloud_cover", "condition", "condition_code", "temp_high", "temp_low", "hourly", "daily",
+        *WEATHER_SENSOR_FIELDS})   # the last ones only with weather_sensors
     default_interval = 30.0
     REG_DEBOUNCE = 2.0  # seconds: a burst of registry edits is read once
     secrets = {"token": "Long-lived access token of a dedicated user"}
@@ -341,6 +351,14 @@ class HomeAssistantPlugin(Plugin):
                          "x-ttywall": {"order": 9, "group": "Display"}},
             "weather_entity": {"type": "string", "title": "Weather entity", "description": "weather.* entity id",
                                "x-ttywall": {"order": 10, "group": "Display", "choices": "weather"}},
+            "weather_sensors": {"type": "object", "additionalProperties": False, "title": "Weather sensors",
+                                "description": "Optional sensor entities (a station integrated in Home Assistant: Ecowitt, "
+                                               "Davis, Netatmo, Ambient ...) for fields of the weather data contract; a "
+                                               "sensor wins over the weather entity's attribute. Units come from the "
+                                               "sensor's unit_of_measurement",
+                                "properties": {k: {"type": "string", "pattern": "^(sensor\\.[a-z0-9_]+)?$", "title": t}
+                                               for k, t in WEATHER_SENSOR_FIELDS.items()},
+                                "x-ttywall": {"order": 10.5, "group": "Display", "advanced": True}},
             "weather_interval": {"type": "integer", "minimum": 300, "default": 1800, "title": "Forecast interval",
                                  "x-ttywall": {"order": 11, "group": "Display", "unit": "s", "advanced": True}},
             "energy": {"type": "object", "additionalProperties": False, "title": "Energy sensors",
@@ -690,6 +708,7 @@ class HomeAssistantPlugin(Plugin):
         if we:
             aux.add(we)
         aux |= {v for v in (self._opt(ctx, "energy", {}) or {}).values() if v}
+        aux |= {v for v in (self._opt(ctx, "weather_sensors", {}) or {}).values() if v}
         aux |= set(self._strip_ids(ctx, known))
         if self._opt(ctx, "updates", True):
             aux |= {e for e in known if _domain(e) == "update"}
@@ -949,7 +968,8 @@ class HomeAssistantPlugin(Plugin):
             for a in self._extra_attrs:
                 if a in st.attrs and isinstance(st.attrs[a], (str, int, float, bool)):
                     facts[p + "attr/" + a] = str(st.attrs[a])[:60]
-        facts.update(self._weather_contract(self._opt(ctx, "weather_entity", "")))
+        facts.update(self._weather_contract(self._opt(ctx, "weather_entity", ""),
+                                            self._opt(ctx, "weather_sensors", {}) or {}))
         strip = self._strip_text(ctx)
         if strip:
             facts["strip"] = strip  # for the core strip widget
@@ -976,12 +996,49 @@ class HomeAssistantPlugin(Plugin):
                     facts[f"energy/{k}_unit"] = str(st.attrs["unit_of_measurement"])[:8]
         return facts
 
-    def _weather_contract(self, eid: str) -> dict[str, Any]:
-        """The weather data contract (docs/weather-contract.md) from the ``weather_entity``: its attributes and the
-        forecasts fetched for it, in the entity's own units. Only what the entity has."""
+    def _weather_contract(self, eid: str, sensors: Mapping[str, str] | None = None) -> dict[str, Any]:
+        """The weather data contract (docs/weather-contract.md) from the ``weather_entity`` (its attributes and the
+        forecasts fetched for it, in the entity's own units) and the ``weather_sensors``. Only what they have."""
         st = self._states.get(eid) if eid else None
-        if st is None or st.state in DOWN:
-            return {}
+        out = self._weather_entity_facts(eid, st) if st is not None and st.state not in DOWN else {}
+        if sensors:
+            self._weather_sensor_facts(out, sensors)
+        return wx.alias({k: v for k, v in out.items() if v is not None and v != ""})   # no empty unit facts
+
+    def _weather_sensor_facts(self, out: dict[str, Any], sensors: Mapping[str, str]) -> None:
+        """Fill ``out`` from the sensor entities mapped to contract fields: a sensor's value wins over the weather
+        entity's. A sensor whose unit differs from the unit of its group set by another sensor is left out (no
+        conversion in a source); entity values of a group whose unit a sensor changes are dropped."""
+        sensor_units: dict[str, str] = {}
+        taken: dict[str, float] = {}
+        for field, sid in sorted(sensors.items()):
+            if field not in WEATHER_SENSOR_FIELDS or not sid:
+                continue
+            st = self._states.get(sid)
+            v = _num(st.state) if st is not None else None
+            if v is None:
+                continue
+            ufact = wx.FIELDS[field][0]
+            if ufact:
+                raw = str(st.attrs.get("unit_of_measurement") or "")
+                unit = raw.replace("°", "").strip()
+                if field.startswith("rain") and unit.lower().endswith("/h"):
+                    unit = unit[:-2]   # rain_rate shares rain_unit (an amount per hour)
+                unit = unit[:8]
+                if ufact in sensor_units and wx.unit_key(sensor_units[ufact]) != wx.unit_key(unit):
+                    continue
+                sensor_units.setdefault(ufact, unit)
+            taken[field] = v
+        for ufact, unit in sensor_units.items():
+            if out.get(ufact) and wx.unit_key(out[ufact]) == wx.unit_key(unit):
+                continue
+            for name in [n for n in out if wx.FIELDS.get(n, ("",))[0] == ufact or
+                         (ufact in ("temp_unit", "rain_unit") and n in ("hourly", "daily"))]:
+                del out[name]   # the entity's values are in another unit than the sensors'
+            out[ufact] = unit
+        out.update(taken)
+
+    def _weather_entity_facts(self, eid: str, st: Any) -> dict[str, Any]:
         a = st.attrs
         out: dict[str, Any] = {}
         for k, attr in (("temperature", "temperature"), ("feels_like", "apparent_temperature"), ("dew_point", "dew_point"),
@@ -1015,7 +1072,7 @@ class HomeAssistantPlugin(Plugin):
             out["temp_high"], out["temp_low"] = daily[0].get("high"), daily[0].get("low")
         if hourly:
             out["hourly"] = hourly
-        return wx.alias({k: v for k, v in out.items() if v is not None and v != ""})   # no empty unit facts
+        return out
 
     def _timer_rows(self, selected: frozenset[str]) -> list[dict[str, Any]]:
         """Home Assistant's own timers as countdown rows for the ``timer`` widgets (``from: <this source>``): ``timer.*``

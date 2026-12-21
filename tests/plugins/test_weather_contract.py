@@ -83,3 +83,58 @@ def test_home_assistant_weather_entity():
     assert f["daily"][0]["code"] == "rain" and f["daily"][0]["high"] == 9
     assert not wx.check_facts(f, HomeAssistantPlugin.weather_fields)
     assert pl._weather_contract("") == {}
+
+
+def test_home_assistant_weather_sensors():
+    """#587: sensor entities mapped to contract fields win over the weather entity; units from the sensor."""
+    from ttywall.plugins.homeassistant import _State
+
+    pl = HomeAssistantPlugin()
+    pl._states = {
+        "weather.home": _State("rainy", {"temperature": 12.5, "temperature_unit": "°C", "humidity": 70,
+                                         "wind_speed": 20, "wind_speed_unit": "km/h"}),
+        "sensor.station_temp": _State("11.0", {"unit_of_measurement": "°C"}),
+        "sensor.station_rain_rate": _State("1.2", {"unit_of_measurement": "mm/h"}),
+        "sensor.station_rain_today": _State("3.4", {"unit_of_measurement": "mm"}),
+        "sensor.station_wind": _State("5", {"unit_of_measurement": "m/s"}),
+        "sensor.station_gust": _State("30", {"unit_of_measurement": "mph"}),    # differs from the wind sensor: left out
+        "sensor.station_uv": _State("unavailable", {}),
+    }
+    sensors = {"temperature": "sensor.station_temp", "rain_rate": "sensor.station_rain_rate",
+               "rain_today": "sensor.station_rain_today", "wind": "sensor.station_wind",
+               "wind_gust": "sensor.station_gust", "uv": "sensor.station_uv", "lightning_dist": "sensor.missing"}
+    f = pl._weather_contract("weather.home", sensors)
+    assert f["temperature"] == 11.0 and f["temp_unit"] == "C" and f["humidity"] == 70
+    assert f["rain_rate"] == 1.2 and f["rain_today"] == 3.4 and f["rain_unit"] == "mm"
+    assert f["wind"] == 5.0 and f["wind_unit"] == "m/s" and "wind_gust" not in f and "uv" not in f
+    assert f["condition_code"] == "rain"
+    assert not wx.check_facts(f, HomeAssistantPlugin.weather_fields)
+    # sensors alone, no weather entity
+    g = pl._weather_contract("", {"humidity": "sensor.h", "temperature": "sensor.station_temp"})
+    assert g == {"temperature": 11.0, "temp_unit": "C"}
+    pl._states["sensor.h"] = _State("55", {"unit_of_measurement": "%"})
+    assert pl._weather_contract("", {"humidity": "sensor.h"}) == {"humidity": 55.0}
+    # a sensor in another unit than the entity drops the entity's values of that group (no conversion in a source)
+    pl._states["sensor.f"] = _State("52", {"unit_of_measurement": "°F"})
+    h = pl._weather_contract("weather.home", {"dew_point": "sensor.f"})
+    assert h["dew_point"] == 52.0 and h["temp_unit"] == "F" and "temperature" not in h
+
+
+def test_merge_fills_missing_fields_from_fallbacks():
+    """#587: a weather page's fallback sources fill the fields its source lacks, only in agreeing units."""
+    tempest = {"temperature": 10.0, "temp_unit": "C", "wind": 3.0, "wind_unit": "m/s", "wind_2min": 2.0,
+               "apparent": 8.0}
+    meteo = {"temperature": 99.0, "temp_unit": "C", "humidity": 60, "cloud_cover": 40, "pressure": 1010.0,
+             "pressure_unit": "hPa", "wind_gust": 30.0, "wind_unit": "km/h", "daily": [{"date": "2026-01-02"}],
+             "rain_unit": "mm", "other": "x"}
+    ha = {"wind_gust": 7.0, "wind_unit": "m/s", "uv": 3}
+    m = wx.merge(tempest, meteo, ha)
+    assert m["temperature"] == 10.0 and m["feels_like"] == 8.0 == m["apparent"] and m["wind_2min"] == 2.0
+    assert m["humidity"] == 60 and m["cloud_cover"] == 40 and m["pressure"] == 1010.0 and m["pressure_unit"] == "hPa"
+    assert m["wind_gust"] == 7.0 and m["wind_unit"] == "m/s" and m["uv"] == 3
+    assert m["daily"] == [{"date": "2026-01-02"}] and m["rain_unit"] == "mm"
+    assert "other" not in m
+    assert wx.merge({}, meteo)["temperature"] == 99.0
+    # values without a unit in the result: nothing of that group is mixed in
+    assert "dew_point" not in wx.merge({"temperature": 5.0}, {"dew_point": 1.0, "temp_unit": "C"})
+    assert wx.unit_key("°C") == "c" and wx.unit_key("mm/h") == "mm" and wx.unit_key("km/h") == "km/h"
