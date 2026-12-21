@@ -78,3 +78,16 @@ def test_generated_markers_are_hidden_and_snippets_are_plain():
 def test_titles_keep_underscores_in_names():
     assert helpdocs._title("# HTTP snapshot plugin (`http_snapshot`)\n", "x") == "HTTP snapshot plugin (http_snapshot)"
     assert helpdocs._title("# _Weather_ and **wind**\n", "x") == "Weather and wind"
+
+
+def test_every_page_template_has_help():
+    import importlib.machinery
+    import importlib.util
+
+    path = str(Path(__file__).parents[2] / "scripts" / "plugin-check")
+    loader = importlib.machinery.SourceFileLoader("plugin_check_mod", path)
+    spec = importlib.util.spec_from_loader("plugin_check_mod", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    got = mod.help_entries()
+    assert len(got) >= 10 and all(ok for _p, ok in got), got

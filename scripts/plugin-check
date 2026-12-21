@@ -559,6 +559,16 @@ def check(name: str, a: argparse.Namespace) -> None:
                "7 registered (built-in table or [project.entry-points])", "" if ok else "not registered")
 
 
+def help_entries() -> list[tuple[str, bool]]:
+    """Every page template of the web interface (page="..." in web/pages.py) has a help entry, apart from the ones that
+    have no '?' panel (sign-in, password change, the browser view, the help pages themselves)."""
+    from ttywall.web.help import PAGE_HELP
+
+    src = (ROOT / "src" / "ttywall" / "web" / "pages.py").read_text(encoding="utf-8")
+    pages = sorted(set(re.findall(r'\bpage="([a-z]+)"', src)) - {"login", "password", "view", "documentation"})
+    return [(p, p in PAGE_HELP) for p in pages]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name", nargs="?")
@@ -584,6 +594,8 @@ def main() -> int:
         for n in load_registry().names():
             page = ROOT / "docs" / "plugins" / f"{n}.md"
             report("PASS" if page.exists() else "FAIL", f"{n}: docs/plugins/{n}.md exists", "")
+        for page, ok in help_entries():
+            report("PASS" if ok else "FAIL", f"web page '{page}' has a help entry (web/help.py PAGE_HELP)", "" if ok else "add it")
         for f, ok in docs_state(False):
             report("PASS" if ok else "FAIL", f"{f} is current", "" if ok else "run scripts/plugin-check --write-docs")
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "gen-llms-txt.py"), "--check"])

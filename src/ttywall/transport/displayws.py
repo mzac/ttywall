@@ -167,8 +167,9 @@ def bearer(request: web.Request) -> str:
 
 class DisplaySession:
     def __init__(self, ctx: Any, ws: web.WebSocketResponse, row: Any, key_hash: str, address: str,
-                 used_previous: bool) -> None:
+                 used_previous: bool, server_host: str = "") -> None:
         self.ctx, self.ws, self.row, self.key_hash, self.address = ctx, ws, row, key_hash, address
+        self.server_host = server_host  # the host name the display connected to (no port, no secret)
         self.used_previous = used_previous
         self.queue: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue()
         self.queued = 0  # all queued bytes (the pump asks whether anything is left)
@@ -375,7 +376,7 @@ class DisplaySession:
                    page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
                    font_requested=requested, gfx=self.gfx, gfx_start=self.start_graphics,
-                   gfx_stop=self.stop_graphics, label=self.row.name,
+                   gfx_stop=self.stop_graphics, label=self.row.name, server_host=self.server_host,
                    client=str(self.hello.get("client", ""))[:40], client_hello=dict(self.hello))
         if not ctx.registry.add(v):
             log.warning("display %s: refused, too many viewers", self.row.id)
@@ -718,6 +719,12 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     return st
 
 
+def _host_only(host: str) -> str:
+    """``host[:port]`` of the Host header as a bare, printable host name (at most 80 characters)."""
+    h = host.rsplit("]", 1)[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+    return "".join(c for c in h if c.isprintable() and not c.isspace())[:80]
+
+
 async def display_ws(request: web.Request) -> web.StreamResponse:
     """The handler behind ``/api/v1/display/ws`` (registered ``@public`` in ``web/api_displays``)."""
     from ttywall.web.context import CTX
@@ -740,7 +747,7 @@ async def display_ws(request: web.Request) -> web.StreamResponse:
     ws = web.WebSocketResponse(heartbeat=10.0, max_msg_size=wire.MAX_PAYLOAD + 1, compress=False)
     await ws.prepare(request)
     session = DisplaySession(ctx, ws, row, hashlib.sha256(key.encode()).hexdigest(), ctx.auth.client_ip(request),
-                             used_previous)
+                             used_previous, _host_only(request.host))
     install_mask_guard(request, lambda: session.close(CLOSE_RFC_PROTOCOL, "unmasked frame"))  # no await before it
     await session.run()
     return ws

@@ -79,3 +79,12 @@ def test_golden(cols, rows, prof):
     r = rig(cols, rows, prof, n_extra=8, small="cameras")
     r.key("?")
     check(f"help_pages_{cols}x{rows}_{prof}", r.v.last_grid)
+
+
+def test_help_overlay_shows_the_web_address():
+    def text(**kw):
+        lines = O.help_lines("operate", chooser=False, display="d", dashboard="x", page=1, pages=1, client="c", rows_key=[], **kw)
+        return " ".join(l[0] if isinstance(l, tuple) else l for l in lines)
+
+    assert "web interface" in text(web="http://ttywall.example.net:8080/") and "ttywall.example.net:8080" in text(web="http://ttywall.example.net:8080/")
+    assert "web interface" not in text()

@@ -2477,7 +2477,7 @@
         ws.insertBefore(el('option', { value: pbox[i].widget, 'data-gone': '1', text: pbox[i].widget + (missingSource(pbox[i]) ? ' (source deleted)' : '') }), ws.firstChild);
       }
       if (has) { ws.value = pbox[i].widget; $('pe-title').value = pbox[i].title; }
-      syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts(); syncApp(); syncOverlay();
+      syncCollapse(); syncNote(); syncTpl(); syncQr(); syncGraph(); syncStrip(); syncOpts(); syncApp(); widgetHelp(); syncOverlay();
       if (has && !noFocus) { var d = $('pe-overlay').children[i]; if (d) d.focus(); }
     }
     function fillPick() {
@@ -2677,6 +2677,32 @@
     }
     // a click on an empty part of the preview deselects
     $('pe-overlay').addEventListener('pointerdown', function (ev) { if (ev.target === $('pe-overlay') && psel >= 0) selectBox(-1, true); });
+    // #560: what the selected box's widget is, what it needs, its options and a small server-drawn preview
+    function widgetHelp() {
+      var b = psel >= 0 ? pbox[psel] : null, w = b && layout.widgets.filter(function (x) { return x.widget === b.widget; })[0];
+      var d = $('pe-whelp'); d.hidden = !w; $('pe-whelp-pre').hidden = true; $('pe-whelp-pre').textContent = '';
+      if (!w) return;
+      $('pe-whelp-about').textContent = visible(w.title + (w.about ? '. ' + w.about : ''));
+      var need = w.source ? 'Reads source "' + w.source + '".' : 'Needs no particular source.';
+      if (w.min) need += ' Smallest ' + w.min[0] + 'x' + w.min[1] + ' characters' + (w.default ? ', usual ' + w.default[0] + 'x' + w.default[1] : '') + '.';
+      $('pe-whelp-needs').textContent = visible(need);
+      var dl = $('pe-whelp-opts'), props = (w.options_schema && w.options_schema.properties) || {}; dl.textContent = '';
+      Object.keys(props).forEach(function (k) {
+        var p = props[k] || {};
+        dl.appendChild(el('dt', { text: k + (p.type ? ' (' + (Array.isArray(p.type) ? p.type.join('|') : p.type) + ')' : '') }));
+        dl.appendChild(el('dd', { text: visible(p.description || p.title || '') }));
+      });
+      if (!Object.keys(props).length) dl.appendChild(el('dd', { 'class': 'dim', text: 'No options.' }));
+    }
+    $('pe-whelp-prev').addEventListener('click', function () {
+      var b = psel >= 0 ? pbox[psel] : null; if (!b) return;
+      var box = { widget: b.widget, at: [0, 0, 40, 12] };
+      if (b.opt.trim()) { try { box.options = JSON.parse(b.opt); } catch (e) { /* the preview shows the defaults */ } }
+      var pre = $('pe-whelp-pre'); pre.hidden = false; pre.textContent = 'drawing...';
+      api('POST', 'pages/preview', { page: { grid: { cols: 40, rows: 12 }, boxes: [box] }, cols: 40, rows: 14, theme: $('prev-theme').value || null }).then(function (d) {
+        drawRuns(pre, d.lines, d.palette);
+      }, function (e) { pre.textContent = visible(e.message || String(e)); });
+    });
     $('pe-widget').addEventListener('change', function () {
       if (psel < 0) return; pushUndo(); pbox[psel].widget = $('pe-widget').value;
       if (pbox[psel].widget === 'note' && !String(pbox[psel].opt || '').trim()) pbox[psel].opt = '{"text": "Your text here"}';
