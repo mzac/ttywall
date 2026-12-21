@@ -101,7 +101,8 @@ file; MQTT is not in it: enter host `mosquitto`, port 1883 under Settings > MQTT
 ## Verifying a download
 
 Images and release assets are signed keyless with [cosign](https://docs.sigstore.dev/cosign/) from the release workflow
-(no key to manage: the signature names the workflow and tag that built it). Verify a release image (use the digest
+(no key to manage: the signature names the workflow and tag that built it). The workflow signs with cosign 3 (Sigstore
+bundle format), so verify with cosign 3 or later. Verify a release image (use the digest
 from `docker buildx imagetools inspect` to pin it):
 
 ```bash
