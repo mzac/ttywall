@@ -1,6 +1,6 @@
 # CloudNativePG plugin (`cnpg`)
 
-Shows the [CloudNativePG](https://cloudnative-pg.io) PostgreSQL clusters of a Kubernetes cluster: phase, ready
+Shows the CloudNativePG PostgreSQL clusters of a Kubernetes cluster: phase, ready
 instances, primary and WAL archiving. It reads the `Cluster` objects (`postgresql.cnpg.io/v1`) through the
 Kubernetes API every 30 seconds, so it needs no database login. Read-only: it only sends `GET` requests to the list
 URL of the `clusters` resource, never touches Secrets or pods, and never changes a cluster, starts a backup or a
