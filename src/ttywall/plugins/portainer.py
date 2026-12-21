@@ -1,12 +1,14 @@
 """portainer plugin: environments and containers through the Portainer API (docs/plugins/portainer.md).
 
-Read-only: only ``GET /api/endpoints`` and ``GET /api/endpoints/<id>/docker/containers/json?all=1``, with an access
-token (``X-API-Key``) of a read-only user. Nothing is created, started, stopped or restarted. Names and states are
+Read-only: only ``GET /api/endpoints``, ``GET /api/endpoints/<id>/docker/containers/json?all=1`` and, for stopped
+containers, ``GET /api/endpoints/<id>/docker/containers/<container id>/json`` (inspect: restart policy, exit code), with an
+access token (``X-API-Key``) of a read-only user. Nothing is created, started, stopped or restarted. Names and states are
 untrusted text: printable characters only, shortened.
 """
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import json
 import re
@@ -20,7 +22,11 @@ from ttywall.plugins._common import (C_CYAN, C_GREEN, C_GREY, C_RED, C_WHITE, C_
 MAX_BODY = 16 * 1024 * 1024
 MAX_ENDPOINTS = 50
 MAX_CONTAINERS = 300
-DOCKER_TYPES = (1, 2, 4, 7)  # local Docker, agent, edge agent, edge agent async; Azure/Kubernetes are not read
+MAX_INSPECT = 100  # stopped containers inspected per environment and poll
+INSPECT_PARALLEL = 4
+NEVER_RESTARTS = ("", "no")
+# Portainer environment types: 1 Docker, 2 agent on Docker, 4 edge agent on Docker. 3 Azure, 5/6/7 Kubernetes are not read
+DOCKER_TYPES = (1, 2, 4)
 EXIT_RE = re.compile(r"Exited \((-?\d+)\)")
 
 
@@ -49,20 +55,23 @@ class PortainerPlugin(Plugin):
             "ignore": {"type": "array", "items": {"type": "string"}, "maxItems": 100, "title": "Ignore containers",
                        "description": "One per line: container name patterns (* and ? work) that never raise a problem",
                        "x-ttywall": {"order": 3}},
-            "exited": {"type": "string", "enum": ["warn", "info", "ignore"], "default": "warn",
+            "exited": {"type": "string", "enum": ["warn", "info", "ignore"], "default": "info",
                        "title": "Exited with an error",
-                       "description": "Severity of a container that exited with a non-zero code (a clean exit is never a problem)",
+                       "description": "Severity of a container without a restart policy that exited with a non-zero code "
+                                      "(a clean exit is never a problem; with a restart policy it is crit)",
                        "x-ttywall": {"order": 4}},
         },
     }
 
-    async def _get(self, ctx: Context, path: str, what: str) -> Any:
+    async def _get(self, ctx: Context, path: str, what: str, missing_ok: bool = False) -> Any:
         key = ctx.secret("api_key", required=True)
         url = str(ctx.config["url"]).rstrip("/") + path
         async with ctx.http().get(url, headers={"Accept": "application/json", "X-API-Key": key or ""},
                                   allow_redirects=False) as r:
             status = r.status
             raw = await read_capped(r, MAX_BODY, f"the Portainer {what}") if status == 200 else b""
+        if status == 404 and missing_ok:
+            return None
         if status in (401, 403):
             raise AuthError(f"Portainer refused the {what} (HTTP {status}): check the access token")
         if status != 200:
@@ -88,11 +97,48 @@ class PortainerPlugin(Plugin):
             out.append(e)
         return out[:MAX_ENDPOINTS]
 
+    async def _inspect_stopped(self, ctx: Context, eid: int, containers: list[Mapping[str, Any]]
+                               ) -> dict[str, Mapping[str, Any]]:
+        """Inspect documents of exited and created containers (restart policy, exit code); a failed inspect only
+        leaves that container without them."""
+        out: dict[str, Mapping[str, Any]] = {}
+        sem = asyncio.Semaphore(INSPECT_PARALLEL)
+        todo = [c for c in containers if clean(c.get("State"), 16).lower() in ("exited", "created")][:MAX_INSPECT]
+
+        async def one(c: Mapping[str, Any]) -> None:
+            cid = str(c.get("Id") or "")
+            if not cid or len(cid) > 64 or not all(ch in "0123456789abcdefABCDEF" for ch in cid):
+                return
+            try:
+                async with sem:
+                    doc = await self._get(ctx, f"/api/endpoints/{eid}/docker/containers/{cid}/json",
+                                          "container details", missing_ok=True)
+            except (AuthError, ConnectionError, ValueError):
+                return
+            if isinstance(doc, dict):
+                out[cid] = doc
+
+        await asyncio.gather(*(one(c) for c in todo))
+        return out
+
     @staticmethod
-    def _classify(c: Mapping[str, Any], exited: str) -> tuple[Severity, str, str]:
+    def _classify(c: Mapping[str, Any], d: Mapping[str, Any], exited: str) -> tuple[Severity, str, str]:
+        """Same model as the ``docker`` plugin: a stopped container whose restart policy should have restarted it is
+        crit; without inspect details (or without a policy) a non-zero exit follows the ``exited`` option."""
         state = clean(c.get("State"), 16).lower() or "?"
         status = clean(c.get("Status"), 60)
         low = status.lower()
+        st = d.get("State") if isinstance(d.get("State"), dict) else {}
+        hostcfg = d.get("HostConfig") if isinstance(d.get("HostConfig"), dict) else {}
+        policy = hostcfg.get("RestartPolicy") if isinstance(hostcfg.get("RestartPolicy"), dict) else {}
+        pol = clean(policy.get("Name"), 24).lower()
+        m = EXIT_RE.search(status)
+        ec = st.get("ExitCode")
+        code = ec if isinstance(ec, int) and not isinstance(ec, bool) else (int(m.group(1)) if m else 0)
+        if state in ("exited", "created") and pol not in NEVER_RESTARTS and not (pol == "on-failure" and code == 0):
+            if state == "created":
+                return Severity.CRIT, f"never started (restart policy {pol})", state
+            return Severity.CRIT, f"exited with code {code} (restart policy {pol})", state
         if state == "restarting":
             return Severity.CRIT, f"restarting loop ({status})", state
         if state == "dead":
@@ -104,8 +150,6 @@ class PortainerPlugin(Plugin):
                 return Severity.WARN, f"unhealthy ({status})", state
             return Severity.OK, status or "running", state
         if state == "exited":
-            m = EXIT_RE.search(status)
-            code = int(m.group(1)) if m else 0
             if code != 0 and exited != "ignore":
                 return (Severity.WARN if exited == "warn" else Severity.INFO), f"exited with code {code}", state
             return Severity.OK, status or "exited", state
@@ -113,7 +157,7 @@ class PortainerPlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         envs = await self._environments(ctx)
-        exited = str(ctx.config.get("exited") or "warn")
+        exited = str(ctx.config.get("exited") or "info")
         patterns = [str(p) for p in (ctx.config.get("ignore") or []) if str(p).strip()]
         items: list[Item] = []
         rows: list[dict[str, Any]] = []
@@ -121,7 +165,8 @@ class PortainerPlugin(Plugin):
         for e in envs:
             eid, ename = e["Id"], clean(e.get("Name"), 48) or f"environment {e['Id']}"
             counts["environments"] += 1
-            if e.get("Status") != 1:
+            # 1 up, 2 down; an edge agent that stopped checking in has Heartbeat false (newer Portainer versions)
+            if e.get("Status") != 1 or (e.get("Type") == 4 and e.get("Heartbeat") is False):
                 counts["down"] += 1
                 items.append(Item(f"environment/{eid}", ename, Severity.CRIT, "environment is down",
                                   labels={"kind": "environment"}))
@@ -138,12 +183,16 @@ class PortainerPlugin(Plugin):
                                  labels={"kind": "environment"})
                 continue
             if not isinstance(lst, list):
-                raise ValueError("unexpected answer from Portainer")
-            for c in [x for x in lst if isinstance(x, dict)][:MAX_CONTAINERS]:
+                items[-1] = Item(f"environment/{eid}", ename, Severity.WARN,
+                                 "containers not readable: unexpected answer", labels={"kind": "environment"})
+                continue
+            containers = [x for x in lst if isinstance(x, dict)][:MAX_CONTAINERS]
+            details = await self._inspect_stopped(ctx, eid, containers)
+            for c in containers:
                 names = c.get("Names")
                 raw = names[0] if isinstance(names, list) and names else str(c.get("Id") or "?")[:12]
                 name = clean(str(raw).lstrip("/"), 48) or "?"
-                sev, text, state = self._classify(c, exited)
+                sev, text, state = self._classify(c, details.get(str(c.get("Id") or ""), {}), exited)
                 if sev >= Severity.INFO and any(fnmatch.fnmatchcase(name, p) for p in patterns):
                     sev = Severity.OK
                 if state == "running":

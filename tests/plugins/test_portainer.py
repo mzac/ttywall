@@ -50,15 +50,45 @@ async def test_severities(pt):
     assert sev["environment/1"] == Severity.OK and sev["environment/3"] == Severity.CRIT
     assert "environment/4" not in sev  # Kubernetes environments are not read
     assert sev["container/1/web"] == Severity.OK and sev["container/1/api"] == Severity.WARN
-    assert sev["container/1/worker"] == Severity.CRIT and sev["container/1/batch"] == Severity.WARN
+    assert sev["container/1/worker"] == Severity.CRIT and sev["container/1/batch"] == Severity.INFO
     assert sev["container/1/migrate"] == Severity.OK and sev["container/1/held"] == Severity.WARN
+    assert sev["container/1/cron"] == Severity.CRIT  # stopped although its restart policy should restart it
     assert it["environment/3"].detail == "environment is down"
     assert "code 2" in it["container/1/batch"].detail
+    assert it["container/1/cron"].detail == "exited with code 1 (restart policy unless-stopped)"
+
+
+async def test_restart_policy_needs_the_inspect(pt):
+    pt.inspect["a4" * 32]["HostConfig"]["RestartPolicy"]["Name"] = "always"
+    pt.containers[1].append({"Id": "a8" * 32, "Names": ["/fresh"], "State": "created", "Status": "Created"})
+    pt.inspect["a8" * 32] = {"State": {"Status": "created", "ExitCode": 0},
+                             "HostConfig": {"RestartPolicy": {"Name": "always"}}}
+    it = by_key(await poll(pt))
+    assert it["container/1/batch"].severity == Severity.CRIT and it["container/1/fresh"].severity == Severity.CRIT
+    assert "never started" in it["container/1/fresh"].detail
+    pt.inspect.clear()  # inspect answers 404 (removed in between): the exit code from the list decides
+    it = by_key(await poll(pt))
+    assert it["container/1/cron"].severity == Severity.INFO and it["container/1/batch"].severity == Severity.INFO
+    inspected = [p for _, p in pt.requests if p.count("/") == 7]
+    assert inspected and all(p.split("/")[6] in {"a4" * 32, "a5" * 32, "a7" * 32, "a8" * 32} for p in inspected)
+
+
+async def test_edge_and_kubernetes_types(pt):
+    pt.envs.append({"Id": 5, "Name": "kube2", "Type": 7, "Status": 1})
+    pt.envs.append({"Id": 6, "Name": "edge1", "Type": 4, "Status": 1, "Heartbeat": False})
+    it = by_key(await poll(pt))
+    assert "environment/5" not in it and it["environment/6"].severity == Severity.CRIT
+
+
+async def test_container_list_not_a_list_is_a_warning_on_that_environment(pt):
+    pt.containers[2] = {"message": "odd"}
+    it = by_key(await poll(pt))
+    assert it["environment/2"].severity == Severity.WARN and it["container/1/worker"].severity == Severity.CRIT
 
 
 async def test_facts(pt):
     f = (await poll(pt)).facts
-    assert (f["environments"], f["down"], f["running"], f["unhealthy"], f["restarting"], f["stopped"]) == (3, 1, 3, 1, 1, 3)
+    assert (f["environments"], f["down"], f["running"], f["unhealthy"], f["restarting"], f["stopped"]) == (3, 1, 3, 1, 1, 4)
     assert f["containers"][0]["sev"] == int(Severity.CRIT)
 
 
@@ -72,8 +102,8 @@ async def test_problems_clear(pt):
 async def test_options(pt):
     it = by_key(await poll(pt, ignore=["work*", "ba?ch"], exited="info"))
     assert it["container/1/worker"].severity == Severity.OK and it["container/1/batch"].severity == Severity.OK
-    it = by_key(await poll(pt, exited="info"))
-    assert it["container/1/batch"].severity == Severity.INFO
+    it = by_key(await poll(pt, exited="warn"))
+    assert it["container/1/batch"].severity == Severity.WARN
     assert by_key(await poll(pt, exited="ignore"))["container/1/batch"].severity == Severity.OK
     snap = await poll(pt, environments=["node2"])
     assert set(by_key(snap)) == {"environment/2", "container/2/db"}

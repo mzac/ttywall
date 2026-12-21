@@ -1,5 +1,5 @@
-"""A fake Portainer API (synthetic data). Only GET of /api/endpoints and the containers list is answered; anything
-else is a violation. The access token is checked in the X-API-Key header."""
+"""A fake Portainer API (synthetic data). Only GET of /api/endpoints, the containers list and a container's inspect
+is answered; anything else is a violation. The access token is checked in the X-API-Key header."""
 
 from __future__ import annotations
 
@@ -32,8 +32,17 @@ class FakePortainer(FakeBase):
                 ctr("a3" * 32, "worker", "restarting", "Restarting (1) 5 seconds ago"),
                 ctr("a4" * 32, "batch", "exited", "Exited (2) 1 hour ago"),
                 ctr("a5" * 32, "migrate", "exited", "Exited (0) 1 day ago"),
-                ctr("a6" * 32, "held", "paused", "Up (Paused)")],
+                ctr("a6" * 32, "held", "paused", "Up (Paused)"),
+                ctr("a7" * 32, "cron", "exited", "Exited (1) 2 hours ago")],
             2: [ctr("b1" * 32, "db", "running", "Up 2 days")],
+        }
+        # inspect documents by container id: only what the plugin reads (restart policy, exit code)
+        self.inspect: dict[str, dict[str, Any]] = {
+            "a4" * 32: {"State": {"Status": "exited", "ExitCode": 2}, "HostConfig": {"RestartPolicy": {"Name": "no"}}},
+            "a5" * 32: {"State": {"Status": "exited", "ExitCode": 0},
+                        "HostConfig": {"RestartPolicy": {"Name": "on-failure"}}},
+            "a7" * 32: {"State": {"Status": "exited", "ExitCode": 1},
+                        "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}}},
         }
         self.forbidden_envs: set[int] = set()
         self.key = KEY
@@ -42,7 +51,8 @@ class FakePortainer(FakeBase):
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and (path == "/api/endpoints"
-                                    or re.fullmatch(r"/api/endpoints/\d+/docker/containers/json", path) is not None)
+                                    or re.fullmatch(r"/api/endpoints/\d+/docker/containers/(?:[0-9a-f]{64}/)?json", path)
+                                    is not None)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if not self.allowed(request.method, request.path) or request.headers.get("X-API-Key") != self.key:
@@ -56,4 +66,8 @@ class FakePortainer(FakeBase):
         eid = int(request.path.split("/")[3])
         if eid in self.forbidden_envs:
             return web.json_response({"message": "forbidden"}, status=403)
+        parts = request.path.split("/")
+        if len(parts) == 8:
+            doc = self.inspect.get(parts[6])
+            return web.json_response(doc) if doc else web.json_response({"message": "No such container"}, status=404)
         return web.json_response(self.containers.get(eid, []))
