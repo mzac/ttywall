@@ -13,6 +13,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import aiohttp
+
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Context, Item, Plugin, Severity, Snapshot
@@ -112,14 +114,18 @@ class MetNoPlugin(Plugin):
         _zone(cfg.get("timezone"))  # a bad option fails with its own message, not as "unexpected answer"
         base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
         params = {"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"}
-        async with ctx.http().get(f"{base}/weatherapi/locationforecast/2.0/compact", params=params,
-                                  headers={"User-Agent": USER_AGENT, "Accept": "application/json"}) as r:
-            if r.status not in (200, 203):  # 203: this API version is deprecated, the data is still valid
-                raise ConnectionError(f"MET Norway answered HTTP {r.status}")
-            try:
-                body = await r.json(content_type=None)
-            except ValueError:
-                raise ValueError("MET Norway answered non-JSON") from None
+        try:
+            async with ctx.http().get(f"{base}/weatherapi/locationforecast/2.0/compact", params=params,
+                                      headers={"User-Agent": USER_AGENT, "Accept": "application/json"}) as r:
+                if r.status not in (200, 203):  # 203: this API version is deprecated, the data is still valid
+                    raise ConnectionError(f"MET Norway answered HTTP {r.status}")
+                try:
+                    body = await r.json(content_type=None)
+                except ValueError:
+                    raise ValueError("MET Norway answered non-JSON") from None
+        except (aiohttp.ClientResponseError, aiohttp.InvalidURL) as e:
+            # their text carries the request URL, whose query is the place: never let it reach an error message
+            raise ConnectionError(f"MET Norway request failed ({type(e).__name__})") from None
         try:
             facts = self._facts(body, cfg)
         except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
@@ -172,6 +178,7 @@ class MetNoPlugin(Plugin):
                            "pop": (n1.get("details") or {}).get("probability_of_precipitation"),
                            "code": wmo_of_symbol((n1.get("summary") or {}).get("symbol_code"))})
         per_day: dict[date, dict[str, Any]] = {}
+        covered: datetime | None = None  # end of the last period whose rain was counted (periods may overlap)
         for ts, d in series:
             lt = local(ts)
             day = per_day.setdefault(lt.date(), {"t": [], "rain": 0.0, "have_rain": False, "pop": None, "code": None,
@@ -187,6 +194,10 @@ class MetNoPlugin(Plugin):
                     day["t"] += [x for x in (_n(det6.get("air_temperature_max")), _n(det6.get("air_temperature_min")))
                                  if x is not None]
                 amt = _n((step.get("details") or {}).get("precipitation_amount"))
+                if covered is not None and ts < covered:
+                    amt = None  # inside a 6-hour period already counted: do not count its hours again
+                else:
+                    covered = ts + timedelta(hours=span)
                 if amt is not None:
                     day["rain"] += amt
                     day["have_rain"] = True

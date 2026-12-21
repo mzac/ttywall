@@ -134,3 +134,19 @@ async def test_deprecated_answer_and_six_hourly_days(fake):
     by_day = {d["date"]: d for d in f["daily"]}
     assert by_day["2026-12-20"]["high"] == 12.5 and by_day["2026-12-20"]["low"] == -3.5
     assert "2026-12-22" not in by_day   # the feed ends at 13:00 that day
+
+
+async def test_overlapping_periods_count_rain_once(fake):
+    """Rows that carry only a 6-hour period overlap the next rows: their rain is counted once, not per row."""
+    fake.overlap = True
+    by_day = {d["date"]: d for d in (await poll(fake)).facts["daily"]}
+    # Dec 20 (UTC) = rows 58-71: 58 and 59 hourly (2 x 0.5), then 6-hour periods at 60 and 66 (1.0 each); the rows
+    # 61-65 and 67-71 repeat a period already counted
+    assert by_day["2026-12-20"]["rain"] == 3.0
+
+
+async def test_redirect_loop_does_not_leak_the_place(fake):
+    fake.redirect = True
+    with pytest.raises(ConnectionError) as e:
+        await poll(fake, location="12.3456,65.4321")
+    assert "12.3456" not in str(e.value) and "65.4321" not in str(e.value)

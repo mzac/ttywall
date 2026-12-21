@@ -13,7 +13,7 @@ START = datetime(2026, 12, 17, 14, 0, tzinfo=timezone.utc)
 SYMBOLS = ["partlycloudy_day", "cloudy", "lightrain", "rainshowers_night", "heavyrainandthunder", "clearsky_day", "snow"]
 
 
-def compact(hours: int = 72) -> dict[str, Any]:
+def compact(hours: int = 72, overlap: bool = False) -> dict[str, Any]:
     rows = []
     for n in range(hours):
         ts = START + timedelta(hours=n)
@@ -24,7 +24,7 @@ def compact(hours: int = 72) -> dict[str, Any]:
         if n < 60:
             d["next_1_hours"] = {"summary": {"symbol_code": SYMBOLS[n % len(SYMBOLS)]},
                                  "details": {"precipitation_amount": 0.5}}
-        if n % 6 == 0:
+        if n % 6 == 0 or (overlap and n >= 60):  # overlap: hourly rows with only a 6-hour period (they overlap)
             d["next_6_hours"] = {"summary": {"symbol_code": SYMBOLS[(n // 6) % len(SYMBOLS)]},
                                  "details": {"precipitation_amount": 1.0, "probability_of_precipitation": 30}}
             if n >= 60:
@@ -41,13 +41,17 @@ class FakeMetNo(FakeBase):
         self.status: int = 200
         self.user_agents: list[str] = []
         self.hours = 72
+        self.overlap = False
+        self.redirect = False
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         self.user_agents.append(request.headers.get("User-Agent", ""))
         if request.path != "/weatherapi/locationforecast/2.0/compact":
             return web.json_response({"error": "not found"}, status=404)
+        if self.redirect:
+            raise web.HTTPFound(request.path_qs)
         if self.status_override:
             return web.Response(status=self.status_override)
         if self.raw is not None:
             return web.Response(text=self.raw, content_type="application/json")
-        return web.json_response(compact(self.hours), status=self.status)
+        return web.json_response(compact(self.hours, self.overlap), status=self.status)
