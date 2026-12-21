@@ -92,6 +92,7 @@ class WxBox:
         self.pixels = "off" if px is False or px == "off" else "auto"
         self.source = str(self.o.get("source") or "")
         self._pulse: tuple[float, float] | None = None      # (strike time, pump time it was first seen)
+        self._asked = -1e9                                    # pump time pixel_motion was last asked (lightning)
 
     # ---- reading ------------------------------------------------------------------------------------------------
 
@@ -388,6 +389,7 @@ class WxBox:
         if not fps or view is None:
             return 0.0
         if self.kind == "lightning":
+            self._asked = now           # motion runs: the pulse may show its bright frame (render_pixels)
             return fps if self._pulsing(view, now) is not None else 0.0
         d = self.values(view)
         if self.kind == "rain_gauge":
@@ -416,7 +418,10 @@ class WxBox:
         if k == "wind_trace":
             return GX.wind_trace(w, h, d, pal)
         if k == "lightning":
-            return GX.lightning(w, h, d, pal, self._pulsing(view, now))
+            # the bright frame only while motion runs (a display with ``motion: off`` never asks pixel_motion): a
+            # still picture drawn on a data change must not keep the pulse's frame
+            pulse = self._pulsing(view, now) if 0.0 <= now - self._asked < 1.5 else None
+            return GX.lightning(w, h, d, pal, pulse)
         if k == "sun_arc":
             return GX.sun_arc(w, h, d, pal)
         if k == "forecast_strip":
@@ -468,10 +473,11 @@ class WxBox:
                  "sunset": "sunset_ts" if facts.get("sunset_ts") is not None else "sunset", **self.o}
             WW.draw_suntimes_view(canvas, view, o, view.now if view is not None else 0.0)
             if canvas.h >= 5 and d.get("moon") is not None and d["live"]:
-                txt = f"moon {d['moon_name']} {d['moon'] * 100:.0f}%"
-                for lab, key in (("rise", "moonrise"), ("set", "moonset")):
-                    if d.get(key) is not None:
-                        txt += f" {lab} {d[key] // 60 % 24:02d}:{d[key] % 60:02d}"
+                times = "".join(f" {lab} {d[key] // 60 % 24:02d}:{d[key] % 60:02d}"
+                                for lab, key in (("rise", "moonrise"), ("set", "moonset")) if d.get(key) is not None)
+                txt = f"moon {d['moon_name']} {d['moon'] * 100:.0f}%{times}"
+                if len(txt) > canvas.w:                       # narrow: the times win over the phase's name
+                    txt = f"moon {d['moon'] * 100:.0f}%{times}"
                 canvas.text(0, 3, txt, W.C_DIM, max_w=canvas.w)
             return
         d = self.values(view)

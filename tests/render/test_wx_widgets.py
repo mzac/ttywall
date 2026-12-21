@@ -330,3 +330,16 @@ def test_new_strike_pulses_then_stops():
     assert old.pixel_motion(mk(lightning_time=T0 - 600).view("wx"), ENV, 100.0) == 0.0
     a, b = (box.render_pixels(v, ENV, 300, 320, 0), box.render_pixels(v, ENV, 300, 320, 0))
     assert a.size == (300, 320) and b.size == (300, 320)
+
+
+def test_pulse_needs_motion_and_narrow_moon_line_keeps_times():
+    box = WX.WxBox("lightning", OPT)
+    v = mk(lightning_time=T0 - 5).view("wx")
+    still = box.render_pixels(v, ENV, 300, 320, 100.6)       # never asked for motion (motion: off): no bright frame
+    plain = WX.WxBox("lightning", OPT).render_pixels(v, ENV, 300, 320, 100.6)
+    assert still.tobytes() == plain.tobytes()
+    box.pixel_motion(v, ENV, 100.0)
+    assert box.render_pixels(v, ENV, 300, 320, 100.6).tobytes() != plain.tobytes()
+    _, out = text("sun_arc", mk(moonrise_ts=int(T0) - 3 * 3600, moonset_ts=int(T0) + 9 * 3600), 40, 8)
+    line = out.split("\n")[3]
+    assert "rise" in line and "set" in line and line.rstrip().endswith(":00")

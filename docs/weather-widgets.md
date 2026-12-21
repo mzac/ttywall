@@ -89,7 +89,8 @@ Set 2 (#565) shares the look of the weather scene (the scene's icons, moon and r
 
 `sun_arc` takes its times from `sunrise_ts`/`sunset_ts` (or `sunrise`/`sunset`) facts, else from the options `latitude` and
 `longitude`. The moon's rise and set times under the phase come from `moonrise_ts`/`moonset_ts` facts, else are worked out
-from the same place (to about 15 minutes); without either they are left out. `forecast_strip` takes `mode` (`daily` |
+from the same place (to about 15 minutes); without either they are left out. In the text version a narrow box drops the
+phase's name to keep the times. `forecast_strip` takes `mode` (`daily` |
 `hourly`), `count` and `step` like `forecast`. Only `lightning` moves: a strike that falls while it is shown pulses the
 outline of its ring for 8 seconds (two frames a second; a strike already older than 30 s when first seen does not pulse;
 off with the display's `motion: off`). The others redraw when the data changes (the sun once a minute).

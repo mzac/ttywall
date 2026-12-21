@@ -300,7 +300,7 @@ def sun_arc(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
         a.text(mx, my + mr + 62, str(d.get("moon_name") or ""), a.fit(str(d.get("moon_name") or ""), 20, 150), pal.label, "ms")
         for k, (key, lab) in enumerate((("moonrise", "rise"), ("moonset", "set"))):
             if d.get(key) is not None:
-                a.text(mx, my + mr + 98 + 28 * k, f"{lab} {_hm(d[key])}", 24, SC.MOON, "ms")
+                a.text(714, my + mr + 92 + 24 * k, f"{lab} {_hm(d[key])}", 21, SC.MOON, "rs")   # clear of the arc
     return a.done()
 
 
