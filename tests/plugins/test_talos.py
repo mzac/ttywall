@@ -637,7 +637,7 @@ async def test_sidecar_writes_an_unexpected_error_as_failed_instead_of_crashing(
 
 def test_watch_argv_is_allow_listed():
     argv = build_argv("talosctl", "/c", CP1, "services", None, watch=True)
-    assert argv[-5:] == ["services", "--watch", "-o", "json"][-5:] or argv[-4:] == ["--watch", "-o", "json"][-4:] or "--watch" in argv
+    assert argv[-5:] == ["get", "services", "--watch", "-o", "json"]
     build_argv("talosctl", "/c", CP1, "machinestatus", "192.0.2.5", watch=True)
     for res in ("members", "etcdmembers", "extensions", "addressstatus"):
         with pytest.raises(ForbiddenCommand):
@@ -669,3 +669,21 @@ async def test_watch_wakes_the_poll(tal, monkeypatch):
         await h.sessions.close()
     assert not tal.violations
     assert any("--watch" in c for c in tal.calls())
+
+
+async def test_a_watch_that_keeps_failing_backs_off(monkeypatch):
+    delays: list[float] = []
+
+    async def fail(self, ctx, node, resource, wake):
+        raise TalosctlError("node down")
+
+    async def sleep(d):
+        delays.append(d)
+        if len(delays) >= 6:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(T.TalosPlugin, "_watch_once", fail)
+    monkeypatch.setattr(T.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await T.TalosPlugin()._watch(None, CP1, "services", asyncio.Event())
+    assert delays == [20.0, 40.0, 80.0, 160.0, 300.0, 300.0]

@@ -94,8 +94,10 @@ class FakeTalos:
 
     @property
     def violations(self) -> list[list[str]]:
-        return [c for c in self.calls() if not (len([x for x in c if x != "--watch"]) in (8, 10)
-                                 and [x for x in c if x != "--watch"][-4] == "get" and c[-2:] == ["-o", "json"])]
+        def ok(c: list[str]) -> bool:
+            plain = [x for x in c if x != "--watch"]
+            return len(c) - len(plain) <= 1 and len(plain) in (8, 10) and plain[-4] == "get" and c[-2:] == ["-o", "json"]
+        return [c for c in self.calls() if not ok(c)]
 
     def break_config(self) -> None:
         self.config.write_text("renewed-elsewhere\n")

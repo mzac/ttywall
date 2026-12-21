@@ -132,4 +132,4 @@ Per poll (30 s) and node: `machinestatus`, `services`, `volumestatus` (+ `addres
 That is about 3 to 4 `talosctl` runs per node, at most 2 at a time, each a short gRPC call. Not a stream unless `watch` is on: then one long
 `talosctl get <resource> --watch -o json` runs per node for `machinestatus`, `services` and `volumestatus` (read-only, same
 allow-list check, nothing else can be streamed); any change after the initial documents polls at once (changes within 1 s
-are collected into one poll), restarts of a stream wait 10 s, and the regular poll stays as the fallback. Ignored with `summary_path`. `Test` reads `machinestatus` of the first node.
+are collected into one poll), a stream that ended is started again after 10 s (doubling up to 5 min while it keeps ending within a minute, e.g. a node that is down), and the regular poll stays as the fallback. With a pasted talosconfig, the temporary copy a stream needs is deleted as soon as talosctl answers. Ignored with `summary_path`. `Test` reads `machinestatus` of the first node.

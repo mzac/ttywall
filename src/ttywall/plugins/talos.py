@@ -36,6 +36,8 @@ WATCH_RESOURCES = ("machinestatus", "services", "volumestatus")
 WATCH_GRACE = 2.0  # seconds after a stream starts in which the initial documents are not changes
 WATCH_DEBOUNCE = 1.0  # seconds a burst of changes is collected before one poll
 WATCH_RESTART = 10.0  # seconds before a stream that ended is started again
+WATCH_RESTART_MAX = 300.0  # a stream that keeps ending quickly is retried less and less often, up to this
+WATCH_STABLE = 60.0  # a stream that ran this long counts as healthy: the next restart waits WATCH_RESTART again
 BINARY_PATTERN = r"^(talosctl|/[^\x00]*/talosctl)$"
 NODE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,252}$"
 NODE_RE = re.compile(NODE_PATTERN)  # an address or host name; never starts with '-'
@@ -360,15 +362,20 @@ class TalosPlugin(Plugin):
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _watch(self, ctx: Context, node: str, resource: str, wake: asyncio.Event) -> None:
-        """Keep one ``get <resource> --watch`` stream per node; set ``wake`` on every change (never raises)."""
+        """Keep one ``get <resource> --watch`` stream per node; set ``wake`` on every change (never raises).
+        A stream that ends quickly (node down, credential rejected: the poll reports those) is restarted with a
+        doubling delay, so a broken node does not start three talosctl every 10 s."""
+        delay = WATCH_RESTART
         while True:
+            started = time.monotonic()
             try:
                 await self._watch_once(ctx, node, resource, wake)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001  a stream that cannot start is only a missing speed-up: the poll reports
                 pass
-            await asyncio.sleep(WATCH_RESTART)
+            delay = WATCH_RESTART if time.monotonic() - started >= WATCH_STABLE else min(delay * 2, WATCH_RESTART_MAX)
+            await asyncio.sleep(delay)
 
     async def _watch_once(self, ctx: Context, node: str, resource: str, wake: asyncio.Event) -> None:
         cfg = ctx.config
@@ -395,6 +402,8 @@ class TalosPlugin(Plugin):
                 chunk = await proc.stdout.read(65536)
                 if not chunk:
                     return
+                if tmp is not None:  # talosctl has read the pasted credential: keep no copy on disk while streaming
+                    Path(tmp, "talosconfig").unlink(missing_ok=True)
                 buf += chunk.decode("utf-8", "replace")
                 if len(buf) > MAX_OUTPUT:
                     return
