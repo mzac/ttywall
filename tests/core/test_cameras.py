@@ -109,7 +109,7 @@ async def test_smallest_interval_wins_and_restarts_the_generator():
         assert p.started == [("a", 5.0), ("a", 2.0)]
         h.want("cam", "a", 100000)            # clamped; the smaller one still wins
         h.want("cam", "a", 0.0001)
-        await until(lambda: p.started[-1][1] == 0.5)
+        await until(lambda: p.started[-1][1] == 0.1)
         h.fclock.t += 31                       # the small wants lapse, a new one stays
         h.want("cam", "a", 4)
         h.reap()

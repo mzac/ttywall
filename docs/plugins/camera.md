@@ -111,7 +111,7 @@ form above, or a mapping with **per-camera settings** (all optional):
         - cams/Driveway
         - camera: cams/Porch       # <source>/<camera>; or give source: and camera: separately
           label: Porch             # the name shown (default: the source's name for the camera)
-          interval: 5              # 0.5-60 seconds, only for this tile (and for its full-screen view)
+          interval: 5              # 0.5-60 seconds (0.1 with video, below), only for this tile (and for its full-screen view)
           fit: fill                # fit | fill, for this tile
           rotate: 90               # 0 | 90 | 180 | 270 degrees clockwise (a camera mounted sideways)
           crop: [10, 20, 50, 50]   # x, y, width, height in percent of the (rotated) picture: zoom into an area
@@ -264,3 +264,20 @@ Boxes and camera pages share the fetch of a camera.
 With `monitor: false` (the default) the source makes no problems of its own. A camera shows `STALE m:ss` (picture dimmed) when its last good picture is older than `max(10 s, 5 x interval)`, and
 the tile says "no picture" with the redacted reason when there never was one. Errors back off from 1 s to 60 s; the last
 good picture stays until it is forgotten.
+
+## Smooth video (opt-in, one camera)
+
+A camera page with exactly one camera can ask for up to 10 pictures a second with `video: true` (YAML or import):
+
+```yaml
+      scene: cameras
+      cameras: [cams/Driveway]
+      video: true
+      interval: 0.2        # 0.1 to 3600; without video the least is 0.5
+```
+
+It is the same picture path as everything else, so the display's `fps` and `bandwidth` caps still apply and the rate
+falls back when they are spent: raise them on the display for video (a still scene needs 200 to 400 kB/s at 10 pictures
+a second at 1080p, a busy one 1 to 2 MB/s; `resolution: half` quarters it). Snapshot cameras keep one picture a second
+at most; RTSP cameras with the `stream` mode can use it, at about one core on the server. A page with several cameras and
+`video` is refused. Numbers and limits: `docs/design/camera-video.md`.
