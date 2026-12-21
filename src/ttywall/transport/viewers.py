@@ -868,6 +868,7 @@ class ViewerRegistry:
             self.prune_unknown_displays()
         crit = self._bell_crit()
         cache: dict[tuple, Grid] = {}
+        bodies: dict[tuple, Any] = {}  # page bodies shared by displays that differ only in header/footer/banner (#543)
         for v in list(self._viewers.values()):
             self._bell_tick(v, now, crit)
             ov = v.cam_override
@@ -940,6 +941,8 @@ class ViewerRegistry:
                     kw: dict[str, Any] = {} if penv is None else {"pixels": penv}
                     if scroll:  # a box the keyboard scrolled is drawn for this display alone
                         kw["scroll"] = dict(scroll)
+                    if self._render is _default_render:
+                        kw["bodies"] = bodies
                     grid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info, **kw)
                     remap = theme.remap()
                     grid = themes.recolour(grid, remap)

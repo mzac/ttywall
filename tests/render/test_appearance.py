@@ -241,3 +241,14 @@ def test_page_default_is_checked_on_write():
 
     with pytest.raises(ConfigError):
         build_config({"pages": {"p": {"appearance": {"border": "wavy"}, "boxes": []}}})
+
+
+@pytest.mark.parametrize("profile", [XTERM, LINUX, LINUX_BLOCKS], ids=lambda p: p.name)
+def test_golden_all_styles_240x67(profile):
+    """Every border style on one 240x67 page, per profile (#543): the font-dependent fallbacks show here."""
+    boxes = [{"widget": "k8s.nodes", "at": [i % 3, i // 3, 1, 1], "title": st.upper(),
+              "appearance": {"border": st, "accent": "cyan"}} for i, st in enumerate(STYLES)]
+    boxes.append({"widget": "problems", "at": [1, 2, 2, 1], "appearance": {"border": "heavy"}})
+    s = store_for(boxes, sev=Severity.WARN, grid=(3, 3))
+    g = render_page(s, "p", 240, 67, profile, 0, info(now=s.clock(), page_name="p", page_count=1))
+    check_golden(f"appearance_styles_{profile.name}_240x67", g)
