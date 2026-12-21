@@ -13,6 +13,7 @@ elevation and range reach facts, items and widgets; the position itself is never
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import time
@@ -298,24 +299,30 @@ class SatellitesPlugin(Plugin):
         if err:
             facts["refresh_error"] = err
         if obs is not None:
-            self._update_passes(obs, now, hours, min_el, per, int(cfg.get("max_passes") or 12))
+            await self._update_passes(obs, now, hours, min_el, per, int(cfg.get("max_passes") or 12))
             facts["passes"] = [self._pass_fact(p) for p in self._passes if p.set > now]
             items += self._announce(cfg, now)
         return Snapshot(items=tuple(items), facts=facts)
 
-    def _update_passes(self, obs: orb.Observer, now: float, hours: float, min_el: float, per: int, maxn: int) -> None:
-        sig = (len(self._sats), self._fetched, hours, min_el, per, maxn)
+    async def _update_passes(self, obs: orb.Observer, now: float, hours: float, min_el: float, per: int, maxn: int) -> None:
+        sig = (obs, len(self._sats), self._fetched, hours, min_el, per, maxn)
         live = [p for p in self._passes if p.set > now]
         if sig == self._passes_sig and now - self._passes_at < PASS_RECOMPUTE_S and len(live) == len(self._passes):
             return
         if sig == self._passes_sig and now - self._passes_at < PASS_RECOMPUTE_S:
             self._passes = live  # a pass ended: drop it, the next recompute adds what came into range
             return
-        found: list[orb.Pass] = []
-        for s in self._sats:
-            found += orb.find_passes(s, obs, now, hours, min_el, per)
-        found.sort(key=lambda p: p.rise)
-        self._passes = found[:maxn]
+        sats = list(self._sats)
+
+        def search() -> list[orb.Pass]:
+            found: list[orb.Pass] = []
+            for s in sats:
+                found += orb.find_passes(s, obs, now, hours, min_el, per)
+            found.sort(key=lambda p: p.rise)
+            return found[:maxn]
+
+        # up to a few seconds of CPU with hundreds of satellites over 72 h: off the event loop
+        self._passes = await asyncio.get_running_loop().run_in_executor(None, search)
         self._passes_at, self._passes_sig = now, sig
 
     @staticmethod
@@ -337,7 +344,7 @@ class SatellitesPlugin(Plugin):
                 continue
             out.append(Item(f"pass/{p.norad}", f"{p.name} pass", sev,
                             f"{_hms(p.rise, now)} to rise, peak {p.max_el:.0f} deg" + (", visible" if p.visible else ""),
-                            since=p.rise, labels={"kind": "pass", "norad": str(p.norad), "rise": str(int(p.rise)),
+                            labels={"kind": "pass", "norad": str(p.norad), "rise": str(int(p.rise)),
                                                   "max_el": f"{p.max_el:.0f}", "visible": "1" if p.visible else ""}))
         return out
 

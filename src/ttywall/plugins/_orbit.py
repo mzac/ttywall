@@ -241,16 +241,19 @@ class Pass:
     peak_az: float
     set_az: float
     visible: bool  # observer in darkness (Sun below 6 degrees) and the satellite sunlit at the peak
-    arc: tuple[tuple[int, int], ...]  # (azimuth, elevation) every ARC_STEP seconds, whole degrees
+    arc: tuple[tuple[int, int], ...]  # (azimuth, elevation) every ARC_STEP seconds (at most ARC_MAX points), whole degrees
 
 
 STEP = 30.0
+BACK_COARSE = 136  # 5 min steps after the first 20 min: half a day back in all
 ARC_STEP = 30.0
+BACK_COARSE = 136  # 5 min steps after the first 20 min: half a day back in all
+ARC_MAX = 60  # most arc points per pass
 
 
 def _bisect(sat: Sat, obs: Observer, lo: float, hi: float, level: float, rising: bool) -> float:
-    """The time in [lo, hi] where the elevation crosses ``level`` (to about a second)."""
-    for _ in range(6):
+    """The time in [lo, hi] where the elevation crosses ``level`` (to about half a second)."""
+    for _ in range(max(1, math.ceil(math.log2(max(hi - lo, 1.0) / 0.5)))):
         mid = (lo + hi) / 2
         e = elevation(sat, mid, obs)
         above = e is not None and e >= level
@@ -279,14 +282,17 @@ def find_passes(sat: Sat, obs: Observer, t0: float, hours: float, min_el: float 
     if prev is None:
         return out
     rise: float | None = None
-    if prev >= 0:  # in progress: walk back to the rise (a pass lasts under 20 minutes)
-        back = t0
-        for _ in range(40):
-            e = elevation(sat, back - STEP, obs)
+    if prev >= 0:  # in progress: walk back to the rise (30 s steps for 20 min, then 5 min steps: a MEO pass lasts hours)
+        back, ok = t0, False
+        for i in range(40 + BACK_COARSE):
+            dt = STEP if i < 40 else 300.0
+            e = elevation(sat, back - dt, obs)
             if e is None or e < 0:
+                rise, ok = _bisect(sat, obs, back - dt, back, 0.0, True), True
                 break
-            back -= STEP
-        rise = _bisect(sat, obs, back - STEP, back, 0.0, True)
+            back -= dt
+        if not ok:
+            rise = None  # above for half a day (geostationary): no pass to report
     while t < end and len(out) < limit:
         nt = t + STEP
         cur = elevation(sat, nt, obs)
@@ -306,18 +312,19 @@ def find_passes(sat: Sat, obs: Observer, t0: float, hours: float, min_el: float 
 
 def _summarise(sat: Sat, obs: Observer, rise: float, setting: float) -> Pass:
     pts: list[tuple[float, float, float]] = []  # (t, az, el)
+    step = max(ARC_STEP, (setting - rise) / ARC_MAX)  # a long (MEO) pass keeps a short arc
     t = rise
     while t < setting:
         ae = _az_el(sat, t, obs)
         if ae:
             pts.append((t, ae[0], ae[1]))
-        t += ARC_STEP
+        t += step
     ae = _az_el(sat, setting, obs)
     if ae:
         pts.append((setting, ae[0], max(0.0, ae[1])))
     best = max(pts, key=lambda p: p[2]) if pts else (rise, 0.0, 0.0)
     # refine the peak around the best sample
-    lo, hi = max(rise, best[0] - ARC_STEP), min(setting, best[0] + ARC_STEP)
+    lo, hi = max(rise, best[0] - step), min(setting, best[0] + step)
     for _ in range(12):
         a, b = lo + (hi - lo) / 3, hi - (hi - lo) / 3
         ea, eb = elevation(sat, a, obs), elevation(sat, b, obs)

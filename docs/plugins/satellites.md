@@ -44,7 +44,8 @@ source (SGP4 stays good for days): the facts carry `refresh_error`, and once the
 `stale_days` (default 7) the row `elements/stale` turns **warn**, because the predictions drift. When nothing is on hand
 a failed fetch fails the source in the usual way (grey `unknown`, back-off). Passes are computed over `hours` (default
 24) ahead for every satellite with a peak of at least `min_elevation` (default 10 degrees) and refreshed every 15
-minutes; positions every poll (10 s).
+minutes (off the event loop); positions every poll (10 s). A pass in progress is listed from its real rise, also a
+long one of a satellite in a higher orbit; a satellite that stays above the horizon (geostationary) has no passes.
 
 A pass is **visible** when the Sun is more than 6 degrees below your horizon and the satellite is in sunlight at its
 peak (cylindrical Earth shadow). Brightness (magnitude) is not computed.

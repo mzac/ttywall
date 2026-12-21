@@ -121,6 +121,23 @@ def test_passes_are_consistent():
     assert abs(again.rise - ps[0].rise) < 2 and abs(again.set - ps[0].set) < 2
 
 
+def test_long_and_endless_passes():
+    obs = orb.Observer(45.0, 10.0, 0.0)
+    # a MEO satellite (GPS-like, two orbits a day) is above for hours: a pass in progress keeps its real rise
+    gps = orb.sat_from_omm(omm("MEO", 4000, 55.0, 10.0, 10.0, 2.0056))
+    ps = orb.find_passes(gps, obs, T0, 24, 10.0, 5)
+    assert ps and max(p.set - p.rise for p in ps) > 3 * 3600
+    assert all(len(p.arc) <= orb.ARC_MAX + 2 for p in ps)
+    p = max(ps, key=lambda q: q.rise)
+    again = orb.find_passes(gps, obs, (p.rise + p.set) / 2, 12, 0.0, 1)[0]
+    assert abs(again.rise - p.rise) < 2 and abs(again.set - p.set) < 2
+    # a geostationary one never rises or sets: no pass, no made-up rise
+    geo = orb.sat_from_omm(omm("GEO", 3000, 0.05, 0.0, 0.0, 1.0027))
+    under = orb.Observer(45.0, orb.fix(geo, T0, None).lon, 0.0)
+    assert orb.fix(geo, T0, under).el > 30
+    assert orb.find_passes(geo, under, T0, 24, 0.0, 3) == []
+
+
 def test_tle_text_errors_and_two_line_form():
     assert orb.sats_from_tle_text(TLE5.split("\n", 1)[1])[0].name == "SAT 5"
     with pytest.raises(orb.OrbitError):
@@ -197,6 +214,7 @@ async def test_alert_for_visible_pass_appears_and_clears(cs):
         snap = await h.plugin.poll(h.ctx)
         passes = [i for i in snap.items if i.labels["kind"] == "pass"]
         assert passes and all(i.severity is Severity.WARN for i in passes)
+        assert all(i.since is None or i.since <= clock.t for i in passes)  # never a start in the future
         soon = min(p["rise"] for p in snap.facts["passes"])
         clock.t = soon + 30 * 3600  # long after: only later passes count, none in the window means none announced
         h.plugin._passes = []
