@@ -63,5 +63,7 @@ Facts for value widgets and rules: `version`, `free_bytes`, `free_gb`, `users`, 
 
 ## Request rate
 
-One `GET` every 5 minutes (the interval can be changed). The serverinfo call is not cheap on big servers, so keep
+One `GET` every 5 minutes (the interval can be changed). With `updates` on (the default) the request asks for the
+app and update parts too (`skipApps=false&skipUpdate=false`; Nextcloud 25 and later leave them out otherwise),
+which makes it a little slower; with `updates: false` they are skipped. The serverinfo call is not cheap on big servers, so keep
 the interval at a minute or more.

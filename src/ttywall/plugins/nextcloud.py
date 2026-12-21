@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SourceView
 from ttywall.plugin_api import SizeHints, TermProfile
-from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_YELLOW, KpiTile, ProblemsWidget, draw_tile_grid,
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_YELLOW, KpiTile, ProblemsWidget, draw_tile_grid,
                                      fmt_num, meter_row, notice, threshold_severity)
 
 PATH = "/ocs/v2.php/apps/serverinfo/api/v1/info"
@@ -90,7 +90,11 @@ class NextcloudPlugin(Plugin):
         else:
             raise AuthError("set the serverinfo token, or a username with an app password")
         base = str(ctx.config["url"]).rstrip("/")
-        async with ctx.http().get(f"{base}{PATH}", params={"format": "json"}, headers=headers) as r:
+        # serverinfo leaves out the app and update parts unless asked (skipApps/skipUpdate default to true since
+        # Nextcloud 25); older versions ignore the parameters. Without updates shown there is no need to ask.
+        skip = "false" if ctx.config.get("updates", True) else "true"
+        params = {"format": "json", "skipApps": skip, "skipUpdate": skip}
+        async with ctx.http().get(f"{base}{PATH}", params=params, headers=headers) as r:
             if r.status in (401, 403, 997):
                 raise AuthError(f"Nextcloud rejected the credentials (HTTP {r.status})")
             if r.status != 200:
@@ -122,7 +126,8 @@ class NextcloudPlugin(Plugin):
         items: list[Item] = []
         free = system.get("freespace")
         free_b = _num(free)
-        if isinstance(free, (int, float)) and not isinstance(free, bool) and free >= 0:
+        has_free = isinstance(free, (int, float)) and not isinstance(free, bool) and free >= 0
+        if has_free:
             sev = threshold_severity(free_b, warn_gb * GB or None, crit_gb * GB or None, "below")
             items.append(Item("storage/free", "Nextcloud free space", sev,
                               f"{fmt_bytes(free_b)} free" if sev is Severity.OK else f"only {fmt_bytes(free_b)} free",
@@ -144,8 +149,8 @@ class NextcloudPlugin(Plugin):
         mem_t, mem_f = _num(system.get("mem_total")) * 1024, _num(system.get("mem_free")) * 1024
         swap_t, swap_f = _num(system.get("swap_total")) * 1024, _num(system.get("swap_free")) * 1024
         facts = {
-            "version": version, "free_bytes": free_b if free is not None else None,
-            "free_gb": round(free_b / GB, 2) if free is not None else None,
+            "version": version, "free_bytes": free_b if has_free else None,
+            "free_gb": round(free_b / GB, 2) if has_free else None,
             "update_available": bool(core.get("available")), "update_version": core_new,
             "app_updates": app_updates, "apps_installed": int(_num(apps.get("num_installed"))),
             "users": int(_num(storage.get("num_users"))), "files": int(_num(storage.get("num_files"))),
@@ -185,7 +190,7 @@ class SummaryWidget:
         tiles = [KpiTile("free space", fmt_bytes(free) if free is not None else "?", fg),
                  KpiTile("active 24h", str(f["active_24h"]), number=str(f["active_24h"])),
                  KpiTile("users", str(f["users"]), number=str(f["users"])),
-                 KpiTile("updates", str(n), C_DIM if n else C_GREEN, dim=not n),
+                 KpiTile("updates", str(n), C_CYAN if n else C_GREEN, number=str(n)),
                  KpiTile("active 5 min", str(f["active_5m"]), number=str(f["active_5m"])),
                  KpiTile("files", fmt_num(f["files"]))]
         draw_tile_grid(canvas, tiles, min_w=14, size=self.size)

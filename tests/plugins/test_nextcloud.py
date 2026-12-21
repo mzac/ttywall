@@ -78,11 +78,11 @@ async def test_free_space_thresholds_appear_and_clear(nc):
 async def test_updates_are_info_and_can_be_off(nc):
     s = nc.data["nextcloud"]["system"]
     s["apps"]["num_updates_available"] = 3
-    s["update"] = {"available": True, "version": "30.0.5"}
+    s["update"] = {"lastupdatedat": 1700000000, "available": True, "available_version": "30.0.5"}
     k = by_key(await poll(nc))
     assert k["update/apps"].severity is Severity.INFO and "3 app updates" in k["update/apps"].detail
     assert k["update/core"].severity is Severity.INFO and "30.0.5" in k["update/core"].detail
-    assert "update/core" not in by_key(await poll(nc, updates=False))
+    assert not {"update/core", "update/apps"} & set(by_key(await poll(nc, updates=False)))
     s["apps"]["num_updates_available"] = 0
     s["update"] = {"available": False}
     assert set(by_key(await poll(nc))) == {"storage/free"}
@@ -182,7 +182,7 @@ async def test_widget_golden_frames(nc):
     s = nc.data["nextcloud"]["system"]
     s["freespace"] = 6 * GB
     s["apps"]["num_updates_available"] = 2
-    s["update"] = {"available": True, "version": "30.0.5"}
+    s["update"] = {"lastupdatedat": 1700000000, "available": True, "available_version": "30.0.5"}
     view = view_of(await poll(nc))
     for name in ("summary", "system", "problems"):
         check_golden(f"nextcloud_{name}", NextcloudPlugin.widgets[name]({}), view)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 from typing import Any
 
 from aiohttp import web
@@ -49,4 +50,11 @@ class FakeNextcloud(FakeBase):
             return web.Response(text=self.raw, content_type="application/json")
         if request.path != PATH or request.headers.get("OCS-APIRequest") != "true":
             return web.json_response({"error": "not found"}, status=404)
-        return web.json_response({"ocs": {"meta": {"status": "ok", "statuscode": 200}, "data": self.data}})
+        data = copy.deepcopy(self.data)
+        system = data.get("nextcloud", {}).get("system", {})
+        # Like serverinfo since Nextcloud 25: apps and update info only when asked for (both skipped by default).
+        if request.query.get("skipApps", "true") != "false":
+            system.pop("apps", None)
+        if request.query.get("skipUpdate", "true") != "false" and isinstance(system.get("update"), dict):
+            system["update"] = {"lastupdatedat": system["update"].get("lastupdatedat", 0)}
+        return web.json_response({"ocs": {"meta": {"status": "ok", "statuscode": 200}, "data": data}})
