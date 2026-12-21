@@ -28,6 +28,34 @@
       try { localStorage.setItem('ttywall.checklist.dismissed', '1'); } catch (e) { /* not kept */ }
     });
   }
+  // info tips in the hand-written forms (#560): a label's data-tip or title, or the static field-help span inside it, becomes the
+  // same (i) button the generated forms have, placed after the label text (the label keeps naming its control through for=)
+  function labelTips() {
+    var n = 0;
+    function make(text, name) {
+      var id = 'stip-' + (++n), body = document.createElement('span'), w = document.createElement('span'), b = document.createElement('button');
+      body.className = 'info-tip'; body.setAttribute('role', 'tooltip'); body.id = id; body.textContent = text;
+      w.className = 'info-wrap'; b.type = 'button'; b.className = 'info'; b.textContent = 'i';
+      b.setAttribute('aria-label', 'About ' + name); b.setAttribute('aria-describedby', id);
+      w.appendChild(b); w.appendChild(body); return w;
+    }
+    [].forEach.call(document.querySelectorAll('label'), function (l) {
+      if (l.querySelector('.info-wrap')) return;
+      var span = [].filter.call(l.querySelectorAll('span.field-help'), function (x) { return !x.id; })[0];
+      var text = l.getAttribute('data-tip') || (span ? span.textContent.trim() : '') || l.getAttribute('title') || '';
+      if (!text) return;
+      var first = [].filter.call(l.childNodes, function (c) { return c.nodeType === 3 && c.textContent.trim(); })[0];
+      if (!first) return;
+      var name = first.textContent.trim().replace(/\s+/g, ' ').slice(0, 60);
+      // a button is labelable: without for= the label would name the (i) button instead of its own control
+      var ctl = l.querySelector('input:not([type=hidden]), select, textarea');
+      if (!l.htmlFor && ctl) { if (!ctl.id) ctl.id = 'stip-ctl-' + (n + 1); l.htmlFor = ctl.id; }
+      first.parentNode.insertBefore(make(text, name), first.nextSibling);
+      if (span) span.remove();
+      l.removeAttribute('title'); l.removeAttribute('data-tip');
+    });
+  }
+  labelTips();
   // an info tip: a button with the text in a tooltip; hover and focus show it through CSS, a click or tap toggles it
   document.addEventListener('click', function (e) {
     var b = e.target.closest ? e.target.closest('button.info') : null;

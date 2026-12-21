@@ -232,7 +232,7 @@ def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[A
 
 def help_lines(mode: str, *, chooser: bool, display: str, dashboard: str, page: int, pages: int, client: str,
                rows_key: Sequence[tuple[str, str]], page_rows: Sequence[tuple[str, str, bool, bool]] = (),
-               page_note: str = "", goto_key: str = "G") -> list[Any]:
+               page_note: str = "", goto_key: str = "G", web: str = "") -> list[Any]:
     """``page_rows``: one ``(title, keys, current, too_small)`` per page of the dashboard, in order (#575)."""
     lines: list[Any] = []
     for k, what in rows_key:
@@ -259,4 +259,6 @@ def help_lines(mode: str, *, chooser: bool, display: str, dashboard: str, page: 
     lines.append(_kv("page", f"{page} of {pages}"))
     lines.append(_kv("client", client or "-"))
     lines.append(_kv("server", f"ttywall {__version__}"))
+    if web:
+        lines.append(_kv("web interface", sanitize(web)))
     return lines

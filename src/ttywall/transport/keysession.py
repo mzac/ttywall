@@ -1542,7 +1542,8 @@ class Keyboard:
             lines = O.help_lines(ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                  display=v.label or v.display_id, dashboard=d.id if d else "", page=page_no,
                                  pages=pages, client=v.client, page_rows=self.page_rows(v, ks.cfg),
-                                 page_note=self.page_note(v, ks, now), goto_key=K.key_text(self.goto_key(v, ks.cfg) or K.GOTO_DEFAULT),
+                                 page_note=self.page_note(v, ks, now), web=v.web_url,
+                                 goto_key=K.key_text(self.goto_key(v, ks.cfg) or K.GOTO_DEFAULT),
                                  rows_key=K.key_help(
                                      ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                      custom=K.custom_help(self.bindings(v, ks.cfg)), goto_key=self.goto_key(v, ks.cfg)))

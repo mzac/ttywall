@@ -21,7 +21,7 @@
 <h2>General</h2>
 {% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> These settings are managed by the configuration file (its <code>general:</code> section or a top-level <code>timezone:</code> key). To edit them here, delete those from the file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the values again).</p>{% endif %}
 <form id="general-form" data-doc="{{ general|tojson|forceescape }}" data-locked="{{ 'yes' if general_locked or readonly else 'no' }}" data-secrets="{{ general_secrets|tojson|forceescape }}" data-metrics-from="{{ metrics_token_from or '' }}" novalidate>
-<label>Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
+<label data-tip="A name for this installation. MQTT topics and Home Assistant device names use the Instance setting under MQTT.">Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
 <label>Find a time zone <input id="g-tzfilter" type="search" placeholder="for example Europe or Toronto" autocomplete="off" aria-controls="g-timezone" aria-describedby="g-tzcount"></label>
 <label>Time zone (IANA name)
 <select id="g-timezone">
@@ -37,9 +37,9 @@
 <label class="inline"><input type="checkbox" id="g-header_seconds" checked> seconds in the header clock</label>
 <label class="inline"><input type="checkbox" id="g-header_spinner"> activity spinner next to the clock (| / - \)</label>
 <label class="inline"><input type="checkbox" id="g-selfsource"> built-in source "self" (ttywall's own health and the collector table)</label>
-<label class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
-<label>Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
-<label>Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>
+<label data-tip="Only for a test on a trusted network: displays normally need TLS." class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
+<label data-tip="A signed-in browser is signed out after this long without use.">Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
+<label data-tip="The longest a sign-in lasts, however often it is used.">Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>
 <fieldset><legend>Sign-in from a reverse proxy</legend>
 <label class="inline"><input type="checkbox" id="g-pa_enabled"> believe the proxy's user and groups headers</label>
 <p class="note">Off by default. The headers count only from addresses in TTYWALL_TRUSTED_PROXIES (a server setting, not changeable here). Turn this on only when the server is reachable through that proxy alone, and the proxy removes these headers from incoming requests. A user without a listed group is not signed in; local sign-in stays available.</p>
@@ -62,10 +62,10 @@
 <label>Administrator groups (one per line) <textarea id="g-oidc_admin_groups" rows="2"></textarea></label>
 <label>Viewer groups (one per line) <textarea id="g-oidc_viewer_groups" rows="2"></textarea></label>
 <label class="inline"><input type="checkbox" id="g-oidc_create_users" checked> create a user on first sign-in</label>
-<label>Redirect address (only if the one derived from the address bar is wrong) <input id="g-oidc_redirect_url" maxlength="512"></label>
+<label data-tip="Normally derived from the address bar; set it only behind a proxy that changes the address.">Redirect address (only if the one derived from the address bar is wrong) <input id="g-oidc_redirect_url" maxlength="512"></label>
 <label>Button text <input id="g-oidc_button_label" maxlength="60" placeholder="single sign-on"></label>
 </fieldset>
-<label>Token for /metrics (16 or more characters, no spaces) <input id="g-metrics_token" type="password" autocomplete="new-password" minlength="16" maxlength="512" placeholder="blank: unchanged"></label>
+<label data-tip="Prometheus sends it as a bearer token to /metrics. Empty: /metrics stays open to the network it is reachable on.">Token for /metrics (16 or more characters, no spaces) <input id="g-metrics_token" type="password" autocomplete="new-password" minlength="16" maxlength="512" placeholder="blank: unchanged"></label>
 <p class="note" id="g-metrics_token-state" role="status"></p>
 <p><button type="submit">Save general settings</button> <button type="button" id="g-metrics-clear">Remove the metrics token</button></p>
 </form>
@@ -77,14 +77,14 @@
 {% if mqtt_from_supervisor %}<p class="note">Home Assistant app: ttywall uses the MQTT broker registered with the Supervisor. Settings saved here replace it at once; remove them to go back to the Supervisor's broker.</p>{% endif %}
 {% if mqtt_locked %}<p class="warn"><span class="lock">&#128274;</span> The MQTT settings are managed by the configuration file (its <code>mqtt:</code> section, for example the bootstrap file mounted at <code>/config/ttywall.yaml</code>). To manage MQTT here instead, delete the <code>mqtt:</code> section from that file (ttywall notices within seconds): the file-managed copy is removed and this form unlocks (enter the broker again).</p>{% endif %}
 <form id="mqtt-form" data-doc="{{ mqtt|tojson|forceescape }}" data-locked="{{ 'yes' if mqtt_locked or readonly else 'no' }}" data-secrets="{{ mqtt_secrets|tojson|forceescape }}" novalidate>
-<label>Broker host <input id="m-host" placeholder="mqtt.example.net"></label>
+<label data-tip="The MQTT broker of Home Assistant. Empty: MQTT is off.">Broker host <input id="m-host" placeholder="mqtt.example.net"></label>
 <label>Port <input id="m-port" type="number" min="1" max="65535" placeholder="1883"></label>
 <label class="inline"><input type="checkbox" id="m-tls"> TLS</label>
 <label>CA file (optional) <input id="m-ca_file"></label>
 <label>User name <input id="m-username" autocomplete="off"></label>
 <label>Password <input id="m-password" type="password" autocomplete="new-password" placeholder=""><span class="dim" id="m-password-state"></span></label>
-<label>Discovery prefix <input id="m-discovery_prefix" placeholder="homeassistant"></label>
-<label>Instance <input id="m-instance" placeholder="ttywall"></label>
+<label data-tip="The prefix Home Assistant listens on for discovery (default homeassistant).">Discovery prefix <input id="m-discovery_prefix" placeholder="homeassistant"></label>
+<label data-tip="Part of the topics and device identifiers: change it only to run several ttywall servers on one broker.">Instance <input id="m-instance" placeholder="ttywall"></label>
 <p class="note" id="mqtt-test-result" role="status"></p>
 <p><button type="submit">Save MQTT</button> <button type="button" id="mqtt-test" title="connect once with what is in the form, then disconnect">Test</button> <button type="button" id="mqtt-clear-password">Clear stored password</button> <button type="button" id="mqtt-disable">Remove MQTT settings</button></p>
 </form>
@@ -122,8 +122,8 @@
 <h3>Schedule</h3>
 <form id="backup-schedule" novalidate>
 <label class="inline"><input type="checkbox" id="bs-enabled"> make a backup every day</label>
-<label>At (HH:MM, in the time zone of General: {{ current_timezone }}) <input id="bs-time" placeholder="03:00" maxlength="5"></label>
-<label>Keep the last <input id="bs-keep" type="number" min="1" max="365"> scheduled backups</label>
+<label data-tip="A daily backup is made at this time.">At (HH:MM, in the time zone of General: {{ current_timezone }}) <input id="bs-time" placeholder="03:00" maxlength="5"></label>
+<label data-tip="Older scheduled backups are deleted; backups you made by hand are kept.">Keep the last <input id="bs-keep" type="number" min="1" max="365"> scheduled backups</label>
 <p><button type="submit">Save schedule</button></p>
 </form>
 <h3>Restore</h3>

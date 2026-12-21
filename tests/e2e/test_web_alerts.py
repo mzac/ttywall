@@ -264,7 +264,9 @@ def test_alerts_tabs(srv, size):
             for t in ("overrides", "rules"):
                 ps = pg.locator(f"#tab-{t} p.dim")
                 assert ps.count() == 1 and len(ps.inner_text()) < 120
-            body = pg.evaluate("document.body.textContent")
+            # the info tips (#560) hold the longer explanations: only the text always on the page counts
+            body = pg.evaluate("(() => { const c = document.body.cloneNode(true);"
+                               " c.querySelectorAll('.info-tip').forEach(t => t.remove()); return c.textContent; })()")
             assert "stored default" not in body and "this moment" not in body
 
             # 10. phone: no sideways page scroll, every control named

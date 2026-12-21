@@ -130,6 +130,7 @@ class Viewer:
     vt_sent: bool | None = None  # the console-switching lock last sent to the client (#272); None: not yet
     label: str = ""
     client: str = ""
+    web_url: str = ""  # the address the display connected to: the help overlay shows it as the web interface (#560)
     client_hello: dict = field(default_factory=dict)  # the hello as kept (sha256, build, caps, gfx): update tracking (#154)
     # screensaver (#89): the running saver (None = the dashboard shows), the style it was asked for, since when the
     # display has had nothing to attend to (None = something does), the next frame time, bytes sent lately, and a

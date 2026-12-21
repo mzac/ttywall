@@ -515,6 +515,9 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
         for w, factory in sorted((getattr(cls, "widgets", {}) or {}).items()):
             out.append({"widget": f"{p.id}.{w}", "source": p.id, "title": f"{p.id} {w}",
                         **PL.size_chars(f"{p.id}.{w}", hints)})
+            doc = " ".join((getattr(factory, "__doc__", "") or "").split())
+            if doc:  # the widget help in the page editor (#560): the first sentence of what the widget says about itself
+                out[-1]["about"] = doc.split(". ")[0][:240]
             schema = getattr(factory, "options_schema", None)
             if isinstance(schema, Mapping):
                 out[-1]["options_schema"] = schema

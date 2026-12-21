@@ -642,3 +642,9 @@ button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; 
 #wall-screen { display: block; width: max-content; max-width: none; padding: 0; border: 0; overflow: hidden; line-height: 1.15; font-size: 12px; }
 #wall-meter { position: absolute; padding: 0; border: 0; margin: 0; width: max-content; visibility: hidden; font-size: 12px; line-height: 1.15; white-space: pre; }
 .wall-acts { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 9rem; }
+
+.pe-whelp { margin: .3rem 0; }
+.pe-whelp summary { cursor: pointer; }
+.pe-whelp-opts dt { font-family: monospace; margin-top: .3rem; }
+.pe-whelp-opts dd { margin: 0 0 0 1rem; }
+.pe-whelp-pre { max-width: 100%; overflow-x: auto; }
