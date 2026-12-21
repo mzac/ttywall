@@ -39,6 +39,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | `notice` (an update is available) | info (`notice`) |
 | `warning` (an indexer is unavailable, a client is slow) | warn (`warning`) |
 | `error` (no download client, missing root folder) | crit (`error`) |
+| any other type (one a newer release adds) | warn |
 | Wrong API key (HTTP 401/403) | `auth failed`, not retried quickly |
 | Application not reachable or answering something else | the source is `failed`: an unknown problem, last data stays with its age |
 
@@ -50,7 +51,7 @@ in the order the application lists them). A healthy application publishes no ite
 
 | Widget | Shows |
 |---|---|
-| `health` | One row per health check, worst first: severity word, check name, message. Option `max` (rows). Renders from 40x8 |
+| `health` | One row per health check, worst first: severity word, check name, message. With no failing check it says `all checks pass` and the version. Option `max` (rows). Renders from 40x8 |
 
 ## Request rate
 

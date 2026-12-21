@@ -112,10 +112,25 @@ async def test_unreachable_is_failed(arr):
 
 
 async def test_malformed_answer_raises_nothing_invented(arr):
-    for raw in ("<html>oops</html>", '{"a": 1}', '[{"source": "X"}]', '[{"source": "X", "type": "weird"}]', "[1]"):
+    for raw in ("<html>oops</html>", '{"a": 1}', '[{"source": "X"}]', "[1]"):
         arr.raw = raw
         with pytest.raises(ValueError):
             await poll(arr)
+
+
+async def test_unknown_health_type_is_a_warning(arr):
+    arr.set_health("NewCheck", "Critical", "something new")
+    assert [(i.key, i.severity) for i in (await poll(arr)).items] == [("health/NewCheck", Severity.WARN)]
+
+
+def test_widget_healthy_says_so():
+    from tests.plugins.harness import render
+    from ttywall.core.state import Snapshot
+    from ttywall.render.term import LINUX
+
+    grid = render(ServarrPlugin.widgets["health"]({}), view_of(Snapshot(items=(), facts={"version": "4.0"})), 40, 8,
+                  LINUX)
+    assert "all checks pass" in str(grid)
 
 
 async def test_secret_never_leaks(arr, caplog):

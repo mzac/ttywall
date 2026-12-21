@@ -1,7 +1,7 @@
 === 40x8 linux-blocks ===
 CRIT  DownloadClientCheck  No download …
-WARN  IndexerStatusCheck  Indexers unav…
-INFO  UpdateCheck  Update available
+WARN  IndexerStatusCheck   Indexers una…
+INFO  UpdateCheck          Update avail…
 
 
 
@@ -18,8 +18,8 @@ INFO  UpdateCheck  Update available
 7777777777777777777777777777777777777777
 === 40x8 linux ===
 CRIT  DownloadClientCheck  No download …
-WARN  IndexerStatusCheck  Indexers unav…
-INFO  UpdateCheck  Update available
+WARN  IndexerStatusCheck   Indexers una…
+INFO  UpdateCheck          Update avail…
 
 
 
@@ -36,8 +36,8 @@ INFO  UpdateCheck  Update available
 7777777777777777777777777777777777777777
 === 40x8 xterm ===
 CRIT  DownloadClientCheck  No download …
-WARN  IndexerStatusCheck  Indexers unav…
-INFO  UpdateCheck  Update available
+WARN  IndexerStatusCheck   Indexers una…
+INFO  UpdateCheck          Update avail…
 
 
 
@@ -54,8 +54,8 @@ INFO  UpdateCheck  Update available
 7777777777777777777777777777777777777777
 === 80x24 linux-blocks ===
 CRIT  DownloadClientCheck  No download client is available
-WARN  IndexerStatusCheck  Indexers unavailable due to failures: Indexer A
-INFO  UpdateCheck  Update available
+WARN  IndexerStatusCheck   Indexers unavailable due to failures: Indexer A
+INFO  UpdateCheck          Update available
 
 
 
@@ -104,8 +104,8 @@ INFO  UpdateCheck  Update available
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 linux ===
 CRIT  DownloadClientCheck  No download client is available
-WARN  IndexerStatusCheck  Indexers unavailable due to failures: Indexer A
-INFO  UpdateCheck  Update available
+WARN  IndexerStatusCheck   Indexers unavailable due to failures: Indexer A
+INFO  UpdateCheck          Update available
 
 
 
@@ -154,8 +154,8 @@ INFO  UpdateCheck  Update available
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 xterm ===
 CRIT  DownloadClientCheck  No download client is available
-WARN  IndexerStatusCheck  Indexers unavailable due to failures: Indexer A
-INFO  UpdateCheck  Update available
+WARN  IndexerStatusCheck   Indexers unavailable due to failures: Indexer A
+INFO  UpdateCheck          Update available
 
 
 
@@ -204,8 +204,8 @@ INFO  UpdateCheck  Update available
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 240x67 linux-blocks ===
 CRIT  DownloadClientCheck  No download client is available
-WARN  IndexerStatusCheck  Indexers unavailable due to failures: Indexer A
-INFO  UpdateCheck  Update available
+WARN  IndexerStatusCheck   Indexers unavailable due to failures: Indexer A
+INFO  UpdateCheck          Update available
 
 
 

@@ -63,17 +63,24 @@ class HealthWidget:
         self.max = int((options or {}).get("max") or 0) or None
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        if canvas.w <= 0 or canvas.h <= 0:
+            return
         items = sorted(view.items, key=lambda i: (-int(i.severity), i.title))[: self.max]
         if not items:
-            canvas.text(0, 0, "no data", GREY)
+            if "version" in view.facts:  # polled, and the application reports no failing check
+                canvas.text_ellipsis(0, 0, f"OK    all checks pass (version {view.facts['version']})", canvas.w, GREEN)
+            else:
+                canvas.text(0, 0, "no data", GREY)
             return
+        # one column for the check names, so the messages line up
+        tw = max(0, min(24, max(len(i.title) for i in items), canvas.w - 6))
         for y, it in enumerate(items[: canvas.h]):
             canvas.text(0, y, WORDS.get(it.severity, "?").ljust(5), SEV_COLOUR.get(it.severity, GREY),
                         bold=it.severity >= Severity.WARN)
-            x = 6
-            x += canvas.text_ellipsis(x, y, it.title, max(0, min(24, canvas.w - x)), WHITE)
+            canvas.text_ellipsis(6, y, it.title, tw, WHITE)
+            x = 6 + tw + 2
             if it.detail and canvas.w - x > 8:
-                canvas.text_ellipsis(x + 2, y, it.detail, canvas.w - x - 2, GREY)
+                canvas.text_ellipsis(x, y, it.detail, canvas.w - x, GREY)
 
 
 class ServarrPlugin(Plugin):
@@ -110,7 +117,9 @@ class ServarrPlugin(Plugin):
             for h in health:
                 src = str(h["source"])
                 n = seen[src] = seen.get(src, 0) + 1  # one source can report several messages
-                sev = Severity.parse(mapping[h["type"]])
+                kind = str(h["type"]).lower()
+                # a type a newer release adds is shown as a warning rather than failing the whole source
+                sev = Severity.parse(mapping[kind]) if kind in mapping else Severity.WARN
                 items.append(Item(key=f"health/{src}" + (f"/{n}" if n > 1 else ""), title=src,
                                   severity=sev, detail=str(h.get("message", ""))[:80],
                                   labels={"kind": "health", "app": app}))
