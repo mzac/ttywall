@@ -164,7 +164,10 @@ class RedminePlugin(Plugin):
                         opened.timestamp(), title, person)
 
     async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str]) -> T.QueueResult:
-        params = parse_filter(q.query)
+        try:
+            params = parse_filter(q.query)
+        except ValueError:  # check_config refuses it on save; a bootstrap file may still carry one
+            return T.QueueResult(q, error="bad filter")
         if not any(k == "sort" for k, _ in params):
             params.append(("sort", "created_on:asc"))
         params += [("limit", "1" if q.count_only else str(q.max)), ("offset", "0")]
@@ -191,13 +194,7 @@ class RedminePlugin(Plugin):
         results = []
         taken: set[str] = set()
         for q in queues:
-            try:
-                res = await self._queue(ctx, q, o, pmap)
-            except ValueError as e:
-                if "filter" in str(e) or "parameter" in str(e):
-                    res = T.QueueResult(q, error="bad filter")
-                else:
-                    raise
+            res = await self._queue(ctx, q, o, pmap)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
