@@ -1035,9 +1035,13 @@ class ViewerRegistry:
         msgs = tuple(m for m in self.store.messages.active(now) if any(m.matches(d, b) for d, b in targets))
         if mode != "banner":
             return msgs, ()
-        if lead.msg_dismissed:
-            lead.msg_dismissed &= {m.id for m in msgs}
-        live = [m for m in msgs if m.id not in lead.msg_dismissed]
+        # dismissed on the wall = dismissed on any connected member: a member (the lead too) that reconnects comes back
+        # with an empty set and must not bring a put-away banner back on every screen
+        ids = {m.id for m in msgs}
+        dismissed = set().union(*(m.msg_dismissed for m in members)) & ids if members else lead.msg_dismissed & ids
+        for m in members or [lead]:
+            m.msg_dismissed = set(dismissed)
+        live = [m for m in msgs if m.id not in dismissed]
         flash_ok = not no_flash and self.store.flashing_enabled and not self.store.is_muted
         lead.msg_banner = banner_for(live, now, flash_ok=flash_ok)
         for m in members:  # ``x`` on any member of the wall reaches the banner (dismissed for the whole wall)

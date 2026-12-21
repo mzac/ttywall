@@ -20,7 +20,8 @@ the one render, so they stay in step.
 - Bezel: `bezel: {cols: N, rows: N}` hides N cells between two screens side by side (or on top of each other), so a
   line that crosses a bezel keeps its shape.
 - Dismiss: `x` (or Esc) on any member puts the banner away on the whole wall, so every member still draws the same
-  rows. A page key on a member changes nothing and leaves the banner alone.
+  rows; it stays away when a member (the lead too) reconnects. A page key on a member does not put the banner away
+  (on the lead it changes the wall's page, on the other members nothing).
 - Mixed sizes and profiles: members may have different sizes and fonts (a `linux` console next to an `xterm`
   terminal); the page is rendered once for each terminal profile in use at the combined size, and every member gets its
   own slice.

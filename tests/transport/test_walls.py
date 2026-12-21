@@ -205,3 +205,19 @@ def test_members_of_mixed_sizes_and_profiles_each_get_their_slice():
     assert (r.v["d1"].last_grid.cols, r.v["d1"].last_grid.rows) == (30, 10)
     assert (r.v["d2"].last_grid.cols, r.v["d2"].last_grid.rows) == (50, 14)
     assert "WALLBOX" in "\n".join(r.text("d1"))
+
+
+def test_a_dismissed_banner_stays_away_when_the_lead_reconnects():
+    r = Rig(cfg(w={"grid": [["d1", "d2"]]}), ["d1", "d2"])
+    r.store.messages.post("hello wall")
+    r.pass_(1.0)
+    r.reg.dismiss_message(r.v["d2"], r.v["d2"].msg_banner[5])
+    r.pass_(1.0)
+    r.reg.remove(r.v["d1"])
+    r.pass_(1.0)
+    r.join("d1")  # a fresh session of the lead: nothing dismissed on it yet
+    r.pass_(1.0)
+    assert not any("hello wall" in row for row in r.text("d1") + r.text("d2"))
+    r.store.messages.post("second note")
+    r.pass_(1.0)
+    assert any("second note" in row for row in r.text("d1") + r.text("d2"))  # a new message still shows
