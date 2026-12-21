@@ -279,6 +279,17 @@ async def test_alert_range_limits_emergencies(fake, run):
     assert "emergency/a00001" not in by_key(await run(alert_range=10).poll())
 
 
+async def test_watch_list_matches_and_resolves(fake, run):
+    assert not [k for k in by_key(await run().poll()) if k.startswith("watch/")]
+    snap = await run(watch=["a00001", "tst2*", "type:zzzz"]).poll()
+    k = by_key(snap)
+    assert k["watch/a00001"].severity is Severity.INFO and "a00001" in k["watch/a00001"].detail
+    assert "watch/a00002" in k and "watch/a00003" not in k
+    k = by_key(await run(watch=["tst2*"], severity={"watch": "warn"}).poll())
+    assert k["watch/a00002"].severity is Severity.WARN
+    assert not [x for x in by_key(await run(watch=["hex:nothere"]).poll()) if x.startswith("watch/")]
+
+
 async def test_fr24_feeder_health(fake, run):
     cfg = {"fr24feed_url": fake.url}
     s = by_key(await run(**cfg).poll())["feeder/fr24"]
