@@ -31,6 +31,13 @@ from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_Y
 
 # COSI resources the plugin may read (design 1.1). Nothing else, ever.
 ALLOWED_RESOURCES = ("machinestatus", "services", "members", "etcdmembers", "addressstatus", "volumestatus", "extensions")
+# Resources that may be streamed with ``--watch``: a change on them wakes the poll (the poll still reads the data).
+WATCH_RESOURCES = ("machinestatus", "services", "volumestatus")
+WATCH_GRACE = 2.0  # seconds after a stream starts in which the initial documents are not changes
+WATCH_DEBOUNCE = 1.0  # seconds a burst of changes is collected before one poll
+WATCH_RESTART = 10.0  # seconds before a stream that ended is started again
+WATCH_RESTART_MAX = 300.0  # a stream that keeps ending quickly is retried less and less often, up to this
+WATCH_STABLE = 60.0  # a stream that ran this long counts as healthy: the next restart waits WATCH_RESTART again
 BINARY_PATTERN = r"^(talosctl|/[^\x00]*/talosctl)$"
 NODE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,252}$"
 NODE_RE = re.compile(NODE_PATTERN)  # an address or host name; never starts with '-'
@@ -52,11 +59,12 @@ class TalosctlError(Exception):
     """talosctl failed for a reason other than credentials."""
 
 
-def build_argv(binary: str, config: str, node: str, resource: str, endpoint: str | None = None) -> list[str]:
+def build_argv(binary: str, config: str, node: str, resource: str, endpoint: str | None = None,
+               watch: bool = False) -> list[str]:
     argv = [binary, "--talosconfig", config, "--nodes", node]
     if endpoint:
         argv += ["--endpoints", endpoint]
-    argv += ["get", resource, "-o", "json"]
+    argv += ["get", resource] + (["--watch"] if watch else []) + ["-o", "json"]
     check_argv(argv, binary)
     return argv
 
@@ -66,7 +74,7 @@ def check_argv(argv: Sequence[Any], binary: str) -> None:
     if not isinstance(argv, (list, tuple)):
         raise ForbiddenCommand("not an argument list")
     a = list(argv)
-    if not all(isinstance(x, str) for x in a) or len(a) not in (9, 11):
+    if not all(isinstance(x, str) for x in a) or len(a) not in (9, 10, 11, 12):
         raise ForbiddenCommand("unexpected shape")
     if a[0] != binary or not re.fullmatch(BINARY_PATTERN, binary):
         raise ForbiddenCommand("the program must be talosctl")
@@ -78,9 +86,12 @@ def check_argv(argv: Sequence[Any], binary: str) -> None:
     if not NODE_RE.fullmatch(node):
         raise ForbiddenCommand("bad node")
     if rest[0] == "--endpoints":
-        if len(rest) != 6 or not NODE_RE.fullmatch(rest[1]):
+        if len(rest) < 6 or not NODE_RE.fullmatch(rest[1]):
             raise ForbiddenCommand("bad endpoint")
         rest = rest[2:]
+    # ``get <resource> -o json`` or the read-only stream ``get <resource> --watch -o json`` (watched: WATCH_RESOURCES)
+    if len(rest) == 5 and rest[2] == "--watch" and rest[1] in WATCH_RESOURCES:
+        rest = rest[:2] + rest[3:]
     if len(rest) != 4 or rest[0] != "get" or rest[1] not in ALLOWED_RESOURCES or rest[2:] != ["-o", "json"]:
         raise ForbiddenCommand(f"not an allowed read command: {' '.join(rest)[:40]}")
 
@@ -197,6 +208,11 @@ class TalosPlugin(Plugin):
                             "x-ttywall": {"order": 7, "group": "Problems", "unit": "%"}},
             "command_timeout": {"type": "integer", "minimum": 2, "default": 20, "title": "Command timeout",
                                 "x-ttywall": {"order": 8, "group": "Connection", "unit": "s", "advanced": True}},
+            "watch": {"type": "boolean", "default": False, "title": "Watch for changes",
+                      "description": "Also stream machine status, services and volumes with talosctl get --watch (read "
+                                     "only): a change polls at once; the regular poll stays as the fallback. One long "
+                                     "talosctl per node and resource; ignored with a sidecar summary",
+                      "x-ttywall": {"order": 8, "group": "Connection", "advanced": True}},
             "slow_every": {"type": "integer", "minimum": 1, "default": 10, "title": "Slow resources every",
                            "description": "Extensions change rarely: read them every N polls",
                            "x-ttywall": {"order": 9, "group": "Connection", "advanced": True}},
@@ -320,6 +336,96 @@ class TalosPlugin(Plugin):
             return parse_documents(out.decode("utf-8", "replace"))
         except ValueError:
             raise ValueError(f"unexpected talosctl output for {resource}") from None
+
+    # -- watching (talosctl get <resource> --watch: read-only COSI stream) --------------------------------------
+
+    async def collect(self, ctx: Context):  # type: ignore[override]
+        if not ctx.config.get("watch") or ctx.config.get("summary_path"):
+            async for snap in super().collect(ctx):
+                yield snap
+            return
+        wake = asyncio.Event()
+        tasks = [asyncio.ensure_future(self._watch(ctx, n, r, wake))
+                 for n in self._nodes(ctx) for r in WATCH_RESOURCES]
+        try:
+            while True:
+                wake.clear()
+                yield await self.poll(ctx)
+                try:
+                    await asyncio.wait_for(wake.wait(), ctx.interval)
+                    await asyncio.sleep(WATCH_DEBOUNCE)  # collect a burst into one poll
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _watch(self, ctx: Context, node: str, resource: str, wake: asyncio.Event) -> None:
+        """Keep one ``get <resource> --watch`` stream per node; set ``wake`` on every change (never raises).
+        A stream that ends quickly (node down, credential rejected: the poll reports those) is restarted with a
+        doubling delay, so a broken node does not start three talosctl every 10 s."""
+        delay = WATCH_RESTART
+        while True:
+            started = time.monotonic()
+            try:
+                await self._watch_once(ctx, node, resource, wake)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001  a stream that cannot start is only a missing speed-up: the poll reports
+                pass
+            delay = WATCH_RESTART if time.monotonic() - started >= WATCH_STABLE else min(delay * 2, WATCH_RESTART_MAX)
+            await asyncio.sleep(delay)
+
+    async def _watch_once(self, ctx: Context, node: str, resource: str, wake: asyncio.Event) -> None:
+        cfg = ctx.config
+        binary = str(cfg.get("binary") or "talosctl")
+        pasted = self._pasted(ctx)
+        tmp: str | None = None
+        proc = None
+        try:
+            if pasted is None:
+                config = str(cfg["talosconfig_path"])
+            else:
+                tmp = tempfile.mkdtemp(prefix="ttywall-talos-")
+                config = os.path.join(tmp, "talosconfig")
+                fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(pasted)
+            argv = build_argv(binary, config, node, resource, (cfg.get("endpoints") or [None])[0], watch=True)
+            proc = await asyncio.create_subprocess_exec(
+                *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                env={"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": "/nonexistent"})
+            assert proc.stdout is not None
+            started, buf, dec = time.monotonic(), "", json.JSONDecoder()
+            while True:
+                chunk = await proc.stdout.read(65536)
+                if not chunk:
+                    return
+                if tmp is not None:  # talosctl has read the pasted credential: keep no copy on disk while streaming
+                    Path(tmp, "talosconfig").unlink(missing_ok=True)
+                buf += chunk.decode("utf-8", "replace")
+                if len(buf) > MAX_OUTPUT:
+                    return
+                buf = buf.lstrip()
+                while buf:
+                    try:
+                        _, j = dec.raw_decode(buf)
+                    except ValueError:
+                        break  # an incomplete document: wait for more
+                    buf = buf[j:].lstrip()
+                    if time.monotonic() - started >= WATCH_GRACE:
+                        wake.set()
+        finally:
+            if proc is not None and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            if tmp is not None:
+                Path(tmp, "talosconfig").unlink(missing_ok=True)
+                try:
+                    Path(tmp).rmdir()
+                except OSError:
+                    pass
 
     # -- collecting ------------------------------------------------------------------------------------------
 

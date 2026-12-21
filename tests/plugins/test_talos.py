@@ -633,3 +633,57 @@ async def test_sidecar_writes_an_unexpected_error_as_failed_instead_of_crashing(
 
     doc = await collect_once(Boom(), None, ["192.0.2.11"], 1.0)
     assert doc["error"]["kind"] == "failed" and "KeyError" in doc["error"]["message"] and "data" not in doc
+
+
+def test_watch_argv_is_allow_listed():
+    argv = build_argv("talosctl", "/c", CP1, "services", None, watch=True)
+    assert argv[-5:] == ["get", "services", "--watch", "-o", "json"]
+    build_argv("talosctl", "/c", CP1, "machinestatus", "192.0.2.5", watch=True)
+    for res in ("members", "etcdmembers", "extensions", "addressstatus"):
+        with pytest.raises(ForbiddenCommand):
+            build_argv("talosctl", "/c", CP1, res, None, watch=True)
+    for bad in (["talosctl", "--talosconfig", "/c", "--nodes", CP1, "get", "services", "--watch", "-w", "-o", "json"],
+                ["talosctl", "--talosconfig", "/c", "--nodes", CP1, "get", "--watch", "services", "-o", "json"],
+                ["talosctl", "--talosconfig", "/c", "--nodes", CP1, "reboot", "services", "--watch", "-o", "json"]):
+        with pytest.raises(ForbiddenCommand):
+            check_argv(bad, "talosctl")
+
+
+async def test_watch_wakes_the_poll(tal, monkeypatch):
+    monkeypatch.setattr(T, "WATCH_GRACE", 0.0)
+    monkeypatch.setattr(T, "WATCH_DEBOUNCE", 0.05)
+    tal.save()
+    h = mk(tal, watch=True, nodes=[CP1])
+    h.ctx.interval = 300.0  # only a watch event can produce a second snapshot in time
+    gen = h.plugin.collect(h.ctx)
+    try:
+        first = await asyncio.wait_for(gen.__anext__(), 20)
+        assert by_key(first)[f"node/{CP1}"].severity is Severity.OK
+        await asyncio.sleep(0.5)  # streams are up
+        tal.node(CP1)["ready"] = False
+        tal.save()
+        second = await asyncio.wait_for(gen.__anext__(), 20)
+        assert by_key(second)[f"node/{CP1}"].severity is not Severity.OK
+    finally:
+        await gen.aclose()
+        await h.sessions.close()
+    assert not tal.violations
+    assert any("--watch" in c for c in tal.calls())
+
+
+async def test_a_watch_that_keeps_failing_backs_off(monkeypatch):
+    delays: list[float] = []
+
+    async def fail(self, ctx, node, resource, wake):
+        raise TalosctlError("node down")
+
+    async def sleep(d):
+        delays.append(d)
+        if len(delays) >= 6:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(T.TalosPlugin, "_watch_once", fail)
+    monkeypatch.setattr(T.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await T.TalosPlugin()._watch(None, CP1, "services", asyncio.Event())
+    assert delays == [20.0, 40.0, 80.0, 160.0, 300.0, 300.0]
