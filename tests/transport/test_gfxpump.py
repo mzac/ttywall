@@ -467,3 +467,14 @@ def test_a_sweep_slowed_by_cpu_logs_the_hint_once_and_reports_slow(caplog):
         t[0] = 10.0
         p._adapt()
     assert p.stats()["slow"] and caplog.text.count("saves CPU") == 1
+
+
+def test_cheap_afterglow_follows_the_load_with_hysteresis():
+    class Sc:
+        cheap_fade = False
+    p = GfxPump.__new__(GfxPump)
+    p.scene, p._last_img, p.session = Sc(), 1, None
+    for load, want in ((0.05, False), (0.3, True), (0.15, True), (0.05, False)):
+        p._load = load
+        p._set_cheap_fade()
+        assert p.scene.cheap_fade is want
