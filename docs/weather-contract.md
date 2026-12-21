@@ -51,7 +51,7 @@ Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` 
 
 Which source fills what (first wave): `weatherflow` the observation, statistics and history fields (with `mode: both|api` also `hourly`, `daily`, `condition`, `condition_code` from the Tempest forecast, and the fact `forecast_credit`); `weather`
 (Open-Meteo) temperature, feels like, humidity, pressure, wind, cloud cover, condition, today's high/low and rain,
-`hourly` and `daily`; `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
+`hourly` and `daily`; `metno` (MET Norway) temperature, dew point, humidity, pressure, wind and direction, cloud cover, condition, today's high/low and rain, `hourly` and `daily` (no pressure history, so no tendency); `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
 gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
 units the entity reports, and with `weather_sensors` it fills fields from sensor entities (a station integrated in Home
 Assistant: Ecowitt, Davis, Netatmo, Ambient, ...; docs/plugins/homeassistant.md).
@@ -72,4 +72,4 @@ A source without pressure history leaves them blank.
 
 Not done yet: the page editor greying out widgets a source cannot feed (`weather_fields` is declared; only the
 professional panels use it, through `widgets_for`; the weather scene has no editor form), the tendency code for the
-Home Assistant source, the other adapters (Ecowitt, Davis, Ambient, Netatmo, met.no, NWS, `mqtt_topic` mappings).
+Home Assistant source, the other adapters (Ecowitt, Davis, Ambient, Netatmo, NWS as a forecast source, `mqtt_topic` mappings).
