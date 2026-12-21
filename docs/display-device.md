@@ -651,7 +651,7 @@ most mini PCs; a Raspberry Pi without a speaker is silent. The bell never rings 
 problems that were already open when the display connected. The client must be new enough to list `bell` in its hello (the
 Displays page shows "update available" when it is not).
 
-Pattern (#543, `displays.<id>.bell_pattern: {count: 3, every: 60, max: 10}`, also `PUT /displays/{id}/assignment`): BELs per ring (1-5), seconds between repeats in mode `repeat` (10-3600) and rings per episode (1-50); missing parts keep the defaults shown.
+Pattern (#543, Displays > Settings > Alerts "BELs per ring", "Repeat every", "At most", or `displays.<id>.bell_pattern: {count: 3, every: 60, max: 10}`, also `PUT /displays/{id}/assignment`; empty fields keep the defaults): BELs per ring (1-5), seconds between repeats in mode `repeat` (10-3600) and rings per episode (1-50); missing parts keep the defaults shown.
 
 Quiet hours (Displays > Settings > "Quiet hours", `displays.<id>.bell_quiet: {from: "22:00", to: "07:00", mode: off|once}`, in
 the server's time zone): inside the window the bell is off, or with `mode: once` it rings once and does not repeat. A

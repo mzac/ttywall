@@ -3120,6 +3120,8 @@
         var ssn = (info.effective && info.effective.screensaver) || null;
         $('assign-ss-info').textContent = visible('0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.' +
           (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
+        var bp = info.bell_pattern || {}, bpDef = { count: 3, every: 60, max: 10 };
+        ['count', 'every', 'max'].forEach(function (k) { $('assign-bp-' + k).value = bp[k] != null && bp[k] !== bpDef[k] ? bp[k] : ''; });
         var bq = info.bell_quiet || {};
         $('assign-bq-from').value = bq.from || ''; $('assign-bq-to').value = bq.to || ''; $('assign-bq-mode').value = bq.mode || 'off';
         var eq = (info.effective && info.effective.bell_quiet) || null, ov = (info.effective && info.effective.bell_quiet_override) || [];
@@ -3314,7 +3316,7 @@
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
     // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
     // message are only the fallback for an answer without one
-    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', header: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_pattern: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', header: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
     function secOfError(e) {
       var f = e && e.field;
       if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
@@ -3366,6 +3368,7 @@
           blocked_by: $('assign-ss-acked').checked ? ['acked'] : null,
           allow_heavy: $('assign-ss-heavy').checked ? true : null,
           playlist: Array.prototype.filter.call(document.querySelectorAll('.assign-ss-pl'), function (c) { return c.checked; }).map(function (c) { return c.value; }) },
+        bell_pattern: (function () { var o = {}; ['count', 'every', 'max'].forEach(function (k) { var v = $('assign-bp-' + k).value.trim(); if (v !== '') o[k] = Number(v); }); return Object.keys(o).length ? o : null; })(),
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,

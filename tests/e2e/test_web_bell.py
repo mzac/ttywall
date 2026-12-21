@@ -41,6 +41,8 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             pg.select_option("#assign-bell", "repeat")
             pg.fill("#assign-bq-from", "22:00"); pg.fill("#assign-bq-to", "07:00")  # #256 quiet hours
             pg.select_option("#assign-bq-mode", "once")
+            assert [pg.input_value(f"#assign-bp-{k}") for k in ("count", "every", "max")] == ["", "", ""]  # #543: defaults
+            pg.fill("#assign-bp-count", "2"); pg.fill("#assign-bp-every", "30")
             pg.locator("#assign-bell").scroll_into_view_if_needed()
             shot(pg, f"bell-setting-{tag}")
             assert pg.evaluate(UNLABELLED) == []
@@ -54,6 +56,8 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             assert pg.input_value("#assign-bell") == "repeat"
             assert pg.input_value("#assign-bq-from") == "22:00" and pg.input_value("#assign-bq-to") == "07:00"
             assert pg.input_value("#assign-bq-mode") == "once"
+            assert pg.input_value("#assign-bp-count") == "2" and pg.input_value("#assign-bp-every") == "30"
+            assert pg.input_value("#assign-bp-max") == ""  # the default stays empty
             assert not pg.is_visible("#assign-bq-drop")  # #464: no override, no button
             assert "22:00 to 07:00" in pg.inner_text("#assign-bq-info")
         finally:
