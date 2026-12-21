@@ -14,7 +14,8 @@ from ttywall.render.cells import Grid
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
-    "propertyNames": {"pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+    # wall ids; never ``*_file``/``*_env`` (the settings treat such keys in a section as secret references)
+    "propertyNames": {"pattern": r"^(?!.*_(file|env)$)[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
     "additionalProperties": {
         "type": "object",
         "required": ["grid"],

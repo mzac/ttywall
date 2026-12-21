@@ -387,7 +387,17 @@ class SettingsStore:
                         if o.locked:
                             raise LockedError(f"{kind}/{o.id} names this page and is managed by the configuration file")
                         changed.append((kind, o, d))
+            walls = self.get_section("walls")  # a wall with a fixed page (#134)
+            wall_doc = json.loads(json.dumps(walls[0])) if walls and isinstance(walls[0], dict) else None
+            wall_ids = [w for w, d in (wall_doc or {}).items() if isinstance(d, dict) and d.get("page") == old]
+            if wall_ids:
+                if walls[1] == "file":
+                    raise LockedError("section 'walls' names this page and is managed by the configuration file")
+                for w in wall_ids:
+                    wall_doc[w]["page"] = new
             self.db.execute("UPDATE pages SET id=?, updated=? WHERE id=?", (new, time.time(), old))
+            if wall_ids:
+                self._put_section("walls", _norm(wall_doc), "ui")
             for sname, _ in self.secret_names("pages", old):  # the owner is part of what a value is encrypted with
                 try:
                     val = self.get_secret("pages", old, sname)
@@ -404,7 +414,7 @@ class SettingsStore:
             self._check()
             rev = self._committed(f"rename pages/{old} to {new}", actor)
         self._notify(rev)
-        return [f"{k}/{o.id}" for k, o, _ in changed]
+        return [f"{k}/{o.id}" for k, o, _ in changed] + [f"walls/{w}" for w in wall_ids]
 
     def delete_object(self, kind: str, oid: str, *, actor: str = "system", force: bool = False,
                       remove_boxes: bool = False) -> int:

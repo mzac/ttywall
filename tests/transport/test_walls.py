@@ -119,3 +119,49 @@ def test_only_changes_are_sent():
     n = len(r.out["d2"])
     r.pass_(0.2)
     assert len(r.out["d2"]) == n
+
+
+def test_without_the_lead_the_first_connected_member_drives_the_whole_wall():
+    r = Rig(cfg(w={"grid": [["d1", "d2", "d3"]]}), ["d2", "d3"])
+    r.v["d2"].page, r.v["d3"].page = "p2", "p1"
+    r.reg.command_page("d2", "p2")
+    r.pass_()
+    assert r.v["d2"].last_key[2] == r.v["d3"].last_key[2] == "p2"  # the same page on every member, not each one's own
+
+
+def test_a_message_for_one_member_keeps_the_boxes_lined_up():
+    """A message for any member shows once on the whole wall, so every member slices the same render (a banner on one
+    member's render alone would shift its rows against its neighbours)."""
+    r = Rig(cfg(w={"grid": [["d1", "d2"]]}), ["d1", "d2"])
+    r.store.messages.post("hello wall", target={"display": "d2"})
+    r.pass_(1.0)
+    assert r.v["d1"].last_key[:-2] == r.v["d2"].last_key[:-2]
+    a, b = r.text("d1"), r.text("d2")
+    assert any("hello wall" in row for row in a + b)
+    top = next(y for y in range(12) if "WALLBOX" in a[y])
+    assert "WALLBOX" not in b[top]
+    assert b[top].strip()[:1] in ("─", "-", "+", "┐", "═", "╗", "┌")  # the same box border row on the right half
+
+
+def test_wall_ids_and_page_rename(tmp_path):
+    from ttywall.config import validate_dict
+
+    with pytest.raises(ConfigError):
+        validate_dict({"walls": {"lobby_file": {"grid": [["d1"]]}}})  # would read as a secret reference
+    from ttywall.settings.process import ProcessSettings
+    from ttywall.settings.store import SettingsStore
+
+    st = SettingsStore.open(ProcessSettings(data_dir=str(tmp_path)))
+    for pid, doc in BASE["pages"].items():
+        st.put_object("pages", pid, doc, actor="t")
+    for did in ("d1", "d2"):
+        st.put_object("display_configs", did, {}, actor="t")
+    st.set_section("walls", {"w": {"grid": [["d1", "d2"]], "page": "p2"}}, actor="t")
+    with pytest.raises(ConfigError):
+        st.delete_object("display_configs", "d2", actor="t")  # still in the wall
+    assert "walls/w" in st.rename_page("p2", "second", actor="t")
+    assert st.get_section("walls")[0]["w"]["page"] == "second"
+    from types import SimpleNamespace
+    from ttywall.web.api_layout import page_usage
+
+    assert page_usage(SimpleNamespace(settings=st))["second"] == [{"kind": "wall", "id": "w", "detail": "wall w"}]

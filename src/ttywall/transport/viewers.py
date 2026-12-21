@@ -909,8 +909,7 @@ class ViewerRegistry:
                 msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
                 wall = W_.wall_of(self.config.walls, v.display_id) if self.config.walls else None
                 if wall is not None:  # #134: this display shows its slice of the wall's page (text)
-                    self._wall_send(v, wall, now, phase, theme, banner, msgs, cache, bodies,
-                                    no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False)
+                    self._wall_send(v, wall, now, phase, theme, cache, bodies)
                     continue
                 if self._screensaver(v, now, msgs, dstate, theme):
                     continue
@@ -1008,26 +1007,59 @@ class ViewerRegistry:
         sizes = {d: (v.cols, v.rows) for d in wall.members() if (v := self._viewers.get(d)) is not None}
         return W_.layout(wall, sizes)
 
-    def _wall_send(self, v: Viewer, wall: W_.Wall, now: float, phase: int, theme: themes.Theme, banner: tuple,
-                   msgs: tuple, cache: dict, bodies: dict, *, no_flash: bool) -> None:
+    def _wall_driver(self, wall: W_.Wall) -> Viewer | None:
+        """The member whose page, messages and flash setting the whole wall uses: the lead (top left) when it is
+        connected, else the first connected member in reading order. Every member renders the same page from the
+        same header and banner, so the boxes line up across the screens."""
+        for d in wall.members():
+            if (m := self._viewers.get(d)) is not None:
+                return m
+        return None
+
+    def _wall_messages(self, wall: W_.Wall, lead: Viewer, now: float, no_flash: bool) -> tuple[tuple, tuple]:
+        """Like ``_messages`` for the whole wall: a message for any member (or its dashboard) is shown once, as the
+        lead's ``messages`` setting says, so every member renders the same banner."""
+        from ttywall.core.messages import banner_for
+
+        c = self.config.displays.get(lead.display_id)
+        mode = c.messages if c else "banner"
+        lead.msg_banner = ()
+        if mode == "off":
+            return (), ()
+        targets = [(d, dash.id if (dash := self.dashboard_for(d)) else None) for d in wall.members()]
+        msgs = tuple(m for m in self.store.messages.active(now) if any(m.matches(d, b) for d, b in targets))
+        if mode != "banner":
+            return msgs, ()
+        if lead.msg_dismissed:
+            lead.msg_dismissed &= {m.id for m in msgs}
+        live = [m for m in msgs if m.id not in lead.msg_dismissed]
+        flash_ok = not no_flash and self.store.flashing_enabled and not self.store.is_muted
+        lead.msg_banner = banner_for(live, now, flash_ok=flash_ok)
+        return msgs, lead.msg_banner
+
+    def _wall_send(self, v: Viewer, wall: W_.Wall, now: float, phase: int, theme: themes.Theme,
+                   cache: dict, bodies: dict) -> None:
         """Draw the wall's page once at the combined size (shared by its members through ``cache``) and send ``v``
         its slice. Text only: a display in graphics mode shows the text version while it belongs to a wall."""
         if v.gfx_pump is not None or self._is_layer(v):
             self._gfx_stop(v)
             v.last_grid = None
         lay = self.wall_layout(wall)
-        lead = self._viewers.get(wall.lead)
-        page = wall.page or (lead.page if lead is not None else v.page)
+        lead = self._wall_driver(wall) or v
+        dp = self.store.policy.displays.get(lead.display_id)
+        no_flash = bool(dp and dp.never_flash) or self.store.display_state(lead.display_id).get("flash") is False
+        msgs, banner = self._wall_messages(wall, lead, now, no_flash)
+        page = wall.page or lead.page
         if lay is None or page not in self.config.pages:
             return
-        pages = self.pages_for(wall.lead)
+        pages = self.pages_for(lead.display_id)
         info = HeaderInfo(
             display_id=wall.id, page_name=page, page_index=pages.index(page) if page in pages else 0,
             page_count=len(pages), now=float(int(now)), timezone=self.config.timezone,
             time_format=self.config.time_format, header_clock=self.config.header_clock,
             header_date=self.config.header_date, header_seconds=self.config.header_seconds,
-            header_spinner=self.config.header_spinner, connected_since=(lead.connected_since if lead else 0) or None,
-            screen_on=True, rotating=bool(lead and lead.rotating), no_flash=no_flash,
+            header_spinner=self.config.header_spinner, connected_since=lead.connected_since or None,
+            screen_on=True, rotating=lead.rotating, no_flash=no_flash,
             screen_signal=self.store.policy.screen_signal, banner=banner, messages=msgs)
         key = ("wall", wall.id, page, lay.cols, lay.rows, v.profile.name, phase, info, theme.key)
         stamp = self.store.page_stamp(self._page_sources(page))

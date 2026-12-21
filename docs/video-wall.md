@@ -12,7 +12,11 @@ the one render, so they stay in step.
 - Size: the width of a grid column is the widest connected member in it, the height of a row the tallest. A column or row
   with no display connected takes the largest known size. Nothing is drawn while no member is connected.
 - Lead: the display at the top left. Its page drives the wall (page commands, rotation, dashboard of the lead). Set `page`
-  to pin a page instead. Pages and keys on the other members have no effect while they belong to a wall.
+  to pin a page instead. Pages and keys on the other members have no effect while they belong to a wall. While the lead
+  is not connected, the first connected member in reading order takes its place, so every member still shows the same
+  page.
+- Messages: a message for any member (or its dashboard) shows once across the whole wall, as the lead's
+  `displays.<id>.messages` setting says, so the boxes stay lined up across the screens.
 - Bezel: `bezel: {cols: N, rows: N}` hides N cells between two screens side by side (or on top of each other), so a
   line that crosses a bezel keeps its shape.
 - A member that disconnects leaves a hole: the others keep their slice, and the client's own DISCONNECTED screen
@@ -33,8 +37,11 @@ walls:
     enabled: true
 ```
 
-`ttywall config set walls ...`, `PUT /api/v1/settings/walls` (admin) or the YAML import. Every id in `grid` must be a
-configured or paired display, with the same number of displays in each row.
+`ttywall config set walls ...`, `PUT /api/v1/settings/walls` (admin) or the YAML import. Every id in `grid` must have
+an entry under `displays:` (an empty `wall-b: {}` is enough for a display that is only paired), with the same number of
+displays in each row. A display configuration that a wall still names cannot be deleted; renaming a page in the web
+interface also renames it in `walls.<id>.page`, and the page counts as used by the wall. Wall ids are letters, digits,
+`_`, `.` and `-` (up to 64), not ending in `_file` or `_env`.
 
 ## Left open
 
