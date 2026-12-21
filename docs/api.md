@@ -21,6 +21,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/auth/logout` | read | End the current session |
 | GET | `/auth/me` | read | The signed-in user, role and CSRF token |
 | GET | `/auth/methods` | none | Sign-in methods this instance offers |
+| GET | `/auth/oidc/callback` | none | Return address of the identity provider: checks the ID token, signs in, redirects |
+| GET | `/auth/oidc/start` | none | Start OpenID Connect sign-in: redirects to the identity provider |
 | POST | `/auth/password` | read | Change the signed-in user's password |
 
 `POST /auth/login` body: `username` (required), `password` (required)
@@ -31,7 +33,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /auth/me` returns 200: `user`, `must_change`, `csrf_token`, `setup_pending`, `config_readonly`
 
-`GET /auth/methods` returns 200: `local`, `setup_pending`, `host_not_allowed`, `default_admin`
+`GET /auth/methods` returns 200: `local`, `setup_pending`, `host_not_allowed`, `default_admin`, `oidc`, `proxy`
 
 `POST /auth/password` body: `current_password` (required), `new_password` (required)
 

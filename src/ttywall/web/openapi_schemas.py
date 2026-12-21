@@ -173,7 +173,8 @@ COMPONENTS.update({
 
 RESPONSES: dict[str, tuple[int, Schema]] = {
     "GET /auth/methods": (200, obj("local", local=BOOL, setup_pending=BOOL, host_not_allowed=STR,
-                                   default_admin=obj(username=STR, password=STR))),
+                                   default_admin=obj(username=STR, password=STR),
+                                   oidc=obj("label start", label=STR, start=STR), proxy=BOOL)),
     "POST /auth/login": (200, obj("user csrf_token", user=obj("name role", name=STR, role=STR), csrf_token=STR,
                                   must_change=BOOL)),
     "POST /auth/logout": (200, OK),
@@ -351,6 +352,8 @@ ALSO_OK: frozenset[str] = frozenset({"POST /system/restore"})  # 200 for a dry r
 NON_JSON: dict[str, tuple[int, str | None, str]] = {
     "GET /events": (200, "text/event-stream", "Server-sent events: one `data:` line of JSON per change"),
     "GET /fonts/{name}/preview.png": (200, "image/png", "A PNG sample of the font"),
+    "GET /auth/oidc/start": (302, None, "Redirect to the identity provider (or to the login page with ?oidc=<reason>)"),
+    "GET /auth/oidc/callback": (302, None, "Redirect to the web interface after sign-in (or to the login page with ?oidc=<reason>)"),
     "GET /display/ws": (101, None, "Switching Protocols: the display WebSocket (binary frames, docs/wire.md)"),
     "GET /config/export": (200, "text/yaml", "The configuration as YAML, secrets never included"),
     "POST /system/backups/download": (200, "application/zip", "The backup archive (needs the password again)"),

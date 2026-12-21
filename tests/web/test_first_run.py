@@ -9,7 +9,7 @@ from ttywall.config import ConfigError
 import pytest
 
 
-PUBLIC_OPEN = {"/api/v1/auth/methods", "/api/v1/auth/login", "/login", "/client/x"}
+PUBLIC_OPEN = {"/api/v1/auth/methods", "/api/v1/auth/login", "/api/v1/auth/oidc/start", "/api/v1/auth/oidc/callback", "/login", "/client/x"}
 GATED_PUBLIC = {"/api/v1/pair/start", "/api/v1/pair/poll", "/api/v1/display/ws",
                 "/api/v1/hooks/x/x"}  # + inbound webhooks (#151): off until the default password is changed  # the display API (M8)
 

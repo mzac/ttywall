@@ -1319,6 +1319,17 @@
     ['user_header', 'groups_header', 'groups_separator'].forEach(function (k) { $('g-pa_' + k).value = pa[k] || ''; });
     ['admin_groups', 'viewer_groups'].forEach(function (k) { $('g-pa_' + k).value = (pa[k] || []).join('\n'); });
     var gsec = attrJson(gf, 'secrets') || [];
+    var oi = g.oidc || {};
+    $('g-oidc_enabled').checked = !!oi.enabled;
+    $('g-oidc_create_users').checked = oi.create_users !== false;
+    ['issuer', 'client_id', 'scopes', 'groups_claim', 'redirect_url', 'button_label'].forEach(function (k) { $('g-oidc_' + k).value = oi[k] || ''; });
+    ['admin_groups', 'viewer_groups'].forEach(function (k) { $('g-oidc_' + k).value = (oi[k] || []).join('\n'); });
+    $('g-oidc_redirect_hint').textContent = (oi.redirect_url || (location.origin + location.pathname.replace(/[^\/]*$/, '') + 'api/v1/auth/oidc/callback'));
+    var oidcSecret = gsec.filter(function (x) { return x.name === 'oidc_client_secret'; })[0];
+    $('g-oidc_client_secret-state').textContent = oidcSecret ? 'A client secret is stored (the value is never shown again).' : 'No client secret stored (fine for a public client; most providers want one).';
+    $('g-oidc-secret-clear').addEventListener('click', function () {
+      ask('Remove the client secret', 'Remove the stored client secret? OIDC sign-in then sends none.', 'Remove', function () { return api('DELETE', 'settings/general/secrets/oidc_client_secret').then(reload, err); });
+    });
     var tokStored = gsec.filter(function (x) { return x.name === 'metrics_token'; })[0];
     var tokFrom = gf.getAttribute('data-metrics-from') || '';
     $('g-metrics_token-state').textContent = tokFrom ? 'The token for /metrics comes from ' + tokFrom + ' on the server: /metrics needs "Authorization: Bearer <token>"' + (tokStored ? ' (the token stored here is not used while that is set).' : '.') : tokStored ? 'A token is stored: /metrics needs "Authorization: Bearer <token>" (the value is never shown again).' : 'No token: /metrics is open to anyone who can reach this port.';
@@ -1343,10 +1354,18 @@
       ['user_header', 'groups_header', 'groups_separator'].forEach(function (k) { var v = $('g-pa_' + k).value.trim(); if (v) npa[k] = v; });
       ['admin_groups', 'viewer_groups'].forEach(function (k) { var l = $('g-pa_' + k).value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); if (l.length) npa[k] = l; });
       if (Object.keys(npa).length) out.proxy_signin = npa; else delete out.proxy_signin;
+      var noi = {};
+      if ($('g-oidc_enabled').checked) noi.enabled = true;
+      if (!$('g-oidc_create_users').checked) noi.create_users = false;
+      ['issuer', 'client_id', 'scopes', 'groups_claim', 'redirect_url', 'button_label'].forEach(function (k) { var v = $('g-oidc_' + k).value.trim(); if (v) noi[k] = v; });
+      ['admin_groups', 'viewer_groups'].forEach(function (k) { var l = $('g-oidc_' + k).value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); if (l.length) noi[k] = l; });
+      if (Object.keys(noi).length) out.oidc = noi; else delete out.oidc;
+      var osec = $('g-oidc_client_secret').value;
       var tok = $('g-metrics_token').value;
       var keepRefs = Object.keys(g).some(function (k) { return /_(file|env)$/.test(k); });
-      var p = (Object.keys(out).length || tok || tokStored || keepRefs) ? api('PUT', 'settings/general', tok ? { settings: out, secrets: { metrics_token: tok } } : { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });
-      p.then(function () { note('save-result', 'General settings saved.'); g = out; if (tok) { $('g-metrics_token').value = ''; reload(); } }, err);
+      var sec = {}; if (tok) sec.metrics_token = tok; if (osec) sec.oidc_client_secret = osec;
+      var p = (Object.keys(out).length || tok || osec || tokStored || oidcSecret || keepRefs) ? api('PUT', 'settings/general', Object.keys(sec).length ? { settings: out, secrets: sec } : { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });
+      p.then(function () { note('save-result', 'General settings saved.'); g = out; if (tok || osec) { $('g-metrics_token').value = ''; $('g-oidc_client_secret').value = ''; reload(); } }, err);
     });
   }
   var mf = $('mqtt-form');

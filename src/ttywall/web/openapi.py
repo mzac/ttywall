@@ -16,11 +16,13 @@ from ttywall.web.openapi_schemas import (ALSO_CREATED, ALSO_OK, COMPONENTS, MULT
 
 
 API = "/api/v1"
-_STATUS_TEXT = {200: "OK", 201: "Created", 202: "Accepted", 101: "Switching Protocols"}
+_STATUS_TEXT = {200: "OK", 201: "Created", 202: "Accepted", 101: "Switching Protocols", 302: "Found"}
 STR_T = {"type": "string"}
 
 SUMMARIES: dict[str, str] = {
     "GET /auth/methods": "Sign-in methods this instance offers",
+    "GET /auth/oidc/start": "Start OpenID Connect sign-in: redirects to the identity provider",
+    "GET /auth/oidc/callback": "Return address of the identity provider: checks the ID token, signs in, redirects",
     "POST /auth/login": "Sign in with user name and password; returns the CSRF token",
     "POST /auth/logout": "End the current session",
     "GET /auth/me": "The signed-in user, role and CSRF token",

@@ -12,6 +12,11 @@
   page is opened by IP address or as <code>localhost</code> (protection against DNS rebinding). Use the server's IP
   address, or list this host name in <code>TTYWALL_ALLOWED_HOSTS</code>.</p>
   {% endif %}
+  {% if oidc_error %}<p class="error" role="alert" id="oidc-error">{{ oidc_error }}</p>{% endif %}
+  {% if oidc %}
+  <p><a class="button" id="oidc-signin" href="api/v1/auth/oidc/start">Sign in with {{ oidc }}</a></p>
+  <p class="note">Or with a local account:</p>
+  {% endif %}
   <form id="login-form" autocomplete="on">
     <label>User name <input name="username" id="username" autocomplete="username" required maxlength="256"></label>
     <label>Password <input name="password" id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
