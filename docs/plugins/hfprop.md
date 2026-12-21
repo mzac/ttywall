@@ -17,7 +17,8 @@ never `auth failed`.
 ## Request rate
 
 Default interval one hour, one request per poll. The feed changes about every three hours; HAMQSL asks for no more
-than hourly polling, so do not set a shorter `interval`.
+than hourly polling: with a shorter `interval` the plugin reuses its last answer until an hour has passed (the
+threshold options still apply at every poll). The Test button always asks the feed.
 
 ## Options
 

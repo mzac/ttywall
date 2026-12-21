@@ -141,3 +141,22 @@ async def test_no_secret_exists_and_nothing_personal_is_logged(hq, caplog):
     snap = await poll(hq)
     blob = json.dumps([i.__dict__ for i in snap.items], default=str) + json.dumps(dict(snap.facts), default=str) + caplog.text
     assert "N0CALL" not in blob and not HfPropPlugin.secrets
+
+
+async def test_polls_inside_an_hour_reuse_the_last_answer(hq):
+    """HAMQSL asks for at most hourly polling: a shorter interval reuses the answer, thresholds still apply."""
+    clock = [1000.0]
+    h = Harness(HfPropPlugin(now=lambda: clock[0]), {"url": hq.url, "warn_kp": 3})
+    try:
+        assert by_key(await h.plugin.poll(h.ctx))["solar/k"].severity is Severity.WARN
+        hq.xml = XML.replace("<kindex>3</kindex>", "<kindex>7</kindex>")
+        clock[0] += 600
+        snap = await h.plugin.poll(h.ctx)
+        assert hq.count() == 1 and snap.facts["k"] == 3
+        clock[0] += 3000
+        snap = await h.plugin.poll(h.ctx)
+        assert hq.count() == 2 and snap.facts["k"] == 7
+        await h.plugin.test(h.ctx)
+        assert hq.count() == 3
+    finally:
+        await h.sessions.close()

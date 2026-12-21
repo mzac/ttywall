@@ -28,6 +28,7 @@ XRAY_RE = re.compile(r"^([ABCMX])([0-9]{1,2}(?:\.[0-9])?)$")
 XRAY_BASE = {"A": 1e-8, "B": 1e-7, "C": 1e-6, "M": 1e-5, "X": 1e-4}
 XRAY_CHOICES = ["M1", "M5", "X1", "X10"]
 GEOMAG_WORDS = 40
+MIN_FETCH = 3600.0  # seconds: HAMQSL asks for no more than hourly polling; a shorter interval reuses the last answer
 
 
 def clean(v: Any, n: int) -> str:
@@ -139,15 +140,25 @@ class HfPropPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        self._last: tuple[float, str, dict[str, Any]] | None = None  # (fetched at, url, parsed document)
 
-    async def poll(self, ctx: Context) -> Snapshot:
-        cfg = ctx.config
-        url = str(cfg.get("url") or "https://www.hamqsl.com").rstrip("/") + "/solarxml.php"
+    async def _fetch(self, ctx: Context) -> dict[str, Any]:
+        """The parsed feed; within ``MIN_FETCH`` seconds of the last good answer that answer is reused (polite)."""
+        url = str(ctx.config.get("url") or "https://www.hamqsl.com").rstrip("/") + "/solarxml.php"
+        now = self._now()
+        if self._last is not None and self._last[1] == url and 0 <= now - self._last[0] < MIN_FETCH:
+            return self._last[2]
         async with ctx.http().get(url, headers={"Accept": "application/xml", "User-Agent": USER_AGENT}) as r:
             if r.status != 200:
                 raise ConnectionError(f"the solar feed answered HTTP {r.status}")
             raw = await read_capped(r, MAX_BYTES, "the solar feed")
         doc = parse_xml(raw)
+        self._last = (now, url, doc)
+        return doc
+
+    async def poll(self, ctx: Context) -> Snapshot:
+        cfg = ctx.config
+        doc = await self._fetch(ctx)
         facts: dict[str, Any] = {}
         items: list[Item] = []
         for key, tag, lo, hi in (("sfi", "solarflux", 0, 1000), ("ssn", "sunspots", 0, 1000), ("a", "aindex", 0, 400),
@@ -211,6 +222,7 @@ class HfPropPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
+        self._last = None  # Test always asks the feed
         snap = await self.poll(ctx)
         bands = sum(1 for i in snap.items if i.labels.get("kind") == "band")
         sfi = snap.facts.get("sfi")
