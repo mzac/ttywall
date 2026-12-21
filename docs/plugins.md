@@ -125,6 +125,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `jira` | [Jira](plugins/jira.md) | Open Jira and Jira Service Management issues by JQL, with SLA (Cloud and Data Center). |
 | `jsm_ops` | [JSM Operations alerts](plugins/jsm_ops.md) | Open alerts of Jira Service Management Operations (the successor of Opsgenie), read-only. |
 | `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
+| `servicenow` | [ServiceNow](plugins/servicenow.md) | ServiceNow incidents, changes and requests by encoded query, with SLA (Table API, read-only). |
 
 **Media**
 

@@ -59,6 +59,7 @@ class Queue:
     kind: str = "ticket"
     show: str | None = None  # None: the instance's mode
     count_only: bool = False
+    table: str = ""  # the source's table or kind, for a source that has several (ServiceNow)
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,8 @@ def parse_duration(text: Any, where: str = "duration") -> float:
     return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
 
 
-def parse_queues(lines: Any, *, max_rows: int = 100, limit: int = MAX_QUEUES) -> list[Queue]:
+def parse_queues(lines: Any, *, max_rows: int = 100, limit: int = MAX_QUEUES,
+                 extra: Mapping[str, Any] | None = None) -> list[Queue]:
     """``name | options | query`` per line (the query is the rest of the line). Errors name the line, never the text."""
     out: list[Queue] = []
     for n, line in enumerate(lines or [], 1):
@@ -104,7 +106,7 @@ def parse_queues(lines: Any, *, max_rows: int = 100, limit: int = MAX_QUEUES) ->
             raise ValueError(f"{where}: the name must be lowercase letters, digits and _")
         if any(q.name == name for q in out):
             raise ValueError(f"{where}: name {name!r} is used twice")
-        o = parse_options(parts[1], QUEUE_OPTIONS, where)
+        o = parse_options(parts[1], {**QUEUE_OPTIONS, **(extra or {})}, where)
         mx = o.get("max", min(25, max_rows))
         if not 1 <= mx <= max_rows:
             raise ValueError(f"{where}: max must be 1 to {max_rows}")
@@ -115,7 +117,7 @@ def parse_queues(lines: Any, *, max_rows: int = 100, limit: int = MAX_QUEUES) ->
         query = parts[2].strip()
         kind = o.get("kind") or ("pr" if re.search(r"\bis:pr\b", query, re.I) else "ticket")
         out.append(Queue(name, query, o.get("title") or "", mx, o.get("warn"), o.get("crit"), oldest, kind,
-                         o.get("show"), o.get("count_only") == "yes"))
+                         o.get("show"), o.get("count_only") == "yes", o.get("table") or ""))
     if len(out) > limit:
         raise ValueError(f"queues: at most {limit} queues per source")
     return out
