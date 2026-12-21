@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
-from ttywall.web.auth import COOKIE, ApiError, public_open
+from ttywall.web.auth import COOKIE, PRINCIPAL, ApiError, public_open, require
 from ttywall.web.context import CTX
 
 log = logging.getLogger("ttywall.oidc")
@@ -37,6 +37,8 @@ BINDER_COOKIE = "ttywall_oidc"
 STATE_TTL = 600.0
 MAX_PENDING = 500
 LEEWAY = 60.0
+REAUTH_WINDOW = 300.0  # a provider confirmation for a sensitive action is good this long, once (#654)
+REAUTH_ACTIONS = ("backup_download", "restore")
 MAX_BODY = 1_048_576
 HTTP_TIMEOUT = 10.0
 DISCOVERY_TTL = 3600.0
@@ -348,8 +350,10 @@ class OidcService:
         while len(self._pending) >= MAX_PENDING:  # a flood of starts must not grow the memory: oldest goes
             del self._pending[next(iter(self._pending))]
 
-    async def start(self, request: web.Request) -> tuple[str, str]:
-        """Returns (authorisation URL, browser binder)."""
+    async def start(self, request: web.Request, reauth: dict | None = None) -> tuple[str, str]:
+        """Returns (authorisation URL, browser binder). ``reauth`` ``{session, user_id, action}``: not a sign-in but a
+        confirmation for a sensitive action (the provider must ask for the credentials again: ``prompt=login``,
+        ``max_age=0``)."""
         conf = self.conf()
         if conf is None:
             raise OidcError("unavailable", "OIDC sign-in is off")
@@ -358,10 +362,12 @@ class OidcService:
         state, nonce, verifier, binder = (secrets.token_urlsafe(32) for _ in range(4))
         redirect = self.redirect_uri(request, conf)
         self._pending[state] = {"nonce": nonce, "verifier": verifier, "created": self.clock(), "redirect": redirect,
-                                "binder": hashlib.sha256(binder.encode()).hexdigest()}
+                                "binder": hashlib.sha256(binder.encode()).hexdigest(), "reauth": reauth}
         q = {"response_type": "code", "client_id": conf["client_id"], "redirect_uri": redirect,
              "scope": str(conf.get("scopes") or "openid profile email"), "state": state, "nonce": nonce,
              "code_challenge": _b64e(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"}
+        if reauth:
+            q["prompt"], q["max_age"] = "login", "0"
         if "openid" not in q["scope"].split():
             q["scope"] = "openid " + q["scope"]
         sep = "&" if "?" in disc["authorization_endpoint"] else "?"
@@ -401,7 +407,31 @@ class OidcService:
         if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("id_token"), str):
             raise OidcError("failed", f"token endpoint answered {status}")
         claims = await self.verify_id_token(doc["id_token"], conf, disc, pend["nonce"])
+        if pend.get("reauth"):
+            self.confirm(request, conf, claims, pend)
+            return None, ""
         return self.sign_in(request, conf, claims)
+
+    def confirm(self, request: web.Request, conf: dict, claims: dict, pend: dict) -> None:
+        """A sign-in made for a sensitive action (#654): same browser session, same account, and an ``auth_time``
+        that proves the user authenticated after this request was started. Grants one use of the action."""
+        auth = self.auth
+        re = pend["reauth"]
+        raw = request.cookies.get(COOKIE)
+        p = auth.session_principal(raw) if raw else None
+        if p is None or p.session_hash != re["session"] or p.user_id != re["user_id"]:
+            raise OidcError("expired", "the session changed during the confirmation")
+        row = auth.db.one("SELECT 1 FROM identities WHERE user_id=? AND provider=? AND subject=?",
+                          (p.user_id, "oidc:" + str(conf["issuer"]), claims["sub"]))
+        if row is None:
+            auth.settings.audit(p.name, "reauth_failed", "oidc: another account", auth.client_ip(request))
+            raise OidcError("failed", "the provider signed in another account")
+        at = claims.get("auth_time")
+        now = self.clock()
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or at < pend["created"] - LEEWAY or at > now + LEEWAY:
+            auth.settings.audit(p.name, "reauth_failed", "oidc: no fresh auth_time", auth.client_ip(request))
+            raise OidcError("failed", "the ID token does not prove a fresh sign-in")
+        auth.grant_reauth(re["session"], re["action"], REAUTH_WINDOW)
 
     def sign_in(self, request: web.Request, conf: dict, claims: dict) -> tuple[Any, str]:
         auth, db = self.auth, self.auth.db
@@ -466,6 +496,36 @@ def _to_login(code: str, request: web.Request) -> web.Response:
     return resp  # type: ignore[return-value]
 
 
+def _to_settings(code: str, request: web.Request) -> web.Response:
+    auth = request.app[CTX].auth
+    resp = web.HTTPFound(f"{_ROOT}settings?reauth={code}#backup")
+    resp.del_cookie(BINDER_COOKIE, path=auth.prefix(request) or "/")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp  # type: ignore[return-value]
+
+
+@require("admin")
+async def oidc_reauth(request: web.Request) -> web.Response:
+    """Send a signed-in OIDC user through the provider again to confirm a sensitive action (#654)."""
+    ctx = request.app[CTX]
+    auth = ctx.auth
+    p = request[PRINCIPAL]
+    action = request.query.get("action", "")
+    if action not in REAUTH_ACTIONS:
+        raise ApiError(422, "invalid", "unknown action")
+    if auth.reauth_mode(p) != "oidc":
+        raise ApiError(403, "forbidden", "this sign-in is not an OpenID Connect one")
+    try:
+        url, binder = await auth.oidc.start(request, {"session": p.session_hash, "user_id": p.user_id, "action": action})
+    except OidcError as e:
+        raise _to_settings(e.code, request) from None
+    resp = web.HTTPFound(url)
+    resp.set_cookie(BINDER_COOKIE, binder, max_age=int(STATE_TTL), httponly=True, samesite="Lax",
+                    secure=auth.is_https(request), path=auth.prefix(request) or "/")
+    resp.headers["Cache-Control"] = "no-store"
+    raise resp
+
+
 @public_open
 async def oidc_start(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
@@ -497,14 +557,18 @@ async def oidc_callback(request: web.Request) -> web.Response:
     wait = auth.throttle.retry_after("oidc", address)
     if wait > 0:
         raise ApiError(429, "throttled", "too many failed sign-ins; try again later", headers={"Retry-After": str(int(wait) + 1)})
+    state = request.query.get("state", "")
+    again = (auth.oidc._pending.get(state) or {}).get("reauth") if state else None
     try:
         row, raw = await auth.oidc.finish(request)
     except OidcError as e:
         auth.count_failure("oidc")
         auth.throttle.fail("oidc", address)
-        ctx.settings.audit("system", "oidc_login_failed", f"{e.code}: {e.detail[:200]}", address)
-        raise _to_login(e.code, request) from None
+        ctx.settings.audit("system", "oidc_reauth_failed" if again else "oidc_login_failed", f"{e.code}: {e.detail[:200]}", address)
+        raise (_to_settings(e.code, request) if again else _to_login(e.code, request)) from None
     auth.throttle.ok("oidc", address)
+    if again:
+        raise _to_settings("done", request)
     old = request.cookies.get(COOKIE)
     if old:  # no session fixation
         auth.delete_session(old)
@@ -518,3 +582,4 @@ async def oidc_callback(request: web.Request) -> web.Response:
 def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_get(prefix + "/auth/oidc/start", oidc_start)
     app.router.add_get(prefix + "/auth/oidc/callback", oidc_callback)
+    app.router.add_get(prefix + "/auth/oidc/reauth", oidc_reauth)

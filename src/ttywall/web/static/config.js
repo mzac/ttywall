@@ -1437,6 +1437,12 @@
     var askPw = $('tab-backup').getAttribute('data-ask-password') !== '0';
     var pwOf = function (id) { var i = $(id); return i ? i.value : ''; };
     var pwClear = function (id) { var i = $(id); if (i) i.value = ''; };
+    // an OIDC confirmation is used up by the action: show the button again (a check of a restore file keeps it)
+    var reauthSpent = function (action) {
+      var p = $('confirm-' + action); if (!p) return;
+      var ok = p.querySelector('.reauth-ok'), go = p.querySelector('.reauth-go');
+      if (ok) ok.hidden = true; if (go) go.hidden = false;
+    };
     var fmtSize = function (n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.max(1, Math.round(n / 1024)) + ' KiB'; };
     var saveBlob = function (r, fallback) {
       if (!r.ok) return r.json().catch(function () { return {}; }).then(function (d) { throw new Error((d.error && d.error.message) || ('HTTP ' + r.status)); });
@@ -1451,7 +1457,8 @@
       if (askPw && !body.password) { err(new Error('Enter your password to download a backup.')); return; }
       fetch('api/v1/system/backups/download', { method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify(body) })
-        .then(function (r) { return saveBlob(r, 'ttywall-backup.zip'); }).then(function () { pwClear('backup-password'); $('backup-passphrase').value = ''; note('save-result', 'Backup downloaded.'); }, err);
+        .then(function (r) { return saveBlob(r, 'ttywall-backup.zip'); }).then(function () { reauthSpent('backup_download'); pwClear('backup-password'); $('backup-passphrase').value = ''; note('save-result', 'Backup downloaded.'); },
+          function (e) { reauthSpent('backup_download'); err(e); });
     };
     var loadBackups = function () {
       return api('GET', 'system/backups').then(function (d) {
@@ -1522,8 +1529,8 @@
           if (d.safety_backup) lines.push('your previous state was saved as ' + d.safety_backup);
           var out = $('restore-result'); out.hidden = false; out.textContent = visibleLines(lines.join('\n'));
           pwClear('restore-password'); $('restore-passphrase').value = '';
-          if (!dry) waitForRestart(out);
-        }); }).catch(err);
+          if (!dry) { reauthSpent('restore'); waitForRestart(out); }
+        }); }).catch(function (e) { if (!dry) reauthSpent('restore'); err(e); });
     };
     $('restore-check').addEventListener('click', function () { restore(true); });
     $('restore-go').addEventListener('click', function () {

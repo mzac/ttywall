@@ -23,6 +23,7 @@ SUMMARIES: dict[str, str] = {
     "GET /auth/methods": "Sign-in methods this instance offers",
     "GET /auth/oidc/start": "Start OpenID Connect sign-in: redirects to the identity provider",
     "GET /auth/oidc/callback": "Return address of the identity provider: checks the ID token, signs in, redirects",
+    "GET /auth/oidc/reauth": "Confirm a backup download or restore: sends an OpenID Connect user through the provider again",
     "POST /auth/login": "Sign in with user name and password; returns the CSRF token",
     "POST /auth/logout": "End the current session",
     "GET /auth/me": "The signed-in user, role and CSRF token",

@@ -175,6 +175,8 @@ class AuthService:
         # set by the app to follow general.session_idle_days / session_absolute_days (#70); else the fixed values
         self.timeouts_getter: Callable[[], tuple[float, float]] | None = None
         self.throttle = Throttle(clock)
+        #: (session hash, action) -> expiry: a fresh provider sign-in done for a sensitive action (OIDC users), memory only
+        self.reauth_grants: dict[tuple[str, str], float] = {}
         from ttywall.web.oidc import OidcService
 
         self.oidc = OidcService(self)  # 14.4: off until general.oidc.enabled; conf_getter set by the app
@@ -588,22 +590,68 @@ class AuthService:
             return p
         return None
 
+    def reauth_mode(self, p: Principal) -> str:
+        """How this principal confirms a sensitive action: ``password`` (local user), ``ingress`` (Home Assistant
+        signs it in on every request: nothing to ask), ``oidc`` (a fresh sign-in at the provider, #654), ``proxy``
+        (no way: a local administrator does it) or ``refused`` (tokens and the like)."""
+        if p.kind != "session" or p.user_id is None:
+            return "refused"
+        rows = self.db.query("SELECT u.password_hash, i.provider FROM users u LEFT JOIN identities i ON i.user_id=u.id "
+                           "WHERE u.id=?", (p.user_id,))
+        if any(r["password_hash"] is not None for r in rows):
+            return "password"
+        providers = {r["provider"] for r in rows if r["provider"]}
+        if p.session_hash is None:
+            if "home-assistant" in providers:
+                return "ingress"
+            if "proxy" in providers:
+                return "proxy"
+            return "password"
+        if any(x.startswith("oidc:") for x in providers):
+            return "oidc"
+        return "password"
+
     def needs_no_reauth(self, p: Principal) -> bool:
         """True for a Home Assistant ingress principal whose user has no local password (14.3)."""
-        if p.kind != "session" or p.session_hash is not None or p.user_id is None:
-            return False
-        row = self.db.one("SELECT u.password_hash FROM users u JOIN identities i ON i.user_id=u.id "
-                          "WHERE u.id=? AND i.provider IN ('home-assistant','proxy')", (p.user_id,))
-        return row is not None and row["password_hash"] is None
+        return self.reauth_mode(p) == "ingress"
 
-    async def reauthenticate(self, p: Principal, password: Any, address: str) -> None:
-        """Ask a signed-in user for the password again before a sensitive action (backup download, restore).
-        Throttled like sign-in; an API token (no password) is refused. A Home Assistant ingress user has no
-        password of its own (Home Assistant signed it in, for every request): nothing to ask, the action is audited."""
+    def reauth_left(self, p: Principal, action: str) -> int:
+        """Seconds a provider confirmation for this session and action is still good (0: none)."""
+        exp = self.reauth_grants.get((p.session_hash or "", action), 0.0)
+        return max(0, int(exp - self.clock()))
+
+    def grant_reauth(self, session_hash: str, action: str, window: float) -> None:
+        now = self.clock()
+        for k in [k for k, v in self.reauth_grants.items() if v < now]:
+            del self.reauth_grants[k]
+        self.reauth_grants[(session_hash, action)] = now + window
+
+    async def reauthenticate(self, p: Principal, password: Any, address: str, action: str | None = None, *,
+                             consume: bool = True) -> None:
+        """Ask a signed-in user to confirm a sensitive action (backup download, restore). A local user gives the
+        password again (throttled like sign-in); an API token is refused. A Home Assistant ingress user has no
+        password of its own (Home Assistant signed it in, for every request): nothing to ask, the action is audited.
+        An OIDC user must have signed in at the provider again for this ``action`` (single use unless ``consume`` is
+        false, bounded window, tied to the session); a trusted-proxy user cannot confirm."""
         if p.user_id is None:
             raise ApiError(403, "forbidden", "this needs a signed-in user: it asks for the password")
-        if self.needs_no_reauth(p):
+        mode = self.reauth_mode(p)
+        if mode == "ingress":
             self.settings.audit(p.name, "reauth_ingress", None, address)
+            return
+        if mode == "proxy":
+            self.settings.audit(p.name, "reauth_refused", "proxy", address)
+            raise ApiError(403, "local_admin_required", "your sign-in comes from the proxy and has no password: "
+                           "a local administrator has to do this")
+        if mode == "oidc":
+            key = (p.session_hash or "", action or "")
+            exp = self.reauth_grants.get(key, 0.0)
+            if not action or exp < self.clock():
+                self.reauth_grants.pop(key, None)
+                raise ApiError(403, "reauth_required", "confirm by signing in again at the identity provider")
+            if consume:
+                del self.reauth_grants[key]
+            self.settings.audit(p.name, "reauth_oidc", action, address)
             return
         if not isinstance(password, str) or not password:
             raise ApiError(403, "password_required", "enter your password to confirm")

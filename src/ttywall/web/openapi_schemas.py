@@ -354,6 +354,7 @@ NON_JSON: dict[str, tuple[int, str | None, str]] = {
     "GET /events": (200, "text/event-stream", "Server-sent events: one `data:` line of JSON per change"),
     "GET /fonts/{name}/preview.png": (200, "image/png", "A PNG sample of the font"),
     "GET /auth/oidc/start": (302, None, "Redirect to the identity provider (or to the login page with ?oidc=<reason>)"),
+    "GET /auth/oidc/reauth": (302, None, "Redirect to the identity provider, which asks for the credentials again"),
     "GET /auth/oidc/callback": (302, None, "Redirect to the web interface after sign-in (or to the login page with ?oidc=<reason>)"),
     "GET /display/ws": (101, None, "Switching Protocols: the display WebSocket (binary frames, docs/wire.md)"),
     "GET /config/export": (200, "text/yaml", "The configuration as YAML, secrets never included"),

@@ -106,7 +106,11 @@ Settings > Backup (and `ttywall backup create`):
 - With a passphrase (`--passphrase-env` / `--passphrase-file`, or the field in the web interface) the master key, the TLS
   key pair and the SSH host key are included, encrypted with a key derived by scrypt from the passphrase (AES-256-GCM).
   A restore on a fresh instance then needs only the passphrase, and displays reconnect without pairing.
-- Downloading needs the password again. Keep passphrase and backup in different places: together they are the key to
+- Downloading and restoring need the password again. A user signed in with OpenID Connect has none: the page sends them
+  through the provider again (`prompt=login`, `max_age=0`) and accepts the action only when the new ID token shows a
+  fresh `auth_time`; the confirmation is for that one action, used once, tied to the session and good for 5 minutes (a check of
+  a restore file keeps it). A user signed in by the trusted proxy header cannot confirm: a local administrator with a password
+  does the backup or restore. Home Assistant ingress users are not asked (Home Assistant signs them in on every request). Keep passphrase and backup in different places: together they are the key to
   everything.
 
 ## Sources and Kubernetes
