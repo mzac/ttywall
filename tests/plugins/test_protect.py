@@ -12,7 +12,7 @@ import pytest
 from tests.plugins.fakes.protect import FakeProtect
 from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.core.cameras import decode
-from ttywall.core.state import Snapshot
+from ttywall.core.state import Item, Severity, Snapshot
 from ttywall.plugin_api import AuthError
 from ttywall.plugins.protect import ProtectPlugin
 
@@ -481,3 +481,44 @@ async def test_events_stream_rejected_is_auth_failed_and_close_restarts(pr):
             await h.until(lambda: False, timeout=5)
     finally:
         await h.stop()
+
+
+async def test_events_do_not_reread_the_lists_and_a_closed_stream_is_noticed_at_once(pr):
+    h = Harness(ProtectPlugin(now=lambda: 1_800_000_000.0), {"url": pr.url, "events": True}, {"api_key": KEY}, interval=3600)
+    h.start()
+    try:
+        await h.until(lambda: pr.ws and h.snaps)
+        reads = len([p for _m, p in pr.requests if p.endswith("/v1/cameras")])
+        for n in range(3):
+            await pr.push(_ev(f"ev01{n}", "ring", start=float("nan") if n == 0 else 9_999_999_999_999))
+        await h.until(lambda: len([i for i in h.last.items if i.key.startswith("event/")]) == 3)
+        assert len([p for _m, p in pr.requests if p.endswith("/v1/cameras")]) == reads   # lists keep their interval
+        assert all(h.last.facts[f"event/ev01{n}/at"] == 1_800_000_000.0 for n in range(3))   # NaN / future: now
+        assert any(i.key == "camera/cam0001" for i in h.last.items)                         # list items stay
+        await pr.drop_ws()
+        with pytest.raises(ConnectionError):
+            await h.until(lambda: False, timeout=5)
+    finally:
+        await h.stop()
+
+
+@pytest.mark.parametrize("size", [(40, 8), (160, 45), (240, 67)])
+def test_events_widget_sizes(size):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    items = tuple(Item(f"event/ev{n:04d}", f"Camera {n} with a long name", Severity.INFO, "detected person, vehicle")
+                  for n in range(30))
+    facts = {f"event/ev{n:04d}/at": 1_800_000_000 - n * 60 for n in range(30)} | {"events": 30}
+    out = render(ProtectPlugin.widgets["events"]({}), view_of(Snapshot(items=items, facts=facts)), *size, LINUX)
+    assert "Camera 0" in out
+    empty = render(ProtectPlugin.widgets["events"]({}), view_of(Snapshot(items=(), facts={"events": 0})), *size, LINUX)
+    assert "no recent events" in empty
+
+
+def test_events_widget_golden():
+    items = (Item("event/ev0001", "Front", Severity.INFO, "doorbell ring"),
+             Item("event/ev0002", "Driveway", Severity.INFO, "detected person, vehicle"),
+             Item("event/ev0003", "Garden", Severity.WARN, "motion"))
+    facts = {"event/ev0001/at": 1_800_000_000 - 90, "event/ev0002/at": 1_800_000_000 - 30,
+             "event/ev0003/at": 1_800_000_000 - 1800, "events": 3}
+    check_golden("protect_events", ProtectPlugin.widgets["events"]({}), view_of(Snapshot(items=items, facts=facts), now=1_800_000_000))

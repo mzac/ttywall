@@ -71,7 +71,7 @@ verification off.
 | `severity.lock_jammed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Lock jammed.** |
 | `severity.event` | `ok` / `info` / `warn` / `crit` | `"info"` | **Events (rings, detections).** |
 | `events` | boolean | `false` | **Events.** Keep a list of recent doorbell rings and detections (reads the console's event WebSocket, read only; VERIFY) |
-| `event_kinds` | list of groups | `["ring", "smart"]` | **Event kinds.** ring: doorbell; smart: person, vehicle, animal, package; motion; sensor: door, leak, tamper |
+| `event_kinds` | list of text | `["ring", "smart"]` | **Event kinds.** ring: doorbell; smart: person, vehicle, animal, package; motion; sensor: door, leak, tamper |
 | `events_minutes` | integer | `60` | **Event age (minutes).** An event is shown for this long |
 | `events_max` | integer | `20` | **Events shown.** At most this many events as items *Advanced.* |
 
@@ -120,7 +120,7 @@ Locks, chimes, doorbell message, recent motion (#52, all VERIFY, GET only): opti
 `lock/<id>/{name,status,locked}`. Option `chimes` reads `GET .../v1/chimes`: item `chime/<id>` (offline only). The
 message a doorbell shows now (the camera's `lcdMessage`) is the fact `camera/<id>/doorbell_message`; the NVR's default
 message (`doorbellSettings`) is `nvr/doorbell_default_message` (and `nvr/doorbell_custom_messages`, a count). `motion_info_minutes` (default 0 = off) shows a
-camera with `lastMotion` inside that window as info ("motion 2 min ago"). 
+camera with `lastMotion` inside that window as info ("motion 2 min ago").
 
 Events (#52, option `events`, default off, VERIFY): the doorbell rings and detections are only in the console's WebSocket
 (`/proxy/protect/integration/v1/subscribe/events`, header `X-API-KEY`). The plugin opens that one socket, only reads
@@ -128,7 +128,7 @@ from it and never sends a message (a test checks this); the events are kept in m
 `events_minutes` (default 60), at most `events_max` (default 20) of them are items `event/<id>` (camera name, what:
 "doorbell ring", "detected person", "motion") with `severity.event` (default info), and facts
 `event/<id>/{type,camera,at,label}` and `events` (count). `event_kinds` selects `ring`, `smart` (person, vehicle, animal,
-package), `motion` and `sensor` (default ring and smart). A new event publishes within about a second; a closed socket
+package), `motion` (camera, sensor and light motion) and `sensor` (default ring and smart). A new event publishes within about a second without reading the lists again (they keep the source's `interval`); a closed socket
 restarts the source with back-off and a rejected key is "auth failed". Camera events of cameras left out by `cameras`
 are dropped. The `events` widget shows them newest first (age, camera, what; option `max`).
 
@@ -143,4 +143,4 @@ for 7.2.105 (the `nvrs` list has only the id, name and doorbell settings). The p
 the NVR into facts, the `nvr` meters and the health items above **if a console reports them: VERIFY**; otherwise they
 are simply absent. Events (doorbell rings, person/vehicle detections) are only in the
 WebSocket stream of the API, not in a `GET`: see option `events`. The live sensor leak and tamper flags
-(`isLeakDetected`, `isTampered`) are VERIFY as well. Doorbell, chimes and locks are not read.
+(`isLeakDetected`, `isTampered`) are VERIFY as well.

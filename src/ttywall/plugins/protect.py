@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import time
-from collections import deque
 from typing import Any, Callable
 from urllib.parse import quote
 
@@ -134,7 +134,7 @@ class ProtectPlugin(Plugin):
             "events": {"type": "boolean", "default": False, "title": "Events",
                        "description": "Keep a list of recent doorbell rings and detections (reads the console's event WebSocket, read only; VERIFY)",
                        "x-ttywall": {"order": 16, "group": "Events"}},
-            "event_kinds": {"type": "array", "items": {"enum": EVENT_KINDS}, "uniqueItems": True, "default": ["ring", "smart"],
+            "event_kinds": {"type": "array", "items": {"type": "string", "enum": EVENT_KINDS}, "uniqueItems": True, "default": ["ring", "smart"],
                             "title": "Event kinds",
                             "description": "ring: doorbell; smart: person, vehicle, animal, package; motion; sensor: door, leak, tamper",
                             "x-ttywall": {"order": 17, "group": "Events"}},
@@ -432,7 +432,7 @@ class ProtectPlugin(Plugin):
     def _event_kind(etype: str) -> str | None:
         if etype == "ring":
             return "ring"
-        if etype.endswith("Motion") and etype != "lightMotion":
+        if etype.endswith("Motion"):
             return "motion"
         if "SmartDetect" in etype:
             return "smart"
@@ -452,7 +452,9 @@ class ProtectPlugin(Plugin):
         device = str(item.get("device") or "")
         if not re.fullmatch(_ID, device):
             return
-        at = _when(item.get("start")) or self._now()
+        at, now = _when(item.get("start")), self._now()
+        if at is None or not math.isfinite(at) or at > now + 60:     # missing, NaN or in the future: now
+            at = now
         smart = [t for t in (_text(x, 20) for x in (item.get("smartDetectTypes") or []) if isinstance(x, str)) if t][:4] \
             if isinstance(item.get("smartDetectTypes"), list) else []
         self._events[eid] = {"type": etype, "kind": kind, "device": device, "at": at, "smart": smart}
@@ -477,7 +479,7 @@ class ProtectPlugin(Plugin):
                 if m.type.name == "TEXT":
                     try:
                         self._on_event(ctx, json.loads(m.data))
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         continue
             raise ConnectionError("the Protect event stream closed")
 
@@ -514,46 +516,63 @@ class ProtectPlugin(Plugin):
                 reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
 
+    async def _poll(self, ctx: Context) -> tuple[list[Item], dict[str, Any]]:
+        """One read of the lists (GET only)."""
+        cams = await self._cameras(ctx)
+        names = {str(c["id"]): _text(c.get("name")) or str(c["id"]) for c in cams}
+        facts: dict[str, Any] = {}
+        items = self._camera_items(ctx, cams, facts)
+        if ctx.config.get("nvr", True):
+            items += await self._nvr_facts(ctx, facts)
+        if ctx.config.get("sensors", True):
+            rows = await self._optional(ctx, "/v1/sensors")
+            if rows is not None:
+                names.update({str(r["id"]): _text(r.get("name")) or str(r["id"]) for r in rows if isinstance(r, dict) and "id" in r})
+                items += self._sensor_items(ctx, rows, facts)   # "Only these cameras" selects cameras, not sensors
+        if ctx.config.get("lights", False):
+            rows = await self._optional(ctx, "/v1/lights")
+            if rows is not None:
+                names.update({str(r["id"]): _text(r.get("name")) or str(r["id"]) for r in rows if isinstance(r, dict) and "id" in r})
+                items += self._light_items(ctx, rows, facts)
+        for opt, path, fn in (("locks", "/v1/locks", self._lock_items), ("chimes", "/v1/chimes", self._chime_items)):
+            if ctx.config.get(opt, False):
+                rows = await self._optional(ctx, path)
+                if rows is not None:
+                    items += fn(ctx, rows, facts)
+        self._names = names
+        seen = {i.key for i in items}
+        for gone_key in [k for k in self._down_since if k not in seen]:   # removed devices start their grace anew
+            del self._down_since[gone_key]
+        return items, facts
+
     async def _loop(self, ctx: Context, reader: asyncio.Task | None) -> None:
+        if reader is not None:
+            reader.add_done_callback(lambda _t: self._wake.set())    # a dead stream is noticed at once
+        base: tuple[list[Item], dict[str, Any]] = ([], {})
+        next_poll = 0.0
         while True:
             if reader is not None and reader.done():
                 reader.result()                      # raises: the runtime restarts the source with back-off
                 raise ConnectionError("the Protect event stream ended")
-            cams = await self._cameras(ctx)
-            self._names = {str(c["id"]): str(c.get("name") or c["id"])[:60] for c in cams}
-            facts: dict[str, Any] = {}
-            items = self._camera_items(ctx, cams, facts)
-            if ctx.config.get("nvr", True):
-                items += await self._nvr_facts(ctx, facts)
-            if ctx.config.get("sensors", True):
-                rows = await self._optional(ctx, "/v1/sensors")
-                if rows is not None:
-                    self._names.update({str(r["id"]): str(r.get("name") or r["id"])[:60] for r in rows})
-                    items += self._sensor_items(ctx, rows, facts)   # "Only these cameras" selects cameras, not sensors
-            if ctx.config.get("lights", False):
-                rows = await self._optional(ctx, "/v1/lights")
-                if rows is not None:
-                    items += self._light_items(ctx, rows, facts)
-            for opt, path, fn in (("locks", "/v1/locks", self._lock_items), ("chimes", "/v1/chimes", self._chime_items)):
-                if ctx.config.get(opt, False):
-                    rows = await self._optional(ctx, path)
-                    if rows is not None:
-                        items += fn(ctx, rows, facts)
+            if time.monotonic() >= next_poll:
+                base = await self._poll(ctx)
+                next_poll = time.monotonic() + ctx.interval
+            items, facts = list(base[0]), dict(base[1])
             if reader is not None:
                 items += self._event_items(ctx, facts)
-            seen = {i.key for i in items}
-            for gone_key in [k for k in self._down_since if k not in seen]:   # removed devices start their grace anew
-                del self._down_since[gone_key]
             ctx.publish(Snapshot(items=tuple(items), facts=facts))
             if reader is None:
                 await asyncio.sleep(ctx.interval)
-            else:                                    # a new event publishes at once (at most one list read a second)
-                self._wake.clear()
-                try:
-                    await asyncio.wait_for(self._wake.wait(), ctx.interval)
-                    await asyncio.sleep(1.0)
-                except asyncio.TimeoutError:
-                    pass
+                continue
+            # a new event publishes at once without reading the lists again (they keep their interval);
+            # events that come together are published together (at most one publish a second for events)
+            self._wake.clear()
+            try:
+                await asyncio.wait_for(self._wake.wait(), max(0.0, next_poll - time.monotonic()))
+            except asyncio.TimeoutError:
+                continue
+            if not reader.done():
+                await asyncio.sleep(1.0)
 
     async def test(self, ctx: Context) -> str:
         info = await self._json(ctx, "/v1/meta/info")
