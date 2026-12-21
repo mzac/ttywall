@@ -61,3 +61,29 @@ def test_a_sweep_frame_costs_little_at_1280x720():
         enc.delta(sc.render(T + i / 15), 1)
     per_frame = (time.perf_counter() - t0) / 20
     assert per_frame < 0.25          # a PC needs about 7 ms; the bound only catches a regression of an order of magnitude
+
+
+def test_cheap_afterglow_is_off_by_default_close_to_exact_and_cheaper():
+    from PIL import ImageChops
+    w, h = 1920, 1080
+    sc = RadarScene(w, h, fmt=None, look="phosphor")
+    sc.update(facts(20), T)
+    assert sc.sweeping and sc.cheap_fade is False
+    ts = [T + 0.37 + i * 0.41 for i in range(8)]
+    exact = [sc.render(t).copy() for t in ts]
+    assert [sc.render(t).tobytes() for t in ts[:2]] == [e.tobytes() for e in exact[:2]]   # the exact path is deterministic
+    sc.cheap_fade = True
+    for t, a in zip(ts, exact):
+        d = ImageChops.difference(a, sc.render(t))
+        hist = d.histogram()
+        assert sum(hist[1:]) > 0                                       # not the same picture ...
+        assert sum(hist[9:]) < 0.01 * w * h                            # ... but within a few ramp steps nearly everywhere
+    sc.cheap_fade = False
+    assert [sc.render(t).tobytes() for t in ts[:2]] == [e.tobytes() for e in exact[:2]]   # and back, exactly
+
+    def cost(fn):
+        t0 = time.perf_counter()
+        for i in range(30):
+            fn(i * 977)
+        return time.perf_counter() - t0
+    assert min(cost(sc._decay_image_cheap) for _ in range(3)) < min(cost(sc._decay_image) for _ in range(3))

@@ -34,6 +34,7 @@ ACK_TIMEOUT = 10.0                # an ack that never comes (with an empty write
 ADAPT_EVERY = 2.0                 # seconds between rate decisions
 MOTION_CALM = 60.0                # seconds without overload before animation steps back up (#562)
 BUDGET = 0.4                      # share of one core the pump may use (render + diff + encode)
+CHEAP_OFF = 0.6                    # the cheaper afterglow stays until the load is below this share of SLOW_LOAD
 FAST_LEVEL = 1                    # zlib level of delta pictures while the server is short of CPU (#174)
 SLOW_LOAD = 0.5 * BUDGET          # above this share of one core (a fifth) the deltas use FAST_LEVEL
 
@@ -293,6 +294,8 @@ class GfxPump:
         t0 = time.perf_counter()
         with self.lock:
             self._apply_pending()
+            if hasattr(self.scene, "cheap_fade"):
+                self._set_cheap_fade()
             if hasattr(self.scene, "max_fps"):
                 self.scene.max_fps = self.fps          # a box never moves faster than the pictures go out
             img = self.scene.render(t)
@@ -316,6 +319,16 @@ class GfxPump:
         return msgs, pal, time.perf_counter() - t0
 
     # ---- rate ------------------------------------------------------------------------------------------------
+
+    def _set_cheap_fade(self) -> None:
+        """The radar's afterglow in 256 steps instead of 65536 while the server is short of CPU (the zlib rule, #174), with
+        some hysteresis so that the saving does not switch it straight back; the exact afterglow is the default."""
+        on = self._load > SLOW_LOAD or (self.scene.cheap_fade and self._load > SLOW_LOAD * CHEAP_OFF)
+        if on != self.scene.cheap_fade:
+            self.scene.cheap_fade = on
+            self._last_img = None                    # the next picture differs a little: never skip it as "the same"
+            log.info("graphics of display %s: %s afterglow", getattr(getattr(self.session, "row", None), "id", "?"),
+                     "cheaper (stepped)" if on else "exact")
 
     def _account(self, render_s: float, nbytes: int) -> None:
         self.render_seconds += render_s

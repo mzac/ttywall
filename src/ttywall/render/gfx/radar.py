@@ -357,6 +357,8 @@ class RadarScene:
             row = [bytes((BAYER[y][x % 4] * 4) // 16 for x in range(self.SW)) for y in range(4)]
             self.dither_img = Image.frombytes("L", (self.SW, self.SH), b"".join(row[y % 4] for y in range(self.SH)))
         self._theta_img: Image.Image | None = None
+        self._theta8_img: Image.Image | None = None
+        self.cheap_fade = False      # #174: 256 fade levels per revolution instead of 65536 (set by the pump while short of CPU)
         self.rng = random.Random(seed)
         self.clutter = clutter
         # data
@@ -403,6 +405,13 @@ class RadarScene:
         return self._theta_img
 
     # ---- inputs --------------------------------------------------------------------------------------------------
+    @property
+    def theta8(self) -> Image.Image:
+        """The bearing of every pixel in 256 steps (about 1.4 degrees), 8 bit: the cheap afterglow maps it with a 256 table."""
+        if self._theta8_img is None:
+            self._theta8_img = self.theta.point([i >> 8 for i in range(65536)], "L")
+        return self._theta8_img
+
     def palette(self) -> bytes:
         return self.pal
 
@@ -1266,7 +1275,8 @@ class RadarScene:
             self._shown = [(tr, hits) for tr, hits, _ in shown]
         shown = self._shown
         a16 = int(a * 65536) & 65535
-        lit = ImageChops.multiply(self._decay_image(a16), self.ex_static)
+        decay = self._decay_image_cheap(a16) if self.cheap_fade else self._decay_image(a16)
+        lit = ImageChops.multiply(decay, self.ex_static)
         if self.dither_img is not None:
             lit = ImageChops.add(lit, self.dither_img)       # 0..3 ramp steps: a panel step is about 4
         lit = lit.point(self.clamp_lut)                      # clamp to the ramp and fold equal panel colours
@@ -1318,6 +1328,21 @@ class RadarScene:
             return theta._new(theta.im.point(lut, "L"))
         except Exception:      # noqa: BLE001 semi-private Pillow API missing or changed: the public call
             return theta.point(list(lut), "L")
+
+    def _decay_image_cheap(self, a16: int) -> Image.Image:
+        """Same as _decay_image with the bearing cut to 256 steps: an 8 bit to 8 bit point() with a 256 entry table (the
+        decay at the middle of each step). The tail steps by about 1.4 degrees; the exact path is not touched."""
+        r2 = self._r2
+        if r2 is None or self._r2_of is not self.D:
+            r2 = self._r2 = bytes(reversed(self.D)) * 2
+            self._r2_of = self.D
+        s = (65535 - a16) % 65536
+        lut = r2[s + 128:s + 65536:256]
+        im = self.theta8
+        try:
+            return im._new(im.im.point(lut, "L"))
+        except Exception:      # noqa: BLE001 semi-private Pillow API missing or changed: the public call
+            return im.point(list(lut), "L")
 
     def _render_steady(self, t: float) -> Image.Image:
         """Sweep off: no beam, no afterglow, no flares; every blip stays at its latest reported position. The picture
