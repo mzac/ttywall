@@ -49,9 +49,11 @@ One line per queue: `name | options | filters`. The filters are a query string o
 a scope, `owner=<user or organisation>` (the issue search over everything that owner has and the token can read) or
 `repo=<owner/repo>` (one repository), and may carry only these filter names: `labels` (names, comma separated),
 `milestones`, `q`, `since`, `before`, `created_by`, `assigned_by`, `mentioned_by`, `assigned`, `created`, `mentioned`,
-`review_requested`, `reviewed`. Any other name fails the line when the source is saved. Which of them apply depends on
-the scope (Gitea documents `assigned`, `created`, `mentioned`, `review_requested` and `reviewed` for the search, the
-`*_by` filters for one repository); a name the server does not know is ignored by it.
+`review_requested`, `reviewed`. Which of them apply depends on the scope: `assigned`, `created`, `mentioned`,
+`review_requested` and `reviewed` (each `true`, relative to the token's user) only with `owner=`; `created_by`,
+`assigned_by` and `mentioned_by` (a user name) only with `repo=`. The server would silently ignore a filter it does not
+know for that request and list more than asked for, so any other name, or one in the wrong scope, fails the line when
+the source is saved.
 
 ```
 bugs    | title=Bugs oldest=2d | owner=example-org&labels=bug

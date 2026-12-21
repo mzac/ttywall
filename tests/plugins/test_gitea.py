@@ -89,8 +89,15 @@ def test_schema_and_check_config():
 
 
 def test_parsers():
-    assert parse_scope("repo=example-org/app&labels=bug,priority/1&assigned=true") == (
-        "repo", "example-org/app", {"labels": "bug,priority/1", "assigned": "true"})
+    assert parse_scope("repo=example-org/app&labels=bug,priority/1&assigned_by=dev-one") == (
+        "repo", "example-org/app", {"labels": "bug,priority/1", "assigned_by": "dev-one"})
+    assert parse_scope("assigned=true&owner=example-org") == ("owner", "example-org", {"assigned": "true"})
+    # a filter the endpoint of that scope does not know would be ignored by the server: refused when saved
+    for bad in ("repo=example-org/app&assigned=true", "owner=example-org&created_by=dev-one"):
+        with pytest.raises(ValueError, match="works only with"):
+            parse_scope(bad)
+    assert GiteaPlugin.check_config({"url": "https://git.example.com",
+                                     "queues": ["a | | repo=example-org/app&review_requested=true"]})[0] == ["queues"]
     assert parse_actions(["g/p", "g/p release/1"]) == [{"repo": "g/p", "branch": ""}, {"repo": "g/p", "branch": "release/1"}]
     with pytest.raises(ValueError, match="line 2") as e:
         GiteaPlugin._parse_queues(["a | | owner=g", "SECRET-QUERY"])

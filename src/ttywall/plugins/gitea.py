@@ -28,11 +28,14 @@ ALLOWED = (
     re.compile(r"^/version$"),
 )
 
-# the filter names a queue query may carry; everything else fails the line
-FILTERS = frozenset({
-    "labels", "milestones", "q", "since", "before", "created_by", "assigned_by", "mentioned_by", "assigned",
-    "created", "mentioned", "review_requested", "reviewed",
-})
+# the filter names a queue query may carry, per scope (the server silently ignores a name it does not know for that
+# endpoint, which would list more than asked for); everything else fails the line
+COMMON_FILTERS = frozenset({"labels", "milestones", "q", "since", "before"})
+SCOPE_FILTERS = {
+    "owner": COMMON_FILTERS | {"assigned", "created", "mentioned", "review_requested", "reviewed"},  # issue search
+    "repo": COMMON_FILTERS | {"created_by", "assigned_by", "mentioned_by"},  # one repository's issues
+}
+FILTERS = SCOPE_FILTERS["owner"] | SCOPE_FILTERS["repo"]
 SCOPES = ("owner", "repo")
 NAME_RE = re.compile(r"^[\w.-]+$")
 REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
@@ -80,6 +83,10 @@ def parse_scope(query: str, where: str = "query") -> tuple[str, str, dict[str, s
             raise ValueError(f"{where}: unknown filter {k[:30]!r}")
     if not scope:
         raise ValueError(f"{where}: needs owner=... or repo=...")
+    for k in filters:
+        if k not in SCOPE_FILTERS[scope]:
+            raise ValueError(f"{where}: filter {k!r} works only with "
+                             f"{'repo=' if scope == 'owner' else 'owner='} (the server would ignore it here)")
     return scope, path, filters
 
 
@@ -357,7 +364,7 @@ class GiteaPlugin(Plugin):
                 for f in ("completed_at", "stopped", "updated_at", "updated", "started_at", "run_started_at",
                           "created_at", "created"):
                     t = parse_iso(r.get(f)) if isinstance(r.get(f), str) and r.get(f) else None
-                    if t:
+                    if t and t.timestamp() > 0:  # an unset time is year 1
                         at = max(at or 0.0, t.timestamp())
                         break
             return result, at
