@@ -52,12 +52,19 @@ verification off.
 | `sensors` | boolean | `true` | **Sensors.** Read the sensors (battery, leak, door/window, temperature, humidity, light) |
 | `lights` | boolean | `false` | **Lights.** Read the floodlights (connected, on/off) |
 | `nvr` | boolean | `true` | **NVR.** Read the console (name, version; load and storage when the console reports them. VERIFY) |
+| `offline_grace` | integer | `0` | **Offline grace (seconds).** A camera or sensor counts as a problem only after it has been offline this long (120 suits a dead-camera alert); 0: at once |
+| `storage_warn` | integer | `85` | **NVR storage warn (%).** Storage used at or above this is a warning when the console reports it (0: off) *Advanced.* |
+| `storage_crit` | integer | `95` | **NVR storage critical (%).** Storage used at or above this is critical (0: off) *Advanced.* |
+| `retention_warn_days` | number | `0` | **Retention warn (days).** Warn when the days of video kept fall below this (0: off) *Advanced.* |
 | `severity` | group |  | **Severity overrides.** *Advanced.* |
 | `severity.camera_offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Camera offline.** |
 | `severity.sensor_offline` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Sensor or light offline.** |
 | `severity.battery_low` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Sensor battery low.** |
 | `severity.leak` | `ok` / `info` / `warn` / `crit` | `"crit"` | **Leak detected.** |
 | `severity.tamper` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Sensor tampering.** |
+| `severity.not_recording` | `ok` / `info` / `warn` / `crit` | `"info"` | **Camera connected but not recording.** |
+| `severity.update_available` | `ok` / `info` / `warn` / `crit` | `"info"` | **Camera firmware update available.** |
+| `severity.disk_failed` | `ok` / `info` / `warn` / `crit` | `"crit"` | **NVR disk failed.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -88,7 +95,16 @@ tampered = `tamper`, battery low = `battery_low`; an open door or window is show
 the temperature and humidity) and `light/<id>` (offline only). Facts: `sensor/<id>/{name,state,battery,temperature,
 humidity,light,open,motion_at,open_at,leak_at}`, `light/<id>/{name,on}`, `nvr/{name,version}`.
 
-Widgets: `nvr` (meters and counts of cameras and sensors that need attention) and `sensors` (sensors and lights, worst
+Health items (#52), all from fields the console may or may not report (VERIFY, absent means no item):
+`offline_grace` holds an offline camera or sensor back as "offline (grace)" (severity ok) until it has been offline that
+many seconds (120 for a dead-camera alert; default 0 = at once; set `severity.camera_offline: crit` for crit). A
+connected camera with `isRecording: false` (recording mode not `never`) is `severity.not_recording` (default info) and
+`updateAvailable` adds "update available" (`severity.update_available`, default info). `nvr/storage` (warn at
+`storage_warn` %, crit at `storage_crit` %, from `storageUsedPercent` or used/total bytes), `nvr/retention` (warn below
+`retention_warn_days`) and `nvr/disk/<n>` (`severity.disk_failed`, default crit, from a `disks` list with `state` or
+`healthy`). Never fetches pictures for these.
+
+Widgets: `cameras` (table of cameras, worst first; option `max`), `nvr` (meters and counts of cameras and sensors that need attention) and `sensors` (sensors and lights, worst
 first; option `max`).
 
 **What the published API does not offer, so it is not built:** recording mode or state, last motion, firmware and update

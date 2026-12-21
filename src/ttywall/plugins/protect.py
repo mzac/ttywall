@@ -93,20 +93,36 @@ class ProtectPlugin(Plugin):
             "nvr": {"type": "boolean", "default": True, "title": "NVR",
                     "description": "Read the console (name, version; load and storage when the console reports them. VERIFY)",
                     "x-ttywall": {"order": 7, "group": "Health"}},
+            "offline_grace": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 0, "title": "Offline grace (seconds)",
+                              "description": "A camera or sensor counts as a problem only after it has been offline this long (120 suits a dead-camera alert); 0: at once",
+                              "x-ttywall": {"order": 8, "group": "Problems"}},
+            "storage_warn": {"type": "integer", "minimum": 0, "maximum": 100, "default": 85, "title": "NVR storage warn (%)",
+                             "description": "Storage used at or above this is a warning when the console reports it (0: off)",
+                             "x-ttywall": {"order": 9, "group": "Problems", "advanced": True}},
+            "storage_crit": {"type": "integer", "minimum": 0, "maximum": 100, "default": 95, "title": "NVR storage critical (%)",
+                             "description": "Storage used at or above this is critical (0: off)",
+                             "x-ttywall": {"order": 10, "group": "Problems", "advanced": True}},
+            "retention_warn_days": {"type": "number", "minimum": 0, "default": 0, "title": "Retention warn (days)",
+                                    "description": "Warn when the days of video kept fall below this (0: off)",
+                                    "x-ttywall": {"order": 11, "group": "Problems", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity overrides",
                          "properties": {
                              "camera_offline": {"enum": SEV_CHOICES, "default": "warn", "title": "Camera offline"},
                              "sensor_offline": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor or light offline"},
                              "battery_low": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor battery low"},
                              "leak": {"enum": SEV_CHOICES, "default": "crit", "title": "Leak detected"},
-                             "tamper": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor tampering"}},
-                         "x-ttywall": {"order": 8, "group": "Problems", "advanced": True}},
+                             "tamper": {"enum": SEV_CHOICES, "default": "warn", "title": "Sensor tampering"},
+                             "not_recording": {"enum": SEV_CHOICES, "default": "info", "title": "Camera connected but not recording"},
+                             "update_available": {"enum": SEV_CHOICES, "default": "info", "title": "Camera firmware update available"},
+                             "disk_failed": {"enum": SEV_CHOICES, "default": "crit", "title": "NVR disk failed"}},
+                         "x-ttywall": {"order": 12, "group": "Problems", "advanced": True}},
         },
     }
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._stream_urls: list[str] = []
+        self._down_since: dict[str, float] = {}   # key -> when first seen offline (grace period)
         self._snap_lock = asyncio.Lock()     # one snapshot request at a time to this console
 
     # -- requests: GET only, four paths --
@@ -161,6 +177,14 @@ class ProtectPlugin(Plugin):
     def _sev(ctx: Context, name: str, default: str) -> Severity:
         return Severity.parse((ctx.config.get("severity") or {}).get(name, default))
 
+    def _is_down(self, ctx: Context, key: str, down: bool) -> bool:
+        """True when `down` has lasted longer than `offline_grace` seconds."""
+        if not down:
+            self._down_since.pop(key, None)
+            return False
+        since = self._down_since.setdefault(key, self._now())
+        return self._now() - since >= float(ctx.config.get("offline_grace") or 0)
+
     def _camera_items(self, ctx: Context, cams: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
         sev = self._sev(ctx, "camera_offline", "warn")
         items: list[Item] = []
@@ -179,9 +203,17 @@ class ProtectPlugin(Plugin):
             motion = _when(c.get("lastMotion", c.get("lastMotionAt")))
             if motion is not None:
                 facts[f"camera/{cid}/last_motion"] = motion
-            down = state in OFFLINE
-            items.append(Item(f"camera/{cid}", name, sev if down else Severity.OK,
-                              "offline" if down else state.lower(), self._now() if down else None))
+            gone = state in OFFLINE
+            down = self._is_down(ctx, f"camera/{cid}", gone)
+            sevr, detail = (sev, "offline") if down else (Severity.OK, "offline (grace)" if gone else state.lower())
+            if not gone and c.get("isRecording") is False and state == "CONNECTED" and \
+                    str((c.get("recordingSettings") or {}).get("mode", "")).lower() != "never":
+                sevr, detail = self._sev(ctx, "not_recording", "info"), "not recording"   # VERIFY fields
+            if not gone and c.get("updateAvailable") is True:
+                detail += ", update available"
+                sevr = max(sevr, self._sev(ctx, "update_available", "info"))
+            items.append(Item(f"camera/{cid}", name, sevr, detail,
+                              self._now() if sevr >= Severity.WARN else None))
         return items
 
     def _sensor_items(self, ctx: Context, rows: list[dict[str, Any]], facts: dict[str, Any]) -> list[Item]:
@@ -208,8 +240,12 @@ class ProtectPlugin(Plugin):
                     facts[f"sensor/{sid}/{k}"] = t
             sevr, detail = Severity.OK, []
             if state in OFFLINE:
-                sevr, detail = off, ["offline"]
+                if self._is_down(ctx, f"sensor/{sid}", True):
+                    sevr, detail = off, ["offline"]
+                else:
+                    detail = ["offline (grace)"]
             else:
+                self._is_down(ctx, f"sensor/{sid}", False)
                 # VERIFY: the live leak and tamper flags are not in the published document; a past leakDetectedAt alone is history
                 if s.get("isLeakDetected") is True or s.get("leakDetected") is True:
                     sevr, detail = max(sevr, leak), detail + ["LEAK"]
@@ -242,7 +278,34 @@ class ProtectPlugin(Plugin):
                               self._now() if down else None))
         return items
 
-    async def _nvr_facts(self, ctx: Context, facts: dict[str, Any]) -> None:
+    def _nvr_items(self, ctx: Context, facts: dict[str, Any], disks: Any) -> list[Item]:
+        """Storage, retention and disk health as items, from what the console reports (all VERIFY)."""
+        items: list[Item] = []
+        used = facts.get("nvr/storage_used")
+        if used is None and facts.get("nvr/storage_total") and facts.get("nvr/storage_used_bytes") is not None:
+            used = 100.0 * facts["nvr/storage_used_bytes"] / facts["nvr/storage_total"]
+            facts["nvr/storage_used"] = used
+        if used is not None:
+            warn, crit = int(ctx.config.get("storage_warn", 85)), int(ctx.config.get("storage_crit", 95))
+            sevr = Severity.CRIT if crit and used >= crit else Severity.WARN if warn and used >= warn else Severity.OK
+            items.append(Item("nvr/storage", "NVR storage", sevr, f"{used:.0f}% used", self._now() if sevr >= Severity.WARN else None))
+        days, floor = facts.get("nvr/retention_days"), float(ctx.config.get("retention_warn_days") or 0)
+        if days is not None and floor:
+            low = days < floor
+            items.append(Item("nvr/retention", "NVR retention", Severity.WARN if low else Severity.OK, f"{days:.0f} days",
+                              self._now() if low else None))
+        if isinstance(disks, list):
+            failed_sev = self._sev(ctx, "disk_failed", "crit")
+            for n, d in enumerate(x for x in disks if isinstance(x, dict)):
+                label = str(d.get("name") or d.get("slot") or f"disk {n + 1}")[:40]
+                state = str(d.get("state") or d.get("health") or "").lower()
+                bad = d.get("healthy") is False or state in ("failed", "failure", "bad", "error", "degraded", "missing")
+                facts[f"nvr/disk/{n}/state"] = state or ("failed" if bad else "ok")
+                items.append(Item(f"nvr/disk/{n}", label, failed_sev if bad else Severity.OK, state or ("failed" if bad else "ok"),
+                                  self._now() if bad else None))
+        return items
+
+    async def _nvr_facts(self, ctx: Context, facts: dict[str, Any]) -> list[Item]:
         async with await self._get(ctx, "/v1/meta/info") as r:
             if r.status == 200:
                 info = await r.json(content_type=None)
@@ -264,6 +327,9 @@ class ProtectPlugin(Plugin):
             up = _num(n.get("uptime"))
             if up is not None:
                 facts["nvr/uptime"] = up
+            return self._nvr_items(ctx, facts, n.get("disks", (n.get("storageInfo") or {}).get("disks")
+                                                 if isinstance(n.get("storageInfo"), dict) else None))
+        return []
 
     async def run(self, ctx: Context) -> None:
         while True:
@@ -271,7 +337,7 @@ class ProtectPlugin(Plugin):
             facts: dict[str, Any] = {}
             items = self._camera_items(ctx, cams, facts)
             if ctx.config.get("nvr", True):
-                await self._nvr_facts(ctx, facts)
+                items += await self._nvr_facts(ctx, facts)
             if ctx.config.get("sensors", True):
                 rows = await self._optional(ctx, "/v1/sensors")
                 if rows is not None:
@@ -408,6 +474,25 @@ class SensorsWidget:
         draw_table(canvas, (Column("SEV", 4, 10), Column("SENSOR", 8, 9), Column("STATE", 10, 5)), rows)
 
 
-ProtectPlugin.widgets = {"camera": CameraWidget, "nvr": NvrWidget, "sensors": SensorsWidget}
+class CamerasWidget:
+    """Cameras as a table (state, recording, firmware), worst first. Options: ``max``."""
+
+    def __init__(self, options: Any = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        its = sorted((i for i in view.items if i.key.startswith("camera/")), key=lambda i: (-int(i.severity), i.title))
+        if self.max:
+            its = its[: self.max]
+        if not its:
+            notice(canvas, view, "no cameras" if view.items else "no data")
+            return
+        rows = [(_sev_cell(i), Cell(i.title, C_WHITE), Cell(i.detail, C_GREY)) for i in its]
+        draw_table(canvas, (Column("SEV", 4, 10), Column("CAMERA", 8, 9), Column("STATE", 10, 5)), rows)
+
+
+ProtectPlugin.widgets = {"camera": CameraWidget, "cameras": CamerasWidget, "nvr": NvrWidget, "sensors": SensorsWidget}
+CamerasWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")
 NvrWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 SensorsWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")
