@@ -43,6 +43,11 @@ def _stat(d: Any, key: str) -> float | None:
     return _num(s.get("value")) if isinstance(s, dict) else None
 
 
+def _text(v: Any, n: int = 60) -> str:
+    """Untrusted text from the console: printable characters only, at most `n`."""
+    return "".join(ch for ch in v if ch.isprintable())[:n].strip() if isinstance(v, str) else ""
+
+
 def _when(v: Any) -> float | None:
     """A time from the console as epoch seconds: epoch milliseconds or an ISO 8601 string. VERIFY the format."""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -214,6 +219,10 @@ class ProtectPlugin(Plugin):
             motion = _when(c.get("lastMotion", c.get("lastMotionAt")))
             if motion is not None:
                 facts[f"camera/{cid}/last_motion"] = motion
+            lcd = c.get("lcdMessage")    # a doorbell's current message (VERIFY: text of the published camera object)
+            msg = _text(lcd.get("text")) if isinstance(lcd, dict) else ""
+            if msg:
+                facts[f"camera/{cid}/doorbell_message"] = msg
             gone = state in OFFLINE
             down = self._is_down(ctx, f"camera/{cid}", gone)
             sevr, detail = (sev, "offline") if down else (Severity.OK, "offline (grace)" if gone else state.lower())
@@ -300,13 +309,14 @@ class ProtectPlugin(Plugin):
         for x in rows:
             kid, name = str(x["id"]), str(x.get("name") or x["id"])[:60]
             facts[f"lock/{kid}/name"] = name
-            status = str(x.get("lockStatus") or "").upper()      # VERIFY: OPEN, CLOSED, OPENING, CLOSING, JAMMED, NOT_CALIBRATED
+            # VERIFY: OPEN, OPENING, CLOSED, CLOSING, JAMMED_WHILE_CLOSING/OPENING, FAILED_WHILE_CLOSING/OPENING, NOT_CALIBRATED, ...
+            status = str(x.get("lockStatus") or "").upper()[:40]
             if status:
                 facts[f"lock/{kid}/status"] = status.lower()
             if str(x.get("state", "")) in OFFLINE:
                 sevr, detail = off, "offline"
-            elif status == "JAMMED":
-                sevr, detail = jam, "jammed"
+            elif status.startswith(("JAMMED", "FAILED")):
+                sevr, detail = jam, "jammed" if status.startswith("JAMMED") else "failed to " + ("lock" if "CLOSING" in status else "unlock")
             else:
                 sevr, detail = Severity.OK, {"CLOSED": "locked", "OPEN": "unlocked"}.get(status, status.lower().replace("_", " ") or str(x.get("state", "")).lower())
             if status in ("CLOSED", "OPEN"):
@@ -375,9 +385,9 @@ class ProtectPlugin(Plugin):
             # Doorbell message state (read only): the text the doorbells show now, from the NVR's doorbell settings
             ds = n.get("doorbellSettings")
             if isinstance(ds, dict):
-                msg = ds.get("defaultMessageText")
-                if isinstance(msg, str) and msg:
-                    facts["nvr/doorbell_message"] = re.sub(r"[^\x20-\x7e]", "?", msg)[:60]
+                msg = _text(ds.get("defaultMessageText"))
+                if msg:
+                    facts["nvr/doorbell_default_message"] = msg
                 custom = ds.get("customMessages")
                 if isinstance(custom, list):
                     facts["nvr/doorbell_custom_messages"] = len(custom)

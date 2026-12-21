@@ -34,7 +34,7 @@ class FakeProtect(FakeBase):
         self.nvrs = [{"id": "nvr0001", "name": "Console", "modelKey": "nvr",
                       "doorbellSettings": {"defaultMessageText": "WELCOME", "customMessages": ["BACK SOON", "NO SOLICITING"]}}]
         self.locks = [{"id": "loc0001", "name": "Front door", "state": "CONNECTED", "lockStatus": "CLOSED"},
-                      {"id": "loc0002", "name": "Shed", "state": "CONNECTED", "lockStatus": "JAMMED"}]
+                      {"id": "loc0002", "name": "Shed", "state": "CONNECTED", "lockStatus": "JAMMED_WHILE_CLOSING"}]
         self.chimes = [{"id": "chi0001", "name": "Hall chime", "state": "CONNECTED"},
                        {"id": "chi0002", "name": "Upstairs chime", "state": "DISCONNECTED"}]
         self.missing: set[str] = set()     # list paths answered with 404 (an older console)

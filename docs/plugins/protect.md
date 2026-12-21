@@ -110,10 +110,11 @@ recording between events is normal) is `severity.not_recording` (default info) a
 `healthy`). Never fetches pictures for these.
 
 Locks, chimes, doorbell message, recent motion (#52, all VERIFY, GET only): option `locks` reads `GET .../v1/locks`
-(`state`, `lockStatus`): item `lock/<id>` with detail locked/unlocked, `jammed` = `severity.lock_jammed` (default warn),
-offline = `sensor_offline`; facts `lock/<id>/{name,status,locked}`. Option `chimes` reads `GET .../v1/chimes`: item
-`chime/<id>` (offline only). The doorbell message the NVR reports (`doorbellSettings`) is the fact
-`nvr/doorbell_message` (and `nvr/doorbell_custom_messages`, a count). `motion_info_minutes` (default 0 = off) shows a
+(`state`, `lockStatus`): item `lock/<id>` with detail locked/unlocked, jammed or failed to lock/unlock
+(`JAMMED_*`/`FAILED_*`) = `severity.lock_jammed` (default warn), offline = `sensor_offline`; facts
+`lock/<id>/{name,status,locked}`. Option `chimes` reads `GET .../v1/chimes`: item `chime/<id>` (offline only). The
+message a doorbell shows now (the camera's `lcdMessage`) is the fact `camera/<id>/doorbell_message`; the NVR's default
+message (`doorbellSettings`) is `nvr/doorbell_default_message` (and `nvr/doorbell_custom_messages`, a count). `motion_info_minutes` (default 0 = off) shows a
 camera with `lastMotion` inside that window as info ("motion 2 min ago"). The events list (doorbell rings, detections)
 is only in the console's WebSocket and is not read.
 
