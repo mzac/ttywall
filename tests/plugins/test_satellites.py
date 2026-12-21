@@ -262,8 +262,9 @@ async def test_failed_refresh_keeps_working_then_warns_when_stale(cs):
         assert "refresh_error" in snap.facts and snap.facts["tracked"] == 2
         assert not [i for i in snap.items if i.key == "elements/stale"]
         n = cs.count()
-        await h.plugin.poll(h.ctx)
+        snap = await h.plugin.poll(h.ctx)
         assert cs.count() == n  # retried only after an hour
+        assert "refresh_error" in snap.facts  # and still reported in between
         clock.t += 24 * 3600
         snap = await h.plugin.poll(h.ctx)
         stale = [i for i in snap.items if i.key == "elements/stale"]
@@ -287,6 +288,27 @@ async def test_unreachable_and_bad_answers_fail_the_source(cs):
     await cs.stop()
     with pytest.raises(Exception):
         await poll(cs)
+
+
+async def test_first_fetch_failing_keeps_its_message_and_retries_sooner(cs):
+    """Nothing on hand: the next polls repeat the real error (not "no element sets") and fetch again after 10 min."""
+    clock = Clock()
+    h = make(cs, clock)
+    try:
+        cs.status = 503
+        with pytest.raises(ConnectionError):
+            await h.plugin.poll(h.ctx)
+        n = cs.count()
+        clock.t += 60
+        with pytest.raises(ConnectionError, match="HTTP 503"):
+            await h.plugin.poll(h.ctx)
+        assert cs.count() == n
+        cs.status = None
+        clock.t += 600
+        snap = await h.plugin.poll(h.ctx)
+        assert snap.facts["tracked"] == 2 and "refresh_error" not in snap.facts and cs.count() > n
+    finally:
+        await h.sessions.close()
 
 
 async def test_no_login_so_no_auth_failed(cs):

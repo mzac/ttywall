@@ -29,6 +29,7 @@ USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 MAX_BYTES = 12_000_000
 MIN_REFRESH_H = 2.0  # CelesTrak: element sets change a few times a day, do not fetch a group more often than every 2 hours
 RETRY_S = 3600.0
+EMPTY_RETRY_S = 600.0  # nothing on hand yet: try again sooner (the runtime's back-off spaces the polls in between)
 PASS_RECOMPUTE_S = 900.0
 STATE_VERSION = 1
 GROUP_RE = r"^[a-z0-9][a-z0-9-]{0,40}$"
@@ -128,6 +129,7 @@ class SatellitesPlugin(Plugin):
         self._raw: list[dict[str, Any]] = []  # what was fetched: records for the state
         self._fetched = 0.0
         self._tried = 0.0
+        self._err: str | None = None  # the last failed fetch, repeated while nothing is on hand
         self._loaded = False
         self._passes: list[orb.Pass] = []
         self._passes_at = -1e18
@@ -220,21 +222,26 @@ class SatellitesPlugin(Plugin):
         """Fetch when due. Returns the error text of a failed refresh that left usable sets in place."""
         now = self._now()
         every = float(ctx.config.get("refresh_hours") or 12) * 3600
-        due = (now - self._fetched >= every or self._fetched == 0.0) and now - self._tried >= RETRY_S
         has_net = bool(ctx.config.get("groups") if ctx.config.get("groups") is not None else True) or bool(ctx.config.get("catnr"))
+        if not self._sats and has_net:
+            self._sats = self._build(ctx, self._raw)  # the pasted list, or the sets from the state
+        retry = RETRY_S if self._sats else EMPTY_RETRY_S
+        due = (now - self._fetched >= every or self._fetched == 0.0) and now - self._tried >= retry
         if not due or not has_net:
             if not self._sats:
                 self._sats = self._build(ctx, self._raw)
-            return None
+            if not self._sats and self._err:
+                raise ConnectionError(f"{self._err} (next try within {retry / 60:.0f} min)")
+            return None if not self._err else self._err
         self._tried = now
         try:
             raw = await self._fetch(ctx)
         except Exception as e:
-            if self._sats or _tle_text(ctx.config).strip():
-                if not self._sats:
-                    self._sats = self._build(ctx, [])
-                return str(e)[:120] or type(e).__name__
+            self._err = str(e)[:120] or type(e).__name__
+            if self._sats:
+                return self._err
             raise
+        self._err = None
         self._raw = raw
         self._sats = self._build(ctx, raw)
         self._fetched = now

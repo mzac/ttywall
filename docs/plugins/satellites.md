@@ -44,7 +44,7 @@ Not built: a Space-Track.org account (objects that are not in a CelesTrak group:
 
 Element sets are fetched every `refresh_hours` (default 12, at least 2: CelesTrak asks clients not to download a group
 more often than its data changes, about every 2 hours) and kept in the instance state, so a restart does not fetch
-again. A failed refresh is retried after an hour. While element sets are on hand a failing refresh does **not** fail the
+again. A failed refresh is retried after an hour (after 10 minutes while nothing is on hand). While element sets are on hand a failing refresh does **not** fail the
 source (SGP4 stays good for days): the facts carry `refresh_error`, and once the newest element set is older than
 `stale_days` (default 7) the row `elements/stale` turns **warn**, because the predictions drift. When nothing is on hand
 a failed fetch fails the source in the usual way (grey `unknown`, back-off). Passes are computed over `hours` (default
