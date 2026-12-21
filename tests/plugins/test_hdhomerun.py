@@ -151,3 +151,23 @@ async def test_auth_failed_by_a_proxy_is_not_retried_quickly_and_nothing_leaks(h
     with pytest.raises(AuthError):  # -> auth_failed
         await poll(hd)
     assert "wrong-marker-secret-9999" not in caplog.text
+
+
+async def test_odd_tuner_entries_and_configured_floors_in_the_widget(hd):
+    from ttywall.render.term import LINUX
+
+    hd.status[0] = {"Resource": "tuner0", "VctNumber": "", "Frequency": 0, "SignalStrengthPercent": None}
+    hd.status[1] = {"Resource": "tuner0", "VctName": "DUP"}  # a repeated resource is counted once
+    hd.status[2] = {"Resource": "tuner2", "VctNumber": "9.1", "SignalStrengthPercent": 50,
+                    "SignalQualityPercent": 70}
+    snap = await poll(hd, strength_warn=60)
+    k = by_key(snap)
+    assert k["tuner0/signal"].detail == "-, strength -, quality -"
+    assert "None" not in str([i.detail for i in snap.items])
+    assert [t["name"] for t in snap.facts["tuners"]] == ["tuner0", "tuner2", "tuner3"]
+    assert k["tuner2/signal"].severity is Severity.WARN and snap.facts["strength_warn"] == 60
+    text, fg = render(HdHomeRunPlugin.widgets["tuners"]({}), view_of(snap), 40, 8, LINUX).split("--- fg\n")
+    lines, colours = text.split("\n"), fg.split("\n")
+    r = next(i for i, ln in enumerate(lines) if "9.1" in ln)
+    col = lines[r].index("50%")
+    assert colours[r][col] == "3"  # yellow: below the configured 60, not the default 40

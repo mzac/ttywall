@@ -110,12 +110,14 @@ class HdHomeRunPlugin(Plugin):
         upgrade = _text(disc.get("UpgradeAvailable"), 30)
         items: list[Item] = []
         tuners: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for e in status[:MAX_TUNERS]:
             if not isinstance(e, dict):
                 continue
             res = _text(e.get("Resource"), 16)
-            if not res.startswith("tuner"):
+            if not res.startswith("tuner") or res in seen:
                 continue
+            seen.add(res)
             t: dict[str, Any] = {"name": res, "active": False}
             freq = e.get("Frequency")
             if "VctNumber" in e or "VctName" in e or isinstance(freq, (int, float)) and freq:
@@ -138,13 +140,13 @@ class HdHomeRunPlugin(Plugin):
                 low.append(f"strength {t['strength']}% (below {smin}%)")
             if t.get("quality") is not None and t["quality"] < qmin:
                 low.append(f"quality {t['quality']}% (below {qmin}%)")
-            chan = " ".join(x for x in (t.get("channel"), t.get("callsign")) if x) or f"{t.get('mhz')} MHz"
+            chan = _chan(t)
             if low:
                 items.append(Item(f"{t['name']}/signal", f"{t['name']}: signal", Severity.parse(sev["poor_signal"]),
                                   f"poor signal on {chan}: " + ", ".join(low), labels=lb))
             else:
                 items.append(Item(f"{t['name']}/signal", f"{t['name']}: signal", Severity.OK,
-                                  f"{chan}, strength {t.get('strength', '?')}%, quality {t.get('quality', '?')}%",
+                                  f"{chan}, strength {_pc(t.get('strength'))}, quality {_pc(t.get('quality'))}",
                                   labels=lb))
         lb = {"kind": "hdhomerun"}
         if upgrade:
@@ -157,7 +159,8 @@ class HdHomeRunPlugin(Plugin):
         facts: dict[str, Any] = {
             "kind": "hdhomerun", "name": _text(disc.get("FriendlyName"), 40), "model": model,
             "firmware": firmware, "upgrade": upgrade or None, "tuners_total": total,
-            "tuners_in_use": sum(1 for t in tuners if t["active"]), "tuners": tuners}
+            "tuners_in_use": sum(1 for t in tuners if t["active"]), "tuners": tuners,
+            "strength_warn": smin, "quality_warn": qmin}
         if lineup is not None:
             facts["scan"] = {"running": bool(lineup.get("ScanInProgress")),
                              "progress": _pct(lineup.get("Progress")), "found": _pct_count(lineup.get("Found")),
@@ -168,18 +171,32 @@ class HdHomeRunPlugin(Plugin):
         disc = await self._get(ctx, "/discover.json")
         if not isinstance(disc, dict):
             raise ValueError("unexpected answer from HDHomeRun for /discover.json")
+        count = disc.get("TunerCount")
+        count = count if isinstance(count, int) and not isinstance(count, bool) else "?"
         return (f"connected; {_text(disc.get('ModelNumber')) or 'HDHomeRun'}, firmware "
-                f"{_text(disc.get('FirmwareVersion')) or '?'}, {disc.get('TunerCount', '?')} tuners")
+                f"{_text(disc.get('FirmwareVersion')) or '?'}, {count} tuners")
 
 
 def _pct_count(v: Any) -> int | None:
     return int(v) if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
+def _chan(t: Mapping[str, Any]) -> str:
+    """Channel number and call sign, else the frequency, else a dash."""
+    name = " ".join(x for x in (t.get("channel"), t.get("callsign")) if x)
+    if name:
+        return name
+    return f"{t['mhz']:g} MHz" if isinstance(t.get("mhz"), (int, float)) and t["mhz"] > 0 else "-"
+
+
 def _sig_fg(v: Any, floor: int) -> int:
     if not isinstance(v, int):
         return C_GREY
     return C_YELLOW if v < floor else C_GREEN
+
+
+def _floor(v: Any, default: int) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) else default
 
 
 def _pc(v: Any) -> str:
@@ -214,6 +231,7 @@ class TunersWidget:
             notice(canvas, view, "no data")
             return
         old = C_GREY if view.status.state.value != "fresh" else C_WHITE
+        smin, qmin = _floor(view.facts.get("strength_warn"), 40), _floor(view.facts.get("quality_warn"), 60)
         rows = []
         for t in tuners:
             if self.only_active and not t.get("active"):
@@ -221,10 +239,10 @@ class TunersWidget:
             if not t.get("active"):
                 rows.append((Cell(t["name"], old), Cell("idle", C_DIM), "", "", "", ""))
                 continue
-            chan = " ".join(x for x in (t.get("channel"), t.get("callsign")) if x) or f"{t.get('mhz')} MHz"
+            chan = _chan(t)
             rows.append((Cell(t["name"], old), Cell(chan, C_WHITE),
-                         Cell(_pc(t.get("strength")), _sig_fg(t.get("strength"), 40) if old == C_WHITE else old),
-                         Cell(_pc(t.get("quality")), _sig_fg(t.get("quality"), 60) if old == C_WHITE else old),
+                         Cell(_pc(t.get("strength")), _sig_fg(t.get("strength"), smin) if old == C_WHITE else old),
+                         Cell(_pc(t.get("quality")), _sig_fg(t.get("quality"), qmin) if old == C_WHITE else old),
                          Cell(_pc(t.get("symbol")), old),
                          Cell(f"{t['mbps']:g}M" if "mbps" in t else "-", old)))
         if not rows:
@@ -252,7 +270,10 @@ class SummaryWidget:
         fw = f.get("firmware") or "?"
         tiles.append(Tile("firmware", fw[:12], C_YELLOW if f.get("upgrade") else C_WHITE,
                           f"upgrade {f['upgrade']}" if f.get("upgrade") else "up to date"))
-        tiles.append(Tile("lineup scan", _scan_word(f), C_WHITE if _scan_word(f) != "n/a" else C_GREY, "channels"))
+        scan = f.get("scan") if isinstance(f.get("scan"), dict) else {}
+        found = scan.get("found")
+        tiles.append(Tile("lineup scan", _scan_word(f), C_WHITE if scan else C_GREY,
+                          f"{found} found" if scan.get("running") and found is not None else scan.get("source") or ""))
         if view.status.state.value != "fresh":
             tiles[0] = Tile("state", view.status.state.value.upper(), C_YELLOW, "last known data")
         draw_tiles(canvas, tiles, 14 if canvas.w < 60 else 18)
