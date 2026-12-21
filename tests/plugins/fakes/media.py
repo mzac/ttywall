@@ -55,7 +55,7 @@ class FakePlex(FakeBase):
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if request.path == "/identity":
-            return web.json_response({"MediaContainer": {"version": "1.40.0.1"}})
+            return web.json_response({"MediaContainer": {"version": "1.41.3.9314-a0bfb8370"}})
         if request.headers.get("X-Plex-Token") != self.token:
             return web.Response(status=401, text="Unauthorized")
         if request.path == "/status/sessions":

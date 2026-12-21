@@ -1,6 +1,6 @@
 """plex: sessions and server version of a Plex Media Server, read-only.
 
-    GET <url>/identity         -> {"MediaContainer": {"version": "1.40.0.1"}}   (no token needed)
+    GET <url>/identity         -> {"MediaContainer": {"version": "1.41.3.9314-a0bfb8370"}}   (no token needed)
     GET <url>/status/sessions  -> {"MediaContainer": {"size": 1, "Metadata": [{"title", "grandparentTitle",
                                    "User": {"title"}, "Player": {"title", "state"}, "Session": {"id"},
                                    "TranscodeSession": {...}}]}}

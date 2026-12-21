@@ -19,7 +19,7 @@ from ttywall.render.term import LINUX
 
 PLEX_KEY = "synthetic-plex-token-01"
 CASES = [
-    pytest.param((PlexPlugin, FakePlex, "token", PLEX_KEY, "1.40.0.1"), id="plex"),
+    pytest.param((PlexPlugin, FakePlex, "token", PLEX_KEY, "1.41.3.9314-a0bfb8370"), id="plex"),
 ]
 
 

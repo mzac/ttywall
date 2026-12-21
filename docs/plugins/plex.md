@@ -6,7 +6,7 @@ transcoding or not), the server version and the number of transcodes. Read-only:
 
 ## The account to create
 
-Enter the Plex token of the server owner as the `token` secret (it is sent in the `X-Plex-Token` header with `GET` requests only; see the Plex support article "Finding an authentication token"). Plex tokens are not scoped: keep it in the secret store. Use the server address (for example `http://192.0.2.10:32400`), not plex.tv.
+Enter the Plex token of the server owner as the `token` secret (it is sent in the `X-Plex-Token` header with `GET` requests only; see the Plex support article "Finding an authentication token"). Plex tokens are not scoped: keep it in the secret store. Use the server address (for example `http://192.0.2.10:32400`), not the Plex cloud address.
 
 Titles and user names are shown on the wall. Turn off `show_users` and/or `show_titles` for a wall that others can see; with `show_users` off the row shows the app (for example "Plex Web") instead of the device name, which often carries a person's name.
 
