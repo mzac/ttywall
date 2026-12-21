@@ -117,6 +117,20 @@ async def test_exec_stream_mode_and_exit_is_an_error(allow, dev_tmp):
     assert [s.facts["n"] for s in h.snaps] == [0, 1, 2]
 
 
+async def test_exec_stream_stale_after_restarts_a_silent_command(allow, dev_tmp):
+    h = runner(script(dev_tmp, """
+        import json, time
+        print(json.dumps({"facts": {"n": 1}}), flush=True)
+        for _ in range(3):
+            time.sleep(0.2)
+            print("", flush=True)
+        time.sleep(30)
+        """), mode="stream", stale_after=0.5)
+    with pytest.raises(TimeoutError, match="stale_after"):
+        await h.plugin.run(h.ctx)
+    assert [s.facts["n"] for s in h.snaps] == [1]
+
+
 async def test_exec_failures(allow, dev_tmp):
     for body, why in (("import sys; sys.exit(3)", "status 3"), ("print('not json')", "not JSON"),
                       ("print('{\"items\": [{\"key\": \"a/b\", \"severity\": \"bad\"}]}')", "severity"),

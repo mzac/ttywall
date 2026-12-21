@@ -65,12 +65,16 @@ class ExecPlugin(Plugin):
                                     "stream: keep it running, it prints a snapshot whenever something changes "
                                     "(at least one per 3 intervals, else the source goes stale)",
                      "x-ttywall": {"order": 2}},
+            "stale_after": {"type": "number", "minimum": 0, "maximum": 86400, "default": 0, "title": "Stale after (s)",
+                            "description": "stream mode: stop and restart the command when it prints nothing for this many "
+                                           "seconds (0 = off). An empty line counts as a keep-alive and publishes nothing",
+                            "x-ttywall": {"order": 3, "advanced": True}},
             "env": {"type": "array", "maxItems": 20, "items": {"type": "string", "pattern": r"^[A-Za-z_][A-Za-z0-9_]*=.*$"},
                     "title": "Environment", "description": "NAME=value lines added to the (otherwise empty) environment",
-                    "x-ttywall": {"order": 3, "advanced": True}},
+                    "x-ttywall": {"order": 4, "advanced": True}},
             "secret_var": {"type": "string", "pattern": r"^[A-Za-z_][A-Za-z0-9_]*$", "title": "Secret variable",
                            "description": "Environment variable that receives the secret 'token'",
-                           "x-ttywall": {"order": 4, "advanced": True}},
+                           "x-ttywall": {"order": 5, "advanced": True}},
         },
     }
 
@@ -190,11 +194,18 @@ class ExecPlugin(Plugin):
             return f"the command was killed by signal {-code}"
         return f"the command exited with status {code}"
 
-    async def _lines(self, proc: asyncio.subprocess.Process):
+    async def _lines(self, proc: asyncio.subprocess.Process, stale_after: float = 0.0):
+        """Non-empty lines. With ``stale_after`` > 0 a gap longer than that (empty lines are keep-alives) raises."""
         assert proc.stdout is not None
         while True:
             try:
-                line = await proc.stdout.readline()
+                if stale_after > 0:
+                    try:
+                        line = await asyncio.wait_for(proc.stdout.readline(), stale_after)
+                    except asyncio.TimeoutError:
+                        raise TimeoutError(f"the command printed nothing for {stale_after:g} s (stale_after)") from None
+                else:
+                    line = await proc.stdout.readline()
             except (asyncio.LimitOverrunError, ValueError):
                 raise ValueError(f"a line is longer than {MAX_LINE // 1024} KiB") from None
             if not line:
@@ -258,7 +269,7 @@ class ExecPlugin(Plugin):
         proc = await self._spawn(ctx)
         err = asyncio.create_task(self._stderr(ctx, proc))
         try:
-            async for line in self._lines(proc):
+            async for line in self._lines(proc, float(ctx.config.get("stale_after") or 0)):
                 ctx.publish(self._snapshot(line))
             await proc.wait()
             raise ConnectionError(self._exit_error(proc.returncode))

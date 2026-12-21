@@ -42,6 +42,7 @@ or the Home Assistant app's user). Anyone who may create sources can therefore r
 |---|---|---|---|
 | `command` * | list of text |  | **Command.** Program and arguments, one per line. No shell: nothing is split, expanded or piped. Use an absolute path for the program |
 | `mode` | `poll` / `stream` | `"poll"` | **Mode.** poll: run the command every interval, it prints its snapshot(s) and exits; stream: keep it running, it prints a snapshot whenever something changes (at least one per 3 intervals, else the source goes stale) |
+| `stale_after` | number | `0` | **Stale after (s).** stream mode: stop and restart the command when it prints nothing for this many seconds (0 = off). An empty line counts as a keep-alive and publishes nothing *Advanced.* |
 | `env` | list of text |  | **Environment.** NAME=value lines added to the (otherwise empty) environment *Advanced.* |
 | `secret_var` | string |  | **Secret variable.** Environment variable that receives the secret 'token' *Advanced.* |
 
@@ -63,7 +64,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
   or a timeout fails the source (shown as failed, restarted with back-off from 1 s to 5 min; the screen keeps the old data
   with its age).
 - **`stream`**: the command keeps running and prints a snapshot line whenever something changes (flush stdout). It
-  must print at least one line per 3 intervals, otherwise the source goes stale. When the command exits the source
+  must print at least one line per 3 intervals, otherwise the source goes stale. Set `stale_after` (seconds) to treat a command that prints nothing for that long as hung: it is killed and started again with back-off; an empty line counts as a keep-alive and publishes nothing. When the command exits the source
   fails and the command is started again with back-off. When the source is stopped or removed the command is killed.
 
 ## A script
