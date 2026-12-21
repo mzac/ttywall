@@ -215,7 +215,9 @@ async def start(port: int, name: str | None = None, interface: str | None = None
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if hasattr(socket, "SO_REUSEPORT"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        sock.bind(("", PORT))
+        # Bound to the group, not to every address: only mDNS traffic arrives here (Linux delivers group packets to
+        # a group-bound socket; sends still use the routed source address).
+        sock.bind((GROUP, PORT))
         mreq = socket.inet_aton(GROUP) + socket.inet_aton(interface or "0.0.0.0")
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
