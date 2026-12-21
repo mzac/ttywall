@@ -195,3 +195,14 @@ def test_too_small_and_keyboard_off(clock):
     r2 = grig(clock, {"mode": "off"})
     goto(r2)
     assert r2.v.keys is None and "display's keyboard" in r2.screen_text()
+
+
+def test_a_guard_on_the_open_exit_catches_instead_of_letting_through():
+    m = started(guards=1)
+    m.crystals.clear()
+    ex = m.exit
+    step = next(n for n in m._neigh(ex))
+    m.player, m.guards, m.gdir = step, [ex], [(0, 0)]
+    m.dir = (ex[0] - step[0], ex[1] - step[1])
+    m.tick()
+    assert m.caught and m.level == 1 and m.lives == 2

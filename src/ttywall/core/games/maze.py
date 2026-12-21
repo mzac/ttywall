@@ -163,6 +163,9 @@ class Maze:
         old = self.player
         if self.dir != (0, 0) and self._free(nx):
             self.player = nx
+        if self.player in self.guards:  # walked into a guard (also one standing on a crystal or the exit)
+            self._catch()
+            return True
         if self.player in self.crystals:
             self.crystals.discard(self.player)
             self.score += 10
@@ -172,9 +175,6 @@ class Maze:
         # guards are a little slower than the player: they skip every fourth step below speed 8
         self.beat += 1
         before = list(self.guards)
-        if self.player in before:  # walked into a guard
-            self._catch()
-            return True
         if self.beat % 4 or self.speed >= 8:
             self._move_guards()
         if self.player in self.guards or any(g == old and b == self.player for g, b in zip(self.guards, before)):
