@@ -123,6 +123,7 @@ The "Start from" list fills the rules (form and JSON); the paths and values belo
 | `frigate` | Frigate events: `type`, `after.label`, `after.camera`. |
 | `alertmanager` | Prometheus Alertmanager `webhook_configs` (`send_resolved: true`): messages for firing critical and warning alerts. |
 | `grafana` | Grafana's webhook contact point. |
+| `librenms` | LibreNMS alert transport (below): `state` (1 alert, 0 recovery), `severity`, `hostname`, `name`, `uid`. |
 | `uptime-kuma` | Uptime Kuma's Webhook notification (JSON): a message when `heartbeat.status == 0` (down). |
 
 The Alertmanager, Grafana and Uptime Kuma presets key their messages on the alert name (the monitor name) and carry a
@@ -133,6 +134,25 @@ rule and a `key` to the message by hand.
 Keyed messages, problems and pending returns survive a restart; a page renamed in Layout is renamed in the webhook rules
 that show it, and the page's "used by" list names the webhook.
 
+## LibreNMS pushing alerts
+
+The `librenms` source polls; a LibreNMS **alert transport** pushes instead, so an alert shows on the screen the moment
+it fires, with no polling interval. Both can run together (the message ends with the recovery or after an hour; the
+source's item is the lasting record). In LibreNMS: Alerts > Alert Transports > add a transport of type **API**
+(Method `POST`, URL the webhook URL, no authentication headers needed), add it to the alert rules or a transport group,
+and set the **body** to a JSON template (Blade syntax of the alert template engine):
+
+```
+{"state": {{ $alert->state }}, "severity": "{{ $alert->severity }}", "hostname": "{{ $alert->hostname }}",
+ "name": "{{ $alert->name }}", "title": "{{ $alert->title }}", "uid": "{{ $alert->uid }}",
+ "timestamp": "{{ $alert->timestamp }}"}
+```
+
+Create the webhook with the **LibreNMS** preset (see `examples/librenms-webhook.yaml` for a bootstrap file). Enable
+"Alert on recovery" in the rule, so the transport also sends `state` 0 and the message is cleared. LibreNMS must be
+allowed to reach ttywall: put its address in `allow_ips`. The transport never writes anything back to LibreNMS, and
+ttywall cannot acknowledge there.
+
 ## Test and history
 
 Settings > Webhooks > Test runs a body through the rules. Without "run the actions" it only shows which rules match; with it the
@@ -142,6 +162,8 @@ address, result, rule names, number of actions) and shown there. Metric `ttywall
 refused calls that do not name a valid webhook count under `hook="-"`).
 
 ## Not built yet
+
+A Tailscale LocalAPI sidecar and a UniFi WebSocket event feed (issue #85) are not built.
 
 Dashboards of a rule followed when they are renamed
 (dashboards cannot be renamed yet).

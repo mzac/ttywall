@@ -888,6 +888,18 @@ PRESETS: dict[str, dict[str, Any]] = {
         "sample": {"msg": "[Example] [Down] connection refused", "monitor": {"name": "Example", "url": "https://example.com"},
                    "heartbeat": {"status": 0, "msg": "connection refused", "time": "2026-01-01 12:00:00"}},
     },
+    "librenms": {
+        "title": "LibreNMS alert transport",
+        "help": "LibreNMS > Alert Transports > API (POST, body as JSON, see docs/webhooks.md). state is 1 for an alert, "
+                "0 for a recovery, 2 for acknowledged; severity is the rule's (critical, warning, ok).",
+        "rules": [{"name": "critical alert", "when": ["state == 1", 'severity == "critical"'],
+                   "do": {"message": {"text": "{hostname}: {name}", "severity": "crit", "key": "{uid}"}}, "for": "1h"},
+                  {"name": "warning alert", "when": ["state == 1", 'severity != "critical"'],
+                   "do": {"message": {"text": "{hostname}: {name}", "severity": "warn", "key": "{uid}"}}, "for": "1h"},
+                  {"name": "alert recovered", "when": ["state == 0"], "do": {"clear": "{uid}"}}],
+        "sample": {"state": 1, "severity": "critical", "hostname": "node1.example.net", "name": "Device down",
+                   "title": "Device node1.example.net down", "uid": "42", "timestamp": "2026-01-01 12:00:00"},
+    },
     "grafana": {
         "title": "Grafana alerting",
         "help": "Grafana's webhook contact point (the Alertmanager-shaped body): status and alerts[].labels.alertname.",

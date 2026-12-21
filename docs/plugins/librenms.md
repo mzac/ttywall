@@ -74,3 +74,5 @@ Four `GET` requests per poll (`/alerts?state=1`, `/alerts?state=2`, `/devices`, 
 every 60 seconds by default. LibreNMS polls its devices every 5 minutes itself, so a faster interval buys nothing.
 `ports: false` removes the `/ports` request. `Test` asks `/api/v0/system`. Not a stream: if LibreNMS cannot be read the
 source fails and the screen shows the age of the old data; a rejected token is `auth failed`.
+
+To have alerts pushed instead of polled, use the LibreNMS alert transport with a ttywall webhook (docs/webhooks.md, "LibreNMS pushing alerts").

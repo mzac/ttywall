@@ -39,4 +39,4 @@ installer's `--firewall` the device drops the answers, so `ttywall-tty --discove
 
 ## Not built
 
-The kmscon terminal profile (the other half of issue #85) is still open.
+Nothing in this document is open. The kmscon profile is in docs/display-device.md.
