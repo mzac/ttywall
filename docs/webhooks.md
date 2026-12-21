@@ -33,10 +33,12 @@ POST http://<server>:8080/api/v1/hooks/<id>/<secret>
 ## A webhook and its rules
 
 In the web interface the rules are edited with a **form**: per rule a name, conditions (path, operator, value; several
-values for "is one of" separated by commas, text without quotes), the actions with pickers for pages, dashboards, displays
+values for "is one of" separated by commas; text without quotes, while numbers, `true`, `false` and `null` are taken
+as such, so text that looks like one goes in double quotes: `"0"`), the actions with pickers for pages, dashboards, displays
 and cameras (the camera list comes from the camera sources; a name can also be typed), `for` and `cooldown`. The **JSON**
 button shows the same rules as the data below and takes edits back. Rules the form cannot show (a condition outside the
-simple `path operator value` shape, extra fields) stay in the JSON editor, which says why.
+simple `path operator value` shape, extra fields, a message `flash`, commas inside list values or `clear` keys) stay in
+the JSON editor, which says why.
 
 ```yaml
 webhooks:

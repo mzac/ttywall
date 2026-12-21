@@ -180,6 +180,7 @@ def test_webhooks_rule_form(server, size):
             pg.fill("[aria-label='rule 1 for']", "3m")
             pg.fill("[aria-label='rule 1 cooldown']", "20")
             assert pg.evaluate(UNLABELLED) == []
+            assert not pg.is_visible("[aria-label='problem title']") and pg.is_visible("[aria-label='message text']")
             shot(pg, f"webhooks-ruleform-{tag}")
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             pg.click("#mode-json")
@@ -204,6 +205,18 @@ def test_webhooks_rule_form(server, size):
             pg.fill("#f-rules", json.dumps([{"when": 'a == 1', "do": {"identify": True}, "colour": 1}]))
             pg.click("#mode-form")
             assert "colour" in pg.inner_text("#form-error")
+            # a value the form would change (spaces around a text, identify false) stays JSON too
+            for odd in ([{"when": 'a == " x"', "do": {"identify": True}}], [{"when": 'a == 1', "do": {"identify": False, "screen": "on"}}]):
+                pg.fill("#f-rules", json.dumps(odd))
+                pg.click("#mode-form")
+                assert "needs the JSON editor" in pg.inner_text("#form-error") and pg.is_visible("#f-rules")
+            # text that looks like a number keeps its quotes through the form
+            keep = [{"when": ['n == "0"', 'k in ["1", 2]'], "do": {"identify": True}}]
+            pg.fill("#f-rules", json.dumps(keep))
+            pg.click("#mode-form")
+            assert pg.input_value("[aria-label='condition 1 value']") == '"0"'
+            pg.click("#mode-json")
+            assert json.loads(pg.input_value("#f-rules")) == keep
             pg.once("dialog", lambda d: d.accept())
             pg.click("#f-cancel")
             pg.locator("#hooks-table tbody tr", has_text=hid).locator("button:has-text('Delete')").click()

@@ -103,7 +103,10 @@
       if (!Array.isArray(j) || j.some(function (x) { return typeof x === 'string' && x.indexOf(',') >= 0; })) throw new Unfit('the list in ' + text + ' needs the JSON editor');
       c.value = j.map(show).join(', ');
     } else c.value = show(j);
-    if (buildCond(c) !== text.trim().replace(/\s+/g, ' ') && buildCond(c).replace(/\s+/g, '') !== text.replace(/\s+/g, '')) throw new Unfit('the condition ' + text + ' needs the JSON editor');
+    // the form must give back the same condition: same path and operator and the same value (not only similar text)
+    var back = /^(\S+) (not in|in|==|!=|<=|>=|<|>) ([\s\S]*)$/.exec(buildCond(c)), jb;
+    try { jb = back && JSON.parse(back[3]); } catch (e) { back = null; }
+    if (!back || back[1] !== c.path || back[2] !== op || JSON.stringify(jb) !== JSON.stringify(j)) throw new Unfit('the condition ' + text + ' needs the JSON editor');
     return c;
   }
   function buildCond(c) {
@@ -133,7 +136,7 @@
       if (ACTS.indexOf(k) < 0) throw new Unfit('the action ' + k + ' needs the JSON editor');
       if (k === 'page' || k === 'dashboard' || k === 'camera') { if (typeof v !== 'string') throw new Unfit(k + ' needs the JSON editor'); f.act[k] = v; }
       else if (k === 'screen') { f.act.screen = v === true || v === 'on' ? 'on' : v === false || v === 'off' ? 'off' : (function () { throw new Unfit('screen needs the JSON editor'); })(); }
-      else if (k === 'identify') f.act.identify = true;
+      else if (k === 'identify') { if (v !== true) throw new Unfit('identify needs the JSON editor'); f.act.identify = true; }
       else if (k === 'message' || k === 'problem') {
         var o = typeof v === 'string' ? (k === 'message' ? { text: v } : { title: v }) : v;
         if (!o || typeof o !== 'object') throw new Unfit(k + ' needs the JSON editor');

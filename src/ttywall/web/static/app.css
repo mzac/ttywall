@@ -607,6 +607,6 @@ button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; 
 .wh-cond, .wh-act-body, .wh-displays { display:flex; flex-wrap:wrap; gap:.4rem .6rem; align-items:center; margin:.2rem 0; }
 .wh-cond input[type=text], .wh-act-body input[type=text] { width:auto; max-width:100%; }
 .wh-act-body { margin-left:1.6rem; }
-.wh-cond input[hidden] { display:none; }
+.wh-cond input[hidden], .wh-act-body[hidden] { display:none; }
 .rules-head button[aria-pressed=true] { font-weight:bold; border-color:var(--accent, currentColor); }
 @media (max-width:640px) { .wh-cond input[type=text], .wh-cond select, .wh-act-body input[type=text] { width:100%; } .wh-act-body { margin-left:.4rem; } }
