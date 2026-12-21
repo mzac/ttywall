@@ -628,3 +628,19 @@ async def test_proxy_user_cannot_confirm_and_page_says_so(tmp_path):
     finally:
         await e.client.close()
         e.settings.close()
+
+
+async def test_proxy_sign_in_is_not_taken_for_ingress_when_the_user_has_both_identities(tmp_path):
+    conf = {"enabled": True, "user_header": "X-Auth-User", "groups_header": "X-Auth-Groups", "admin_groups": ["ops"]}
+    e = await build_env(data_dir=str(tmp_path), trusted=("127.0.0.1",))
+    e.auth.proxy_signin_getter = lambda: conf
+    try:
+        h = {"X-Auth-User": "pat", "X-Auth-Groups": "ops"}
+        csrf = (await (await e.client.get("/api/v1/auth/me", headers=h)).json())["csrf_token"]
+        uid = e.settings.db.one("SELECT user_id FROM identities WHERE provider='proxy' AND subject='pat'")["user_id"]
+        e.settings.db.execute("INSERT INTO identities (provider, subject, user_id) VALUES ('home-assistant','ha-pat',?)", (uid,))
+        r = await e.client.post("/api/v1/system/backups/download", json={}, headers={**h, "X-CSRF-Token": csrf})
+        assert r.status == 403 and (await r.json())["error"]["code"] == "local_admin_required"
+    finally:
+        await e.client.close()
+        e.settings.close()

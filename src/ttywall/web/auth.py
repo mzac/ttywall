@@ -601,12 +601,16 @@ class AuthService:
         if any(r["password_hash"] is not None for r in rows):
             return "password"
         providers = {r["provider"] for r in rows if r["provider"]}
-        if p.session_hash is None:
-            if "home-assistant" in providers:
-                return "ingress"
-            if "proxy" in providers:
+        if p.session_hash is None:  # signed in per request: by the proxy header or by Home Assistant ingress
+            # which of the two made this principal (a user could carry both identities): its CSRF derivation says
+            def made_by(kind: str) -> bool:
+                want = hmac.new(self._ingress_key, f"{kind}:{p.user_id}".encode(), hashlib.sha256).hexdigest()
+                return isinstance(p.csrf, str) and hmac.compare_digest(p.csrf, want)
+            if made_by("proxy"):
                 return "proxy"
-            return "password"
+            if made_by("ha") and "home-assistant" in providers:
+                return "ingress"
+            return "refused"
         if any(x.startswith("oidc:") for x in providers):
             return "oidc"
         return "password"
