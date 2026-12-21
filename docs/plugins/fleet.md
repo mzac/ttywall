@@ -47,7 +47,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 Hosts that are online, new, or offline for less than `offline_days` are only counted (facts `total`, `online`,
 `offline`, `new` from the host summary, `stale` = offline too long). At most 20,000 offline hosts are listed. Policies that Fleet has not
-computed yet (no failing count) are skipped. `policies: false` turns the policy part off. Team policies are not read.
+computed yet (no failing count) are skipped. `policies: false` turns the policy part off (the facts `failing_policies` and `policies` are then absent, the widgets say the policies are not read). Team policies are not read.
 
 ## Widgets
 

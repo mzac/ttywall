@@ -4,7 +4,7 @@ Read-only: only ``GET /api/v1/fleet/host_summary``, ``GET /api/v1/fleet/hosts?st
 listed, so a large fleet costs one page per 500 offline hosts, not per 500 hosts.
 
 Facts: ``total``, ``online``, ``offline``, ``new`` (hosts, from the host summary), ``stale`` (offline for more than ``offline_days``),
-``failing_policies`` (policies at least one host fails), ``hosts`` (the stale ones, longest offline first, at most
+``failing_policies`` (policies at least ``min_failing`` hosts fail; with ``policies: false`` this and ``policies`` are absent), ``hosts`` (the stale ones, longest offline first, at most
 ``MAX_LISTED``: ``{name, platform, team, days}``) and ``policies`` (failing, most hosts first:
 ``{name, failing, passing, critical}``).
 """
@@ -142,7 +142,8 @@ class FleetPlugin(Plugin):
                           "days": None if age is None else int(age // 86400)})
         stale.sort(key=lambda s: (s["days"] is not None, -(s["days"] or 0), s["name"].lower()))
         failing: list[dict[str, Any]] = []
-        if ctx.config.get("policies", True):
+        policies_on = bool(ctx.config.get("policies", True))
+        if policies_on:
             need = int(ctx.config.get("min_failing", 1))
             names: dict[str, int] = {}
             for p in await self._list(ctx, POLICIES_URL, "policies"):
@@ -162,9 +163,9 @@ class FleetPlugin(Plugin):
                                   labels={"kind": "fleet_policy"}))
                 failing.append({"name": name, "failing": bad, "passing": passing, "critical": crit})
             failing.sort(key=lambda p: (not p["critical"], -p["failing"], p["name"].lower()))
-        facts: dict[str, Any] = {
-            **counts, "stale": len(stale),
-            "failing_policies": len(failing), "hosts": stale[:MAX_LISTED], "policies": failing[:MAX_LISTED]}
+        facts: dict[str, Any] = {**counts, "stale": len(stale), "hosts": stale[:MAX_LISTED]}
+        if policies_on:  # off: no policy facts, so the widgets say "off" instead of "all pass"
+            facts.update(failing_policies=len(failing), policies=failing[:MAX_LISTED])
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
@@ -186,11 +187,12 @@ class SummaryWidget:
         if "total" not in f:
             notice(canvas, view, "no data")
             return
-        stale, pol = f.get("stale", 0), f.get("failing_policies", 0)
+        stale, pol = f.get("stale", 0), f.get("failing_policies")
         tiles = [Tile("hosts", fmt_num(f["total"]), C_WHITE, f"{fmt_num(f.get('offline', 0))} offline"),
                  Tile("online", fmt_num(f.get("online", 0)), C_GREEN),
                  Tile("long offline", fmt_num(stale), C_YELLOW if stale else C_GREEN,
                       "needs a look" if stale else "none"),
+                 Tile("policies", "-", C_GREY, "not read") if pol is None else
                  Tile("policies", fmt_num(pol), C_YELLOW if pol else C_GREEN, "failing" if pol else "all pass")]
         if view.status.state.value != "fresh":
             tiles[0] = Tile("state", view.status.state.value.upper(), C_YELLOW, "last known data")
@@ -233,7 +235,7 @@ class PoliciesWidget:
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         pols = view.facts.get("policies")
         if not isinstance(pols, list):
-            notice(canvas, view, "no data")
+            notice(canvas, view, "policies are not read (option policies)" if "total" in view.facts else "no data")
             return
         if not pols:
             notice(canvas, view, "all policies pass")

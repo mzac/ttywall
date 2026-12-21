@@ -165,3 +165,15 @@ async def test_unreachable_raises(fleet):
     await fleet.stop()
     with pytest.raises(aiohttp.ClientError):
         await poll(fleet)
+
+
+async def test_policies_off_says_so(fleet):
+    from ttywall.render.term import LINUX
+
+    fleet.policies = [policy(1, "Disk encryption on", 3, 2)]
+    snap = await poll(fleet, policies=False)
+    assert snap.items == () and "failing_policies" not in snap.facts and "policies" not in snap.facts
+    view = view_of(snap, now=NOW)
+    assert "not read" in render(FleetPlugin.widgets["summary"]({}), view, 80, 24, LINUX)
+    assert "all pass" not in render(FleetPlugin.widgets["summary"]({}), view, 80, 24, LINUX)
+    assert "not read" in render(FleetPlugin.widgets["policies"]({}), view, 80, 24, LINUX)
