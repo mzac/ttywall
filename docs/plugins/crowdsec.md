@@ -19,6 +19,16 @@ machine signing in, it changes nothing in CrowdSec); the token is kept and the l
 answers 401. Decisions marked `simulated` are not counted. The LAPI notes when a bouncer last pulled decisions, so `cscli bouncers list` shows
 ttywall's last poll; that is the only trace the reads leave.
 
+## Stale bouncers
+
+Optional. Set `metrics_url` to CrowdSec's Prometheus endpoint (`:6060/metrics`, enabled in `config.yaml` under
+`prometheus`). ttywall reads `cs_lapi_bouncer_requests_total` per bouncer (a plain `GET`). A bouncer whose counter did
+not move for `bouncer_stale_after` seconds (default 900) becomes an `unknown` problem, because a bouncer that stopped
+pulling keeps enforcing old decisions. The clock starts when ttywall first sees the bouncer (a ttywall restart does not
+raise it), and a counter reset counts as a pull. Set the stale time above the slowest bouncer's pull interval. When
+the metrics cannot be read, one `unknown` item says so; the decisions still work. A deleted bouncer keeps its counter in the
+metrics until CrowdSec restarts, so it shows as stale until then. At most 50 bouncers are listed.
+
 ## Source addresses
 
 Addresses of attackers are untrusted text and personal data. `ip_display` is `masked` by default (IPv4: the last octet
@@ -37,6 +47,8 @@ values from CrowdSec are dropped.
 | `alert_window` | integer | `3600` | **Alert window.** How far back alerts count and are listed (s) |
 | `alert_warn` | integer | `0` | **Warn above alerts.** Warning when more alerts than this arrived within the window. 0: never |
 | `alert_limit` | integer | `50` | **Alerts read.** Most alerts read per poll (more when Warn above alerts is higher); the count shows a + when reached *Advanced.* |
+| `metrics_url` | string (uri) |  | **Metrics URL.** CrowdSec's Prometheus endpoint, e.g. http://crowdsec.example.net:6060/metrics. Set it to flag a bouncer that stopped asking for decisions. Empty: not checked |
+| `bouncer_stale_after` | integer | `900` | **Bouncer stale after.** A bouncer whose request counter did not move for this long is unknown (s) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 

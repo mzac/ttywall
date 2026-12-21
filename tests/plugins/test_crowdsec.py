@@ -181,3 +181,50 @@ async def test_unreachable_raises(cs):
     await cs.stop()
     with pytest.raises(aiohttp.ClientError):
         await poll(cs)
+
+
+async def test_stale_bouncer_is_unknown(cs):
+    clock = [NOW]
+    plugin = CrowdsecPlugin(now=lambda: clock[0])
+    h = Harness(plugin, {"url": cs.url, "metrics_url": f"{cs.url}/metrics", "bouncer_stale_after": 600}, SEC)
+    try:
+        k = by_key(await plugin.poll(h.ctx))
+        assert k["bouncer/fw-bouncer"].severity is Severity.OK and k["bouncer/ttywall"].severity is Severity.OK
+        clock[0] += 500
+        cs.requests_total["ttywall"] += 3  # only one bouncer keeps pulling
+        k = by_key(await plugin.poll(h.ctx))
+        assert k["bouncer/fw-bouncer"].severity is Severity.OK
+        clock[0] += 200
+        cs.requests_total["ttywall"] += 3
+        k = by_key(await plugin.poll(h.ctx))
+        assert k["bouncer/fw-bouncer"].severity is Severity.UNKNOWN and "no request for" in k["bouncer/fw-bouncer"].detail
+        assert k["bouncer/ttywall"].severity is Severity.OK
+        cs.requests_total["fw-bouncer"] = 1  # counter reset after a restart still counts as a pull
+        assert by_key(await plugin.poll(h.ctx))["bouncer/fw-bouncer"].severity is Severity.OK
+    finally:
+        await h.sessions.close()
+
+
+async def test_bouncer_metrics_unreadable_is_unknown_not_a_failure(cs):
+    k = by_key(await poll(cs, metrics_url=f"{cs.url}/nope"))
+    assert k["bouncers"].severity is Severity.UNKNOWN and k["decisions"].severity is Severity.OK
+    assert "bouncers" not in by_key(await poll(cs))
+
+
+async def test_many_bouncers_are_capped_without_error(cs):
+    # more bouncers than shown, inserted in an order that differs from the sorted one
+    cs.requests_total = {f"b{n:03d}": n for n in range(80, 0, -1)}
+    k = by_key(await poll(cs, metrics_url=f"{cs.url}/metrics"))
+    shown = sorted(x for x in k if x.startswith("bouncer/"))
+    assert len(shown) == 50 and shown[0] == "bouncer/b001"
+
+
+async def test_stale_bouncer_does_not_colour_the_alerts_tile(cs):
+    from ttywall.core.state import Item
+    from ttywall.render.term import LINUX
+
+    snap = await poll(cs, **MACHINE)
+    stale = Snapshot(items=snap.items + (Item("bouncer/fw", "bouncer fw", Severity.UNKNOWN, "no request for 1h"),),
+                     facts=snap.facts)
+    w = CrowdsecPlugin.widgets["summary"]({})
+    assert render(w, view_of(stale, now=NOW), 80, 24, LINUX) == render(w, view_of(snap, now=NOW), 80, 24, LINUX)

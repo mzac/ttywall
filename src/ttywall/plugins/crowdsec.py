@@ -23,9 +23,33 @@ from ttywall.plugins._common import (C_CYAN, C_GREY, C_WHITE, C_YELLOW, Cell, Pr
 
 MAX_BODY = 32 * 1024 * 1024
 MAX_SCENARIOS = 10
+MAX_BOUNCERS = 50
+BOUNCER_METRIC = "cs_lapi_bouncer_requests_total"
 IP_MODES = ["masked", "full", "hidden"]
 _IPV4 = re.compile(r"\b(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b")
 _IPV6 = re.compile(r"[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*")
+
+
+_METRIC = re.compile(r'^' + BOUNCER_METRIC + r'\{([^}]*)\}\s+(\S+)')
+_BOUNCER_LABEL = re.compile(r'(?:^|,)\s*bouncer="((?:[^"\\]|\\.)*)"')
+
+
+def bouncer_requests(text: str) -> dict[str, float]:
+    """Requests per bouncer from the Prometheus text of ``cs_lapi_bouncer_requests_total`` (summed over routes)."""
+    out: dict[str, float] = {}
+    for line in text.splitlines():
+        m = _METRIC.match(line)
+        b = _BOUNCER_LABEL.search(m.group(1)) if m else None
+        if not m or not b:
+            continue
+        try:
+            v = float(m.group(2))
+        except ValueError:
+            raise ValueError("malformed value in the metrics") from None
+        name = clean(b.group(1).replace('\\"', '"'), 64)
+        if name:
+            out[name] = out.get(name, 0.0) + v
+    return out
 
 
 def clean(v: Any, limit: int = 64) -> str:
@@ -101,12 +125,21 @@ class CrowdsecPlugin(Plugin):
                             "description": "Most alerts read per poll (more when Warn above alerts is higher); the count shows "
                                            "a + when reached",
                             "x-ttywall": {"order": 6, "advanced": True}},
+            "metrics_url": {"type": "string", "format": "uri", "title": "Metrics URL",
+                            "description": "CrowdSec's Prometheus endpoint, e.g. http://crowdsec.example.net:6060/metrics. "
+                                           "Set it to flag a bouncer that stopped asking for decisions. Empty: not checked",
+                            "x-ttywall": {"order": 7}},
+            "bouncer_stale_after": {"type": "integer", "minimum": 60, "maximum": 604800, "default": 900,
+                                    "title": "Bouncer stale after",
+                                    "description": "A bouncer whose request counter did not move for this long is unknown",
+                                    "x-ttywall": {"order": 8, "unit": "s", "advanced": True}},
         },
     }
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._token: str | None = None
+        self._bouncers: dict[str, tuple[float, float]] = {}  # name -> (requests counter, when it last moved)
 
     # -- requests --
     @staticmethod
@@ -179,15 +212,53 @@ class CrowdsecPlugin(Plugin):
             raise ValueError("unexpected answer from CrowdSec for the alerts")
         return [a for a in body if isinstance(a, dict)]
 
+    async def _bouncer_items(self, ctx: Context, now: float) -> list[Item]:
+        """One item per bouncer from the LAPI's own request counter: unknown when it did not move for
+        ``bouncer_stale_after`` (a bouncer that stopped pulling keeps enforcing old decisions). The clock starts when
+        ttywall first sees the bouncer, so a restart never raises a false alarm. Read-only GET of the metrics."""
+        url = str(ctx.config.get("metrics_url") or "")
+        if not url:
+            return []
+        limit = int(ctx.config.get("bouncer_stale_after", 900))
+        try:
+            async with ctx.http().get(url, headers={"Accept": "text/plain"}) as r:
+                if r.status != 200:
+                    raise ConnectionError(f"HTTP {r.status}")
+                text = (await read_capped(r, MAX_BODY, "the CrowdSec metrics")).decode("utf-8", "replace")
+            totals = bouncer_requests(text)
+        except (ConnectionError, ValueError, OSError) as e:
+            return [Item("bouncers", "bouncers", Severity.UNKNOWN, f"metrics not readable: {clean(e, 80)}",
+                         labels={"kind": "crowdsec"})]
+        except Exception as e:  # aiohttp errors: timeouts, resets
+            return [Item("bouncers", "bouncers", Severity.UNKNOWN, f"metrics not readable ({type(e).__name__})",
+                         labels={"kind": "crowdsec"})]
+        names = sorted(totals)[:MAX_BOUNCERS]
+        for name in names:
+            old = self._bouncers.get(name)
+            if old is None or totals[name] != old[0]:  # a counter that dropped (restart) moved too
+                self._bouncers[name] = (totals[name], now)
+        for gone in set(self._bouncers) - set(names):  # bounded: only bouncers still reported are kept
+            del self._bouncers[gone]
+        out = []
+        for name in names:
+            idle = now - self._bouncers[name][1]
+            stale = idle >= limit
+            out.append(Item(f"bouncer/{name}", f"bouncer {name}", Severity.UNKNOWN if stale else Severity.OK,
+                            f"no request for {fmt_age(idle)}" if stale else "pulling decisions",
+                            labels={"kind": "crowdsec"}))
+        return out
+
     # -- polling --
     async def poll(self, ctx: Context) -> Snapshot:
         now = self._now()
         decisions = await self._decisions(ctx)
         alerts = await self._alerts(ctx) if ctx.config.get("machine_id") else None
         try:
-            return self._build(ctx, now, decisions, alerts)
+            snap = self._build(ctx, now, decisions, alerts)
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from CrowdSec ({type(e).__name__})") from None
+        extra = await self._bouncer_items(ctx, now)
+        return Snapshot(items=snap.items + tuple(extra), facts=snap.facts) if extra else snap
 
     def _build(self, ctx: Context, now: float, decisions: list[Mapping[str, Any]],
                alerts: list[Mapping[str, Any]] | None) -> Snapshot:
@@ -256,7 +327,7 @@ class SummaryWidget:
         if f.get("alerts_enabled"):
             n = f["alerts"]
             tiles.append(Tile("alerts", f"{n}{'+' if f.get('alerts_capped') else ''}",
-                              C_YELLOW if any(i.severity >= Severity.WARN for i in view.items) else C_WHITE,
+                              C_YELLOW if any(i.key == "alert_rate" and i.severity >= Severity.WARN for i in view.items) else C_WHITE,
                               f"last {fmt_age(f['alert_window'])}"))
         if origins:
             top = next(iter(origins))

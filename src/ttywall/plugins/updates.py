@@ -262,6 +262,9 @@ class UpdatesPlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._etags: dict[str, tuple[str, Any]] = {}  # url -> (etag, parsed body)
+        # GitLab: permalink url -> (release url it led to, etag, raw body); one entry per project, so a new release
+        # replaces the old one instead of piling up
+        self._gl_etags: dict[str, tuple[str, str, bytes]] = {}
 
     @staticmethod
     def inherits_server_mqtt_when(raw: Mapping[str, Any]) -> bool:
@@ -396,8 +399,14 @@ class UpdatesPlugin(Plugin):
         """GET following at most a few redirects, and only to the same scheme, host and port: ``permalink/latest``
         answers 302 to ``/releases/<tag>``, and the ``PRIVATE-TOKEN`` header must never travel to another host."""
         origin = urlsplit(url)[:2]
+        start = url
+        cached = self._gl_etags.get(start)
         for _ in range(4):
-            async with ctx.http().get(url, headers=headers, allow_redirects=False) as r:
+            hit = cached if cached and cached[0] == url else None
+            sent = {**headers, "If-None-Match": hit[1]} if hit else headers
+            async with ctx.http().get(url, headers=sent, allow_redirects=False) as r:
+                if r.status == 304 and hit:  # unchanged: the cached body, no transfer
+                    return 200, hit[2]
                 if r.status in (301, 302, 303, 307, 308):
                     nxt = urljoin(url, r.headers.get("Location") or "")
                     if urlsplit(nxt)[:2] != origin:
@@ -406,7 +415,13 @@ class UpdatesPlugin(Plugin):
                     continue
                 if r.status != 200:
                     return r.status, b""
-                return 200, await read_capped(r, MAX_BODY, "the GitLab answer")
+                raw = await read_capped(r, MAX_BODY, "the GitLab answer")
+                etag = r.headers.get("ETag")
+                if etag:
+                    self._gl_etags[start] = (url, etag, raw)
+                else:
+                    self._gl_etags.pop(start, None)
+                return 200, raw
         raise ConnectionError("GitLab redirected too often")
 
     async def _gitlab(self, ctx: Context) -> tuple[list[dict[str, Any]], int]:
