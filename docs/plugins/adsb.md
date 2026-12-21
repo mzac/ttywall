@@ -244,7 +244,7 @@ something nobody in the house can act on. Set `severity: {emergency: crit}` if y
 
 | Widget | Shows |
 |---|---|
-| `list` | A table, nearest first: FLIGHT, ALT (flight level from 18000 ft, `GND` on the ground, `^` or `v` while climbing or descending), DIST, BRG, SPD, TYPE (from the decoder or the aircraft database), SQWK; low-priority columns drop when narrow, `+N more` at the end. Positions older than 15 s are dim, emergencies red. Options: `sort` (`distance`, `altitude`, `callsign`, `speed`), `max`, `hide_ground`, `max_range`, `min_altitude`, `max_altitude` (display units) |
+| `list` | A table, nearest first: FLIGHT, ALT (flight level from 18000 ft, `GND` on the ground, `^` or `v` while climbing or descending), DIST, BRG, SPD, TYPE (from the decoder or the aircraft database), SQWK; low-priority columns drop when narrow, `+N more` at the end. Positions older than 15 s are dim, emergencies red, aircraft on the `watch` list in the accent colour (magenta; the text radar's labels too). Options: `sort` (`distance`, `altitude`, `callsign`, `speed`), `max`, `hide_ground`, `max_range`, `min_altitude`, `max_altitude` (display units), `only` (`watch`: only aircraft on the watch list, `military`: only those the decoder's database flags as military) |
 | `radar` | The radar scope, see below. Falls back to the compact list below 30x12 cells |
 | `stats` | Tiles: aircraft and the number with a position (with a sparkline), farthest now and today, messages per second (with a sparkline), strongest signal, the FR24 feeder. Renders from 40x8 |
 

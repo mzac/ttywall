@@ -84,6 +84,21 @@ async def test_list_flags_emergency_and_stale():
     assert "7700" in text.splitlines()[row] and fg.splitlines()[row][0] == "1"  # red
 
 
+async def test_list_watch_accent_and_only():
+    snap, now = await make_view(watch=["tst5*"])
+    v = view_of(snap, now=now)
+    text, fg = render(AdsbPlugin.widgets["list"]({}), v, 80, 24, LINUX).split("--- fg\n")
+    row = next(i for i, l in enumerate(text.splitlines()) if l.startswith("TST505"))
+    assert fg.splitlines()[row][0] == format(A.C_ACCENT, "x")  # the accent role
+    other = next(i for i, l in enumerate(text.splitlines()) if l.startswith("TST101"))
+    assert fg.splitlines()[other][0] != format(A.C_ACCENT, "x")
+    only = [l for l in render(AdsbPlugin.widgets["list"]({"only": "watch"}), v, 80, 24, LINUX_BLOCKS)
+            .split("--- fg")[0].splitlines()[1:] if l.strip()]
+    assert [l.split()[0] for l in only] == ["TST505"]
+    none = render(AdsbPlugin.widgets["list"]({"only": "military"}), v, 80, 24, LINUX_BLOCKS)
+    assert "no aircraft" in none
+
+
 async def test_stats_golden_and_content(view):
     w = AdsbPlugin.widgets["stats"]({})
     check_golden("adsb_stats", w, view)
