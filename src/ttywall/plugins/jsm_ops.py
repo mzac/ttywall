@@ -34,6 +34,7 @@ ALLOWED = (re.compile(r"^/v1/alerts$"), re.compile(r"^/v1/teams$"), re.compile(r
            re.compile(r"^/v1/schedules/[A-Za-z0-9-]{1,64}/on-calls$"))
 MAX_SCHEDULES = 10
 LOOKUP_TTL = 600.0  # the team and schedule lists change rarely: read them every 10 minutes
+ONCALL_TTL = 60.0  # who is on call changes at shift boundaries: at most one request per schedule a minute
 SCHEDULE_RE = r"^\s*\S[^|]{0,79}$"
 MAX_ONCALL_NAMES = 8
 
@@ -74,8 +75,9 @@ class OnCallWidget:
             if i.labels.get("error"):
                 rows.append((Cell(i.title, fg, True), Cell("?", fg), Cell(i.labels["error"], C_DIM)))
                 continue
-            rows.append((Cell(i.title, fg, i.severity >= Severity.WARN), Cell(i.labels.get("count", "0"), fg, True),
-                         Cell(i.labels.get("names", ""), C_WHITE)))
+            count = i.labels.get("count", "0")
+            who = Cell("nobody", C_DIM) if count == "0" else Cell(i.labels.get("names", ""), C_WHITE)
+            rows.append((Cell(i.title, fg, i.severity >= Severity.WARN), Cell(count, fg, True), who))
         draw_table(canvas, ONCALL_COLUMNS, rows)
 
 
@@ -151,6 +153,7 @@ class JsmOpsPlugin(Plugin):
         self._last: tuple[Snapshot, float] | None = None
         self._teams: tuple[float, dict[str, str]] | None = None
         self._schedules: tuple[float, dict[str, str]] | None = None  # lower-case name -> id
+        self._oncalls: dict[str, tuple[float, int, list[str]]] = {}  # schedule id -> (read at, count, names)
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
@@ -163,9 +166,11 @@ class JsmOpsPlugin(Plugin):
                 return ["queues"], f"queues line {n}: kind is not an option here"
         if not options.get("queues"):
             return ["queues"], "give at least one queue"
-        names = [str(x).strip().lower() for x in options.get("schedules") or []]
-        if len(set(names)) != len(names):
+        names = [str(x).strip() for x in options.get("schedules") or [] if str(x).strip()]
+        if len({n.lower() for n in names}) != len(names):
             return ["schedules"], "a schedule is listed twice"
+        if len({slug(n) for n in names}) != len(names):  # "Net Ops" and "net-ops" would share one item key
+            return ["schedules"], "two schedule names differ only in punctuation or spaces"
         text = str(options.get("unacked_after") or "").strip()
         if text:
             try:
@@ -181,7 +186,8 @@ class JsmOpsPlugin(Plugin):
                          acked_when="never" if ctx.config.get("acked_when") == "never" else "assigned",
                          unassigned_after=T.parse_duration(ua) if ua else None, severity=sev)
 
-    async def _get(self, ctx: Context, path: str, params: Mapping[str, str] | None = None) -> tuple[int, Any]:
+    async def _get(self, ctx: Context, path: str, params: Mapping[str, str] | None = None,
+                   soft: tuple[int, ...] = (400,)) -> tuple[int, Any]:
         if not any(p.match(path) for p in ALLOWED):  # read-only: nothing else is ever requested
             raise RuntimeError("request outside the read-only allow-list")
         token = ctx.secret("token")
@@ -200,8 +206,8 @@ class JsmOpsPlugin(Plugin):
                 wait = float(ra) if ra.isdigit() else 60.0
                 self._not_before = self.now() + min(3600.0, max(5.0, wait))
                 raise RateLimited(self._not_before)
-            if r.status == 400:
-                return 400, None
+            if r.status in soft:
+                return r.status, None
             if r.status != 200:
                 raise ConnectionError(f"Jira Service Management answered HTTP {r.status}")
             raw = await read_capped(r, MAX_BODY, "the Jira Service Management answer")
@@ -260,6 +266,7 @@ class JsmOpsPlugin(Plugin):
         items: list[Item] = []
         facts: dict[str, Any] = {}
         self._schedules = await self._lookup(ctx, "/v1/schedules", self._schedules, True)
+        seen: set[str] = set()
         for name in names:
             key = slug(name)
             sid = self._schedules[1].get(name.strip().lower())
@@ -267,19 +274,32 @@ class JsmOpsPlugin(Plugin):
                 items.append(Item(f"oncall/{key}", name, Severity.UNKNOWN, "schedule not found",
                                   labels={"kind": "oncall", "error": "not found"}))
                 continue
-            status, body = await self._get(ctx, f"/v1/schedules/{sid}/on-calls", {"flat": "true"})
-            data = body.get("data", body) if isinstance(body, dict) else None
-            rec = data.get("onCallRecipients") if isinstance(data, dict) else None
-            if status != 200 or not isinstance(rec, list):
-                raise ValueError("unexpected answer from Jira Service Management (on-calls)")
-            who = [T.clean(r, 60) for r in rec if isinstance(r, str)][:MAX_ONCALL_NAMES]
-            n = len(rec)
+            cached = self._oncalls.get(sid)
+            if cached is not None and self.now() - cached[0] < ONCALL_TTL:
+                _, n, who = cached
+            else:
+                status, body = await self._get(ctx, f"/v1/schedules/{sid}/on-calls", {"flat": "true"}, soft=(404,))
+                if status == 404:  # removed since the schedule list was read: read the list again next time
+                    self._schedules = (0.0, self._schedules[1])
+                    self._oncalls.pop(sid, None)
+                    items.append(Item(f"oncall/{key}", name, Severity.UNKNOWN, "schedule not found",
+                                      labels={"kind": "oncall", "error": "not found"}))
+                    continue
+                data = body.get("data", body) if isinstance(body, dict) else None
+                rec = data.get("onCallRecipients") if isinstance(data, dict) else None
+                if not isinstance(rec, list):
+                    raise ValueError("unexpected answer from Jira Service Management (on-calls)")
+                n = len(rec)
+                who = [T.clean(r, 60) for r in rec if isinstance(r, str)][:MAX_ONCALL_NAMES]
+                self._oncalls[sid] = (self.now(), n, who)
+            seen.add(sid)
             labels = {"kind": "oncall", "count": str(n)}
             if show_names and who:
                 labels["names"] = ", ".join(who)
             detail = (labels.get("names") or f"{n} on call") if n else "nobody on call"
             items.append(Item(f"oncall/{key}", name, Severity.OK if n else sev, detail[:80], labels=labels))
             facts[f"oncall_{key}_count"] = n
+        self._oncalls = {k: v for k, v in self._oncalls.items() if k in seen}  # schedules no longer listed
         return items, facts
 
     async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, teams: Mapping[str, str] | None = None) -> tuple[T.QueueResult, bool]:

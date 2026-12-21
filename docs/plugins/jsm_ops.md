@@ -87,8 +87,10 @@ plus one unknown item when the source is unreachable or the credentials are refu
 `schedules` lists schedule names (up to 10). Each gives an item `oncall/<name>` showing how many people are on call
 now (fact `oncall_<name>_count`); nobody on call is `severity.nobody_on_call` (default warn). By default only the
 count reaches the screen: the people are named only with `oncall_names`. The `oncall` widget lists the schedules
-(option `max`). Requests: `GET /v1/schedules` (names to ids, read every 10 minutes) and
-`GET /v1/schedules/<id>/on-calls?flat=true`.
+(option `max`; nobody on call reads "nobody"). Names are matched without regard to case; two names that differ only
+in punctuation or spaces are refused, as they would share one item. Requests: `GET /v1/schedules` (names to ids, read
+every 10 minutes, and again after a schedule disappears) and `GET /v1/schedules/<id>/on-calls?flat=true` (at most once
+a minute per schedule).
 
 `group_by_team` reads `GET /v1/teams` (every 10 minutes) and shows the first team of an alert (the alert's `teams`
 field) as its group; team names only, never people. Off by default.

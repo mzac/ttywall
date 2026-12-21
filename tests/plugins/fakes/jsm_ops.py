@@ -58,6 +58,8 @@ class FakeJsmOps(FakeBase):
         if path.endswith("/on-calls"):
             sid = path.split("/")[3]
             name = next((n for n in self.schedules if "sched-" + n.lower().replace(" ", "-") == sid), "")
+            if not name:
+                return web.json_response({"message": "not found"}, status=404)
             return web.json_response({"data": {"_parent": {"id": "x", "name": name},
                                                "onCallRecipients": self.schedules.get(name, [])}})
         q = request.query.get("query", "")

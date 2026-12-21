@@ -292,3 +292,27 @@ async def test_oncall_golden():
     finally:
         await f.stop()
     check_golden("jsm_ops_oncall", JsmOpsPlugin.widgets["oncall"]({}), view_of(snap, now=NOW))
+
+
+async def test_oncall_cache_and_removed_schedule(ops):
+    ops.schedules = {"NetOps primary": ["ann@example.com"]}
+    p = plugin()
+    t = [NOW]
+    p.now = lambda: t[0]
+    cfg = {"queues": QUEUES, "schedules": ["NetOps primary"]}
+    await poll(p, ops, **cfg)
+    calls = sum(1 for _, path in ops.requests if "/on-calls" in path)
+    t[0] += 30  # inside the on-call cache: no new request
+    await poll(p, ops, **cfg)
+    assert sum(1 for _, path in ops.requests if "/on-calls" in path) == calls
+    del ops.schedules["NetOps primary"]  # removed upstream while the schedule list is still cached
+    t[0] += 60
+    snap = await poll(p, ops, **cfg)
+    assert by_key(snap)["oncall/netops_primary"].severity == Severity.UNKNOWN
+    assert p._schedules is not None and p._schedules[0] == 0.0  # the list is read again next time
+
+
+def test_schedule_names_must_give_distinct_keys():
+    msg = JsmOpsPlugin.check_config({"queues": QUEUES, "schedules": ["Net Ops", "net-ops"]})
+    assert msg and msg[0] == ["schedules"]
+    assert JsmOpsPlugin.check_config({"queues": QUEUES, "schedules": ["Net Ops", "Desk"]}) is None
