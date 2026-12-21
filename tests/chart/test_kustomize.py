@@ -42,6 +42,14 @@ def test_argocd_rbac_is_opt_in_and_read_only():
     assert role["rules"] == [{"apiGroups": ["argoproj.io"], "resources": ["applications"], "verbs": ["get", "list"]}]
 
 
+def test_cnpg_rbac_is_opt_in_and_read_only():
+    k = yaml.safe_load((K / "kustomization.yaml").read_text())
+    assert "rbac-cnpg.yaml" not in k["resources"]
+    role = next(d for d in docs("rbac-cnpg.yaml") if d["kind"] == "ClusterRole")
+    check_rules(role["rules"])
+    assert role["rules"] == [{"apiGroups": ["postgresql.cnpg.io"], "resources": ["clusters"], "verbs": ["get", "list"]}]
+
+
 def test_longhorn_rbac_is_opt_in_and_read_only():
     k = yaml.safe_load((K / "kustomization.yaml").read_text())
     assert "rbac-longhorn.yaml" not in k["resources"]

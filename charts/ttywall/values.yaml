@@ -66,6 +66,8 @@ rbac:
   #   - {apiGroups: ["talos.dev"], resources: ["serviceaccounts"]}
   # For the argocd plugin:
   #   - {apiGroups: ["argoproj.io"], resources: ["applications"]}
+  # For the cnpg plugin (CloudNativePG Clusters):
+  #   - {apiGroups: ["postgresql.cnpg.io"], resources: ["clusters"]}
   # For the longhorn plugin:
   #   - {apiGroups: ["longhorn.io"], resources: ["volumes", "nodes", "engines", "backups", "backupvolumes"]}
   # For the certs plugin (cert-manager Certificates):
