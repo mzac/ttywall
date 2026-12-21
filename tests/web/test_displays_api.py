@@ -352,3 +352,31 @@ async def test_screensaver_setting_and_command(denv):
         assert "screensaver" not in denv.ctx.settings.get_object("display_configs", did).doc
     finally:
         await ws.close()
+
+
+async def test_header_override_assignment(denv):
+    """#11: the display's header clock override is saved through the assignment, listed, refused when bad, removed when empty."""
+    ws = await _connect(denv, "hdr", {"client": "ttywall-tty/0.1.0", "caps": ["blank"]})
+    try:
+        async def doc():
+            return next(d for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"] if d["name"] == "hdr")
+
+        did = (await doc())["id"]
+        assert (await doc())["header"] == {}
+        r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"header": {"clock": "left", "seconds": False, "date": None}},
+                                  headers=denv.hdr())
+        assert r.status == 200, await r.text()
+        assert (await r.json())["header"] == {"clock": "left", "seconds": False}
+        assert denv.ctx.settings.get_object("display_configs", did).doc["header"] == {"clock": "left", "seconds": False}
+        for bad in ({"clock": "middle"}, {"date": "yes"}, {"colour": True}, ["left"], "left"):
+            r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"header": bad}, headers=denv.hdr())
+            assert r.status == 422, bad
+        assert denv.ctx.settings.get_object("display_configs", did).doc["header"] == {"clock": "left", "seconds": False}
+        for empty in ({}, {"clock": ""}, None):
+            r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"header": {"clock": "off"}}, headers=denv.hdr())
+            assert r.status == 200
+            r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"header": empty}, headers=denv.hdr())
+            assert r.status == 200, await r.text()
+            assert "header" not in denv.ctx.settings.get_object("display_configs", did).doc
+    finally:
+        await ws.close()
