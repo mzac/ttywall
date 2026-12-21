@@ -83,10 +83,14 @@ async def test_disk_problems_appear_and_clear(srv):
     srv.array["parities"][0] = disk("parity", "DISK_NP_MISSING", type_="PARITY")
     snap = await poll(srv)
     k = by_key(snap)
-    assert k["data/disk1"].severity is Severity.CRIT and "dsbl" in k["data/disk1"].detail
+    assert k["data/disk1"].severity is Severity.CRIT and "disabled" in k["data/disk1"].detail
     assert k["data/disk2"].severity is Severity.WARN and "4 errors" in k["data/disk2"].detail and "61 C" in k["data/disk2"].detail
     assert k["parity/parity"].severity is Severity.CRIT and snap.facts["disks_bad"] == 3
     assert by_key(await poll(srv, warn_temp=0, severity={"disk_errors": "ok"}))["data/disk2"].severity is Severity.OK
+    # a missing disk without a name is still a problem; an empty slot without one is not
+    srv.array["disks"][1] = {**disk("x", "DISK_NP_MISSING"), "name": None, "device": None}
+    k = by_key(await poll(srv))
+    assert k["data/data1"].severity is Severity.CRIT and k["data/data1"].detail == "missing"
     srv.array["disks"][0], srv.array["disks"][1] = disk("disk1"), disk("disk2")
     srv.array["parities"][0] = disk("parity", type_="PARITY")
     assert not [i for i in (await poll(srv)).items if i.severity > Severity.OK]
@@ -113,6 +117,8 @@ async def test_parity_check(srv):
     snap = await poll(srv)
     assert by_key(snap)["parity"].severity is Severity.OK and snap.facts["parity_running"]
     assert "42%" in by_key(snap)["parity"].detail
+    srv.array["parityCheckStatus"] = {"status": "PAUSED", "errors": 0, "progress": 50.0, "running": False, "paused": True}
+    assert by_key(await poll(srv))["parity"].detail == "paused 50%"
     srv.array["parityCheckStatus"] = None
     assert "parity" not in by_key(await poll(srv))
 

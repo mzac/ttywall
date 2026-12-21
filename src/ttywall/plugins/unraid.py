@@ -31,6 +31,14 @@ DISABLED = {"DISK_DSBL", "DISK_DSBL_NEW", "DISK_INVALID", "DISK_NP_DSBL", "DISK_
 MISSING = {"DISK_NP_MISSING"}
 # slots without a disk are not a problem
 EMPTY = {"DISK_NP"}
+# words for the disk states (the table and the problem detail)
+STATUS_WORDS = {"DISK_OK": "ok", "DISK_NEW": "new", "DISK_DSBL": "disabled", "DISK_DSBL_NEW": "disabled",
+                "DISK_INVALID": "invalid", "DISK_NP_DSBL": "disabled", "DISK_WRONG": "wrong",
+                "DISK_NP_MISSING": "missing"}
+
+
+def status_word(status: str) -> str:
+    return STATUS_WORDS.get(status) or (status[5:] if status.startswith("DISK_") else status).lower().replace("_", " ")
 
 
 def fmt_kb(kb: float) -> str:
@@ -165,7 +173,8 @@ class UnraidPlugin(Plugin):
                 if not isinstance(d, Mapping):
                     continue
                 status = str(d.get("status") or "").upper()
-                if status in EMPTY or not (d.get("name") or d.get("device")):
+                # an empty slot is skipped; a slot without a name only when it is not a problem
+                if status in EMPTY or (not (d.get("name") or d.get("device")) and status not in DISABLED | MISSING):
                     continue
                 name = _text(d.get("name") or d.get("device"), 40) or f"{default_type}{n}"
                 temp = _num(d.get("temp"))
@@ -177,7 +186,7 @@ class UnraidPlugin(Plugin):
                 pct = round(used / size * 100, 1) if size and used is not None and size > 0 else None
                 level, why = Severity.OK, []
                 if status in DISABLED:
-                    level, why = Severity.parse(sev["disk_disabled"]), [status[5:].lower() if status.startswith("DISK_") else status.lower()]
+                    level, why = Severity.parse(sev["disk_disabled"]), [status_word(status)]
                 elif status in MISSING:
                     level, why = Severity.parse(sev["disk_missing"]), ["missing"]
                 if errs > 0:
@@ -209,8 +218,9 @@ class UnraidPlugin(Plugin):
             items.append(Item("parity", "parity check", Severity.parse(sev["parity_errors"]),
                               f"parity check found {pc_errors} errors", labels={"kind": "parity"}))
         elif pc_status:
+            word = "paused" if pc_status == "PAUSED" or pc.get("paused") is True else "running"
             items.append(Item("parity", "parity check", Severity.OK,
-                              f"running {pc_progress:.0f}%" if pc_running and pc_progress is not None
+                              f"{word} {pc_progress:.0f}%" if pc_running and pc_progress is not None
                               else pc_status.lower().replace("_", " "), labels={"kind": "parity"}))
 
         cap = ((arr.get("capacity") or {}).get("kilobytes") if isinstance(arr.get("capacity"), Mapping) else None) or {}
@@ -220,7 +230,7 @@ class UnraidPlugin(Plugin):
         facts: dict[str, Any] = {
             "state": state.lower(), "started": state == "STARTED", "disks": disks[:MAX_LISTED],
             "disk_count": len(disks), "disks_bad": sum(1 for d in disks if d["level"] in ("warn", "crit")),
-            "array_pct": array_pct, "array_size": total or 0, "cache_pct": max((d["pct"] for d in caches), default=None),
+            "array_pct": array_pct, "array_size": total or 0, "cache_pct": max((d["pct"] for d in caches), default=None), "warn_cache": warn_cache,
             "parity_status": pc_status.lower(), "parity_errors": pc_errors, "parity_running": pc_running,
             "parity_progress": pc_progress}
         return Snapshot(items=tuple(items), facts=facts)
@@ -256,7 +266,7 @@ class SummaryWidget:
                       f"{bad} with problems" if bad else "all fine"),
                  Tile("parity check", pc_text[:12], pc_fg, f"{f.get('parity_errors', 0)} errors"),
                  Tile("cache", f"{cache:.0f}%" if cache is not None else "n/a",
-                      C_YELLOW if cache is not None and cache >= 90 else C_WHITE, "fullest device")]
+                      C_YELLOW if cache is not None and cache >= f.get("warn_cache", 90) else C_WHITE, "fullest device")]
         if view.status.state.value != "fresh":
             tiles[0] = Tile("state", view.status.state.value.upper(), C_YELLOW, "last known data")
         draw_tiles(canvas, tiles, 14 if canvas.w < 60 else 18)
@@ -264,8 +274,8 @@ class SummaryWidget:
 
 class DisksWidget:
     """A table of the disks: name, type, status, temperature, errors, usage. Option ``only_problems``."""
-    COLUMNS = (Column("DISK", 4, 10), Column("TYPE", 4, 5), Column("STATUS", 6, 8), Column("TEMP", 4, 6),
-               Column("ERR", 3, 5), Column("USED", 4, 6))
+    COLUMNS = (Column("DISK", 4, 10), Column("TYPE", 6, 6), Column("STATUS", 6, 8), Column("TEMP", 4, 5),
+               Column("ERR", 3, 4), Column("USED", 4, 6))
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.only_problems = bool((options or {}).get("only_problems"))
@@ -283,12 +293,11 @@ class DisksWidget:
         rows = []
         for d in disks:
             fg = C_RED if d["level"] == "crit" else C_YELLOW if d["level"] == "warn" else C_WHITE
-            status = d["status"][5:] if d["status"].startswith("DISK_") else d["status"]
-            rows.append((Cell(d["name"], fg), Cell(d["type"], C_GREY), Cell(status.lower(), fg),
+            rows.append((Cell(d["name"], fg), Cell(d["type"], C_GREY), Cell(status_word(d["status"]), fg),
                          Cell(f"{d['temp']:.0f}C" if d["temp"] is not None else "", fg),
                          Cell(str(d["errors"]) if d["errors"] else "", C_RED),
                          Cell(f"{d['pct']:.0f}%" if d["pct"] is not None else "", C_WHITE)))
-        draw_table(canvas, self.COLUMNS, rows)
+        draw_table(canvas, self.COLUMNS, rows, gap=1 if canvas.w < 50 else 2)
 
 
 UnraidPlugin.widgets = {"summary": SummaryWidget, "disks": DisksWidget, "problems": ProblemsWidget}

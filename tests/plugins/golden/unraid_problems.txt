@@ -1,6 +1,6 @@
 === 40x8 linux-blocks ===
 SEV   OBJECT        DETAIL
-CRIT  data: disk1   dsbl
+CRIT  data: disk1   disabled
 WARN  cache: cache  93% full
 WARN  data: disk2   3 errors, 58 C
 
@@ -18,7 +18,7 @@ WARN  data: disk2   3 errors, 58 C
 7777777777777777777777777777777777777777
 === 40x8 linux ===
 SEV   OBJECT        DETAIL
-CRIT  data: disk1   dsbl
+CRIT  data: disk1   disabled
 WARN  cache: cache  93% full
 WARN  data: disk2   3 errors, 58 C
 
@@ -36,7 +36,7 @@ WARN  data: disk2   3 errors, 58 C
 7777777777777777777777777777777777777777
 === 40x8 xterm ===
 SEV   OBJECT        DETAIL
-CRIT  data: disk1   dsbl
+CRIT  data: disk1   disabled
 WARN  cache: cache  93% full
 WARN  data: disk2   3 errors, 58 C
 
@@ -54,7 +54,7 @@ WARN  data: disk2   3 errors, 58 C
 7777777777777777777777777777777777777777
 === 80x24 linux-blocks ===
 SEV   OBJECT        DETAIL
-CRIT  data: disk1   dsbl
+CRIT  data: disk1   disabled
 WARN  cache: cache  93% full
 WARN  data: disk2   3 errors, 58 C
 
@@ -104,7 +104,7 @@ WARN  data: disk2   3 errors, 58 C
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 linux ===
 SEV   OBJECT        DETAIL
-CRIT  data: disk1   dsbl
+CRIT  data: disk1   disabled
 WARN  cache: cache  93% full
 WARN  data: disk2   3 errors, 58 C
 
@@ -154,7 +154,7 @@ WARN  data: disk2   3 errors, 58 C
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 80x24 xterm ===
 SEV   OBJECT        DETAIL
-CRIT  data: disk1   dsbl
+CRIT  data: disk1   disabled
 WARN  cache: cache  93% full
 WARN  data: disk2   3 errors, 58 C
 
@@ -204,7 +204,7 @@ WARN  data: disk2   3 errors, 58 C
 77777777777777777777777777777777777777777777777777777777777777777777777777777777
 === 240x67 linux-blocks ===
 SEV   OBJECT        DETAIL
-CRIT  data: disk1   dsbl
+CRIT  data: disk1   disabled
 WARN  cache: cache  93% full
 WARN  data: disk2   3 errors, 58 C
 
