@@ -3090,6 +3090,7 @@
         $('assign-motion').checked = motNow; $('assign-motion').dataset.was = motNow ? '1' : '';
         $('assign-motion-info').textContent = visible('On (the default): pixel boxes that move (wind, rain) animate on a graphics display. Off: still pictures, less traffic.'
           + (motNow !== (info.motion !== false) ? ' Now ' + (motNow ? 'on' : 'off') + ' by a command (MQTT); saving a change here replaces it.' : ''));
+        $('assign-jitter').checked = !!info.jitter;
         $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
         $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';
         $('assign-gfx-info').textContent = visible(
@@ -3262,7 +3263,7 @@
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
     // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
     // message are only the fallback for an answer without one
-    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
     function secOfError(e) {
       var f = e && e.field;
       if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
@@ -3311,6 +3312,7 @@
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,
+        jitter: $('assign-jitter').checked,
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
         keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e), e); });

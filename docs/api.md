@@ -119,7 +119,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /displays` returns 201: `display`, `api_key`
 
-`GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `console_rotate`, `health`, `health_extra`, `client_status`, `too_small_pages`, `radar_views`
+`GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `jitter`, `screensaver`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `console_rotate`, `health`, `health_extra`, `client_status`, `too_small_pages`, `radar_views`
 
 `PATCH /displays/{id}` body: `name`, `enabled`
 
@@ -127,9 +127,9 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `DELETE /displays/{id}` returns 200: `deleted`
 
-`PUT /displays/{id}/assignment` body: `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`
+`PUT /displays/{id}/assignment` body: `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `jitter`, `screensaver`
 
-`PUT /displays/{id}/assignment` returns 200: `id`, `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `screensaver`
+`PUT /displays/{id}/assignment` returns 200: `id`, `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_quiet`, `lock_vt`, `motion`, `jitter`, `screensaver`
 
 `POST /displays/{id}/command` body: `command` (required), `on`, `page`, `dashboard`, `theme`, `mode`, `font`, `camera`, `seconds`, `screensaver`
 

@@ -462,6 +462,14 @@ page costs next to nothing). Limits per display (Displays > Settings, or `fps` a
 | `bandwidth` | 500 | 50 and up (kB/s) | Pictures are skipped while the cap is spent; the cost is a lower frame rate, never a queue |
 | `motion` | `true` | `true`, `false` | Pixel boxes that ask for it (plugin API 1.12 `pixel_motion`) animate; `false` shows still frames. Also an MQTT switch "Pixel motion" |
 
+### Burn-in: `jitter`
+
+`jitter: true` in `displays.<id>` (Displays > Settings > Screen > Burn-in, or the API `PUT /displays/{id}/assignment`)
+moves the text picture one cell each hour, in the cycle none, right, right and down, down, so static borders and boxes
+do not sit on the same LCD pixels all day. The last column and row that fall off are hidden for that hour; the first
+column or row left free is blank in the colours next to it. Off by default; graphics pictures and pages with pixel
+boxes are not moved.
+
 The server also lowers the rate by itself when a picture takes too long to render or the client acknowledges slowly
 (down to 5 fps) and recovers slowly. While the server spends more than a fifth of a core on the pictures, delta pictures are compressed at zlib level 1 (about 2.3 times faster, about a third more bytes; the picture is the same), a sweeping radar fades its afterglow in 256 angle steps instead of 65536 (about 1.4 degrees per step, and no dither, about 3.4 to 2.2 ms per 1080p frame on a PC; the picture differs slightly, less than 0.2 % of the pixels by more than a few ramp steps, and the exact afterglow is back once the load has dropped well below that limit), and a sweeping radar that has to slow down for lack of CPU logs a hint and says so on the Displays page: turn the sweep off (`s` on the display, or `sweep: false` on the radar page) or lower the display's `fps`. The beam angle always follows the clock: a slow server moves it in larger steps, never slower. Animation of pixel boxes stops first (full, then half, then still frames) before the rate is lowered, and comes back after a minute of calm (`ttywall_gfx_motion`, 1, 0.5 or 0). `GET /metrics` has `ttywall_gfx_frames_total`, `ttywall_gfx_skipped_total`,
 `ttywall_gfx_bytes_total`, `ttywall_gfx_render_seconds_total`, `ttywall_gfx_fps` (the rate the pump aims for now) and `ttywall_gfx_active` per display; the Displays page

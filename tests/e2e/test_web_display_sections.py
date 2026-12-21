@@ -110,3 +110,36 @@ def test_display_settings_sections(server, size):  # noqa: F811
             assert pg.is_visible("#asec-keyboard")
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_display_jitter_checkbox(server, size):  # noqa: F811
+    """#85: the Burn-in box in the Screen section saves `jitter` and shows it again."""
+    base, tag, phone = server["base"], f"{size['width']}", size["width"] < 600
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            name = f"jitwall{tag}"
+            pg.goto(base + "displays#add")
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screen")
+            pg.locator("#assign-jitter").scroll_into_view_if_needed()
+            assert pg.is_visible("#assign-jitter") and not pg.is_checked("#assign-jitter")
+            pg.check("#assign-jitter")
+            assert "dirty" in pg.get_attribute("#asec-tab-screen", "class")
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert pg.evaluate(UNLABELLED) == []
+            shot(pg, f"display-jitter-{tag}")
+            with pg.expect_event("load"):
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
+            assert resp.value.status == 200 and json.loads(resp.value.request.post_data)["jitter"] is True
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screen")
+            assert pg.is_checked("#assign-jitter")
+            ctx.close()
+        finally:
+            br.close()
