@@ -451,9 +451,9 @@ class HomeAssistantPlugin(Plugin):
             await ws.close()
 
     async def choices(self, ctx: Context, field: str) -> list[dict[str, Any]]:
-        """Read-only lists for the web form: ``entities``, ``weather`` (weather.* entities) and ``labels`` (names).
+        """Read-only lists for the web form: ``entities``, ``weather`` (weather.* entities), ``labels`` and ``areas`` (names).
         Registry and states are read once over the same connection as ``test``; nothing is subscribed or stored."""
-        if field not in ("entities", "weather", "labels", "cameras"):
+        if field not in ("entities", "weather", "labels", "cameras", "areas"):
             raise NotImplementedError(field)
         ws, conn = await self._connect(ctx)
         reader = asyncio.create_task(conn.read_loop())
@@ -464,12 +464,16 @@ class HomeAssistantPlugin(Plugin):
                     return [{"value": str(x.get("name") or x["label_id"]), "label": str(x.get("name") or x["label_id"]),
                              "detail": str(x["label_id"]) if x.get("name") != x["label_id"] else ""} for x in labels]
                 areas = await conn.call({"type": "config/area_registry/list"})
+                if field == "areas":
+                    return [{"value": n, "label": n, "detail": str(x["area_id"]) if n != x["area_id"] else ""}
+                            for x in sorted(areas, key=lambda a: str(a.get("name") or a["area_id"]).lower())
+                            for n in [str(x.get("name") or x["area_id"])]]
                 devices = await conn.call({"type": "config/device_registry/list"})
                 registry = await conn.call({"type": "config/entity_registry/list"})
             except HAError as e:
                 if e.code != "unauthorized":
                     raise
-                if field == "labels":
+                if field in ("labels", "areas"):
                     return []
                 labels, areas, devices, registry = [], [], [], []
             states = await conn.call({"type": "get_states"})
@@ -1267,8 +1271,10 @@ class EntitiesWidget:
     ``min_span`` (smallest range a sparkline stretches to), ``max``."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
-        "group": {"enum": ["area", "none"], "default": "area"}, "label": {"type": "string"},
-        "area": {"type": "string"}, "entities": {"type": "array", "items": {"type": "string"}},
+        "group": {"enum": ["area", "none"], "default": "area"},
+        "label": {"type": "string", "x-ttywall": {"choices": "labels"}},
+        "area": {"type": "string", "x-ttywall": {"choices": "areas"}},
+        "entities": {"type": "array", "items": {"type": "string"}, "x-ttywall": {"choices": "entities"}},
         "names": _NAMES_SCHEMA, "min_span": _SPAN_SCHEMA,
         "spark": {"type": "boolean", "default": True}, "max": {"type": "integer", "minimum": 1}}}
 
@@ -1337,11 +1343,12 @@ class TilesWidget:
     tile width, default 22)."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
-        "entities": {"type": "array", "items": {"type": "string"}}, "label": {"type": "string"},
+        "entities": {"type": "array", "items": {"type": "string"}, "x-ttywall": {"choices": "entities"}},
+        "label": {"type": "string", "x-ttywall": {"choices": "labels"}},
         "names": _NAMES_SCHEMA, "min_span": _SPAN_SCHEMA,
         "size": {"enum": ["auto", "small", "big"], "default": "auto"},
         "tile_width": {"type": "integer", "minimum": 10},
-        "area": {"type": "string"}, "max": {"type": "integer", "minimum": 1}}}
+        "area": {"type": "string", "x-ttywall": {"choices": "areas"}}, "max": {"type": "integer", "minimum": 1}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})
@@ -1380,7 +1387,8 @@ class ClimateWidget:
     Options: ``area`` (one area), ``exclude_areas`` (default outside, outdoor, outdoors, garden, yard)."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
-        "area": {"type": "string"}, "exclude_areas": {"type": "array", "items": {"type": "string"}}}}
+        "area": {"type": "string", "x-ttywall": {"choices": "areas"}},
+        "exclude_areas": {"type": "array", "items": {"type": "string"}, "x-ttywall": {"choices": "areas"}}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})
@@ -1460,7 +1468,8 @@ class WeatherWidget:
     """Now, the next hours and days of one ``weather.*`` entity (set ``weather_entity`` in the plugin); times are in
     the time zone of the displays (``general.timezone``). Options: ``entity``."""
 
-    options_schema = {"type": "object", "additionalProperties": False, "properties": {"entity": {"type": "string"}}}
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "entity": {"type": "string", "x-ttywall": {"choices": "weather"}}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})

@@ -649,9 +649,16 @@ CHOICES_MAX = 5000
 
 
 def _choice_names(cls) -> set[str]:
-    props = (getattr(cls, "config_schema", {}) or {}).get("properties") or {}
-    return {str(v["x-ttywall"]["choices"]) for v in props.values()
-            if isinstance(v, dict) and isinstance(v.get("x-ttywall"), dict) and v["x-ttywall"].get("choices")}
+    """The lists a source type offers: the ones named by its options and by its widgets' options (page editor)."""
+    schemas = [getattr(cls, "config_schema", {}) or {}]
+    schemas += [w.options_schema for w in (getattr(cls, "widgets", {}) or {}).values()
+                if isinstance(getattr(w, "options_schema", None), dict)]
+    out: set[str] = set()
+    for sc in schemas:
+        for v in (sc.get("properties") or {}).values():
+            if isinstance(v, dict) and isinstance(v.get("x-ttywall"), dict) and v["x-ttywall"].get("choices"):
+                out.add(str(v["x-ttywall"]["choices"]))
+    return out
 
 
 def _clean_choice(c: Any) -> dict[str, Any] | None:

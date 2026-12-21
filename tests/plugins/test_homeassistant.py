@@ -458,6 +458,15 @@ async def test_camera_choices_list_only_cameras(ha):
     assert all(x["group"] == "camera" for x in out)
 
 
+async def test_areas_choices_and_widget_lists_are_offered(ha):
+    """#284: the area names for the page editor's dropdown; the widget options name their lists."""
+    h = mk(ha)
+    out = await h.plugin.choices(h.ctx, "areas")
+    assert {x["value"] for x in out} == {str(a.get("name") or a["area_id"]) for a in ha.data["areas"]} and out
+    from ttywall.web.api_write import _choice_names
+    assert {"areas", "entities", "labels", "weather"} <= _choice_names(HomeAssistantPlugin)
+
+
 async def test_camera_captions_come_from_the_entity_registry(ha):
     """Camera pages and boxes caption a camera with its registry name (user name, else original name),
     published as camera/<id>/name; get_states is not asked."""
