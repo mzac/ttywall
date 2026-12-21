@@ -11,7 +11,9 @@ row shows the span at the left, ticks at whole hours (days beyond 36 h) and ``no
 
 Options (``OPTIONS_SCHEMA``): ``sources`` (order; each an id or ``{source, label}``; default every source with
 history), ``hours`` (1-168, default 24), ``strict`` (warn counts as down in the uptime), ``hide_ok`` (leave out sources
-without a problem in the window), ``uptime`` (show the percentage, default true), ``target`` (percent: the uptime is
+without a problem in the window), ``uptime`` (show the percentage, default true), ``objects`` (one row per object, an item of the listed sources that had a problem in the
+window, instead of one per source; the label is the item's title, prefixed with the source when several are listed; an
+object is tracked from its first problem on), ``target`` (percent: the uptime is
 green at or above it, red below; without it green from 99.9, amber from 99, else red).
 Rows that do not fit are replaced by ``+N more``. Needs 3 rows for the header; with 1 or 2 only the rows.
 """
@@ -36,6 +38,7 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "strict": {"type": "boolean"},
         "hide_ok": {"type": "boolean"},
         "uptime": {"type": "boolean"},
+        "objects": {"type": "boolean"},
         "target": {"type": "number", "minimum": 0, "maximum": 100},
     },
 }
@@ -64,6 +67,26 @@ def _rows(store: Store, options: Mapping[str, Any]) -> list[tuple[str, str]]:
         return specs(store, options)
     have = set(store.timeline.sources())
     return [(s, s.upper()) for s in store.source_ids() if s in have]
+
+
+def _object_rows(store: Store, options: Mapping[str, Any], start: float, now: float) -> list[tuple[str, str, Any]]:
+    """(key in ``Store.object_timeline``, label, timeline) per object with a problem in the window, worst first."""
+    srcs = _rows(store, options)
+    ot = store.object_timeline
+    out = []
+    for sid, slabel in srcs:
+        items = store._items.get(sid, {})
+        for k in TL.objects_of(ot, sid):
+            ok = TL.object_key(sid, k)
+            segs = ot.segments(ok, start, now)
+            if not segs:
+                continue
+            it = items.get(k)
+            name = (it.title if it is not None and it.title else k)
+            label = f"{slabel}/{name}" if len(srcs) > 1 else name
+            out.append((max(TL.RANK[lv] for _, _, lv in segs), -max(b for _, b, _ in segs), ok, label))
+    out.sort(key=lambda r: (-r[0], r[1], r[3]))
+    return [(ok, label, ot) for _, _, ok, label in out]
 
 
 def _fmt(v: float | None) -> str:
@@ -121,11 +144,18 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
     strict = bool(options.get("strict"))
     show_up = options.get("uptime") is not False
     target = _target(options)
-    rows = _rows(store, options)
-    if options.get("hide_ok"):
-        rows = [r for r in rows if store.timeline.segments(r[0], now - window, now)]
+    tl = store.timeline
+    if options.get("objects") is True:
+        orows = _object_rows(store, options, now - window, now)
+        rows = [(k, lb) for k, lb, _ in orows]
+        tl = store.object_timeline
+    else:
+        rows = _rows(store, options)
+        if options.get("hide_ok"):
+            rows = [r for r in rows if tl.segments(r[0], now - window, now)]
     if not rows:
-        canvas.text_ellipsis(0, 0, "timeline: no history yet" if not options.get("hide_ok") else "no incidents", canvas.w, W.C_DIM)
+        canvas.text_ellipsis(0, 0, "timeline: no history yet" if not options.get("hide_ok") and options.get("objects") is not True
+                             else "no incidents", canvas.w, W.C_DIM)
         return
     g = canvas.glyphs
     half = bool(g.half_blocks)
@@ -156,8 +186,8 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
     for i, (sid, _) in enumerate(rows[: len(shown)]):
         y = y0 + i
         canvas.text_ellipsis(0, y, labels[i], lab_w, W.C_GREY, bold=True)
-        first = store.timeline.first_seen(sid)
-        segs = store.timeline.segments(sid, start, now)
+        first = tl.first_seen(sid)
+        segs = tl.segments(sid, start, now)
         if half:  # two slices per cell
             hl = TL.bucket_levels(segs, start, step / 2, 2 * bar_w)
             for x in range(bar_w):
@@ -182,7 +212,7 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
                 ch, fg, bold = _cell_style(lv, g)
                 canvas.put(bar_x + x, y, ch, fg, W.C_BLACK, bold)
         if show_up:
-            v = store.timeline.uptime(sid, window, now, strict)
+            v = tl.uptime(sid, window, now, strict)
             fg = _up_colour(v, target)
             txt = _fmt(v)
             canvas.text(canvas.w - len(txt), y, txt, fg, bold=fg in (W.C_RED, W.C_AMBER))

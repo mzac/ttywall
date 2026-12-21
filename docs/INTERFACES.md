@@ -1382,10 +1382,10 @@ header row (span, ticks, `now`), one row per source (label, bar of cells = worst
 `+N more` when rows do not fit. With `glyphs.half_blocks` each cell is two slices: one problem half and one ok half draw
 `▌`/`▐` in the problem's colour, two problem levels draw the worse. Characters come from the glyph profile's shades so it reads without colour (crit
 `█`/`#` red, stale `░`/`.` grey, warn `▒`/`:` amber, ok a dim line). `OPTIONS_SCHEMA`: `sources`, `hours` (1-168),
-`strict`, `hide_ok`, `uptime`, `target`; checked by `core/pageoptions.py`, sources found by `settings/refs.py`.
+`strict`, `hide_ok`, `uptime`, `objects`, `target`; checked by `core/pageoptions.py`, sources found by `settings/refs.py`.
 The box `sla` (`draw_sla`, `_draw_sla_box`, `SLA_OPTIONS_SCHEMA`: `sources`, `window` 24h|7d|30d, `target`, `strict`,
 `size`) draws one `KpiTile` per source (`plugins/_common.draw_tile_grid`) with `Timeline.uptime` of the window, green
-at or above the target (default 99.9) and red below; one line per source when tiles do not fit. Tests:
+at or above the target (default 99.9) and red below; one line per source when tiles do not fit. `Store.object_timeline` (a second `Timeline`, keys `source` + `\x1f` + item key, 300 objects of 30 segments, saved as `object_timeline` in the runtime state) records an object from its first problem on; `objects: true` draws a row per object with a problem in the window (label = item title, `SRC/title` with several sources). Tests:
 `tests/render/test_timeline_widget.py`, goldens `tests/golden/timeline_*.txt`.
 
 ### 16.z4 Core `backups` widget (issue #49)

@@ -592,7 +592,7 @@ stale, failed or unknown, amber `▒` warning, a dim line for ok; `#` `.` `:` on
 blocks (xterm, the patched console font) a cell holds two slices, so an incident that starts or ends inside a cell shows as
 `▐` or `▌`) and the **uptime** of the window at the right. Options (`render/timelinewidget.py`): `sources` (order and labels, as for `strip`;
 default every source with history), `hours` (1 to 168, default 24), `strict` (a warning counts as down; by default only crit
-and stale do), `hide_ok` (only sources with an incident in the window), `uptime` (false hides the percentage), `target` (percent: the uptime is green at or above it, red below; without it
+and stale do), `hide_ok` (only sources with an incident in the window), `objects` (one row per object that had a problem, instead of per source), `uptime` (false hides the percentage), `target` (percent: the uptime is green at or above it, red below; without it
 green from 99.9 %, amber from 99 %, red below). The history is
 kept by ttywall itself (start and end of each incident per source, at most 100 per source and 31 days, saved with the runtime
 state, no problem text) and survives a restart; a source starts with no history, the bar is blank before it was first seen.

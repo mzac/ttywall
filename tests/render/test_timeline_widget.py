@@ -275,3 +275,36 @@ def test_sla_golden(cols, rows):
                       "boxes": [{"widget": "sla", "at": [0, 0, 12, n], "options": {"window": "24h", "target": 99}}]}}
     g = render_page(s, "sl", cols, rows, LINUX_BLOCKS, 0, info(page_name="sl", page_count=1, now=s.clock()))
     check_golden(f"sla_{cols}x{rows}", g)
+
+
+def test_object_rows_and_history_persist(tmp_path):
+    clk = FakeClock(T0 - 4 * H)
+    p = tmp_path / "state.json"
+    s = Store(path=p, clock=clk)
+    s.register_source("k8s", 7200, widgets={})
+
+    def two(a, b):
+        s.publish("k8s", Snapshot(items=(Item("pod-a", "pod-a", a, "d"), Item("pod-b", "pod-b", b, "d"))))
+        s.tick()
+
+    two(Severity.OK, Severity.OK)
+    assert TL.objects_of(s.object_timeline, "k8s") == []  # only objects that had a problem are tracked
+    clk.advance(H)
+    two(Severity.CRIT, Severity.OK)
+    clk.advance(H)
+    two(Severity.OK, Severity.WARN)
+    clk.advance(2 * H)
+    s.tick()
+    assert sorted(TL.objects_of(s.object_timeline, "k8s")) == ["pod-a", "pod-b"]
+    _, lines = draw(s, {"objects": True, "hours": 6}, 50, 5)
+    text = "\n".join(lines)
+    assert "pod-a" in text and "pod-b" in text and text.index("pod-a") < text.index("pod-b")  # crit first
+    _, lines = draw(s, {"objects": True, "hours": 6}, 40, 8, XTERM_ASCII)
+    assert any("pod-a" in ln for ln in lines)
+    s.save()
+    s2 = Store(path=p, clock=FakeClock(T0 + 60))
+    assert len(s2.object_timeline.segments(TL.object_key("k8s", "pod-a"), T0 - 6 * H, T0)) == 1
+    assert check_pages({"pages": {"p": {"layout": [{"widget": "timeline", "x": 0, "y": 0, "w": 40, "h": 8,
+                                                     "options": {"objects": True}}]}}}, {}) == []
+    _, lines = draw(Store(clock=FakeClock(T0)), {"objects": True}, 40, 4)
+    assert "no incidents" in lines[0]
