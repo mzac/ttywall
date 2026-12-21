@@ -2,7 +2,7 @@
 
 The server can announce itself on the local network, so that a new display can find it without typing the address.
 It is **off by default**. The announcement carries the service `_ttywall._tcp`, the HTTPS port for displays and the
-server's IPv4 addresses. It does not carry the certificate pin or any secret: multicast is not authenticated, so
+server's IPv4 addresses (it also answers queries for its own `<name>.local` address). It does not carry the certificate pin or any secret: multicast is not authenticated, so
 the display still pins the certificate when it pairs and an administrator still approves the pairing.
 
 ## Server
@@ -29,7 +29,13 @@ ttywall-tty --discover                                    # the same, from the i
 ```
 
 `--server auto` (also `server=auto` in `client.conf`) works only when exactly one server answers; with none or
-several it stops and asks for `--server URL`. Discovery uses Python's standard library only and sends one query.
+several it stops and asks for `--server URL`. Discovery uses Python's standard library only and sends one query
+a second for three seconds; servers answer it by unicast.
+
+Anyone on the network can answer an mDNS query. Without `--pin`, compare the certificate fingerprint the installer
+prints with the one in the web interface (About, or Displays > Add display) before approving the pairing. The
+installer writes the URL it found into `client.conf`, so later starts do not depend on discovery. With the
+installer's `--firewall` the device drops the answers, so `ttywall-tty --discover` finds nothing on such a device.
 
 ## Not built
 

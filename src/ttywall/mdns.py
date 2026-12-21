@@ -11,6 +11,7 @@ import asyncio
 import logging
 import socket
 import struct
+import time
 from typing import Iterable
 
 log = logging.getLogger("ttywall.mdns")
@@ -38,8 +39,11 @@ def instance_name(host: str) -> str:
     return f"{host}.{SERVICE}"
 
 
-def build_response(host: str, port: int, addrs: Iterable[str], ttl: int = TTL, qid: int = 0) -> bytes:
-    """PTR + SRV + TXT + A records for one instance named after ``host`` (a label, no dots)."""
+def build_response(host: str, port: int, addrs: Iterable[str], ttl: int = TTL, qid: int = 0,
+                   question: bytes = b"") -> bytes:
+    """PTR + SRV + TXT + A records for one instance named after ``host`` (a label, no dots).
+
+    ``question`` (the raw question section of a legacy unicast query) is repeated, as RFC 6762 6.7 asks."""
     inst = instance_name(host)
     target = f"{host}.local"
     txt = b"".join(bytes([len(s)]) + s for s in (b"v=1", b"proto=https"))
@@ -51,7 +55,8 @@ def build_response(host: str, port: int, addrs: Iterable[str], ttl: int = TTL, q
             recs.append(_rr(target, T_A, socket.inet_aton(a), ttl, True))
         except OSError:
             continue
-    return struct.pack(">HHHHHH", qid, 0x8400, 0, len(recs), 0, 0) + b"".join(recs)
+    qd = 1 if question else 0
+    return struct.pack(">HHHHHH", qid, 0x8400, qd, len(recs), 0, 0) + question + b"".join(recs)
 
 
 def _read_name(d: bytes, i: int, depth: int = 0) -> tuple[str, int]:
@@ -83,19 +88,25 @@ def _read_name(d: bytes, i: int, depth: int = 0) -> tuple[str, int]:
 
 def parse_questions(d: bytes) -> list[tuple[str, int]]:
     """Questions of a query packet (empty for a response or garbage)."""
+    return _questions(d)[0]
+
+
+def _questions(d: bytes) -> tuple[list[tuple[str, int]], list[bytes]]:
+    """Questions of a query packet, and each one re-encoded without compression (to repeat it in a reply)."""
     try:
         _id, flags, qd, *_ = struct.unpack(">HHHHHH", d[:12])
         if flags & 0x8000:
-            return []
-        i, out = 12, []
+            return [], []
+        i, out, raw = 12, [], []
         for _ in range(min(qd, 16)):
             n, i = _read_name(d, i)
             t, _c = struct.unpack(">HH", d[i:i + 4])
             i += 4
             out.append((n.lower(), t))
-        return out
+            raw.append(_name(n) + struct.pack(">HH", t, 1))
+        return out, raw
     except (ValueError, struct.error):
-        return []
+        return [], []
 
 
 def parse_response(d: bytes) -> list[dict]:
@@ -158,6 +169,7 @@ class Responder(asyncio.DatagramProtocol):
         self.addrs = addrs or local_addresses
         self.group, self.dest_port = group, dest_port
         self.transport: asyncio.DatagramTransport | None = None
+        self._last_multicast = 0.0
 
     def connection_made(self, transport) -> None:  # type: ignore[override]
         self.transport = transport
@@ -166,14 +178,23 @@ class Responder(asyncio.DatagramProtocol):
         return build_response(self.host, self.port, self.addrs(), ttl, qid)
 
     def datagram_received(self, data: bytes, addr) -> None:  # type: ignore[override]
-        qs = parse_questions(data)
+        qs, raw = _questions(data)
         inst = instance_name(self.host).lower()
-        if not any(n in (SERVICE, inst) and t in (T_PTR, T_SRV, T_ANY) for n, t in qs) or self.transport is None:
+        target = f"{self.host}.local"
+        hit = [k for k, (n, t) in enumerate(qs)
+               if (n in (SERVICE, inst) and t in (T_PTR, T_SRV, T_TXT, T_ANY)) or (n == target and t in (T_A, T_ANY))]
+        if not hit or self.transport is None:
             return
-        # a legacy (non-5353) asker gets a unicast reply with its query id; others the multicast group
+        # a legacy (non-5353) asker gets a unicast reply with its query id, its question and a short TTL
+        # (RFC 6762 6.7); others the multicast group, at most once a second (6.0)
         if addr[1] != PORT:
-            self.transport.sendto(self._packet(qid=struct.unpack(">H", data[:2])[0]), addr)
+            self.transport.sendto(build_response(self.host, self.port, self.addrs(), 10,
+                                                 struct.unpack(">H", data[:2])[0], raw[hit[0]]), addr)
         elif self.group:
+            now = time.monotonic()
+            if now - self._last_multicast < 1.0:
+                return
+            self._last_multicast = now
             self.transport.sendto(self._packet(), (self.group, self.dest_port))
 
     def announce(self, ttl: int = TTL) -> None:

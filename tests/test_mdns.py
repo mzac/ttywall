@@ -76,3 +76,36 @@ def test_config_default_off_and_enabled():
 
 def test_label():
     assert mdns.label("Wall Room_1") == "wall-room-1"
+
+
+def _query(name: str, qtype: int, qid: int = 7) -> bytes:
+    import struct
+    return struct.pack(">HHHHHH", qid, 0, 1, 0, 0, 0) + mdns._name(name) + struct.pack(">HH", qtype, 1)
+
+
+class _Sink:
+    def __init__(self):
+        self.sent: list = []
+
+    def sendto(self, data, addr):
+        self.sent.append((data, addr))
+
+
+def test_responder_answers_and_limits():
+    r = mdns.Responder("node1", 8443, lambda: ["192.0.2.10"])
+    r.transport = _Sink()
+    # legacy unicast: reply to the asker with its id, its question repeated, a short TTL
+    r.datagram_received(_query(mdns.SERVICE, mdns.T_PTR, 0x1234), ("192.0.2.50", 40000))
+    data, addr = r.transport.sent[-1]
+    assert addr == ("192.0.2.50", 40000) and data[:2] == b"\x12\x34" and data[4:6] == b"\x00\x01"
+    assert mdns.parse_response(data) == [{"host": "node1", "port": 8443, "addrs": ["192.0.2.10"]}]
+    assert b"\x00\x00\x00\x0a" in data  # TTL 10
+    # the host's A record is answered too; unrelated names are not
+    r.datagram_received(_query("node1.local", mdns.T_A), ("192.0.2.50", 40001))
+    assert len(r.transport.sent) == 2
+    r.datagram_received(_query("_other._tcp.local", mdns.T_PTR), ("192.0.2.50", 40001))
+    assert len(r.transport.sent) == 2
+    # multicast answers at most once a second
+    for _ in range(5):
+        r.datagram_received(_query(mdns.SERVICE, mdns.T_PTR), ("192.0.2.51", mdns.PORT))
+    assert [a for _d, a in r.transport.sent].count((mdns.GROUP, mdns.PORT)) == 1
