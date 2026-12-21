@@ -30,6 +30,8 @@ COPY --from=build /opt/ttywall /opt/ttywall
 COPY --from=talosctl /talosctl /usr/local/bin/talosctl
 # The display client and its installer are served by the server at /client/*.
 COPY client /app/client
+# The documentation shown by the web interface at /help (the same files as in the repository).
+COPY docs /app/docs
 # No USER line on purpose (docs/architecture.md 3.8): `python -m ttywall` looks at its uid. Started as root (Home
 # Assistant Supervisor, plain `docker run`) it fixes the ownership of /data and drops to uid/gid 10001 before it opens
 # any socket or file; started as a non-root user (Kubernetes runAsNonRoot, `--user 10001`, rootless Docker) it just

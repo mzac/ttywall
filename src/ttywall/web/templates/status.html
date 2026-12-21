@@ -2,6 +2,12 @@
 {% block body %}
 <h1>Status</h1>
 {% for w in warnings %}<p class="warn">{{ w }}</p>{% endfor %}
+{% if checklist and not checklist|selectattr("done")|list|length == checklist|length %}
+<section id="checklist" class="checklist" aria-labelledby="checklist-title" hidden>
+  <div class="help-head"><h2 id="checklist-title">Getting started</h2><button type="button" id="checklist-dismiss" class="link">Dismiss</button></div>
+  <ul>{% for c in checklist %}<li class="{{ 'done' if c.done else 'todo' }}"><span aria-hidden="true">{{ '✓' if c.done else '☐' }}</span> <a href="{{ c.href }}">{{ c.label }}</a>{% if c.done %} <span class="muted">(done)</span>{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 <section>
   <h2>Problems</h2>
   <p id="counts" class="counts">

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>{% if doc %}{{ doc.title }}{% else %}Documentation{% endif %}</h1>
+<form method="get" action="help" class="help-search" role="search">
+  <label for="help-q" class="sr-only">Search the documentation</label>
+  <input type="search" id="help-q" name="q" value="{{ q }}" placeholder="Search the documentation (an option, a source, a key)" autocomplete="off">
+  <button type="submit">Search</button>
+  {% if doc or results is not none %}<a href="help">All documents</a>{% endif %}
+</form>
+{% if not available %}
+<p class="warn">The documentation is not bundled with this installation.</p>
+{% elif missing %}
+<p class="warn">There is no such document.</p>
+{% elif doc %}
+<p class="muted"><a href="help">Documentation</a> &rsaquo; {{ doc.slug }}</p>
+<article class="doc-body">{{ body|safe }}</article>
+{% elif results is not none %}
+<section>
+  <h2>{{ results|length }} result{{ "" if results|length == 1 else "s" }} for "{{ q }}"</h2>
+  <ul class="help-results">
+  {% for r in results %}<li><a href="help?doc={{ r.slug|urlencode }}{% if r.anchor %}#{{ r.anchor }}{% endif %}">{{ r.heading }}</a> <span class="muted">in {{ r.doc }}</span>
+    {% if r.snippet %}<div class="help-snippet">{{ r.snippet }}</div>{% endif %}</li>
+  {% else %}<li class="empty">Nothing found. Try one word, or the name of an option.</li>{% endfor %}
+  </ul>
+</section>
+{% else %}
+<section><h2>Guides</h2>
+  <ul class="help-index">{% for d in guides %}<li><a href="help?doc={{ d.slug|urlencode }}">{{ d.title }}</a></li>{% endfor %}</ul></section>
+<section><h2>Sources (plugins)</h2>
+  <ul class="help-index">{% for d in plugin_docs %}<li><a href="help?doc={{ d.slug|urlencode }}">{{ d.title }}</a></li>{% endfor %}</ul></section>
+{% endif %}
+{% endblock %}

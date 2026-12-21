@@ -164,7 +164,49 @@ async def password_page(request: web.Request) -> web.Response:
 async def status_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     return render(request, "status.html", title="Status", page="status", state=state_doc(ctx),
-                  warnings=warnings(ctx))
+                  warnings=warnings(ctx), checklist=first_run_checklist(ctx) if request[PRINCIPAL].allows("admin") else None)
+
+
+def first_run_checklist(ctx) -> list[dict[str, Any]]:
+    """The first-run steps with what is already done, taken from real state (#560); the page lets the user dismiss it."""
+    def count(kind: str) -> int:
+        try:
+            return len(ctx.settings.list_objects(kind))
+        except Exception:  # a store without that kind: counts as not done
+            return 0
+    try:
+        paired = len(ctx.displays.list())
+    except Exception:
+        paired = 0
+    return [
+        {"label": "Add a source", "href": "sources", "done": count("plugins") > 0},
+        {"label": "Make a page", "href": "displays#pages", "done": count("pages") > 0},
+        {"label": "Pair a display", "href": "displays", "done": paired > 0},
+    ]
+
+
+@require("read")
+async def help_page(request: web.Request) -> web.Response:
+    """The bundled documentation (#560): an index, one document (``?doc=plugins/camera``) or search results (``?q=``)."""
+    from ttywall.web import helpdocs
+
+    docs = helpdocs.cached_docs()
+    q = request.query.get("q", "").strip()[:100]
+    slug = request.query.get("doc", "")
+    doc = docs.get(slug)
+    status = 200
+    body = results = None
+    if slug and doc is None:
+        status = 404
+    elif doc is not None:
+        body = helpdocs.render_markdown(doc.text, doc.slug)
+    elif q:
+        results = helpdocs.search(docs, q)
+    plugins = sorted((d for d in docs.values() if d.slug.startswith("plugins/")), key=lambda d: d.slug)
+    guides = sorted((d for d in docs.values() if "/" not in d.slug), key=lambda d: d.title.lower())
+    return render(request, "help.html", status=status, title=doc.title if doc else "Documentation", page="documentation", q=q,
+                  doc=doc, body=body, results=results, guides=guides, plugin_docs=plugins, missing=bool(slug and doc is None),
+                  available=bool(docs))
 
 
 @require("read")
@@ -516,4 +558,5 @@ def add_routes(app: web.Application) -> None:
     g("/users", users_page)
     g("/history", history_page)
     g("/about", about_page)
+    g("/help", help_page)
     app.router.add_static("/static/", STATIC, follow_symlinks=False)
