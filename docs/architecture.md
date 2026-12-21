@@ -141,6 +141,7 @@ Severity vocabulary used below: **crit** (flash until acknowledged), **warn** (c
 | Power and environment | Home Assistant energy sensors, rack temperature; node hwmon through `promql` | - | W / P | Thresholds in config. |
 | ttywall itself (`self`) | Collector freshness, viewer count, MQTT state; the display client reports its own temperature, under-voltage flag (`vcgencmd get_throttled`), uptime in its status frames | - | W | A source stale = unknown for that box (grey border, "STALE 3 min"); Pi under-voltage or > 80 C = warn. |
 | Private overview (private plugin) | The owner's private tool's HTTP API (security findings, DNS detail, per-device data) | its own read-only login | P 30 s | Lives in the owner's private repo (section 6). |
+| Ticketing and work tracking (`github`, `gitlab`, `jira`, `pagerduty`; more per issue #94) | Per-system read APIs, one shared base `plugins/_tickets.py` | Read-only token | P 30-60 s | Open tickets by queue: P1 crit, P2 warn, a breached SLA crit; somebody assigned counts as acknowledged upstream. Titles are hidden by default (`show: ids`). |
 
 Notes that apply to all plugins:
 
