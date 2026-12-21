@@ -39,32 +39,37 @@ class _Src:
 
 
 class Timeline:
-    def __init__(self) -> None:
+    def __init__(self, max_sources: int = MAX_SOURCES, max_segments: int = MAX_SEGMENTS, key_len: int = 100) -> None:
+        self._max_src, self._max_seg, self._key_len = max_sources, max_segments, key_len
         self._src: dict[str, _Src] = {}
         self._cache: dict[tuple[str, float, bool], tuple[int, float]] = {}
 
-    def observe(self, sid: str, level: int, now: float) -> bool:
-        """Record the level of ``sid`` at ``now``; True when it changed history (worth saving)."""
+    def observe(self, sid: str, level: int, now: float, first: float | None = None) -> bool:
+        """Record the level of ``sid`` at ``now``; True when it changed history (worth saving). ``first`` is when the
+        key counts as first seen (default now), for keys only tracked from their first problem on (objects)."""
         s = self._src.get(sid)
         if s is None:
-            if len(self._src) >= MAX_SOURCES:
+            if len(self._src) >= self._max_src:
                 return False
-            s = self._src[sid] = _Src(now)
+            s = self._src[sid] = _Src(min(now, first) if first is not None else now)
             changed = True
         else:
             changed = False
         cur = s.segs[-1] if s.segs and s.segs[-1][1] is None else None
         if cur is not None and cur[2] == level:
             return changed
+        if cur is None and not level:  # ok and still ok: only history that aged out goes (saved on transitions only)
+            if _age_out(s, now):
+                self._cache.clear()
+                return True
+            return changed
         if cur is not None:
             cur[1] = max(cur[0], now)
         if level:
             s.segs.append([now, None, level])
-        if len(s.segs) > MAX_SEGMENTS:
-            _trim(s, len(s.segs) - MAX_SEGMENTS)
-        horizon = now - RETENTION
-        while s.segs and s.segs[0][1] is not None and s.segs[0][1] < horizon:
-            s.segs.pop(0)
+        if len(s.segs) > self._max_seg:
+            _trim(s, len(s.segs) - self._max_seg)
+        _age_out(s, now)
         self._cache.clear()
         return True
 
@@ -75,6 +80,14 @@ class Timeline:
     def forget(self, sid: str) -> None:
         self._src.pop(sid, None)
         self._cache.clear()
+
+    def has(self, sid: str) -> bool:
+        return sid in self._src
+
+    def has_history(self, sid: str) -> bool:
+        """True while ``sid`` has a segment (open or closed) within the retention."""
+        s = self._src.get(sid)
+        return bool(s and s.segs)
 
     def sources(self) -> list[str]:
         return list(self._src)
@@ -140,7 +153,7 @@ class Timeline:
         seen = doc.get("seen")
         seen = float(seen) if _num(seen) else now
         gone = now - seen > RESTART_GAP
-        for sid, d in list(doc["sources"].items())[:MAX_SOURCES]:
+        for sid, d in list(doc["sources"].items())[:self._max_src]:
             if not isinstance(d, dict) or not _num(d.get("first")) or not isinstance(d.get("segs"), list):
                 continue
             s = _Src(float(d["first"]))
@@ -153,9 +166,43 @@ class Timeline:
                     end = max(float(seg[0]), seen)
                 s.segs.append([float(seg[0]), end, int(seg[2])])
             s.segs.sort(key=lambda x: x[0])
-            if len(s.segs) > MAX_SEGMENTS:
-                _trim(s, len(s.segs) - MAX_SEGMENTS)
-            self._src[str(sid)[:100]] = s
+            if len(s.segs) > self._max_seg:
+                _trim(s, len(s.segs) - self._max_seg)
+            self._src[str(sid)[:self._key_len]] = s
+
+
+OBJ_SEP = "\x1f"
+MAX_OBJECTS = 300
+MAX_OBJECT_SEGMENTS = 30
+MAX_OBJECT_KEY = 300
+
+
+def object_timeline() -> "Timeline":
+    """History per object (an item key of a source), kept under the key ``source`` + ``OBJ_SEP`` + ``key``. Only objects
+    that had a problem are tracked (from their first one on, with the source's first-seen time as their start), and
+    their closed history is dropped once they have been ok for ``RETENTION``; bounded to ``MAX_OBJECTS``."""
+    return Timeline(MAX_OBJECTS, MAX_OBJECT_SEGMENTS, MAX_OBJECT_KEY)
+
+
+def object_key(sid: str, key: str) -> str:
+    return sid + OBJ_SEP + key
+
+
+def objects_of(tl: "Timeline", sid: str) -> list[str]:
+    """The object keys of ``sid`` that have history."""
+    pre = sid + OBJ_SEP
+    return [k[len(pre):] for k in tl.sources() if k.startswith(pre)]
+
+
+def _age_out(s: _Src, now: float) -> bool:
+    """Drop closed segments older than ``RETENTION``; True when one went."""
+    horizon = now - RETENTION
+    n = 0
+    while n < len(s.segs) and s.segs[n][1] is not None and s.segs[n][1] < horizon:
+        n += 1
+    if n:
+        del s.segs[:n]
+    return bool(n)
 
 
 def _trim(s: _Src, n: int) -> None:

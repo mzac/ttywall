@@ -287,6 +287,9 @@ class Store:
         from ttywall.core.timeline import Timeline
 
         self.timeline = Timeline()  # incident history (#133), kept in the runtime state
+        from ttywall.core.timeline import object_timeline
+
+        self.object_timeline = object_timeline()  # the same per object (item), only objects that had a problem
         self._facts_up: dict[str, tuple[Any, int, Mapping[str, Any]]] = {}
         self._saved_at = self.clock()
         if self.path or self._runtime is not None:
@@ -388,6 +391,10 @@ class Store:
         self._widgets.pop(source_id, None)
         self._facts_up.pop(source_id, None)
         self.timeline.forget(source_id)
+        from ttywall.core.timeline import object_key, objects_of
+
+        for k in objects_of(self.object_timeline, source_id):
+            self.object_timeline.forget(object_key(source_id, k))
         if self.plugin_state.pop(source_id, None) is not None:
             self._dirty_save()
         acks = [k for k, a in self._acks.items() if a.source_id == source_id]
@@ -511,8 +518,45 @@ class Store:
         return level
 
     def _observe(self, sid: str, now: float) -> None:
-        if sid in self._status and self.timeline.observe(sid, self._level(sid, now), now):
+        if sid not in self._status:
+            return
+        dirty = self.timeline.observe(sid, self._level(sid, now), now)
+        if self._observe_objects(sid, now):
+            dirty = True
+        if dirty:
             self._dirty_save()
+
+    def _observe_objects(self, sid: str, now: float) -> bool:
+        """Per-object history: an object is tracked from its first problem on, then every level change is recorded."""
+        from ttywall.core import timeline as TL
+
+        ot = self.object_timeline
+        first = self.timeline.first_seen(sid)
+        newest = self._newest_backups()
+        changed = False
+        seen = set()
+        for it in self._items.get(sid, {}).values():
+            sev = self._effective(sid, it, now, newest)[0]
+            lv = TL.CRIT if sev >= Severity.CRIT else TL.STALE if sev is Severity.UNKNOWN else TL.WARN if sev is Severity.WARN else 0
+            k = TL.object_key(sid, it.key)
+            if len(k) > TL.MAX_OBJECT_KEY:
+                continue  # would not survive a save (load cuts keys): not tracked
+            seen.add(k)
+            if lv == 0 and not ot.has(k):
+                continue
+            if ot.observe(k, lv, now, first):
+                changed = True
+            if not lv and not ot.has_history(k):
+                ot.forget(k)  # ok again and its closed history aged out
+        for k in TL.objects_of(ot, sid):  # gone items: the problem ended
+            ok = TL.object_key(sid, k)
+            if ok in seen:
+                continue
+            if ot.observe(ok, 0, now):
+                changed = True
+            if not ot.has_history(ok):
+                ot.forget(ok)  # gone and aged out: frees its place (at most MAX_OBJECTS are kept)
+        return changed
 
     def set_source_status(
         self,
@@ -762,7 +806,7 @@ class Store:
         now = self.clock()
         for sid in list(self._status):
             self._observe(sid, now)  # a source past its start-up grace without data is a problem too
-        if self.timeline.has_open() and now - self._saved_at > TL_HEARTBEAT:
+        if (self.timeline.has_open() or self.object_timeline.has_open()) and now - self._saved_at > TL_HEARTBEAT:
             # an open incident's end after a crash is the last save (core/timeline.py load): keep it recent
             self._dirty_save()
         changed = self._expire(now)
@@ -1174,6 +1218,7 @@ class Store:
             "provenance": self._prov,
             "messages": self.messages.to_doc(),
             "timeline": self.timeline.to_doc(self.clock()),
+            "object_timeline": self.object_timeline.to_doc(self.clock()),
             "timers": self.timers_state,
             "webhooks": self.webhook_state,
             "display_missing": self.display_missing,
@@ -1233,6 +1278,7 @@ class Store:
                         self._display[str(did)]["radar"] = ok
             self.messages.load(data.get("messages"))
             self.timeline.load(data.get("timeline"), self.clock())
+            self.object_timeline.load(data.get("object_timeline"), self.clock())
             if isinstance(data.get("display_missing"), dict):
                 for k, v in data["display_missing"].items():
                     if isinstance(v, (int, float)) and not isinstance(v, bool):  # a bad entry only restarts its grace
