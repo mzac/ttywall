@@ -87,3 +87,45 @@ def test_about_shows_the_staged_certificate_and_who_was_told():
     rows = dict(next(s for s in about_sections(doc) if s["title"] == "Display TLS certificate")["table"]["rows"])
     assert rows["Next certificate (staged) SHA-256"] == "b" * 64
     assert rows["Next pin announced to"] == "desk-1" and rows["Connected, not yet told"] == "desk-2"
+
+
+def test_status_pins_are_checked():
+    from ttywall.transport.displayws import _clean_status
+
+    good = "sha256:" + "c" * 64
+    assert _clean_status({"screen": "on", "pins": [good, "sha256:XY", 5, good.upper()]})["pins"] == [good]
+    assert _clean_status({"screen": "on", "pins": "nope"})["pins"] == []
+    assert "pins" not in _clean_status({"screen": "on"})  # an older client: announced to only
+
+
+def test_not_after_is_read_and_cached(tmp_path):
+    m = tls.ensure_certificate(str(tmp_path))
+    t = tls.not_after(m.cert_file)
+    assert t is not None and t > 0
+    assert tls.not_after(m.cert_file) == t
+    assert tls.not_after(str(tmp_path / "missing.crt")) is None
+    bad = tmp_path / "bad.crt"
+    bad.write_text("not a certificate")
+    assert tls.not_after(str(bad)) is None
+
+
+def test_expiry_warning(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from ttywall.settings import backup
+    from ttywall.web import api_config, pages
+
+    monkeypatch.setattr(backup, "staleness", lambda db, d: None)
+    m = tls.ensure_certificate(str(tmp_path))
+    ctx = SimpleNamespace(tls=m, data_dir=str(tmp_path), auth=SimpleNamespace(setup_pending=False), readonly=False,
+                          settings=SimpleNamespace(secret_info=lambda: [], db=None), restore_staged=False,
+                          plugin_registry=None, config_getter=lambda: SimpleNamespace(allow_plaintext_displays=False))
+    assert api_config.tls_expiry(ctx)["days"] > 3000  # the generated one lasts years: no warning
+    assert not [w for w in pages.warnings(ctx) if "TLS" in w]
+    days = {"v": 30}
+    monkeypatch.setattr(api_config, "tls_expiry", lambda c: {"not_after": 0, "days": days["v"]})
+    assert [w for w in pages.warnings(ctx) if "expires in 30 days: stage the next one on About" in w]
+    days["v"] = -2
+    assert [w for w in pages.warnings(ctx) if "has expired" in w]
+    ctx.data_dir = str(tmp_path / "elsewhere")  # a certificate from TTYWALL_TLS_CERT_FILE
+    assert [w for w in pages.warnings(ctx) if "TTYWALL_TLS_CERT_FILE" in w]

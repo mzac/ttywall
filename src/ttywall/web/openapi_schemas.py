@@ -103,9 +103,12 @@ COMPONENTS: dict[str, Schema] = {
     "Theme": obj("id title builtin locked origin doc", id=STR, title=STR, builtin=BOOL, locked=BOOL, origin=STR,
                  doc=_Y),
     "Tls": obj("current next", current=nullable(obj("pin fingerprint_sha256 self_signed", pin=STR,
-                                                    fingerprint_sha256=STR, self_signed=BOOL)),
+                                                    fingerprint_sha256=STR, self_signed=BOOL,
+                                                    not_after=nullable(NUM), expires_in_days=nullable(INT),
+                                                    managed_by_env=BOOL)),
                next=nullable(obj("pin fingerprint_sha256 announced_to connected", pin=STR, fingerprint_sha256=STR,
-                                 announced_to=arr(STR), connected=arr(STR))),
+                                 self_signed=BOOL, not_after=nullable(NUM), announced_to=arr(STR),
+                                 confirmed_by=arr(STR), connected=arr(STR))),
                announced_now=arr(STR), not_announced=arr(STR)),
 }
 

@@ -97,6 +97,9 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     return web.Response(text=body, status=status, content_type="text/html")
 
 
+TLS_EXPIRY_WARN_DAYS = 60
+
+
 def warnings(ctx) -> list[str]:
     out = []
     if ctx.auth.setup_pending:
@@ -118,6 +121,15 @@ def warnings(ctx) -> list[str]:
     if ctx.config_getter().allow_plaintext_displays:
         out.append("Plaintext displays are allowed (general.allow_plaintext_displays): displays may connect without TLS, "
                    "so their API keys and screen contents cross the network unencrypted.")
+    from ttywall.web.api_config import tls_expiry
+    exp = tls_expiry(ctx)
+    if exp is not None and exp["days"] <= TLS_EXPIRY_WARN_DAYS:
+        from ttywall.web import tls as T
+        how = ("replace the file given by TTYWALL_TLS_CERT_FILE (stage the next one on About first so the displays "
+               "learn its pin)" if not T.in_data_dir(ctx.tls, ctx.data_dir) else
+               "stage the next one on About so the displays learn its pin before the switch")
+        out.append(f"The TLS certificate for the displays has expired: {how}." if exp["days"] < 0 else
+                   f"The TLS certificate for the displays expires in {exp['days']} days: {how}.")
     if ctx.restore_staged:
         out.append("A restore is staged: ttywall is restarting to apply it.")
     for t, why in (getattr(ctx.plugin_registry, "refused", {}) or {}).items():
@@ -441,8 +453,14 @@ def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
         told = set(nxt.get("announced_to") or [])
         tls_rows += [["Next certificate (staged) SHA-256", nxt.get("fingerprint_sha256")],
                      ["Next pin announced to", _cell(sorted(told))],
+                     ["Next pin confirmed by (stored by the display)", _cell(nxt.get("confirmed_by"))],
                      ["Connected, not yet told", _cell([d for d in nxt.get("connected") or [] if d not in told])]]
+    exp = doc.get("tls_expiry")
+    if exp:
+        tls_rows.insert(2, ["Expires", f"{time.strftime('%Y-%m-%d', time.gmtime(exp['not_after']))} UTC ({exp['days']} days)"])
     sections.append({"title": "Display TLS certificate", "table": {"head": ["Item", "Value"], "rows": tls_rows}})
+    if tls:
+        sections.append({"title": "Change the certificate", "tls_panel": True})
     pl = doc.get("plugins") or {}
     org = pl.get("origins") or {}
     rows = ([[n, "loaded", org.get(n, "-")] for n in pl.get("loaded") or []]

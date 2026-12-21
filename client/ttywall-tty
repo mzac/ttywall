@@ -2667,6 +2667,7 @@ class Client:
                 st["cell"] = list(cell)
         if self.creds.key_id:
             st["key_id"] = self.creds.key_id
+        st["pins"] = list(self.creds.extra_pins)  # announced certificates stored: the server shows "confirmed" (#251)
         if self.blank_method_used:
             st["blank_method"] = self.blank_method_used
         if self._probes and getattr(self.s, "report_health", True):
@@ -2829,10 +2830,12 @@ class Client:
             self._save()
 
     def add_pin(self, pin: str) -> None:
-        if not PIN_RE.match(pin) or pin == self.creds.pin or pin in self.creds.extra_pins:
+        if not PIN_RE.match(pin) or pin == self.creds.pin:
             return
-        self.creds.extra_pins = (self.creds.extra_pins + [pin])[-2:]
-        self._save()
+        if pin not in self.creds.extra_pins:
+            self.creds.extra_pins = (self.creds.extra_pins + [pin])[-2:]
+            self._save()
+        self._status_now.set()  # the confirmation (also after a server restart): the next status frame lists the pin
 
     async def apply_font(self, face: Any, remember: bool = True) -> None:
         err, blocks = "", False
