@@ -91,6 +91,10 @@ class CheckmkPlugin(Plugin):
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
                          "x-ttywall": {"order": 7, "group": "Problems", "advanced": True}},
+            "hide_down_host_services": {"type": "boolean", "default": True, "title": "Hide services of down hosts",
+                                        "description": "No items for the services of a host that is down or unreachable "
+                                                       "(hard state): the host item says it",
+                                        "x-ttywall": {"order": 8, "group": "Problems"}},
             "host_labels": {"type": "array", "items": {"type": "string", "pattern": "^[^:]+:.*$"}, "default": [],
                             "title": "Host labels",
                             "description": "Only hosts with all of these labels (key:value), and their services",
@@ -167,6 +171,8 @@ class CheckmkPlugin(Plugin):
                 return False
             return not folders or _in_folders(_folder(row.get(prefix + "filename")), folders)
 
+        hide_down = bool(ctx.config.get("hide_down_host_services", True))
+        down_hosts: set[str] = set()
         try:
             for h in hosts:
                 if not wanted(h, ""):
@@ -176,6 +182,8 @@ class CheckmkPlugin(Plugin):
                     facts["hosts_up"] += 1
                     continue
                 name = str(h["name"])
+                if hard and hide_down:
+                    down_hosts.add(name)
                 self._add(items, facts, sev, f"host/{name}", name, state, hard, h, host=name, service=None)
             for s in services:
                 if not wanted(s, "host_") or (service_labels and not service_labels <= _label_set(s.get("labels"))):
@@ -184,6 +192,8 @@ class CheckmkPlugin(Plugin):
                 if state == 0:
                     continue
                 host, desc = str(s["host_name"]), str(s["description"])
+                if host in down_hosts:
+                    continue  # the host problem says it all; its services only repeat it
                 self._add(items, facts, sev, f"service/{host}!{desc}", f"{host} / {desc}", state, hard, s,
                           host=host, service=desc)
         except (KeyError, TypeError, ValueError) as e:

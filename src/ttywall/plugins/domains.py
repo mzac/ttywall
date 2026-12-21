@@ -39,6 +39,9 @@ CACHE_MAX_AGE = 3 * 86400.0  # a failed lookup shows the last good answer (its d
 REGISTRY_PAUSE = 1.0      # seconds between two requests to the same registry server
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
 HOLDS = {"clienthold", "serverhold"}
+# The domain expired and is in the registry's deletion pipeline: it can still be restored, or it is about to go.
+LIFECYCLE = {"redemptionperiod": "in redemption period", "pendingdelete": "pending delete",
+             "pendingrestore": "pending restore"}
 JITTER_SHARE, JITTER_MAX = 0.1, 3600.0  # the next poll starts up to 10 % of the interval (at most 1 h) later
 NET_ERRORS = (ConnectionError, ValueError, OSError, asyncio.TimeoutError, aiohttp.ClientError)
 
@@ -133,7 +136,7 @@ class DomainsPlugin(Plugin):
                           "description": "Expiry within this many days (or already expired) is critical",
                           "x-ttywall": {"order": 3, "unit": "days"}},
             "warn_on_hold": {"type": "boolean", "default": True, "title": "Warn on hold status",
-                             "description": "clientHold or serverHold at the registry (the domain does not resolve)",
+                             "description": "clientHold or serverHold at the registry (the domain does not resolve), or redemptionPeriod, pendingDelete, pendingRestore (expired, about to be deleted)",
                              "x-ttywall": {"order": 4}},
             "warn_on_ns_change": {"type": "boolean", "default": True, "title": "Warn when nameservers change",
                                   "description": "Compared with the previous lookup since ttywall started",
@@ -355,6 +358,11 @@ class DomainsPlugin(Plugin):
         if cfg.get("warn_on_hold", True) and HOLDS & set(rec["status"]):
             sev = max(sev, Severity.WARN)
             parts.append("on hold")
+        if cfg.get("warn_on_hold", True):
+            for word, text in LIFECYCLE.items():
+                if word in rec["status"]:
+                    sev = max(sev, Severity.WARN)
+                    parts.append(text)
         ns_changed = False
         old = self._ns.get(d)
         if old is None:
@@ -370,7 +378,7 @@ class DomainsPlugin(Plugin):
         detail = ", ".join(parts) + note
         item = Item(f"domain/{d}", d, sev, detail, labels={"kind": "domain", "registrar": rec["registrar"]})
         state = {Severity.OK: "ok", Severity.WARN: "warn", Severity.CRIT: "crit"}.get(sev, "unknown")
-        return item, [d, rec["registrar"], exp, days, state, "hold" if HOLDS & set(rec["status"]) else "", ns_changed]
+        return item, [d, rec["registrar"], exp, days, state, "hold" if (HOLDS | set(LIFECYCLE)) & set(rec["status"]) else "", ns_changed]
 
     async def test(self, ctx: Context) -> str:
         names = self._names(ctx)

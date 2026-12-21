@@ -32,6 +32,7 @@ A wrong user or secret (401) or a role without access (403) shows `auth failed`.
 | `severity.service_warning` | `ok` / `info` / `warn` / `crit` | `"warn"` | **service warning.** |
 | `severity.service_unknown` | `ok` / `info` / `warn` / `crit` | `"warn"` | **service unknown.** |
 | `severity.soft` | `ok` / `info` / `warn` / `crit` | `"info"` | **soft.** |
+| `hide_down_host_services` | boolean | `true` | **Hide services of down hosts.** No items for the services of a host that is down or unreachable (hard state): the host item says it |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -76,7 +77,8 @@ set), so the data Checkmk sends does not shrink; a role that sees only the wante
 | Host or service | Any non-OK **soft** state (Checkmk is still retrying) | info (`soft`) |
 | Host or service | Acknowledged in Checkmk, or in a scheduled downtime (its own, or its host's for a service) | same severity, shown as acknowledged, never flashes |
 
-Only objects that are not OK have items (`host/<name>`, `service/<host>!<service>`). The detail is the check's plugin
+Services of a host that is down or unreachable (hard state) have no items and are not counted in the facts: the
+host item says it (option `hide_down_host_services`, on by default). Only objects that are not OK have items (`host/<name>`, `service/<host>!<service>`). The detail is the check's plugin
 output (first line); the age counts from the last state change. Facts: `hosts_up`, `hosts_down`, `hosts_unreachable`,
 `services_warning`, `services_critical`, `services_unknown` (hard states only), `soft`, `acked`, `problems_hosts`,
 `problems_services`. Services that are OK are not read, so there is no count of them.

@@ -55,7 +55,7 @@ source does:
 | `domains` * | list of text |  | **Domains.** Registered domain names to watch, e.g. example.com (not sub-domains) |
 | `warn_days` | integer | `30` | **Warn within.** Expiry within this many days is a warning (days) |
 | `crit_days` | integer | `7` | **Critical within.** Expiry within this many days (or already expired) is critical (days) |
-| `warn_on_hold` | boolean | `true` | **Warn on hold status.** clientHold or serverHold at the registry (the domain does not resolve) |
+| `warn_on_hold` | boolean | `true` | **Warn on hold status.** clientHold or serverHold at the registry (the domain does not resolve), or redemptionPeriod, pendingDelete, pendingRestore (expired, about to be deleted) |
 | `warn_on_ns_change` | boolean | `true` | **Warn when nameservers change.** Compared with the previous lookup since ttywall started |
 | `ns_change_days` | integer | `7` | **Keep the change visible.** How long a nameserver change stays a warning (days) *Advanced.* |
 | `bootstrap_url` | string (uri) | `"https://data.iana.org/rdap/dns.json"` | **RDAP bootstrap file.** IANA's list of the RDAP server of each top-level domain *Advanced.* |
@@ -69,7 +69,7 @@ source does:
 |---|---|
 | Expires within `crit_days` (default 7), or already expired | crit |
 | Expires within `warn_days` (default 30) | warn |
-| `clientHold` or `serverHold` at the registry (option `warn_on_hold`) | warn |
+| `clientHold` or `serverHold` at the registry, or `redemptionPeriod`, `pendingDelete`, `pendingRestore` (option `warn_on_hold`) | warn |
 | Nameservers differ from the previous lookup (option `warn_on_ns_change`), for `ns_change_days` (default 7) | warn |
 | Domain not found at the registry | crit |
 | No RDAP server for the top-level domain, no expiry published, lookup failed for days | unknown |
