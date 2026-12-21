@@ -212,6 +212,26 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "viewer_groups": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
                     },
                 },
+                # OpenID Connect sign-in (14.4); off by default. The client secret is the write-only secret
+                # settings/general/oidc_client_secret
+                "oidc": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "if": {"properties": {"enabled": {"const": True}}, "required": ["enabled"]},
+                    "then": {"required": ["issuer", "client_id"]},
+                    "properties": {
+                        "enabled": {"type": "boolean"},
+                        "issuer": {"type": "string", "pattern": r"^https?://[^\s/?#]+[^\s?#]*$", "maxLength": 512},
+                        "client_id": {"type": "string", "minLength": 1, "maxLength": 256},
+                        "scopes": {"type": "string", "maxLength": 256},
+                        "groups_claim": {"type": "string", "minLength": 1, "maxLength": 128},
+                        "admin_groups": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+                        "viewer_groups": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+                        "create_users": {"type": "boolean"},
+                        "redirect_url": {"type": "string", "pattern": r"^https?://[^\s]+$", "maxLength": 512},
+                        "button_label": {"type": "string", "maxLength": 60},
+                    },
+                },
                 # file holding the /metrics bearer token (same as TTYWALL_METRICS_TOKEN_FILE)
                 "metrics_token_file": {"type": "string", "maxLength": 512},
             },

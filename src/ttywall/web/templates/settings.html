@@ -49,6 +49,22 @@
 <label>Administrator groups (one per line) <textarea id="g-pa_admin_groups" rows="2"></textarea></label>
 <label>Viewer groups (one per line) <textarea id="g-pa_viewer_groups" rows="2"></textarea></label>
 </fieldset>
+<fieldset><legend>Sign-in with OpenID Connect (single sign-on)</legend>
+<label class="inline"><input type="checkbox" id="g-oidc_enabled"> allow sign-in through an identity provider</label>
+<p class="note">Off by default. Register ttywall with the provider as a confidential client with the redirect address <code id="g-oidc_redirect_hint">.../api/v1/auth/oidc/callback</code> (authorisation code flow with PKCE). Users are matched by issuer and subject, never by e-mail. A user without a listed group is not signed in. Local sign-in stays available as a fallback.</p>
+<label>Issuer URL <input id="g-oidc_issuer" maxlength="512" placeholder="https://id.example.com/realms/home"></label>
+<label>Client ID <input id="g-oidc_client_id" maxlength="256"></label>
+<label>Client secret <input id="g-oidc_client_secret" type="password" autocomplete="new-password" maxlength="1024" placeholder="blank: unchanged"></label>
+<p class="note" id="g-oidc_client_secret-state" role="status"></p>
+<p><button type="button" id="g-oidc-secret-clear">Remove the client secret</button></p>
+<label>Scopes <input id="g-oidc_scopes" maxlength="256" placeholder="openid profile email"></label>
+<label>Claim holding the groups <input id="g-oidc_groups_claim" maxlength="128" placeholder="groups"></label>
+<label>Administrator groups (one per line) <textarea id="g-oidc_admin_groups" rows="2"></textarea></label>
+<label>Viewer groups (one per line) <textarea id="g-oidc_viewer_groups" rows="2"></textarea></label>
+<label class="inline"><input type="checkbox" id="g-oidc_create_users" checked> create a user on first sign-in</label>
+<label>Redirect address (only if the one derived from the address bar is wrong) <input id="g-oidc_redirect_url" maxlength="512"></label>
+<label>Button text <input id="g-oidc_button_label" maxlength="60" placeholder="single sign-on"></label>
+</fieldset>
 <label>Token for /metrics (16 or more characters, no spaces) <input id="g-metrics_token" type="password" autocomplete="new-password" minlength="16" maxlength="512" placeholder="blank: unchanged"></label>
 <p class="note" id="g-metrics_token-state" role="status"></p>
 <p><button type="submit">Save general settings</button> <button type="button" id="g-metrics-clear">Remove the metrics token</button></p>

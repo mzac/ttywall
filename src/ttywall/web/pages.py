@@ -28,6 +28,7 @@ from ttywall.web.api_status import state_doc
 from ttywall.web.help import help_for
 from ttywall.web.auth import PRINCIPAL, public_open, require
 from ttywall.web.context import CTX, JINJA, redact, visible
+from ttywall.web.oidc import MESSAGES as OIDC_MESSAGES
 
 TEMPLATES = Path(__file__).parent / "templates"
 STATIC = Path(__file__).parent / "static"
@@ -149,7 +150,9 @@ async def login_page(request: web.Request) -> web.Response:
     allowed = ctx.auth.host_allowed_for_default_login(request)
     return render(request, "login.html", title="Sign in", page="login",
                   default_admin=ctx.auth.setup_pending and allowed,
-                  host_blocked=ctx.auth.setup_pending and not allowed)
+                  host_blocked=ctx.auth.setup_pending and not allowed,
+                  oidc=ctx.auth.oidc.label() if ctx.auth.oidc.conf() is not None else None,
+                  oidc_error=OIDC_MESSAGES.get(request.query.get("oidc", "")))
 
 
 @require("read", allow_must_change=True)

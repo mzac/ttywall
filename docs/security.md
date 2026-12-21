@@ -129,3 +129,28 @@ header that carries the user name, the header that carries the groups, and which
 - A user whose groups match neither list is not signed in. Roles follow the groups at every request; the last active
   administrator is never demoted. Users are created on first sight, without a password; a local user of the same name
   is not taken over. Local sign-in keeps working as break-glass. Refusals and new users appear in the audit log.
+
+## Sign-in with OpenID Connect
+
+Off by default. Turn it on in Settings > General > "Sign-in with OpenID Connect" (`general.oidc`). Register ttywall at
+your provider (Keycloak, Authentik, Authelia, Entra ID, Google, ...) as a confidential client for the authorisation code
+flow with PKCE and the redirect address `https://<your ttywall>/api/v1/auth/oidc/callback` (shown on the form; set
+`redirect_url` if ttywall sits behind a proxy that changes the address). Then enter the issuer URL (the page at
+`<issuer>/.well-known/openid-configuration` must exist), client ID, the client secret (write-only, stored encrypted:
+it is never shown, exported or backed up unencrypted), the claim that holds the groups (default `groups`; a dotted path
+such as `realm_access.roles` works) and which groups mean administrator or viewer.
+
+- The ID token is checked completely: signature against the provider's published keys (RS/PS/ES algorithms only, never
+  `none` or HMAC), issuer, audience (and `azp` when there are several), expiry, not-before, and the nonce of this sign-in.
+  `state` is single use, expires after 10 minutes and is tied to the browser that started the sign-in, so a callback
+  link handed to someone else does nothing.
+- Users are linked by issuer plus subject, never by e-mail or name. A user whose groups match neither list is not signed
+  in. The role follows the groups at each sign-in; the last active administrator is never demoted. Users are created on
+  first sign-in without a password (switch that off with "create a user on first sign-in"); a local user of the same name
+  is not taken over. Disabling the user in Settings > Users blocks it here too.
+- The provider is only read (discovery, keys, token endpoint). Plain `http` is accepted only for a loopback issuer
+  (testing); anything else must be `https`.
+- Local sign-in stays available as break-glass, also while the provider is down. Failures and new users are in the audit
+  log (`oidc_login_failed`, `oidc_login_refused`, `user_created`); the counter `ttywall_auth_failures_total{kind="oidc"}` counts them.
+- Not built: logout at the provider (signing out ends the ttywall session only), group lookups through the userinfo
+  endpoint (the groups must be in the ID token), refresh tokens.

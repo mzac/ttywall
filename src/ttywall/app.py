@@ -422,6 +422,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                            ha=hamode.load())
         auth.bootstrap(admin_password=proc.admin_password, admin_password_file=proc.admin_password_file)
         auth.proxy_signin_getter = lambda: ((current["config"].raw.get("general") or {}).get("proxy_signin"))
+        auth.oidc.conf_getter = lambda: ((current["config"].raw.get("general") or {}).get("oidc"))
         auth.timeouts_getter = lambda: (current["config"].session_idle_timeout,
                                         current["config"].session_absolute_timeout)
         tls = None

@@ -175,6 +175,9 @@ class AuthService:
         # set by the app to follow general.session_idle_days / session_absolute_days (#70); else the fixed values
         self.timeouts_getter: Callable[[], tuple[float, float]] | None = None
         self.throttle = Throttle(clock)
+        from ttywall.web.oidc import OidcService
+
+        self.oidc = OidcService(self)  # 14.4: off until general.oidc.enabled; conf_getter set by the app
         self.failures: dict[str, int] = {}  # kind -> failed attempts since start (ttywall_auth_failures_total)
         self.allowed_hosts = frozenset(h.lower().rstrip(".") for h in allowed_hosts)
         self._hash_sem: asyncio.Semaphore | None = None

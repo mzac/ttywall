@@ -857,6 +857,20 @@ Revisit if a write is ever seen to take long on slow storage.
   admin is never demoted, CSRF token as for ingress. `GET /auth/methods` adds `"proxy": true` when the request came
   through the proxy. The proxy must strip these headers from incoming requests; the server must be reachable only
   through it.
+- OpenID Connect sign-in (14.4, #62): `web/oidc.py` (`OidcService` as `AuthService.oidc`, conf from `AuthService.oidc.conf_getter` =
+  `settings.general.oidc` `{enabled (default false), issuer, client_id, scopes, groups_claim (default "groups", dotted path allowed),
+  admin_groups[], viewer_groups[], create_users (default true), redirect_url, button_label}`; the client secret is the write-only
+  secret `settings/general/oidc_client_secret`). `GET /auth/oidc/start` (public) discovers the provider, stores `state`/`nonce`/PKCE
+  verifier server side (10 min, at most 500, single use) plus a hash of a random binder set as cookie `ttywall_oidc`, and redirects
+  (302). `GET /auth/oidc/callback` (public) pops the state, checks the binder, exchanges the code (`client_secret_post`, or basic when
+  the provider lists only that), verifies the ID token (JWKS cached 1 h, refetched at most every 30 s for an unknown `kid`; algorithms
+  RS/PS/ES 256-512; `iss`, `aud`, `azp`, `exp`, `nbf`/`iat` with 60 s leeway, `nonce`, `sub`), maps groups to a role, links
+  `identities(provider='oidc:<issuer>', subject=sub)`, creates a normal session and redirects to `./`. Every refusal redirects to
+  `login?oidc=<failed|denied|expired|unavailable|no_group|no_user|disabled>` (only these fixed texts are shown) and is audited
+  (`oidc_login_failed`, `oidc_login_refused`); failures count as `ttywall_auth_failures_total{kind="oidc"}` and feed the throttle
+  key `oidc` per address. `GET /auth/methods` adds `oidc: {label, start}` while enabled. Provider requests: no redirects, 10 s,
+  1 MiB, https (http only for loopback). OIDC users have no password (re-authentication is by password only, so they cannot
+  download backups; use a local administrator for that).
 - `POST /api/v1/users` (admin): `{name, password, role: viewer|admin}` -> 201; 422 invalid/weak, 409 exists. The Users entry of the Settings side menu has a form for it (API tokens and SSH viewer keys have their own entries, `settings#tokens` and `settings#viewer-keys`).
 - `homeassistant` plugin option `supervisor: true` (only works when `hamode.supervisor_proxy`, else `AuthError`): connects to
   `<supervisor_url>/core/websocket` with `SUPERVISOR_TOKEN`, only when the entrypoint set `TTYWALL_HA_SUPERVISOR_PROXY=1` (app mode and option on); the token never leaves the process.
