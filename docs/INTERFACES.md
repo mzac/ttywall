@@ -38,7 +38,10 @@ the integrator):
 - The Store is the only shared mutable state. It is not thread-safe: call it
   from the event loop only. `store.version` / `await store.wait_changed(v, timeout)`
   signal changes; `store.tick()` (called by the app at about 1 Hz) expires
-  acks/mute and marks stale sources.
+  acks/mute and marks stale sources. `store.page_stamp(sources)` (#543) is what a page built only from plain
+  `<source>.<widget>` boxes depends on: the versions of those sources, a version of changes that are not one
+  source's data, and a version of the header counts (problems, OK items, freshness); `None` = `(store.version,)`.
+  The viewer registry skips a render when the stamp and the render key are unchanged.
 - Store extras for the renderer: `store.pages` is the `pages:` mapping from
   the config (raw dict, already schema-validated: `{name: {title?, grid:
   {cols, rows}, boxes: [{widget, at:[x,y,w,h], title?, options?}]}}`, grid
@@ -251,7 +254,7 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   schema 2: `viewer_keys.keyboard`, default and migration value `off` = view only, no key session at all). The registry asks
   `ViewerRegistry.viewer_modes` (set by `SshContext`; `Keyboard.config_for` for ids `viewer:<name>`, `core/keyboard.VIEWER_PREFIX`)
   and the server re-reads the mode at every key press, so a change applies at once. Other keyboard settings (idle, hold,
-  hints, custom keys of the dashboard in force) are the defaults of `KeyboardConfig`. `q` always quits (it is not a key action),
+  hints, custom keys of the dashboard in force) are the defaults of `KeyboardConfig`. `q` and Ctrl-C always quit (not key actions),
   so it does not close an overlay as it does on a display; `Esc` does. A key with no entry or an unknown value is `off`.
   Set with `ttywall config viewer-key add --keyboard M` / `set-keyboard NAME M`, `POST /viewer-keys` `{keyboard}`,
   `PATCH /viewer-keys/{id}` `{keyboard}` (audit `viewer_key_keyboard`), and the Settings table. Audit actor of a key action:

@@ -293,9 +293,12 @@ class _Session(asyncssh.SSHServerSession):
 
     def _keys(self, data: bytes) -> None:
         """Bytes from the terminal -> key names (the display client's table) -> the registry's key session, which
-        acts by the viewer key's mode: the same as a display keyboard in that mode. ``q`` quits; mode ``off`` is
+        acts by the viewer key's mode: the same as a display keyboard in that mode. ``q`` and Ctrl-C quit; mode ``off`` is
         view only."""
         if self.viewer is None:
+            return
+        if b"\x03" in data:  # Ctrl-C quits like q, in every mode (the pty is raw: no signal reaches us)
+            self._quit()
             return
         if self._esc_timer is not None:
             self._esc_timer.cancel()
