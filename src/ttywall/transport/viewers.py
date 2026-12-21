@@ -127,6 +127,7 @@ class Viewer:
     keys: Any = None
     marks: list = field(default_factory=list)
     sent_keys: tuple[str, ...] = ()
+    sent_any: bool = False  # the client was told to send K "any" (a saver shows; wire 4.5)
     vt_sent: bool | None = None  # the console-switching lock last sent to the client (#272); None: not yet
     label: str = ""
     client: str = ""
@@ -394,6 +395,7 @@ class ViewerRegistry:
         v.profile, v.theme_key = themes.apply_profile(v.base_profile, th), th.key
         v.last_grid = None
         v.sent_keys = ()
+        v.sent_any = False
         v.vt_sent = None
         self.sync_vt_lock(v)
         self.keyboard.attach(v)  # C {"keys"} right after the name (and font) of the attach sequence
@@ -914,7 +916,9 @@ class ViewerRegistry:
                 if wall is not None:  # #134: this display shows its slice of the wall's page (text)
                     self._wall_send(v, wall, now, phase, theme, cache, bodies)
                     continue
-                if self._screensaver(v, now, msgs, dstate, theme):
+                showing = self._screensaver(v, now, msgs, dstate, theme)
+                self.keyboard.sync_any(v)
+                if showing:
                     continue
                 if v.keys is not None and v.keys.game is not None:  # a game (#604): the steps that are due
                     self.keyboard.game_step(v, now, banner=bool(banner))  # a dismissed or widget-only message does not pause

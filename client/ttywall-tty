@@ -2712,6 +2712,7 @@ class Client:
         self._session_ctrl = False  # a C or D frame has arrived in this session
         self._reconnect = False
         self.keys_send: frozenset[str] = frozenset()  # the names the server asked for in this session
+        self.keys_any = False  # the server asked for a K "any" on every key press (a screensaver shows, 4.5)
         self.keys_sent = 0
         self.keys_dropped = 0
         self._key_bucket = KeyBucket(KEYS_PER_SECOND, clock)
@@ -2923,6 +2924,7 @@ class Client:
                 await self._send(encode_frame("R"))
         if isinstance(msg.get("keys"), dict):
             self.set_keys(msg["keys"].get("send"))
+            self.keys_any = bool(msg["keys"].get("any")) and self.keys_capable
         if isinstance(msg.get("vt_lock"), bool):
             self.set_server_vt_lock(msg["vt_lock"])
         if isinstance(msg.get("rekey"), dict):
@@ -3043,8 +3045,11 @@ class Client:
                 self.tty.set_screen(False)
             except Exception:  # noqa: BLE001
                 pass
-        for name in self._keyparser.feed(data):
+        names = self._keyparser.feed(data)
+        for name in names:
             self.on_key(name)
+        if self.keys_any and data and not any(n in self.keys_send for n in names):
+            self.on_any_key()  # a key the server did not ask for (or none we know) still ends a screensaver
         self._arm_esc()
 
     def _arm_esc(self) -> None:
@@ -3074,6 +3079,13 @@ class Client:
             return
         self.keys_sent += 1
         asyncio.ensure_future(self._send(encode_json("K", {"k": name})))
+
+    def on_any_key(self) -> None:
+        """``K {"k": "any"}``: some key was pressed, no name given (wire 4.5). Only while the server asked."""
+        if not self.keys_any or self._ws is None or not self.connected or not self._key_bucket.take():
+            return
+        self.keys_sent += 1
+        asyncio.ensure_future(self._send(encode_json("K", {"k": "any"})))
 
     async def set_screen(self, on: bool) -> None:
         if on == self.screen_on:
@@ -3213,6 +3225,7 @@ class Client:
         self._ws = ws
         self.connections += 1
         self.keys_send = frozenset()  # a new stream starts with keys off until the server asks
+        self.keys_any = False
         if self.gfx is not None:
             self.gfx.end_session()  # a new stream starts in text; the server sends G on
         wd = FrameWatchdog(self.frame_timeout, self._clock)

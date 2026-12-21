@@ -320,3 +320,33 @@ def test_saver_gets_the_display_name_and_a_density_from_the_budget(keys, clock):
     cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], screensaver=ss.ScreensaverConfig(style="flyby", after=1.0, max_kbytes=32.0))
     run(reg, clock, 2)
     assert v.saver is not None and v.saver.density == 1.0
+
+
+def _ctl_setup(keys, clock, caps=("keys",)):
+    store, cfg, reg = mk(keys, clock)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], screensaver=ss.ScreensaverConfig(style="rain", after=1.0))
+    ctl: list = []
+    v = Viewer("d1", 60, 12, LINUX, "", lambda b: None, caps=caps, send_control=ctl.append)
+    reg.add(v)
+    reg.render_pass()
+    return reg, v, ctl
+
+
+def test_any_key_asked_only_while_saver_shows(keys, clock):
+    reg, v, ctl = _ctl_setup(keys, clock)
+    run(reg, clock, 70)
+    assert v.saver is not None
+    assert ctl[-1]["keys"]["any"] is True and "send" in ctl[-1]["keys"]  # "send" is repeated for older clients
+    assert reg.keyboard.on_key(v, "any") == "accepted"
+    assert v.saver is None
+    reg.render_pass()
+    assert ctl[-1]["keys"]["any"] is False
+    assert reg.keyboard.on_key(v, "any") == "ignored"  # no saver: a stray "any" does nothing
+
+
+def test_any_key_not_asked_of_client_without_keys(keys, clock):
+    reg, v, ctl = _ctl_setup(keys, clock, caps=())
+    run(reg, clock, 70)
+    assert v.saver is not None
+    assert not any("any" in c.get("keys", {}) for c in ctl)
+    assert reg.keyboard.on_key(v, "any") == "ignored"

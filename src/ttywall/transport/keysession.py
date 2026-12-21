@@ -262,6 +262,7 @@ class Keyboard:
             v.keys = None
             if "keys" in v.caps and v.send_control and v.sent_keys:
                 v.sent_keys = ()
+                v.sent_any = False
                 self.reg._safe_control(v, {"keys": {"send": []}})
             return
         names = self._names(v, cfg)
@@ -273,7 +274,19 @@ class Keyboard:
         if tuple(names) != v.sent_keys:
             v.sent_keys = tuple(names)
             if v.send_control:  # a pty viewer has no control channel: it parses every key itself
+                v.sent_any = False  # a frame without "any" switches it off: sync_any sends it again
                 self.reg._safe_control(v, {"keys": {"send": names}})
+
+    def sync_any(self, v: "Viewer") -> None:
+        """While a screensaver shows, ask the client for every key press (``K "any"``, wire 4.5), whatever the keyboard
+        setting; stop asking when it ends. Only to a client with ``keys`` and a control channel (an older one never
+        sends it: its saver ends on the keys of the display's key set only). The frame repeats ``send`` because
+        an older client reads that field and would otherwise clear its key set."""
+        want = v.saver is not None and "keys" in v.caps and bool(v.send_control)
+        if want == v.sent_any:
+            return
+        v.sent_any = want
+        self.reg._safe_control(v, {"keys": {"send": list(v.sent_keys), "any": want}})
 
     def detach(self, v: "Viewer") -> None:
         v.keys = None
@@ -295,6 +308,13 @@ class Keyboard:
 
     def on_key(self, v: "Viewer", name: str) -> str:
         """Handle one key name from the client; returns ``accepted``, ``ignored`` or ``rate_limited``."""
+        if name == "any":  # wire 4.5: a key press of no name, sent only while a saver shows
+            if v.saver is None or "keys" not in v.caps:
+                return self._count(v, "ignored")
+            self._count(v, "accepted")
+            self.reg.end_saver(v)
+            self.reg._wake.set()
+            return "accepted"
         ks = v.keys
         if ks is None or ks.cfg.mode == K.OFF or name not in ks.sent or name not in K.NAMES:
             return self._count(v, "ignored")
