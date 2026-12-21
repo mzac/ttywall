@@ -16,7 +16,7 @@
 <article class="doc-body">{{ body|safe }}</article>
 {% elif results is not none %}
 <section>
-  <h2>{{ results|length }} result{{ "" if results|length == 1 else "s" }} for "{{ q }}"</h2>
+  <h2>{% if results|length >= limit %}The first {{ limit }} results{% else %}{{ results|length }} result{{ "" if results|length == 1 else "s" }}{% endif %} for "{{ q }}"</h2>
   <ul class="help-results">
   {% for r in results %}<li><a href="help?doc={{ r.slug|urlencode }}{% if r.anchor %}#{{ r.anchor }}{% endif %}">{{ r.heading }}</a> <span class="muted">in {{ r.doc }}</span>
     {% if r.snippet %}<div class="help-snippet">{{ r.snippet }}</div>{% endif %}</li>

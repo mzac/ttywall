@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 SKIP_DIRS = {"design", "images"}
+_COMMENT = re.compile(r"^\s*<!--.*-->\s*$")  # markers of generated parts (``<!-- BEGIN GENERATED:options -->``): not shown
 
 
 def docs_dir() -> Path | None:
@@ -39,13 +40,18 @@ class Doc:
     sections: list[tuple[str, str, str]] = field(default_factory=list)  # (anchor, heading, body text)
 
 
+def _plain(h: str) -> str:
+    """A heading without its markup; underscores inside a name (``http_snapshot``) stay."""
+    return re.sub(r"[`*]|(?<!\w)_+|_+(?!\w)", "", h)
+
+
 def _anchor(h: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-")
 
 
 def _title(text: str, slug: str) -> str:
     m = re.search(r"^#\s+(.+)$", text, re.M)
-    return re.sub(r"[`*_]", "", m.group(1)).strip() if m else slug
+    return _plain(m.group(1)).strip() if m else slug
 
 
 def _sections(text: str) -> list[tuple[str, str, str]]:
@@ -55,8 +61,10 @@ def _sections(text: str) -> list[tuple[str, str, str]]:
         if line.lstrip().startswith("```"):
             fence = not fence
         m = None if fence else re.match(r"#{1,4}\s+(.+?)\s*#*$", line)
+        if not fence and _COMMENT.match(line):
+            continue
         if m:
-            h = re.sub(r"[`*_]", "", m.group(1))
+            h = _plain(m.group(1))
             out.append((_anchor(h), h, []))
         else:
             out[-1][2].append(line)
@@ -158,11 +166,11 @@ def render_markdown(text: str, slug: str = "") -> str:
                 i += 1
             i += 1
             out.append("<pre><code>" + html.escape("\n".join(code)) + "</code></pre>")
-        elif not line.strip():
+        elif not line.strip() or _COMMENT.match(line):
             i += 1
         elif (m := re.match(r"(#{1,6})\s+(.+?)\s*#*$", line)):
             lvl = min(len(m.group(1)) + 1, 6)  # the page title is the h1 of the template
-            plain = re.sub(r"[`*_]", "", m.group(2))
+            plain = _plain(m.group(2))
             out.append(f'<h{lvl} id="{_anchor(plain)}">{inline(m.group(2), slug)}</h{lvl}>')
             i += 1
         elif line.lstrip().startswith("|") and i + 1 < n and re.match(r"^\s*\|?[\s:|-]+\|[\s:|-]*$", lines[i + 1]):
@@ -199,7 +207,7 @@ def render_markdown(text: str, slug: str = "") -> str:
         else:
             para = []
             while i < n and lines[i].strip() and not lines[i].lstrip().startswith(("```", "#", "|", ">")) \
-                    and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]):
+                    and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]) and not _COMMENT.match(lines[i]):
                 para.append(lines[i].strip())
                 i += 1
             if not para:  # a stray line that matched none of the starts above
@@ -228,7 +236,12 @@ def search(docs: dict[str, Doc], query: str, limit: int = 30) -> list[dict]:
                 src = (heading + "\n" + body) if first < len(heading) else body
                 at = first if first < len(heading) else first - len(heading) - 1
                 at = max(at, 0)
-                snippet = re.sub(r"\s+", " ", src[max(0, at - 60):at + 140]).strip()
+                start = max(0, at - 60)
+                if start:  # begin at a word, not in the middle of one
+                    sp = src.find(" ", start, at)
+                    start = sp + 1 if sp >= 0 else start
+                snippet = re.sub(r"\s+", " ", re.sub(r"[`*|#]+|-{3,}", " ", src[start:at + 140])).strip()
+                snippet = ("... " if start else "") + snippet + (" ..." if at + 140 < len(src) else "")
             hits.append({"slug": d.slug, "doc": d.title, "anchor": anchor, "heading": heading or d.title,
                          "snippet": snippet, "score": score})
     hits.sort(key=lambda h: -h["score"])

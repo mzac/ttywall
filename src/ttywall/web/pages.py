@@ -201,11 +201,11 @@ async def help_page(request: web.Request) -> web.Response:
     elif doc is not None:
         body = helpdocs.render_markdown(doc.text, doc.slug)
     elif q:
-        results = helpdocs.search(docs, q)
+        results = helpdocs.search(docs, q, limit=30)
     plugins = sorted((d for d in docs.values() if d.slug.startswith("plugins/")), key=lambda d: d.slug)
     guides = sorted((d for d in docs.values() if "/" not in d.slug), key=lambda d: d.title.lower())
     return render(request, "help.html", status=status, title=doc.title if doc else "Documentation", page="documentation", q=q,
-                  doc=doc, body=body, results=results, guides=guides, plugin_docs=plugins, missing=bool(slug and doc is None),
+                  doc=doc, body=body, results=results, limit=30, guides=guides, plugin_docs=plugins, missing=bool(slug and doc is None),
                   available=bool(docs))
 
 

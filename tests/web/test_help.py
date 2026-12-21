@@ -65,3 +65,16 @@ def test_every_help_doc_is_bundled():
     docs = helpdocs.load_docs()
     for h in PAGE_HELP.values():
         assert h["doc"][:-3] in docs
+
+
+def test_generated_markers_are_hidden_and_snippets_are_plain():
+    out = helpdocs.render_markdown("Intro\n<!-- BEGIN GENERATED:options -->\n| a | b |\n|---|---|\n| `x` | **y** |\n<!-- END GENERATED:options -->\n")
+    assert "GENERATED" not in out and "&lt;!--" not in out and "<table>" in out
+    docs = {"d": helpdocs.Doc("d", "D", "", helpdocs._sections("# D\n<!-- BEGIN GENERATED:x -->\n| `interval` | **seconds** |\n"))}
+    hit = helpdocs.search(docs, "interval")[0]
+    assert "GENERATED" not in hit["snippet"] and "`" not in hit["snippet"] and "*" not in hit["snippet"] and "|" not in hit["snippet"]
+
+
+def test_titles_keep_underscores_in_names():
+    assert helpdocs._title("# HTTP snapshot plugin (`http_snapshot`)\n", "x") == "HTTP snapshot plugin (http_snapshot)"
+    assert helpdocs._title("# _Weather_ and **wind**\n", "x") == "Weather and wind"
