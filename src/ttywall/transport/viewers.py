@@ -141,6 +141,8 @@ class Viewer:
     ss_next: float = 0.0
     ss_sent: list = field(default_factory=list)
     ss_failed: bool = False
+    ss_resume: bool = False  # the last saver was interrupted: the quiet time before the next is ``resume_after``
+    ss_started: float = 0.0  # when the showing saver started (the playlist)
 
 
 def _default_render(*a: Any, **kw: Any) -> Grid:
@@ -1125,30 +1127,44 @@ class ViewerRegistry:
             out["reason"] = "problem" if v.ss_since is None else "waiting"
         return out
 
-    def _saver_blocked(self, v: Viewer, now: float, msgs: tuple, dstate: dict) -> bool:
-        """Something needs attention (or the display is busy with something else): a saver may not show. A problem
-        that is acknowledged does not block; a muted one does (mute is not "all clear")."""
-        if msgs or now < v.identify_until or v.cam_override is not None or not v.screen_on:
-            return True
+    def _saver_blocked(self, v: Viewer, now: float, msgs: tuple, dstate: dict) -> set[str]:
+        """What keeps a saver away (or ends it): a subset of ``problem``, ``message``, ``key`` (the three that
+        ``interrupt_on`` may switch off for a showing saver) and ``other`` (identify, a camera command, the screen
+        off, graphics mode, a display too small: always). A problem that is acknowledged does not block unless
+        ``blocked_by`` has ``acked``; a muted one does (mute is not "all clear")."""
+        out: set[str] = set()
+        cfg = ss.settings(self.config, v.display_id)
+        if msgs:
+            out.add("message")
+        if now < v.identify_until or v.cam_override is not None or not v.screen_on:
+            out.add("other")
         if dash.effective_mode(self.config, dstate, v.display_id) != "text":
-            return True
+            out.add("other")
         if v.keys is not None and v.keys.active(now):
-            return True
+            out.add("key")
         if v.cols < savers.Saver.min_size[0] or v.rows < savers.Saver.min_size[1] + 1:
-            return True
-        return any(not p.acked for p in self.store.problems())
+            out.add("other")
+        acked_counts = "acked" in cfg.blocked_by
+        if any(acked_counts or not p.acked for p in self.store.problems()):
+            out.add("problem")
+        return out
 
     def _saver_end(self, v: Viewer) -> None:
+        v.ss_resume = v.ss_resume or v.saver is not None
         v.saver = None
         v.last_grid, v.last_key = None, None  # the dashboard is painted in full
         self._m_ss_on.set(0, display=v.display_id)
         self._wake.set()
 
     def end_saver(self, v: Viewer) -> bool:
-        """Any key ends a saver (and is not passed on). The quiet time starts again. True when one was showing."""
-        v.ss_since = self.clock()
+        """A key ends a saver (and is not passed on); with ``interrupt_on`` lacking ``key`` it is swallowed and the
+        saver stays. The quiet time starts again. True when one was showing."""
         if v.saver is None:
+            v.ss_since = self.clock()
             return False
+        if "key" not in ss.settings(self.config, v.display_id).interrupt_on:
+            return True
+        v.ss_since = self.clock()
         self._saver_end(v)
         return True
 
@@ -1162,11 +1178,16 @@ class ViewerRegistry:
                 self._saver_end(v)
             return False
         cfg = ss.settings(self.config, v.display_id)
-        if self._saver_blocked(v, now, msgs, dstate):
+        blocked = self._saver_blocked(v, now, msgs, dstate)
+        if v.saver is not None:  # a showing saver ends only on what interrupt_on names (and on "other", always)
+            blocked = {b for b in blocked if b == "other" or b in cfg.interrupt_on}
+        if blocked:
             v.ss_since = None
         elif v.ss_since is None:
             v.ss_since = now
         wait = ss.FORCED_AFTER if forced else (cfg.after * 60.0 if cfg.after > 0 else None)
+        if v.ss_resume and wait is not None and not forced and cfg.resume_after > 0:
+            wait = cfg.resume_after * 60.0
         want = (style != "off" and not v.ss_failed and v.ss_since is not None and wait is not None
                 and now - v.ss_since >= wait)
         if not want:
@@ -1174,12 +1195,17 @@ class ViewerRegistry:
                 self._saver_end(v)
             return False
         try:
+            if (v.saver is not None and style == "random" and cfg.every > 0
+                    and now - v.ss_started >= cfg.every * 60.0):
+                v.saver = None  # the playlist moves on
             if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows)):
                 v.saver = None  # another style, or the display was resized: a new saver for the new size
             if v.saver is None:
-                name = style if style in ss.SAVERS else ss.SAVERS[int(now) % len(ss.SAVERS)]
+                name = style if style in ss.SAVERS else ss.pick(cfg, int(now // (cfg.every * 60.0)) if cfg.every > 0 else int(now),
+                               frozenset(n for n, c in savers.REGISTRY.items() if c.heavy))
                 v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now))
                 v.ss_req, v.ss_size, v.ss_next, v.ss_sent = style, (v.cols, v.rows), now, []
+                v.ss_resume, v.ss_started = False, now
                 v.last_grid = None
                 self._m_ss_on.set(1, display=v.display_id)
             if now < v.ss_next and v.last_grid is not None:

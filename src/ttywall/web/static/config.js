@@ -3063,12 +3063,19 @@
         $('assign-ss-after').value = sv.style && sv.style !== 'off' ? sv.after : '';
         $('assign-ss-fps').value = sv.style && sv.style !== 'off' && sv.fps !== 5 ? sv.fps : '';
         $('assign-ss-kb').value = sv.style && sv.style !== 'off' && sv.max_kbytes !== 32 ? sv.max_kbytes : '';
+        var ssOn = sv.style && sv.style !== 'off', ssInt = sv.interrupt_on || ['problem', 'message', 'key'];
+        $('assign-ss-resume').value = ssOn && sv.resume_after ? sv.resume_after : '';
+        $('assign-ss-every').value = ssOn && sv.every ? sv.every : '';
+        ['problem', 'message', 'key'].forEach(function (k) { $('assign-ss-int-' + k).checked = ssInt.indexOf(k) >= 0; });
+        $('assign-ss-style').dataset.heavy = sv.allow_heavy ? '1' : '';  // kept as is: no form field until a heavy saver exists
+        $('assign-ss-acked').checked = !!(sv.blocked_by && sv.blocked_by.indexOf('acked') >= 0);
+        Array.prototype.forEach.call(document.querySelectorAll('.assign-ss-pl'), function (c) { c.checked = !!(sv.playlist && sv.playlist.indexOf(c.value) >= 0); });
         $('assign-ss-preview').dataset.id = info.id;
         $('assign-ss-pic').hidden = true; $('assign-ss-pic').textContent = '';
         delete $('assign-ss-pstyle').dataset.touched;
         if (sv.style === 'rain' || sv.style === 'starfield') $('assign-ss-pstyle').value = sv.style;
         var ssn = (info.effective && info.effective.screensaver) || null;
-        $('assign-ss-info').textContent = visible('0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once. The time stays on a status line.' +
+        $('assign-ss-info').textContent = visible('0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.' +
           (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
         var bq = info.bell_quiet || {};
         $('assign-bq-from').value = bq.from || ''; $('assign-bq-to').value = bq.to || ''; $('assign-bq-mode').value = bq.mode || 'off';
@@ -3308,7 +3315,13 @@
         schedules: $('assign-schedules').checked, mode: $('assign-mode').value, messages: $('assign-messages').value, bell: $('assign-bell').value,
         screensaver: { style: $('assign-ss-style').value, after: $('assign-ss-after').value.trim() === '' ? null : Number($('assign-ss-after').value),
           fps: $('assign-ss-fps').value.trim() === '' ? null : Number($('assign-ss-fps').value),
-          max_kbytes: $('assign-ss-kb').value.trim() === '' ? null : Number($('assign-ss-kb').value) },
+          max_kbytes: $('assign-ss-kb').value.trim() === '' ? null : Number($('assign-ss-kb').value),
+          resume_after: $('assign-ss-resume').value.trim() === '' ? null : Number($('assign-ss-resume').value),
+          every: $('assign-ss-every').value.trim() === '' ? null : Number($('assign-ss-every').value),
+          interrupt_on: ['problem', 'message', 'key'].filter(function (k) { return $('assign-ss-int-' + k).checked; }),
+          blocked_by: $('assign-ss-acked').checked ? ['acked'] : null,
+          allow_heavy: $('assign-ss-style').dataset.heavy === '1' ? true : null,
+          playlist: Array.prototype.filter.call(document.querySelectorAll('.assign-ss-pl'), function (c) { return c.checked; }).map(function (c) { return c.value; }) },
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,

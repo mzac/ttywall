@@ -30,6 +30,7 @@ class Saver:
 
     name = ""
     min_size = (40, 8)
+    heavy = False  # a saver that costs a lot of bandwidth or CPU: only with allow_heavy (#556)
 
     def __init__(self, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1) -> None:
         self.cols, self.rows, self.glyphs = max(1, cols), max(1, rows), glyphs

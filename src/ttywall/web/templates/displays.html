@@ -114,9 +114,28 @@
 <label>Frames per second (at most) <input id="assign-ss-fps" type="number" min="1" max="10" step="1" placeholder="5"></label>
 <label>Bandwidth cap (kB/s) <input id="assign-ss-kb" type="number" min="4" max="128" step="1" placeholder="32"></label>
 </div>
+<div class="grid2">
+<label>Quiet time after an interruption (minutes; 0 = same as start after) <input id="assign-ss-resume" type="number" min="0" max="1440" step="1" placeholder="0"></label>
+<label>Random: change every (minutes; 0 = once per start) <input id="assign-ss-every" type="number" min="0" max="1440" step="1" placeholder="0"></label>
+</div>
+<div class="ss-opts">
+<span>Ends on:</span>
+<label class="inline"><input type="checkbox" id="assign-ss-int-problem" checked> a problem</label>
+<label class="inline"><input type="checkbox" id="assign-ss-int-message" checked> a message</label>
+<label class="inline"><input type="checkbox" id="assign-ss-int-key" checked> a key</label>
+</div>
+<div class="ss-opts">
+<span>Keeps it away:</span>
+<label class="inline"><input type="checkbox" id="assign-ss-acked"> acknowledged problems too</label>
+</div>
+<div class="ss-opts">
+<span>Random picks from (none = all):</span>
+<label class="inline"><input type="checkbox" class="assign-ss-pl" value="rain"> digital rain</label>
+<label class="inline"><input type="checkbox" class="assign-ss-pl" value="starfield"> starfield</label>
+</div>
 <div class="ss-prev"><button type="button" id="assign-ss-preview" class="secondary">Preview</button> <select id="assign-ss-pstyle" aria-label="saver to preview"><option value="rain">digital rain</option><option value="starfield">starfield</option></select></div>
 <pre id="assign-ss-pic" class="mirror ss-pic" aria-label="screensaver preview" hidden></pre>
-<span class="field-help" id="assign-ss-info">0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once. The time stays on a status line.</span>
+<span class="field-help" id="assign-ss-info">0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.</span>
 </fieldset>
 <fieldset id="assign-burn"><legend>Burn-in</legend>
 <label class="inline"><input type="checkbox" id="assign-jitter"> move the text picture one cell every hour</label>

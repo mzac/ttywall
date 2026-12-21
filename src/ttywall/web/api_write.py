@@ -940,7 +940,7 @@ async def display_assign(request: web.Request) -> web.Response:
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|rain|starfield|random, after (minutes), fps, max_kbytes}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_quiet" ({from, to, mode: off|once}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|rain|starfield|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, allow_heavy, playlist, every}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -983,9 +983,11 @@ async def display_assign(request: web.Request) -> web.Response:
         if sv in (None, ""):
             doc.pop("screensaver", None)
         elif not isinstance(sv, dict):
-            raise ApiError(422, "invalid", "screensaver is an object: style, after (minutes), fps, max_kbytes", field="screensaver")
+            raise ApiError(422, "invalid", "screensaver is an object: style, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, allow_heavy, playlist, every", field="screensaver")
         else:
-            sv = {k: v for k, v in sv.items() if v not in (None, "")}
+            sv = {k: v for k, v in sv.items() if v not in (None, "") and (v != [] or k == "interrupt_on")
+                  and not (k == "interrupt_on" and isinstance(v, list) and sorted(v) == ["key", "message", "problem"])
+                  and not (k in ("resume_after", "every") and v == 0) and not (k == "allow_heavy" and v is False)}
             if sv.get("style", "off") == "off" and set(sv) <= {"style"}:
                 doc.pop("screensaver", None)
             else:

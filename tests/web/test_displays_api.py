@@ -331,6 +331,18 @@ async def test_screensaver_setting_and_command(denv):
         assert denv.ctx.settings.get_object("display_configs", did).doc["screensaver"] == {"style": "rain", "after": 5}
         r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"screensaver": {"style": "disco"}}, headers=denv.hdr())
         assert r.status == 422
+        # #556: defaults are not stored; an empty interrupt_on is (nothing but "other" ends it); bad values are refused
+        sv = {"style": "random", "after": 5, "interrupt_on": ["problem", "message", "key"], "blocked_by": ["acked"], "resume_after": 0,
+              "every": 2, "playlist": ["rain"], "allow_heavy": False}
+        r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"screensaver": sv}, headers=denv.hdr())
+        assert r.status == 200, await r.text()
+        assert denv.ctx.settings.get_object("display_configs", did).doc["screensaver"] == {
+            "style": "random", "after": 5, "blocked_by": ["acked"], "every": 2, "playlist": ["rain"]}
+        r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"screensaver": {"style": "rain", "interrupt_on": []}}, headers=denv.hdr())
+        assert r.status == 200 and denv.ctx.settings.get_object("display_configs", did).doc["screensaver"]["interrupt_on"] == []
+        for bad in ({"interrupt_on": ["bell"]}, {"blocked_by": ["info"]}, {"playlist": ["disco"]}, {"every": -1}, {"interrupt_on": "key"}):
+            r = await denv.client.put(f"/api/v1/displays/{did}/assignment", json={"screensaver": {"style": "rain", **bad}}, headers=denv.hdr())
+            assert r.status == 422, bad
         r = await denv.client.post(f"/api/v1/displays/{did}/command", json={"command": "screensaver", "screensaver": "starfield"}, headers=denv.hdr())
         assert r.status == 200, await r.text()
         assert denv.ctx.store.display_state(did)["screensaver"] == "starfield"
