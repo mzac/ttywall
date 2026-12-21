@@ -46,6 +46,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "checkmk": "ttywall.plugins.checkmk:CheckmkPlugin",
     "clock": "ttywall.plugins.clock:ClockPlugin",
     "cloudflare": "ttywall.plugins.cloudflare:CloudflarePlugin",
+    "cnpg": "ttywall.plugins.cnpg:CnpgPlugin",
     "crowdsec": "ttywall.plugins.crowdsec:CrowdsecPlugin",
     "displays": "ttywall.plugins.displays:DisplaysPlugin",
     "dns": "ttywall.plugins.dns:DnsPlugin",
