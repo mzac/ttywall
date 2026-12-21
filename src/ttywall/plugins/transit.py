@@ -199,7 +199,8 @@ class TransitPlugin(Plugin):
     async def _feed(self, ctx: Context, url: str, what: str) -> rt.Feed:
         data = await self._get(ctx, url, MAX_FEED_BYTES, what)
         try:
-            feed = rt.parse_feed(data)
+            # a big agency's feed is megabytes of protobuf: decode it off the event loop (pure function, no shared state)
+            feed = await asyncio.to_thread(rt.parse_feed, data) if len(data) > 256 * 1024 else rt.parse_feed(data)
         except ValueError as e:
             raise ValueError(f"unexpected answer from the {what}: {e}") from None
         if feed.timestamp and self._now() - feed.timestamp > MAX_FEED_AGE:
@@ -219,11 +220,9 @@ class TransitPlugin(Plugin):
         now = self._now()
 
         feed = await self._feed(ctx, tu_url, "TripUpdates feed")
-        alerts = feed.alerts
+        alerts = feed.alerts  # a combined feed (or no alerts_url) carries them in the TripUpdates feed
         if al_url and al_url != tu_url:
             alerts = (await self._feed(ctx, al_url, "ServiceAlerts feed")).alerts
-        elif not al_url:
-            alerts = feed.alerts  # a combined feed carries them anyway
         names = await self._names(ctx)
         st = self._static if names and self._static else {"routes": {}, "stops": {}, "trips": {}}
 
