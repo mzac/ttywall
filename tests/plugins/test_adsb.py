@@ -437,3 +437,26 @@ async def test_secret_marker_never_leaks(fake, run, caplog):
     blob = json.dumps([[i.__dict__ for i in snap.items], dict(snap.facts)], default=str) + caplog.text
     assert "77.7777" not in blob and "88.8888" not in blob
     assert fake.violations == [] and {m for m, _ in fake.requests} == {"GET"}
+
+
+def test_watch_rules_fields_and_flags():
+    from ttywall.plugins.adsb import SEVERITY_DEFAULTS, AdsbPlugin
+
+    def rec(hx, flight="", reg="", typ="", mil=False, intr=False):
+        return {"hex": hx, "flight": flight, "reg": reg, "type": typ, "mil": mil, "int": intr, "pos": (3.0, 4.0)}
+
+    recs = [rec("a00001", "TST1", "N1TS", "B738"), rec("a00002", mil=True), rec("a00003", intr=True),
+            rec("~a00004", "B738")]
+
+    def keys(*watch):
+        return sorted(i.key for i in AdsbPlugin._watch({"watch": list(watch)}, SEVERITY_DEFAULTS, recs, "nm"))
+
+    assert keys() == [] and keys("", "  ") == []
+    assert keys("military") == ["watch/a00002"] and keys("interesting") == ["watch/a00003"]
+    assert keys("b738") == ["watch/a00001", "watch/~a00004"]            # no prefix: any field
+    assert keys("type:B738") == ["watch/a00001"]                         # type only, case-insensitive
+    assert keys("flight:b738") == ["watch/~a00004"]
+    assert keys("reg:n1*") == ["watch/a00001"] and keys("reg:") == []   # empty pattern: matches nothing
+    assert keys("hex:a0000?") == ["watch/a00001", "watch/a00002", "watch/a00003"]
+    item = AdsbPlugin._watch({"watch": ["TST1"]}, SEVERITY_DEFAULTS, recs, "nm")[0]
+    assert item.title == "watch TST1" and "(tst1)" in item.detail and "B738" in item.detail

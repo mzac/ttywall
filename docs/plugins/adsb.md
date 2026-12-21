@@ -232,7 +232,7 @@ Use `ca_file` or `fingerprint` for a decoder behind an internal certificate auth
 | Message rate below `min_message_rate` (off by default) | `receiver/feed` | warn (`low_rate`) |
 | No aircraft for `quiet_after` seconds (off by default: an empty sky at night is normal) | `receiver/feed` | warn (`low_rate`) |
 | Squawk 7500, 7600 or 7700, or the decoder's `emergency` field set (general, minfuel, nordo, unlawful, downed), within `alert_range` if set | `emergency/<hex>`; disappears (and so resolves) with the aircraft | warn (`emergency`) |
-| An aircraft matching a `watch` entry (hex, callsign or registration pattern with `*`/`?`, type code, `military`, `interesting`; `hex:`/`flight:`/`reg:`/`type:` limit an entry to one field); disappears with the aircraft | `watch/<hex>`; info (`watch`) |
+| An aircraft in view matching a `watch` entry (hex, callsign or registration pattern with `*`/`?`, type code, `military`, `interesting`; `hex:`/`flight:`/`reg:`/`type:` limit an entry to one field) | `watch/<hex>`; disappears (and so resolves) with the aircraft | info (`watch`) |
 | FR24 feeder reachable but `feed_status` is not `connected`, or `monitor.json` not readable | `feeder/fr24` | warn (`feeder_down`) |
 | `aircraft.json` whose own `now` has not advanced for `stale_after` seconds (a stopped decoder) | the source fails: the usual `unknown` problem; the last data stays on screen with its age | unknown |
 | Decoder not reachable, HTTP error, not JSON, no `now` | the source is `failed` | unknown |
