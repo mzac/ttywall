@@ -32,7 +32,9 @@ from ttywall.render.gfx import wxextra as GX
 from ttywall.render.term import TermProfile
 
 KINDS = WX_KINDS
-MOTION_FPS = {"wind_sock": 6.0, "anemometer": 8.0, "rain_gauge": 4.0}
+MOTION_FPS = {"wind_sock": 6.0, "anemometer": 8.0, "rain_gauge": 4.0, "lightning": 2.0}
+PULSE_S = 8.0          # a new strike pulses (two frames, 2 per second) for this long (#565)
+PULSE_NEW_S = 30.0     # a strike older than this when first seen (a restart, a page change) does not pulse
 KT = 0.514444                         # m/s per knot
 MAX_STEP = 40.0                       # degrees a frame: three cups look like turning backwards from 60
 HPA = {"hpa": 1.0, "mbar": 1.0, "mb": 1.0, "kpa": 10.0, "inhg": 33.8639, "mmhg": 1.33322}
@@ -89,6 +91,7 @@ class WxBox:
         px = self.o.get("pixels", "auto")
         self.pixels = "off" if px is False or px == "off" else "auto"
         self.source = str(self.o.get("source") or "")
+        self._pulse: tuple[float, float] | None = None      # (strike time, pump time it was first seen)
 
     # ---- reading ------------------------------------------------------------------------------------------------
 
@@ -208,7 +211,7 @@ class WxBox:
     def _sun(self, d: dict, f: Mapping[str, Any], view: SourceView | None) -> None:
         from datetime import datetime, timedelta
 
-        from ttywall.render.gfx.weatherdata import moon_phase, zone
+        from ttywall.render.gfx.weatherdata import moon_phase, moon_times, zone
 
         d.update(rise=None, set=None, now=None, change=None)
         if view is None:
@@ -239,7 +242,19 @@ class WxBox:
                     chg = None
             d["change"] = _round(chg, 0)
         lit, waxing, name = moon_phase(t)
-        d.update(moon=round(lit, 2), waxing=waxing, moon_name=name)
+        d.update(moon=round(lit, 2), waxing=waxing, moon_name=name, moonrise=None, moonset=None)
+        mr = _f(f.get("moonrise_ts"))
+        ms_ = _f(f.get("moonset_ts"))
+        if (mr is None or ms_ is None) and place:
+            try:
+                cr, cs = moon_times(lat, lon, mid)
+            except Exception:  # noqa: BLE001
+                cr = cs = None
+            mr = cr if mr is None else mr
+            ms_ = cs if ms_ is None else ms_
+        for key, v in (("moonrise", mr), ("moonset", ms_)):
+            if v is not None and mid <= v < mid + 86400:
+                d[key] = round((v - mid) / 60)
 
     def _forecast(self, d: dict, f: Mapping[str, Any], view: SourceView | None) -> None:
         from ttywall.render.gfx.weatherdata import ICONS, WEEKDAYS
@@ -372,10 +387,25 @@ class WxBox:
         fps = MOTION_FPS.get(self.kind, 0.0)
         if not fps or view is None:
             return 0.0
+        if self.kind == "lightning":
+            return fps if self._pulsing(view, now) is not None else 0.0
         d = self.values(view)
         if self.kind == "rain_gauge":
             return fps if d.get("drops") else 0.0
         return fps if d.get("speed") and not d.get("calm") and d.get("ms") is not None else 0.0
+
+    def _pulsing(self, view: SourceView | None, now: float) -> int | None:
+        """The frame (0 or 1) of the pulse of a new strike, None when there is none: a strike seen for the first time
+        within ``PULSE_NEW_S`` of its time pulses for ``PULSE_S`` seconds of the pump's clock."""
+        if view is None or not WW.is_live(view, float(self.o.get("stale") or WW.STALE_OBS)):
+            return None
+        ts = _f(wx.get(view.facts, "lightning_time"))
+        if ts is None:
+            return None
+        if self._pulse is None or self._pulse[0] != ts:
+            self._pulse = (ts, now - PULSE_S) if view.now - ts >= PULSE_NEW_S else (ts, now)
+        age = now - self._pulse[1]
+        return int(age * 2) % 2 if 0 <= age < PULSE_S else None
 
     def render_pixels(self, view: SourceView | None, env: Any, w: int, h: int, now: float) -> Any:
         d = self.values(view)
@@ -386,7 +416,7 @@ class WxBox:
         if k == "wind_trace":
             return GX.wind_trace(w, h, d, pal)
         if k == "lightning":
-            return GX.lightning(w, h, d, pal)
+            return GX.lightning(w, h, d, pal, self._pulsing(view, now))
         if k == "sun_arc":
             return GX.sun_arc(w, h, d, pal)
         if k == "forecast_strip":
@@ -438,7 +468,11 @@ class WxBox:
                  "sunset": "sunset_ts" if facts.get("sunset_ts") is not None else "sunset", **self.o}
             WW.draw_suntimes_view(canvas, view, o, view.now if view is not None else 0.0)
             if canvas.h >= 5 and d.get("moon") is not None and d["live"]:
-                canvas.text(0, 3, f"moon {d['moon_name']} {d['moon'] * 100:.0f}%", W.C_DIM, max_w=canvas.w)
+                txt = f"moon {d['moon_name']} {d['moon'] * 100:.0f}%"
+                for lab, key in (("rise", "moonrise"), ("set", "moonset")):
+                    if d.get(key) is not None:
+                        txt += f" {lab} {d[key] // 60 % 24:02d}:{d[key] % 60:02d}"
+                canvas.text(0, 3, txt, W.C_DIM, max_w=canvas.w)
             return
         d = self.values(view)
         {"wind_rose": _t_rose, "wind_trace": _t_trace, "lightning": _t_lightning, "thermometer": _t_thermo, "wind_sock": _t_sock, "barometer": _t_baro, "humidity": _t_humid,

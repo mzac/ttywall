@@ -133,6 +133,40 @@ def moon_phase(t: float) -> tuple[float, bool, str]:
     return lit, age < SYNODIC / 2, MOON_NAMES[int((age / SYNODIC * 8) + 0.5) % 8]
 
 
+def moon_altitude(t: float, lat: float, lon: float) -> float:
+    """The moon's altitude in degrees above the horizon at epoch ``t`` (low-precision series, about 0.3 degrees)."""
+    d = t / 86400.0 - 10957.5
+    L = math.radians(218.316 + 13.176396 * d)
+    M = math.radians(134.963 + 13.064993 * d)
+    F = math.radians(93.272 + 13.229350 * d)
+    elon = L + math.radians(6.289) * math.sin(M)
+    elat = math.radians(5.128) * math.sin(F)
+    eps = math.radians(23.439)
+    ra = math.atan2(math.sin(elon) * math.cos(eps) - math.tan(elat) * math.sin(eps), math.cos(elon))
+    dec = math.asin(math.sin(elat) * math.cos(eps) + math.cos(elat) * math.sin(eps) * math.sin(elon))
+    gmst = math.radians((280.46061837 + 360.98564736629 * d) % 360.0)
+    ha = gmst + math.radians(lon) - ra
+    la = math.radians(lat)
+    return math.degrees(math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha)))
+
+
+def moon_times(lat: float, lon: float, midnight: float) -> tuple[float | None, float | None]:
+    """(moonrise, moonset) as epoch seconds within the 24 hours from ``midnight`` (None when the moon does not cross
+    the horizon that way in that span). Accurate to about 15 minutes, which is enough for a picture."""
+    step = 600.0
+    rise = sset = None
+    prev = moon_altitude(midnight, lat, lon) - 0.125          # the moon's upper limb at the horizon, with refraction
+    for i in range(1, 145):
+        t = midnight + i * step
+        cur = moon_altitude(t, lat, lon) - 0.125
+        if prev < 0 <= cur and rise is None:
+            rise = t - step * cur / (cur - prev)
+        elif prev >= 0 > cur and sset is None:
+            sset = t - step * cur / (cur - prev)
+        prev = cur
+    return rise, sset
+
+
 def sun_minutes(lat: float | None, lon: float | None, t: float, tz: str) -> tuple[int, int, float] | None:
     """(sunrise, sunset, now) as minutes after local midnight, or None without a place or in a polar day/night."""
     if lat is None or lon is None:
