@@ -162,6 +162,7 @@ COMPONENTS.update({
                                    self_signed=BOOL)),
                   tls_next=nullable(obj("pin fingerprint_sha256", pin=STR, fingerprint_sha256=STR,
                                         announced_to=arr(STR), connected=arr(STR))),
+                  tls_expiry=nullable(obj("not_after days", not_after=NUM, days=INT)),
                   plugins=obj("loaded", loaded=arr(STR), refused={"type": "object", "additionalProperties": STR},
                               origins={"type": "object", "additionalProperties": STR}),
                   data_usage=nullable(obj("total free parts", total=INT, free=INT,
