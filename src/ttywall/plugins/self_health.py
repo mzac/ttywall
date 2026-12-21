@@ -154,6 +154,14 @@ def _drop_gone_nodes(st: "_Watch", now: float, gone: float = SYS_NODE_GONE) -> N
             del st.hist[t]
 
 
+def _on_reconnect(st: "_Watch", now: float) -> None:
+    """A new connection: counter samples from before the gap would give a wrong rate, so they go. The last values stay
+    shown (EMQX sends its $SYS values only every ``sys_msg_interval``, not retained); each known node's clock restarts,
+    so a node that does not publish again is dropped ``SYS_NODE_GONE`` later (when another one does)."""
+    st.hist.clear()
+    st.node_rx = dict.fromkeys(st.node_rx, now)
+
+
 class _Watch:
     """What the background subscription knows (read by ``poll``, written by the task)."""
 
@@ -275,9 +283,7 @@ class SelfPlugin(Plugin):
                 sub = self._sub(ctx)
                 st.host = f"{sub.host}:{sub.port}"
                 await sub.connect()
-                st.hist.clear()                   # samples from before a gap would give a wrong rate
-                st.msgs.clear()
-                st.node_rx.clear()
+                _on_reconnect(st, time.monotonic())
                 refused = await sub.subscribe(SYS_FILTERS)
                 st.refused = len(refused) == len(SYS_FILTERS)
                 st.connected, st.error, delay = True, "", 1.0
