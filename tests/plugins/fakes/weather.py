@@ -29,7 +29,7 @@ def forecast(days: int = 7, hours: int = 24, imperial: bool = False, past: int =
         "hourly": {"time": htimes, "temperature_2m": [t(20 + (n % 6) - n // 8) for n in range(-past, hours)],
                    "precipitation_probability": [min(100, max(0, n) * 5) for n in range(-past, hours)],
                    "weather_code": [CODES[n % len(CODES)] for n in range(-past, hours)],
-                   "pressure_msl": [round(1016.3 - 0.5 * (-n if n < 0 else 0) - 0.0 * n, 1) for n in range(-past, hours)]},
+                   "pressure_msl": [round(1016.3 + 0.5 * min(n, 0), 1) for n in range(-past, hours)]},
         "daily": {"time": [(TODAY + timedelta(days=n)).isoformat() for n in range(days)],
                   "weather_code": [CODES[n % len(CODES)] for n in range(days)],
                   "temperature_2m_max": [t(22 - n) for n in range(days)], "temperature_2m_min": [t(12 - n) for n in range(days)],
