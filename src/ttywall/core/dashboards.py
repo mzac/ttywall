@@ -31,6 +31,7 @@ class Dashboard:
     keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys (#155)
     goto_key: str | None = None  # another key for the go-to page list (#273)
     header: Mapping[str, Any] = field(default_factory=dict)  # #11: header clock overrides (clock/date/seconds/spinner)
+    kpi: tuple[Mapping[str, Any], ...] = ()  # #11: KPI strip under the header, one value spec per cell (render/kpistrip.py)
 
     def rotation_pages(self) -> tuple[str, ...]:
         return self.rotate_pages if self.rotate_pages else self.pages
@@ -52,6 +53,7 @@ def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboa
         theme=doc.get("theme"),
         screensaver=doc.get("screensaver"),
         header=dict(doc.get("header") or {}),
+        kpi=tuple(dict(k) for k in (doc.get("kpi") or ())),
         keys=keys,
         goto_key=_goto_key(f"dashboards.{did}", doc.get("goto_key"), keys),
     )
