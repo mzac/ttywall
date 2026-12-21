@@ -167,9 +167,11 @@ jobs:
           kubectl create namespace ttywall
           kubectl -n ttywall create secret generic ttywall-key   --from-literal=key="$(openssl rand -base64 32)"
           kubectl -n ttywall create secret generic ttywall-admin --from-literal=password='choose at least 10 characters'
-          helm install ttywall charts/ttywall -n ttywall --wait --timeout 4m \
+          helm install ttywall charts/ttywall -n ttywall \
             --set secretKey.existingSecret=ttywall-key --set adminPasswordSecret.existingSecret=ttywall-admin \
             --set image.repository=ttywall --set image.tag=ci --set image.pullPolicy=Never
+          # not `helm --wait`: that also waits for the display Service's LoadBalancer address, which kind never assigns
+          kubectl -n ttywall rollout status deploy/ttywall --timeout 4m
       - name: Sign in through a port-forward
         run: |
           set -eu
