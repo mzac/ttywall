@@ -106,6 +106,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "traefik": "ttywall.plugins.traefik:TraefikPlugin",
     "truenas": "ttywall.plugins.truenas:TruenasPlugin",
     "unifi": "ttywall.plugins.unifi:UnifiPlugin",
+    "unraid": "ttywall.plugins.unraid:UnraidPlugin",
     "updates": "ttywall.plugins.updates:UpdatesPlugin",
     "weather": "ttywall.plugins.weather:WeatherPlugin",
     "weatherflow": "ttywall.plugins.weatherflow:WeatherFlowPlugin",

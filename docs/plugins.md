@@ -97,6 +97,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `scrutiny` | [Scrutiny](plugins/scrutiny.md) | Disk health (SMART) from Scrutiny. |
 | `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
 | `truenas` | [TrueNAS](plugins/truenas.md) | Alerts, pool health and usage, disk errors and replication/snapshot tasks from TrueNAS. |
+| `unraid` | [Unraid](plugins/unraid.md) | Array state, disk status and errors, parity check and cache usage from the Unraid GraphQL API. |
 | `updates` | [Updates](plugins/updates.md) | Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases). |
 | `zfs` | [ZFS](plugins/zfs.md) | ZFS pool health and capacity from zfs_exporter or node_exporter. |
 
