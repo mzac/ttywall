@@ -11,6 +11,7 @@ tests
 charts
 pi
 deploy
-docs
+docs/images
+docs/design
 examples
 compose.yml

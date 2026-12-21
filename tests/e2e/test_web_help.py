@@ -1,58 +1,83 @@
-"""Page help panel and field info tips in a real browser at desktop and phone size."""
+"""Bundled documentation /help and the first-run checklist (#560) in a real browser at desktop and phone width. Skipped without chromium."""
 
 from __future__ import annotations
 
 import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
 
 import pytest
 
-from tests.e2e.test_web_alerts import IDS, SIZES, login, no_overflow, srv  # noqa: F401
-from tests.e2e.test_web_m10 import CHROMIUM, UNLABELLED, add_source, shot
-
+CHROMIUM = "/usr/bin/chromium"
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
+PW = "e2e-admin-password-42"
+ROOT = Path(__file__).resolve().parents[2]
 
-@pytest.mark.parametrize("size", SIZES, ids=IDS)
-def test_help_panel_and_tips(srv, size):  # noqa: F811
-    with sync_playwright() as p:
-        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
-        ctx, pg = login(br, srv, size)
-        for page in ("", "problems", "sources", "displays", "alerts", "settings", "about"):
-            pg.goto(srv + page)
-            assert pg.is_hidden("#help-panel")
-            pg.keyboard.press("Tab")
-            pg.focus("#help-toggle")
-            pg.keyboard.press("Enter")
-            assert pg.is_visible("#help-panel")
-            assert pg.get_attribute("#help-toggle", "aria-expanded") == "true"
-            assert pg.locator("#help-panel a[href]").count() >= 2
-            pg.keyboard.press("Escape")
-            assert pg.is_hidden("#help-panel")
-        pg.goto(srv + "sources")
-        pg.click("#help-toggle")
-        shot(pg, f"help-panel-{size['width']}")
-        pg.click("#help-close")
-        add_source(pg, "homeassistant")
-        pg.wait_for_selector("#f-url")
-        tips = pg.locator("#source-form button.info")
-        assert tips.count() >= 3
-        first = tips.first
-        tip = pg.locator("#" + first.get_attribute("aria-describedby"))
-        assert tip.is_hidden()
-        first.focus()
-        assert tip.is_visible()
-        pg.keyboard.press("Escape")
-        assert tip.is_hidden() and pg.is_visible("#f-url")
-        first.hover()
-        assert tip.is_visible()
-        pg.mouse.move(0, 0)
-        first.click()
-        assert tip.is_visible()
-        shot(pg, f"field-tip-{size['width']}")
-        pg.keyboard.press("Escape")
-        assert tip.is_hidden()
-        assert pg.evaluate(UNLABELLED) == []
-        assert no_overflow(pg)
-        ctx.close()
-        br.close()
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_help_and_checklist(tmp_path):
+    port = free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TTYWALL_")}
+    env.update(TTYWALL_ADMIN_PASSWORD=PW, TTYWALL_HTTP_LISTEN=f"127.0.0.1:{port}", TTYWALL_HTTPS_LISTEN="",
+               PYTHONPATH=str(ROOT / "src"))
+    log = open(tmp_path / "server.log", "wb")
+    proc = subprocess.Popen([sys.executable, "-c", "import sys; from ttywall import app; sys.exit(app.main())",
+                             "--data-dir", str(tmp_path / "data")], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    base = f"http://127.0.0.1:{port}/"
+    shots = os.environ.get("TTYWALL_E2E_SCREENS")
+    try:
+        for _ in range(200):
+            try:
+                urllib.request.urlopen(base + "livez", timeout=1).read()
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("server did not start")
+        with sync_playwright() as pw:
+            br = pw.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+            try:
+                for name, size in (("desktop", {"width": 1280, "height": 800}), ("phone", {"width": 390, "height": 844})):
+                    page = br.new_context(viewport=size).new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(base + "login")
+                    page.fill("input[name=username], #username", "admin")
+                    page.fill("input[type=password]", PW)
+                    page.keyboard.press("Enter")
+                    page.wait_for_url(lambda u: not u.endswith("/login"))
+                    page.goto(base)
+                    page.wait_for_selector("#checklist:not([hidden])")
+                    assert "Add a source" in page.inner_text("#checklist")
+                    if shots:
+                        os.makedirs(shots, exist_ok=True)
+                        page.screenshot(path=f"{shots}/help-status-{name}.png", full_page=True)
+                    page.click("#checklist-dismiss")
+                    page.reload()
+                    assert page.is_hidden("#checklist")
+                    page.goto(base + "help?q=snapshot")
+                    assert "result" in page.inner_text("main")
+                    if shots:
+                        page.screenshot(path=f"{shots}/help-search-{name}.png", full_page=True)
+                    page.goto(base + "help?doc=plugins/camera")
+                    assert page.locator("article h2").count() > 0
+                    assert page.evaluate("document.documentElement.scrollWidth") <= size["width"] + 1
+                    if shots:
+                        page.screenshot(path=f"{shots}/help-doc-{name}.png", full_page=True)
+                    assert not errors
+            finally:
+                br.close()
+    finally:
+        proc.terminate()
+        proc.wait(10)

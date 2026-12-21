@@ -17,6 +17,17 @@
       if (e.key === 'Escape' && !e.defaultPrevented && !panel.hidden && !document.querySelector('.modal-backdrop')) close(true);
     });
   }
+  // first-run checklist on the Status page: shown unless dismissed in this browser
+  var cl = document.getElementById('checklist');
+  if (cl) {
+    var gone = false;
+    try { gone = localStorage.getItem('ttywall.checklist.dismissed') === '1'; } catch (e) { /* storage blocked: show it */ }
+    cl.hidden = gone;
+    document.getElementById('checklist-dismiss').addEventListener('click', function () {
+      cl.hidden = true;
+      try { localStorage.setItem('ttywall.checklist.dismissed', '1'); } catch (e) { /* not kept */ }
+    });
+  }
   // an info tip: a button with the text in a tooltip; hover and focus show it through CSS, a click or tap toggles it
   document.addEventListener('click', function (e) {
     var b = e.target.closest ? e.target.closest('button.info') : null;

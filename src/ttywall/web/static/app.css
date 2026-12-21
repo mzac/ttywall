@@ -610,3 +610,22 @@ button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; 
 .wh-cond input[hidden], .wh-act-body[hidden] { display:none; }
 .rules-head button[aria-pressed=true] { font-weight:bold; border-color:var(--accent, currentColor); }
 @media (max-width:640px) { .wh-cond input[type=text], .wh-cond select, .wh-act-body input[type=text] { width:100%; } .wh-act-body { margin-left:.4rem; } }
+
+/* bundled documentation (/help) and the first-run checklist */
+.help-search { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin:.5rem 0 1rem; }
+.help-search input[type=search] { flex:1 1 16rem; min-width:0; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.help-results { list-style:none; padding:0; }
+.help-results li { margin:.6rem 0; }
+.help-snippet { color:var(--dim); font-size:.85rem; overflow-wrap:anywhere; }
+.help-index { columns:14rem; padding-left:1.2rem; }
+.doc-body { max-width:60rem; overflow-wrap:anywhere; }
+.doc-body pre { overflow:auto; padding:.6rem; background:var(--panel); border:1px solid var(--line); }
+.doc-body code { font-family:monospace; }
+.doc-body blockquote { margin:.5rem 0; padding-left:1rem; border-left:3px solid var(--line); color:var(--dim); }
+.doc-table { overflow-x:auto; }
+.doc-table th, .doc-table td { vertical-align:top; }
+.checklist { border:1px solid var(--line); padding:.6rem 1rem; margin:.8rem 0; }
+.checklist[hidden] { display:none; }
+.checklist ul { list-style:none; padding:0; margin:.3rem 0; }
+.checklist li.done a { text-decoration:line-through; color:var(--dim); }

@@ -46,7 +46,7 @@
   <ul>{% for s in help.steps %}<li>{{ s }}</li>{% endfor %}</ul>
   {% if help.links %}<h3>Related</h3>
   <ul>{% for label, href in help.links %}<li><a href="{{ href }}">{{ label }}</a></li>{% endfor %}</ul>{% endif %}
-  <p><a href="{{ help.doc_url }}" target="_blank" rel="noopener noreferrer">Full documentation</a></p>
+  <p><a href="help?doc={{ help.doc_slug|urlencode }}">Full documentation</a> &middot; <a href="help">All documents</a></p>
 </aside>
 {% endif %}
 <footer>ttywall {{ version }}</footer>

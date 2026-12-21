@@ -81,4 +81,4 @@ def help_for(page: str, allowed: set[str] | None = None) -> dict[str, Any] | Non
     if h is None:
         return None
     links = [(label, href) for label, href in h["links"] if allowed is None or href in allowed]
-    return {**h, "links": links, "doc_url": DOCS + h["doc"]}
+    return {**h, "links": links, "doc_url": DOCS + h["doc"], "doc_slug": h["doc"][:-3]}
