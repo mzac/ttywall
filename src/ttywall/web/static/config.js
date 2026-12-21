@@ -3056,6 +3056,7 @@
             : 'This display cannot draw pixels' + (gx.error ? ' (' + gx.error + ')' : ' (no framebuffer reported: connect it with the client of this version, group video)') + ': it keeps showing text.')
           + (gx.server_can === false ? ' This server has no Pillow: graphics pages stay text.' : '')
           + (gx.active && gx.stats ? ' Showing now: ' + gx.stats.fps + ' fps, ' + gx.stats.frames + ' pictures, ' + Math.round(gx.stats.bytes / 1000) + ' kB, ' + gx.stats.skipped + ' skipped.' : '')
+          + (gx.active && gx.stats && gx.stats.slow ? ' The server could not keep up with the radar sweep and lowered the rate: turning the sweep off (s on the display, or sweep: false on the radar page) or a lower fps saves CPU.' : '')
           + ' About 450 kB/s (38 GB a day) while a graphics page shows at 15 fps.');
         var kb = info.keyboard || {};
         $('kb-mode').value = kb.mode || 'navigate'; $('kb-hints').value = kb.hints || 'auto';

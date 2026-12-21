@@ -229,6 +229,8 @@ class ViewerRegistry:
         self._m_gfx_render = m.counter("ttywall_gfx_render_seconds_total", "Seconds spent rendering graphics",
                                        ["display"])
         self._m_gfx_on = m.gauge("ttywall_gfx_active", "The display shows a graphics page", ["display"])
+        self._m_gfx_fps = m.gauge("ttywall_gfx_fps", "Pictures per second the graphics pump aims for now (lowered when the "
+                                  "server cannot keep up, #174)", ["display"])
         self._m_gfx_motion = m.gauge("ttywall_gfx_motion", "Pixel box animation: 1 full, 0.5 slowed, 0 stopped "
                                      "(off for the display, or stopped because the link is overloaded) (#562)", ["display"])
         self._m_ss_on = m.gauge("ttywall_screensaver_showing", "The display shows a screensaver", ["display"])
@@ -300,7 +302,7 @@ class ViewerRegistry:
                 for g in self._m_health.values():
                     g.remove(display=v.display_id)
                 for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
-                           self._m_gfx_on, self._m_gfx_motion, self._m_bytes, self._m_full, self._m_screen):
+                           self._m_gfx_on, self._m_gfx_motion, self._m_gfx_fps, self._m_bytes, self._m_full, self._m_screen):
                     mm.remove(display=v.display_id)
                 touched.append(v.display_id)
                 if v.close:
@@ -411,7 +413,7 @@ class ViewerRegistry:
         if v is not None:
             self.remove(v)
         for mm in (self._m_conn, self._m_outdated, self._m_skew, self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
-                   self._m_gfx_render, self._m_gfx_on, self._m_gfx_motion, self._m_bytes, self._m_full, self._m_screen,
+                   self._m_gfx_render, self._m_gfx_on, self._m_gfx_motion, self._m_gfx_fps, self._m_bytes, self._m_full, self._m_screen,
                    self.keyboard._m_keys, *self._m_health.values()):
             mm.remove_matching(display=display_id)
 
@@ -1805,6 +1807,7 @@ class ViewerRegistry:
         if pump is None:
             return
         st = pump.stats()
+        self._m_gfx_fps.set(st["fps"], display=v.display_id)
         if "motion" in st:
             self._m_gfx_motion.set(st["motion"] if getattr(pump.scene, "motion", True) else 0, display=v.display_id)
         seen = v.gfx_seen
