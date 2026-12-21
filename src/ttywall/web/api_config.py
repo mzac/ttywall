@@ -293,8 +293,21 @@ def tls_next_doc(ctx) -> dict[str, Any] | None:
         return None
     hub = ctx.hub
     told = sorted(hub.announced_to) if hub is not None and hub.announced_pin == nxt.pin else []
-    return {"fingerprint_sha256": nxt.fingerprint, "pin": nxt.pin,
-            "announced_to": told, "connected": sorted(hub.sessions) if hub is not None else []}
+    sure = sorted(d for d, pins in getattr(hub, "pins_seen", {}).items() if nxt.pin in pins) if hub is not None else []
+    return {"fingerprint_sha256": nxt.fingerprint, "pin": nxt.pin, "self_signed": nxt.self_signed,
+            "not_after": T.not_after(nxt.cert_file),
+            "announced_to": told, "confirmed_by": sure,
+            "connected": sorted(hub.sessions) if hub is not None else []}
+
+
+def tls_expiry(ctx) -> dict[str, Any] | None:
+    """When the certificate the displays are served expires: {"not_after": epoch, "days": whole days left (negative
+    once expired)}; None without TLS or when the file cannot be read."""
+    from ttywall.web import tls as T
+    if ctx.tls is None:
+        return None
+    t = T.not_after(ctx.tls.cert_file)
+    return None if t is None else {"not_after": t, "days": int((t - time.time()) // 86400)}
 
 
 def system_doc(ctx) -> dict[str, Any]:
@@ -312,6 +325,7 @@ def system_doc(ctx) -> dict[str, Any]:
         "tls": ({"fingerprint_sha256": ctx.tls.fingerprint, "pin": ctx.tls.pin, "self_signed": ctx.tls.self_signed}
                 if ctx.tls is not None else None),
         "tls_next": tls_next_doc(ctx),
+        "tls_expiry": tls_expiry(ctx),
         "plugins": {"loaded": reg.names() if reg else [], "refused": dict(getattr(reg, "refused", {}) or {}),
                     "origins": dict(getattr(reg, "origins", {}) or {})},
         "data_usage": data_usage(ctx.data_dir),

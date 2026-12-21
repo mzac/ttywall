@@ -9,6 +9,8 @@
   <table><thead><tr>{% for h in s.table.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
   <tbody>{% for row in s.table.rows %}<tr>{% for c in row %}<td>{% if c is mapping %}<a href="{{ c.href }}">{{ c.text }}</a>{% else %}{{ c if c is not none else "-" }}{% endif %}</td>{% endfor %}</tr>
   {% else %}<tr><td colspan="{{ s.table.head|length }}" class="empty">nothing here</td></tr>{% endfor %}</tbody></table>
+  {% elif s.tls_panel is defined %}
+  <div id="tls-panel" aria-live="polite"><p class="dim">loading</p></div>
   {% elif s.user_form is defined %}
   <p><button type="button" id="user-add">Add a local user</button></p>
   <div id="user-box" hidden><h2>Add a local user</h2>

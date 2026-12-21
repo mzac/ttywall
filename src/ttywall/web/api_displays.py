@@ -314,9 +314,13 @@ async def key_rotate(request: web.Request) -> web.Response:
 
 
 def _tls_doc(ctx) -> dict[str, Any]:
-    from ttywall.web.api_config import tls_next_doc
+    from ttywall.web.api_config import tls_expiry, tls_next_doc
+    from ttywall.web import tls as T
     cur = ctx.tls
-    return {"current": ({"pin": cur.pin, "fingerprint_sha256": cur.fingerprint, "self_signed": cur.self_signed}
+    exp = tls_expiry(ctx)
+    return {"current": ({"pin": cur.pin, "fingerprint_sha256": cur.fingerprint, "self_signed": cur.self_signed,
+                         "not_after": exp["not_after"] if exp else None, "expires_in_days": exp["days"] if exp else None,
+                         "managed_by_env": not T.in_data_dir(cur, ctx.data_dir)}
                         if cur is not None else None), "next": tls_next_doc(ctx)}
 
 

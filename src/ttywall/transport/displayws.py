@@ -104,12 +104,14 @@ class DisplayHub:
         self.sessions: dict[str, "DisplaySession"] = {}
         self.announced_pin: str = ""  # a staged certificate's pin (3.7), sent to every session, now and later
         self.announced_to: set[str] = set()  # display ids it was sent to
+        self.pins_seen: dict[str, set[str]] = {}  # display id -> the extra pins its client reports as stored (S "pins")
 
     def announce_pin(self, pin: str) -> int:
         """Send ``C {"pin": ...}`` to every connected display and to each one that connects while it is staged.
         An empty pin ends the announcement. Returns the number of displays told now."""
         self.announced_pin = pin
         self.announced_to = set()
+        self.pins_seen = {}
         n = 0
         for s in list(self.sessions.values()):
             if pin and s.send_pin(pin):
@@ -508,6 +510,8 @@ class DisplaySession:
                 st["rtt_ms"] = round(rtt * 1000)
                 st["clock_skew"] = round(self._clock_filter(t - (now - rtt / 2), rtt), 1)
         reg.set_status(v, st)
+        if "pins" in st:
+            ctx.hub.pins_seen[self.row.id] = set(st["pins"])
         if v.gfx is not None and v.gfx.get("layer"):    # the cell size changes with the console font (#149)
             cell = _clean_cell(st.get("cell"))
             if cell is not None:
@@ -531,6 +535,7 @@ class DisplaySession:
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
+PIN_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 GFX_FORMATS = re.compile(r"^(rgb565|xrgb8888|(16|24|32):\d{1,2}/[1-8],\d{1,2}/[1-8],\d{1,2}/[1-8])$")
 MAX_GFX_DIM = 8192
 
@@ -683,6 +688,9 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
     for k in ("gfx", "vt_lock", "vt_lock_local"):
         if k in st and not isinstance(st[k], bool):
             del st[k]
+    if "pins" in st:  # the extra certificate pins the client stored (docs/wire.md 4)
+        p = st["pins"]
+        st["pins"] = [x for x in p[:4] if isinstance(x, str) and PIN_RE.match(x)] if isinstance(p, list) else []
     if "time" in st:  # seconds since the epoch; 1970 stays (a Pi without a real-time clock before NTP is the case to flag)
         t = st["time"]
         if isinstance(t, bool) or not isinstance(t, (int, float)) or t != t or not 0 <= t <= 1e11:

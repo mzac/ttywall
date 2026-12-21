@@ -457,6 +457,14 @@ async def test_planned_certificate_change_is_announced_and_followed(srv, term, t
         assert client.creds.pin == old
         st, doc = await srv.api("GET", "tls")
         assert doc["next"]["announced_to"] == ["desk-1"]
+        async def confirmed():
+            return (await srv.api("GET", "tls"))[1]["next"]["confirmed_by"] == ["desk-1"]
+        for _ in range(100):  # #251: the client's next status frame lists the stored pin
+            if await confirmed():
+                break
+            await asyncio.sleep(0.1)
+        assert await confirmed()
+        assert doc["current"]["expires_in_days"] > 3000
         st, doc = await srv.api("POST", "tls/activate")
         assert st == 200 and doc["current"]["pin"] == new and doc["next"] is None and doc["not_announced"] == []
         await srv.api("POST", "displays/desk-1/command", {"command": "reconnect"})

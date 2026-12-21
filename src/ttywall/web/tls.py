@@ -41,6 +41,17 @@ class TlsMaterial:
         return ctx
 
 
+def not_after(path: str) -> float | None:
+    """When the (first) certificate in the PEM file expires, seconds since the epoch; None when it cannot be read."""
+    try:
+        from cryptography import x509
+
+        c = x509.load_pem_x509_certificate(Path(path).read_bytes())
+        return c.not_valid_after_utc.timestamp()
+    except Exception:  # noqa: BLE001 - only a warning on About/Status
+        return None
+
+
 def fingerprint_of_pem(path: str) -> str:
     der = ssl.PEM_cert_to_DER_cert(Path(path).read_text(encoding="ascii", errors="replace").split(
         "-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n")

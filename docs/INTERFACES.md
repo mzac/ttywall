@@ -330,7 +330,7 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   `server.*`), `in_data_dir(material, data_dir)`, `resume_staged()` at start. `DisplayHub.announce_pin(pin)` sends `C {"pin"}` to every
   session and at each attach until cleared (`announced_to` = display ids told). API `GET /tls`, `POST|DELETE /tls/next`,
   `POST /tls/activate` (admin, audited; reloads `WebContext.tls_context` in place; 409 `managed_by_env` for a
-  `TTYWALL_TLS_CERT_FILE` certificate). `system_doc()["tls_next"]` = `{fingerprint_sha256, pin, announced_to, connected}` or None.
+  `TTYWALL_TLS_CERT_FILE` certificate). `system_doc()["tls_next"]` = `{fingerprint_sha256, pin, self_signed, not_after, announced_to, confirmed_by (displays whose `S` `pins` list the staged pin, #251), connected}` or None. `GET /tls` `current` also has `not_after`, `expires_in_days`, `managed_by_env`. About has the buttons (`static/tls.js`: stage generated or own PEM, discard, activate with a list of displays not yet told/confirmed); `pages.warnings` warns `TLS_EXPIRY_WARN_DAYS` (60) days before the served certificate expires.
   A staged (not yet active) certificate is not part of backups.
 - `clientpack.build_installer(client_dir, version)` fills `client/install/install.sh.in` (`@@FILE name@@`, `@@VERSION@@`); the client files
   are found in `$TTYWALL_CLIENT_DIR`, else the repository `client/`, else `/app/client`.
