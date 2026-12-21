@@ -176,12 +176,13 @@ def wind_trace(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
 # ---- lightning rings ---------------------------------------------------------------------------------------------
 
 
-def lightning(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
+def lightning(w: int, h: int, d: Mapping[str, Any], pal: Pal, pulse: int | None = None) -> Image.Image:
     """Distance rings around the station. A ring zone is shaded by the strikes that fell in it (no bearing is known, so
     nothing is placed on a side); the zone of the newest strike is outlined, in a colour that follows its distance.
     ``d``: ``n`` (strikes in the last hour), ``n3``, ``edges`` (ring distances in ``unit``), ``bands`` (counts, one more
     than the edges, or None), ``last`` (distance), ``ago`` (minutes), ``unit``, ``sev`` (0 quiet, 1 far, 2 near, 3 close),
-    ``zone`` (index of the newest strike's zone or None)."""
+    ``zone`` (index of the newest strike's zone or None). ``pulse``: None, or 0/1 the frame of the pulse of a strike
+    that just fell (the outline of its zone is drawn wide and bright on frame 1, and a bolt shows by the number)."""
     a = Art(w, h, pal.bg, (600, 640))
     cx, cy, R = 300.0, 262.0, 244.0
     edges = list(d.get("edges") or ())
@@ -203,7 +204,7 @@ def lightning(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
         a.circle(cx, cy, ring_r[i], outline=pal.dim, width=2)
     zi = d.get("zone")
     if zi is not None and d.get("n3") is not None and d.get("n3") != 0:
-        a.circle(cx, cy, ring_r[zi], outline=scol, width=7)
+        a.circle(cx, cy, ring_r[zi], outline=scol if pulse != 1 else BOLT, width=7 if pulse != 1 else 16)
         if zi:
             a.circle(cx, cy, ring_r[zi - 1], outline=scol, width=3)
     a.circle(cx, cy, 9, fill=pal.fg)
@@ -297,6 +298,9 @@ def sun_arc(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
         SC.moon(a, mx, my, mr, lit, bool(d.get("waxing")))
         a.text(mx, my + mr + 38, f"{lit * 100:.0f}%", 30, SC.MOON, "ms")
         a.text(mx, my + mr + 62, str(d.get("moon_name") or ""), a.fit(str(d.get("moon_name") or ""), 20, 150), pal.label, "ms")
+        for k, (key, lab) in enumerate((("moonrise", "rise"), ("moonset", "set"))):
+            if d.get(key) is not None:
+                a.text(714, my + mr + 92 + 24 * k, f"{lab} {_hm(d[key])}", 21, SC.MOON, "rs")   # clear of the arc
     return a.done()
 
 

@@ -304,3 +304,42 @@ def test_wind_dir_history_buckets():
     out = bucket_dirs([(1, 350), (2, 10), (11, 90)], 0, 20, 4)
     assert out == [0, None, 90, None] or out[0] in (0, 360 % 360) and out[2] == 90 and out[1] is None
     assert bucket_dirs([], 0, 20, 3) == [None] * 3 and bucket_dirs([], 5, 5, 3) == []
+
+
+def test_moon_times_from_facts_or_the_place():
+    from ttywall.render.gfx.weatherdata import moon_times
+
+    box = WX.WxBox("sun_arc", {**OPT, "latitude": 52.0, "longitude": 4.0})
+    d = box.values(mk().view("wx"))
+    assert d["moonrise"] is None or 0 <= d["moonrise"] < 1440
+    assert d["moonrise"] is not None or d["moonset"] is not None
+    rise, sset = moon_times(52.0, 4.0, 1_700_000_000 - 1_700_000_000 % 86400)
+    assert rise is None or sset is None or rise != sset
+    d = WX.WxBox("sun_arc", OPT).values(mk(moonrise_ts=int(T0), moonset_ts=int(T0) + 60).view("wx"))
+    assert d["moonrise"] is not None and d["moonset"] - d["moonrise"] == 1
+    assert WX.WxBox("sun_arc", OPT).render_pixels(mk(moonrise_ts=int(T0)).view("wx"), ENV, 720, 400, 0).size == (720, 400)
+
+
+def test_new_strike_pulses_then_stops():
+    box = WX.WxBox("lightning", OPT)
+    v = mk(lightning_time=T0 - 5).view("wx")
+    assert box.pixel_motion(v, ENV, 100.0) == 2.0
+    assert {box._pulsing(v, 100.0), box._pulsing(v, 100.5)} == {0, 1}
+    assert box.pixel_motion(v, ENV, 100.0 + WX.PULSE_S + 1) == 0.0
+    old = WX.WxBox("lightning", OPT)
+    assert old.pixel_motion(mk(lightning_time=T0 - 600).view("wx"), ENV, 100.0) == 0.0
+    a, b = (box.render_pixels(v, ENV, 300, 320, 0), box.render_pixels(v, ENV, 300, 320, 0))
+    assert a.size == (300, 320) and b.size == (300, 320)
+
+
+def test_pulse_needs_motion_and_narrow_moon_line_keeps_times():
+    box = WX.WxBox("lightning", OPT)
+    v = mk(lightning_time=T0 - 5).view("wx")
+    still = box.render_pixels(v, ENV, 300, 320, 100.6)       # never asked for motion (motion: off): no bright frame
+    plain = WX.WxBox("lightning", OPT).render_pixels(v, ENV, 300, 320, 100.6)
+    assert still.tobytes() == plain.tobytes()
+    box.pixel_motion(v, ENV, 100.0)
+    assert box.render_pixels(v, ENV, 300, 320, 100.6).tobytes() != plain.tobytes()
+    _, out = text("sun_arc", mk(moonrise_ts=int(T0) - 3 * 3600, moonset_ts=int(T0) + 9 * 3600), 40, 8)
+    line = out.split("\n")[3]
+    assert "rise" in line and "set" in line and line.rstrip().endswith(":00")
