@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from typing import Mapping
 from urllib.parse import quote, urlsplit
 
+from yarl import URL  # aiohttp's own URL type (a dependency of aiohttp, not a new one)
+
 ALGORITHM = "AWS4-HMAC-SHA256"
 
 
@@ -22,6 +24,12 @@ def uri_encode(s: str, keep_slash: bool = False) -> str:
 def canonical_query(params: Mapping[str, str]) -> str:
     """The query string as SigV4 wants it (and as it must be sent): sorted by name, RFC 3986 percent-encoding."""
     return "&".join(f"{uri_encode(k)}={uri_encode(str(v))}" for k, v in sorted(params.items()))
+
+
+def signed_url(url: str, query: Mapping[str, str]) -> URL:
+    """The URL to hand to aiohttp: ``url`` + the canonical query, marked as already encoded. A plain string would
+    be re-quoted by yarl (``%2F``, ``%2A``, ``%27`` ... decoded) and no longer match the signature."""
+    return URL(url + ("?" + canonical_query(query) if query else ""), encoded=True)
 
 
 def _hmac(key: bytes, msg: str) -> bytes:

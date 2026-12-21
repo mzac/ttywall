@@ -14,13 +14,11 @@ import time
 from typing import Any, Callable, Mapping
 from xml.etree import ElementTree
 
-from yarl import URL
-
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView
 from ttywall.plugin_api import SizeHints, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, draw_table, fmt_age,
                                      notice, parse_iso, read_capped)
-from ttywall.plugins._sigv4 import canonical_query, sign
+from ttywall.plugins._sigv4 import sign, signed_url
 
 # The only Health calls this plugin ever sends (POST is how the API is defined; these only read).
 ALLOWED_TARGETS = frozenset({"AWSHealth_20160804.DescribeEvents"})
@@ -141,8 +139,7 @@ class AwsPlugin(Plugin):
         key, secret, token = self._creds(ctx)
         hdr = sign(method, url, query, body, region=region, service=service, access_key=key, secret_key=secret,
                    session_token=token, headers=headers)
-        # encoded=True: the bytes on the wire must be the signed query (yarl would otherwise decode %2F, %2A, ...)
-        full = URL(url + ("?" + canonical_query(query) if query else ""), encoded=True)
+        full = signed_url(url, query)
         async with ctx.http().request(method, full, data=body or None, headers=hdr) as r:
             raw = await read_capped(r, MAX_BODY, f"the AWS answer to {what}")
             return r.status, raw
