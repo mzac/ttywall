@@ -78,19 +78,19 @@ by a check where one is possible.
 1. Read `docs/plugins.md` (30 minutes) and look at `examples/plugin-template/example.py`.
 2. Copy `examples/plugin-template/`; rename the class and `name`; change the options (`config_schema`, `secrets`),
    `poll` (or `run` for a stream) and the widget.
-3. Write the fake server and tests first or beside it: healthy, every problem condition (appears and clears),
+3. Write the fake server and tests first or beside it (in this repository: `tests/plugins/fakes/<name>.py`, `tests/plugins/test_<name>.py`, helpers in `tests/plugins/harness.py`; `docs/plugins.md` section 13): healthy, every problem condition (appears and clears),
    wrong credentials, unreachable, malformed answer, read-only, secret leak, golden frames.
 4. Write `docs/plugins/<name>.md`: what it shows, the least-privilege account to create at the source, the options
    table (`scripts/plugin-check --write-docs` fills it), what counts as a problem, the request rate.
 5. Register it (built-in table in `plugins/base.py` and `[project.entry-points."ttywall.plugins"]` in
    `pyproject.toml`, or ship it as a package with that entry point).
-6. Run `scripts/plugin-check <name>` and the whole suite.
+6. Run `scripts/plugin-check <name>` (with the venv's Python in a worktree) and the whole suite.
 
 ## Done means
 
 - `scripts/plugin-check <name>` has no FAIL (items marked REVIEW are for a human), and the full suite passes.
 - No secret or real address appears in code, tests, fixtures, docs, logs or commit messages.
 - Public docs describe what you built; `docs/INTERFACES.md` and `CLAUDE.md` "Commands"/"Current state" stay true.
-- A new plugin is listed only in `BUILTIN_PLUGINS`, `pyproject.toml` entry points and `scripts/plugin-check` (one sorted entry per line) and gets its `docs/plugins/<name>.md`; README/AGENTS/CLAUDE need no edit (`docs/plugins.md`, end).
+- A new plugin is listed only in `BUILTIN_PLUGINS` and the `pyproject.toml` entry points (one sorted entry per line; `scripts/plugin-check` lists only shared helper modules) and gets its `docs/plugins/<name>.md`; README/AGENTS/CLAUDE need no edit (`docs/plugins.md`, end).
 - A changelog fragment `changelog.d/<issue>.<type>.md` describes it (`changelog.d/README.md`); `CHANGELOG.md` itself is not edited.
 - You did not touch what was not yours: other modules' files, `ARCHITECTURE.private.md`, `.gitignore`.

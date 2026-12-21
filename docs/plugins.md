@@ -122,6 +122,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `camera` | [Camera (snapshot URL or RTSP)](plugins/camera.md) | Camera pictures from a snapshot URL or an RTSP stream. |
 | `frigate` | [Frigate](plugins/frigate.md) | Camera and detector health from Frigate (no images). |
 | `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect: cameras (pictures), sensors, lights and NVR status. |
+| `servarr` | [Sonarr / Radarr / Prowlarr](plugins/servarr.md) | Health checks of Sonarr, Radarr, Lidarr, Readarr and Prowlarr. |
 
 **Cloud**
 
@@ -287,6 +288,10 @@ assert event.removed == ("disk/nas1!old",)
 | Facts | `key -> number, string or list of numbers` for widgets. Never a secret and never a raw API answer; keep only what a widget shows. |
 | `partial=False` | Replaces the instance's whole item and fact set. The default; use it unless you stream. |
 | `partial=True` | Merges items and facts by key and deletes the keys in `removed`. |
+
+Keys must be unique inside one snapshot. When the source can report several things for one object (two health
+messages from the same check), number them in the order the source lists them (`health/<check>`, `health/<check>/2`)
+and do not put changing text such as a message or a count in the key.
 
 Severity mapping lives in the plugin: it knows what CRITICAL means for its source. Give users defaults they can
 override (`severity: {down: warn}` in the schema), and mention them in the plugin's docs page. Do not publish
@@ -716,6 +721,29 @@ does it in a few lines (secrets as `<name>_env` references; back-off sleeps park
 `tests/plugins/fakes/base.py` is a base class for fake servers (ephemeral port, request log, `violations`, in-flight
 counter) with an optional TLS listener (`self_signed`) for testing `ca_file` pinning.
 
+### Layout of a built-in plugin's tests, and the helpers
+
+The template keeps everything in one directory. A plugin inside this repository splits it the way `plugin-check <name>`
+looks for it, with no options:
+
+| What | Where |
+|---|---|
+| The plugin | `src/ttywall/plugins/<name>.py` (registered in `BUILTIN_PLUGINS` and `pyproject.toml`, section 16) |
+| The fake server | `tests/plugins/fakes/<name>.py`, a subclass of `FakeBase` (`handle(request)`; `requests`, `violations`) |
+| The tests | `tests/plugins/test_<name>.py` |
+| Golden frames | `tests/plugins/golden/<name>_<widget>.txt`, one file per widget |
+| The docs page | `docs/plugins/<name>.md` |
+
+`tests/plugins/harness.py` has `Harness(plugin, config, secrets)` (a `Context` on the real shared sessions:
+`await h.plugin.poll(h.ctx)`, then `await h.sessions.close()`), `view_of(snapshot)` (a fresh `SourceView`) and
+`check_golden("<name>_<widget>", widget, view)`, which writes all the frames of one widget. The first run of a new
+golden test **fails on purpose** after creating the file: read the frames, run it again. `s2_helpers.scheduled` and
+`wait_state` run the plugin through the real scheduler (the `auth failed` and `failed` states).
+
+`plugin-check` re-executes itself with `<repository>/.venv` when that exists. In a git worktree or any checkout without
+its own `.venv`, run it with the interpreter that has the dependencies:
+`PYTHONPATH=src /path/to/.venv/bin/python scripts/plugin-check <name>`.
+
 ### Category, summary and keywords (API 1.5)
 
 "Add a source" in the web interface is a searchable picker. It lists each type by `category` and matches the
@@ -829,7 +857,8 @@ Things a plugin author will notice; they are tracked, not hidden.
   names and current values never credentials). Values the list does not contain stay in the field. Raise for a
   failure (redacted before display). The Home Assistant plugin uses it for entities, labels and the weather entity.
 - `plugin-check` rejects `import subprocess` even for a real need; use `asyncio.create_subprocess_exec` (section 2).
-- External plugin types (`exec`, `http_snapshot`) and `docs/snapshot.schema.json` are planned, not built.
+- A source that is not an HTTP API, or that you cannot add a plugin for, can still reach the wall through the `exec` and
+  `http_snapshot` types and `docs/snapshot.schema.json` (plugins/exec.md, plugins/http_snapshot.md).
 
 ## 16. The checklist ("done")
 
@@ -844,7 +873,10 @@ Things a plugin author will notice; they are tracked, not hidden.
    no write calls) pass (automated).
 4. Each widget has golden frames at 40x8 and 80x24, `linux` and `xterm` (automated).
 5. `docs/plugins/<name>.md` exists with the generated options table, the account to create at the source and what
-   counts as a problem (automated for existence and table, human for the content). Put an empty
+   counts as a problem (automated for existence and table, human for the content). The page's shape: one paragraph
+   (what it shows, that it is read-only), `## The account to create`, `## Options` (the generated block), `## What counts
+   as a problem` (a table of condition and severity), `## Widgets`, the request rate; `docs/plugins/pihole.md` is a short
+   example. Put an empty
    `<!-- BEGIN GENERATED:options -->` / `<!-- END GENERATED:options -->` pair in the page and run
    `scripts/plugin-check --write-docs` to fill it; the check fails without the markers, and the section headings
    must contain the words *account* (or role, permission) and *problem*.
