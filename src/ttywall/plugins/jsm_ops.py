@@ -11,9 +11,12 @@ import time
 from dataclasses import replace
 from typing import Any, Mapping
 
-from ttywall.plugin_api import AuthError, Context, Item, Plugin, Snapshot
+from ttywall.plugin_api import (AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView,
+                                TermProfile)
 import ttywall.plugins._tickets as T
-from ttywall.plugins._common import parse_iso, parse_options, read_capped
+from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, draw_table, notice, parse_iso,
+                                     parse_options, read_capped)
+from ttywall.plugin_api import Column
 
 MAX_BODY = 4 * 1024 * 1024
 MAX_ROWS = 100
@@ -27,13 +30,53 @@ STATUS_RE = re.compile(r"\bstatus\s*[:=]", re.I)
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 
 # the closed allow-list: every request is a GET to one of these paths
-ALLOWED = (re.compile(r"^/v1/alerts$"),)
+ALLOWED = (re.compile(r"^/v1/alerts$"), re.compile(r"^/v1/teams$"), re.compile(r"^/v1/schedules$"),
+           re.compile(r"^/v1/schedules/[A-Za-z0-9-]{1,64}/on-calls$"))
+MAX_SCHEDULES = 10
+LOOKUP_TTL = 600.0  # the team and schedule lists change rarely: read them every 10 minutes
+SCHEDULE_RE = r"^\s*\S[^|]{0,79}$"
+MAX_ONCALL_NAMES = 8
 
 
 class RateLimited(Exception):
     def __init__(self, until: float) -> None:
         super().__init__("rate limited by Jira Service Management")
         self.until = until
+
+
+def slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or "schedule"
+
+
+ONCALL_COLUMNS = (Column("SCHEDULE", 12, 30, 1), Column("ON CALL", 3, 6, 0), Column("WHO", 10, 60, 2))
+
+
+class OnCallWidget:
+    """One row per configured on-call schedule: how many are on call now and, when the source is set to show
+    names, who. A schedule with nobody on call is coloured by its severity. Options: ``max``."""
+
+    size_hints = SizeHints((32, 4), (70, 10), None, "both")
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        v = (options or {}).get("max")
+        self.max = int(v) if v else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        its = [i for i in view.items if i.labels.get("kind") == "oncall"]
+        if self.max:
+            its = its[: self.max]
+        if not its:
+            notice(canvas, view, "no schedules" if view.items else "no data")
+            return
+        rows = []
+        for i in its:
+            fg = SEV_FG.get(i.severity, C_GREY)
+            if i.labels.get("error"):
+                rows.append((Cell(i.title, fg, True), Cell("?", fg), Cell(i.labels["error"], C_DIM)))
+                continue
+            rows.append((Cell(i.title, fg, i.severity >= Severity.WARN), Cell(i.labels.get("count", "0"), fg, True),
+                         Cell(i.labels.get("names", ""), C_WHITE)))
+        draw_table(canvas, ONCALL_COLUMNS, rows)
 
 
 class JsmOpsPlugin(Plugin):
@@ -67,13 +110,24 @@ class JsmOpsPlugin(Plugin):
             "acked_when": {"enum": ["acknowledged", "never"], "default": "acknowledged",
                            "title": "Counts as acknowledged",
                            "description": "acknowledged: an acknowledged or snoozed alert does not flash",
-                           "x-ttywall": {"order": 5, "advanced": True}},
+                           "x-ttywall": {"order": 8, "advanced": True}},
             "unacked_after": {"type": "string", "pattern": r"^\s*(\d+(\.\d+)?\s*[smhd]?)?\s*$",
                               "title": "Unacknowledged too long after",
-                              "description": "e.g. 15m or 1h; empty: off", "x-ttywall": {"order": 6, "advanced": True}},
+                              "description": "e.g. 15m or 1h; empty: off", "x-ttywall": {"order": 9, "advanced": True}},
+            "schedules": {"type": "array", "maxItems": MAX_SCHEDULES,
+                          "items": {"type": "string", "pattern": SCHEDULE_RE, "maxLength": 80},
+                          "title": "On-call schedules",
+                          "description": "Names of schedules to show who is on call now, one per line",
+                          "x-ttywall": {"order": 5}},
+            "oncall_names": {"type": "boolean", "default": False, "title": "Show who is on call",
+                             "description": "Off: only how many are on call. On: the names (people) reach the screen",
+                             "x-ttywall": {"order": 6}},
+            "group_by_team": {"type": "boolean", "default": False, "title": "Alert group: first team",
+                              "description": "Reads the team list and shows the first team of an alert as its group "
+                                             "(team names only, never people)", "x-ttywall": {"order": 7}},
             "api_url": {"type": "string", "format": "uri", "title": "API base",
                         "description": f"Default {API_BASE}; the cloud id is appended",
-                        "x-ttywall": {"order": 7, "advanced": True}},
+                        "x-ttywall": {"order": 10, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each priority means here",
                          "properties": {
@@ -81,18 +135,22 @@ class JsmOpsPlugin(Plugin):
                              "p2": {"enum": SEV_CHOICES, "default": "warn", "title": "priority P2"},
                              "p3": {"enum": SEV_CHOICES, "default": "info", "title": "priority P3"},
                              "unassigned_long": {"enum": SEV_CHOICES, "default": "warn",
-                                                 "title": "unacknowledged for too long"}},
-                         "x-ttywall": {"order": 8, "advanced": True}},
+                                                 "title": "unacknowledged for too long"},
+                             "nobody_on_call": {"enum": SEV_CHOICES, "default": "warn",
+                                                "title": "nobody on call"}},
+                         "x-ttywall": {"order": 11, "advanced": True}},
         },
         "required": ["cloud_id", "email"],
     }
-    widgets = {k: v for k, v in T.widgets().items() if k != "runs"}
+    widgets = {**{k: v for k, v in T.widgets().items() if k != "runs"}, "oncall": OnCallWidget}
 
     def __init__(self) -> None:
         self.now = time.time
         self._history: dict[str, list[int]] = {}
         self._not_before = 0.0
         self._last: tuple[Snapshot, float] | None = None
+        self._teams: tuple[float, dict[str, str]] | None = None
+        self._schedules: tuple[float, dict[str, str]] | None = None  # lower-case name -> id
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
@@ -105,6 +163,9 @@ class JsmOpsPlugin(Plugin):
                 return ["queues"], f"queues line {n}: kind is not an option here"
         if not options.get("queues"):
             return ["queues"], "give at least one queue"
+        names = [str(x).strip().lower() for x in options.get("schedules") or []]
+        if len(set(names)) != len(names):
+            return ["schedules"], "a schedule is listed twice"
         text = str(options.get("unacked_after") or "").strip()
         if text:
             try:
@@ -149,7 +210,7 @@ class JsmOpsPlugin(Plugin):
         except ValueError:
             raise ValueError("Jira Service Management answered non-JSON") from None
 
-    def _alert(self, raw: Any, show: str) -> T.Ticket | None:
+    def _alert(self, raw: Any, show: str, teams: Mapping[str, str] | None = None) -> T.Ticket | None:
         """One alert -> a Ticket; None for a closed one. Never reads description, details, notes or responders."""
         try:
             tiny = str(raw["tinyId"])
@@ -165,9 +226,63 @@ class JsmOpsPlugin(Plugin):
             title = str(raw.get("message") or "") if show == "titles" else ""
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from Jira Service Management (alerts)") from None
-        return T.Ticket(tiny, "alert", f"p{m.group(1)}" if m else "", acked, "", created.timestamp(), title)
+        group = ""
+        if teams:  # the first team that is in the team list (a team name, never a person)
+            for t in raw.get("teams") or []:
+                if isinstance(t, dict) and str(t.get("id") or "") in teams:
+                    group = teams[str(t["id"])]
+                    break
+        return T.Ticket(tiny, "alert", f"p{m.group(1)}" if m else "", acked, group, created.timestamp(), title)
 
-    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options) -> tuple[T.QueueResult, bool]:
+    async def _lookup(self, ctx: Context, path: str, cache: tuple[float, dict[str, str]] | None,
+                      by_name: bool) -> tuple[float, dict[str, str]]:
+        """The team list (id -> name) or the schedule list (lower-case name -> id), kept for ten minutes."""
+        now = self.now()
+        if cache is not None and now - cache[0] < LOOKUP_TTL:
+            return cache
+        status, body = await self._get(ctx, path)
+        if status != 200:
+            raise ConnectionError(f"Jira Service Management refused {path}")
+        rows = body.get("values", body.get("data")) if isinstance(body, dict) else None
+        if not isinstance(rows, list):
+            raise ValueError(f"unexpected answer from Jira Service Management ({path})")
+        out: dict[str, str] = {}
+        for r in rows[:500]:
+            if isinstance(r, dict) and r.get("id") and r.get("name"):
+                i, n = str(r["id"]), T.clean(r["name"], 80)
+                if by_name:
+                    out[n.lower()] = i
+                else:
+                    out[i] = n
+        return now, out
+
+    async def _oncall(self, ctx: Context, names: list[str], show_names: bool, sev: Severity) -> tuple[list[Item], dict[str, Any]]:
+        items: list[Item] = []
+        facts: dict[str, Any] = {}
+        self._schedules = await self._lookup(ctx, "/v1/schedules", self._schedules, True)
+        for name in names:
+            key = slug(name)
+            sid = self._schedules[1].get(name.strip().lower())
+            if not sid or not re.match(r"^[A-Za-z0-9-]{1,64}$", sid):
+                items.append(Item(f"oncall/{key}", name, Severity.UNKNOWN, "schedule not found",
+                                  labels={"kind": "oncall", "error": "not found"}))
+                continue
+            status, body = await self._get(ctx, f"/v1/schedules/{sid}/on-calls", {"flat": "true"})
+            data = body.get("data", body) if isinstance(body, dict) else None
+            rec = data.get("onCallRecipients") if isinstance(data, dict) else None
+            if status != 200 or not isinstance(rec, list):
+                raise ValueError("unexpected answer from Jira Service Management (on-calls)")
+            who = [T.clean(r, 60) for r in rec if isinstance(r, str)][:MAX_ONCALL_NAMES]
+            n = len(rec)
+            labels = {"kind": "oncall", "count": str(n)}
+            if show_names and who:
+                labels["names"] = ", ".join(who)
+            detail = (labels.get("names") or f"{n} on call") if n else "nobody on call"
+            items.append(Item(f"oncall/{key}", name, Severity.OK if n else sev, detail[:80], labels=labels))
+            facts[f"oncall_{key}_count"] = n
+        return items, facts
+
+    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, teams: Mapping[str, str] | None = None) -> tuple[T.QueueResult, bool]:
         show = T.effective_show(q, o)
         query = q.query if STATUS_RE.search(q.query) else f"status: open AND ({q.query})"
         params = {"query": query, "size": str(PAGE), "sort": "createdAt", "order": "asc"}
@@ -182,7 +297,7 @@ class JsmOpsPlugin(Plugin):
             capped = any(isinstance(body.get(k), dict) and bool(body[k].get("next")) for k in ("paging", "links"))
         except (KeyError, TypeError, AttributeError):
             raise ValueError("unexpected answer from Jira Service Management (alerts)") from None
-        alerts = [a for a in (self._alert(v, show) for v in values) if a is not None]
+        alerts = [a for a in (self._alert(v, show, teams) for v in values) if a is not None]
         tickets = [] if q.count_only else alerts[: q.max]
         return T.QueueResult(q, tickets, len(alerts)), capped
 
@@ -208,8 +323,12 @@ class JsmOpsPlugin(Plugin):
         facts: dict[str, Any] = {}
         results = []
         taken: set[str] = set()
+        teams: Mapping[str, str] | None = None
+        if ctx.config.get("group_by_team"):
+            self._teams = await self._lookup(ctx, "/v1/teams", self._teams, False)
+            teams = self._teams[1]
         for q in queues:
-            res, capped = await self._queue(ctx, q, o)
+            res, capped = await self._queue(ctx, q, o, teams)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
@@ -218,6 +337,13 @@ class JsmOpsPlugin(Plugin):
                 facts[f"{q.name}_capped"] = 1
         T.totals(results, facts)
         T.record_history(self._history, results, facts)
+        names = [str(x).strip() for x in ctx.config.get("schedules") or [] if str(x).strip()]
+        if names:
+            osev = {"ok": Severity.OK, "info": Severity.INFO, "warn": Severity.WARN, "crit": Severity.CRIT}[
+                (ctx.config.get("severity") or {}).get("nobody_on_call", "warn")]
+            oi, of = await self._oncall(ctx, names, bool(ctx.config.get("oncall_names")), osev)
+            items += oi
+            facts.update(of)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:

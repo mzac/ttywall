@@ -195,7 +195,7 @@ async def test_read_only_allow_list_and_secret_leak(ops, caplog):
     h = Harness(p, {"cloud_id": CLOUD, "email": EMAIL, "api_url": ops.url, "queues": QUEUES}, {"token": TOKEN})
     try:
         await p.test(h.ctx)
-        for path in ("/v1/alerts/101/acknowledge", "/v1/alerts/101", "/v1/schedules", "/v2/alerts"):
+        for path in ("/v1/alerts/101/acknowledge", "/v1/alerts/101", "/v1/schedules/x/on-calls/override", "/v2/alerts"):
             with pytest.raises(RuntimeError):
                 await p._get(h.ctx, path)  # outside the allow-list: never sent
     finally:
@@ -252,3 +252,43 @@ def test_kind_option_rejected():
     msg = JsmOpsPlugin.check_config({"queues": ["q | kind=pr | x"]})
     assert msg and "kind" in msg[1]
     assert JsmOpsPlugin.check_config({"queues": ["q | title=\"a kind=b\" | x"]}) is None
+
+
+async def test_oncall_schedules_counts_and_names_privacy(ops):
+    ops.schedules = {"NetOps primary": ["ann@example.com", "bob@example.com"], "Desk": []}
+    cfg = {"queues": QUEUES, "schedules": ["NetOps primary", "desk", "Missing"]}
+    snap = await poll(plugin(), ops, **cfg)
+    it = by_key(snap)
+    assert it["oncall/netops_primary"].severity == Severity.OK
+    assert it["oncall/netops_primary"].detail == "2 on call"
+    assert "ann@example.com" not in repr(snap) and "names" not in it["oncall/netops_primary"].labels
+    assert it["oncall/desk"].severity == Severity.WARN and it["oncall/desk"].detail == "nobody on call"
+    assert it["oncall/missing"].severity == Severity.UNKNOWN
+    assert snap.facts["oncall_netops_primary_count"] == 2 and snap.facts["oncall_desk_count"] == 0
+    snap = await poll(plugin(), ops, **cfg, oncall_names=True, severity={"nobody_on_call": "info"})
+    it = by_key(snap)
+    assert it["oncall/netops_primary"].labels["names"] == "ann@example.com, bob@example.com"
+    assert it["oncall/desk"].severity == Severity.INFO
+    assert ops.violations == [] and {m for m, _ in ops.requests} == {"GET"}
+
+
+async def test_group_by_team_and_lookup_cache(ops):
+    p = plugin()
+    snap = await poll(p, ops, queues=QUEUES, group_by_team=True)
+    a = by_key(snap)["alert/101"]
+    assert a.labels["group"] == "NetOps" and "NetOps" in a.detail
+    assert "SECRET-USER-ID" not in repr(snap)
+    snap = await poll(plugin(), ops, queues=QUEUES)
+    assert by_key(snap)["alert/101"].labels["group"] == ""
+
+
+async def test_oncall_golden():
+    f = FakeJsmOps()
+    populate(f)
+    f.schedules = {"NetOps primary": ["ann@example.com"], "Service desk": []}
+    await f.start()
+    try:
+        snap = await poll(plugin(), f, queues=QUEUES, schedules=["NetOps primary", "Service desk"], oncall_names=True)
+    finally:
+        await f.stop()
+    check_golden("jsm_ops_oncall", JsmOpsPlugin.widgets["oncall"]({}), view_of(snap, now=NOW))

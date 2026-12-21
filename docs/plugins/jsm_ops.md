@@ -25,6 +25,9 @@ format against the current Atlassian reference. If the account lacks the permiss
 | `email` * | string |  | **Account email.** The account the API token belongs to |
 | `queues` | list of text |  | **Queues.** One per line: name / options / alert search, e.g. netops / title=NetOps warn=5 / priority: (P1 OR P2) AND responders: netops. Options: title max (1-100) warn crit oldest=4h show=ids/titles/counts count_only=yes. `status: open` is added when the search has no status |
 | `show` | `ids` / `titles` / `counts` | `"ids"` | **What to show.** ids: tiny id, priority, age; titles adds the alert message; counts: only per queue |
+| `schedules` | list of text |  | **On-call schedules.** Names of schedules to show who is on call now, one per line |
+| `oncall_names` | boolean | `false` | **Show who is on call.** Off: only how many are on call. On: the names (people) reach the screen |
+| `group_by_team` | boolean | `false` | **Alert group: first team.** Reads the team list and shows the first team of an alert as its group (team names only, never people) |
 | `acked_when` | `acknowledged` / `never` | `"acknowledged"` | **Counts as acknowledged.** acknowledged: an acknowledged or snoozed alert does not flash *Advanced.* |
 | `unacked_after` | string |  | **Unacknowledged too long after.** e.g. 15m or 1h; empty: off *Advanced.* |
 | `api_url` | string (uri) |  | **API base.** Default https://api.atlassian.com/jsm/ops/api; the cloud id is appended *Advanced.* |
@@ -33,6 +36,7 @@ format against the current Atlassian reference. If the account lacks the permiss
 | `severity.p2` | `ok` / `info` / `warn` / `crit` | `"warn"` | **priority P2.** |
 | `severity.p3` | `ok` / `info` / `warn` / `crit` | `"info"` | **priority P3.** |
 | `severity.unassigned_long` | `ok` / `info` / `warn` / `crit` | `"warn"` | **unacknowledged for too long.** |
+| `severity.nobody_on_call` | `ok` / `info` / `warn` / `crit` | `"warn"` | **nobody on call.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -78,10 +82,19 @@ plus one unknown item when the source is unreachable or the credentials are refu
 - Privacy: by default only the tiny id, priority and age. `show: titles` adds the alert `message`. The description,
   details, notes, alias and responders (names or ids) are never read into the display.
 
-## Not built yet
+## On-call schedules and the alert group
 
-On-call schedules (who is on call now) and the first responder team as the alert's group: the alert list holds only
-responder ids, not team names.
+`schedules` lists schedule names (up to 10). Each gives an item `oncall/<name>` showing how many people are on call
+now (fact `oncall_<name>_count`); nobody on call is `severity.nobody_on_call` (default warn). By default only the
+count reaches the screen: the people are named only with `oncall_names`. The `oncall` widget lists the schedules
+(option `max`). Requests: `GET /v1/schedules` (names to ids, read every 10 minutes) and
+`GET /v1/schedules/<id>/on-calls?flat=true`.
+
+`group_by_team` reads `GET /v1/teams` (every 10 minutes) and shows the first team of an alert (the alert's `teams`
+field) as its group; team names only, never people. Off by default.
+
+Not yet checked against a real site (VERIFY): the paths and answer fields of the schedule and team lists and of
+`on-calls` (`onCallRecipients`), and the `teams` field of an alert, are taken from the Opsgenie API this one inherits.
 
 ## Behaviour
 
