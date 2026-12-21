@@ -60,6 +60,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "gitlab": "ttywall.plugins.gitlab:GitLabPlugin",
     "glances": "ttywall.plugins.glances:GlancesPlugin",
     "hazards": "ttywall.plugins.hazards:HazardsPlugin",
+    "internet_outages": "ttywall.plugins.internet_outages:InternetOutagesPlugin",
     "healthchecks": "ttywall.plugins.healthchecks:HealthchecksPlugin",
     "homeassistant": "ttywall.plugins.homeassistant:HomeAssistantPlugin",
     "http_json": "ttywall.plugins.http_json:HttpJsonPlugin",
