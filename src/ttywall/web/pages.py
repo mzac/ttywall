@@ -281,7 +281,7 @@ async def displays_page(request: web.Request) -> web.Response:
                            "health": {**(d.get("health") or {}), **(d.get("health_extra") or {}),
                                       **({"temp_c": d["temp_c"]} if d.get("temp_c") is not None else {}),
                                       **({"throttled": d["throttled"]} if d.get("throttled") is not None else {})},
-                           **{k: d[k] for k in ("mode", "messages", "bell", "bell_quiet", "lock_vt", "motion", "jitter", "fps", "bandwidth", "graphics", "keyboard", "screensaver") if k in d}}
+                           **{k: d[k] for k in ("mode", "messages", "bell", "bell_quiet", "lock_vt", "motion", "jitter", "header", "fps", "bandwidth", "graphics", "keyboard", "screensaver") if k in d}}
     cfg = ctx.config_getter()
     layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
               "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),

@@ -1556,9 +1556,25 @@
 
 
   // ================= dashboards and the page editor (M11) =================
+  // #11: header clock overrides (clock/date/seconds/spinner); empty = inherit
+  var HDR_KEYS = ['clock', 'date', 'seconds', 'spinner'];
+  function hdrFill(pre, h) {
+    h = h || {};
+    HDR_KEYS.forEach(function (k) {
+      var v = h[k]; $(pre + '-hdr-' + k).value = v === undefined ? '' : (typeof v === 'boolean' ? (v ? 'on' : 'off') : v);
+    });
+  }
+  function hdrGet(pre) {
+    var o = {};
+    HDR_KEYS.forEach(function (k) {
+      var v = $(pre + '-hdr-' + k).value; if (!v) return;
+      o[k] = k === 'clock' ? v : v === 'on';
+    });
+    return o;
+  }
   if (page === 'displays' && layout) {
     var ro = layout.readonly;
-    var dashDoc = null, dashLocked = false, dashPages = [], dashHeader = null;  // [{name, rotates, dwell}]
+    var dashDoc = null, dashLocked = false, dashPages = [];  // [{name, rotates, dwell}]
     function themeOpts(withEmpty) {
       var o = layout.themes.map(function (t) { return { value: t.id, label: t.id + (t.builtin ? '' : ' (custom)') }; });
       return withEmpty ? [{ value: '', label: '(server default)' }].concat(o) : o;
@@ -1625,7 +1641,7 @@
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
       $('dash-goto').value = d.goto_key || ''; dashGotoWarn();
-      dashHeader = d.header || null;  // #11: header clock overrides have no form yet; a save keeps them
+      hdrFill('dash', d.header);
       dashKeys = KeyTable($('dash-keys'), d.keys, { pages: function () { return dashPages.map(function (p) { return p.name; }); },
         dashboards: layout.dashboards.map(function (x) { return x.id; }) });
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
@@ -1649,7 +1665,7 @@
       var doc = { pages: dashPages.map(function (p) { return p.name; }), every: toSeconds($('dash-every').value), hold_on_problem: $('dash-hold').checked };
       try { var keys = dashKeys && dashKeys.get(); if (keys) doc.keys = keys; } catch (e) { return err(e); }
       if ($('dash-goto').value.trim()) doc.goto_key = $('dash-goto').value.trim();
-      if (dashHeader && Object.keys(dashHeader).length) doc.header = dashHeader;
+      var hd = hdrGet('dash'); if (Object.keys(hd).length) doc.header = hd;
       if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
       if ($('dash-theme').value) doc.theme = $('dash-theme').value;
       var rot = dashPages.filter(function (p) { return p.rotates; }).map(function (p) { return p.name; });
@@ -3098,6 +3114,7 @@
         $('assign-motion-info').textContent = visible('On (the default): pixel boxes that move (wind, rain) animate on a graphics display. Off: still pictures, less traffic.'
           + (motNow !== (info.motion !== false) ? ' Now ' + (motNow ? 'on' : 'off') + ' by a command (MQTT); saving a change here replaces it.' : ''));
         $('assign-jitter').checked = !!info.jitter;
+        hdrFill('assign', info.header);
         $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
         $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';
         $('assign-gfx-info').textContent = visible(
@@ -3270,7 +3287,7 @@
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
     // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
     // message are only the fallback for an answer without one
-    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', header: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
     function secOfError(e) {
       var f = e && e.field;
       if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
@@ -3325,7 +3342,7 @@
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,
-        jitter: $('assign-jitter').checked,
+        jitter: $('assign-jitter').checked, header: hdrGet('assign'),
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
         keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e), e); });
