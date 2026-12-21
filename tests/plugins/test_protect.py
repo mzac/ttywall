@@ -353,3 +353,41 @@ async def test_cameras_widget_renders():
     assert out.index("Rear") < out.index("Front")
     for w, hh in ((20, 3), (1, 1)):
         render(ProtectPlugin.widgets["cameras"]({}), v, w, hh, LINUX)
+
+
+async def test_locks_chimes_doorbell_message_and_recent_motion(pr):
+    pr.cameras[0]["lastMotion"] = (1_800_000_000 - 120) * 1000
+    h = mk(pr, locks=True, chimes=True, motion_info_minutes=10)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        by = {i.key: i for i in h.last.items}
+        f = h.last.facts
+        assert by["lock/loc0001"].detail == "locked" and by["lock/loc0001"].severity.label == "ok" and f["lock/loc0001/locked"] is True
+        assert by["lock/loc0002"].detail == "jammed" and by["lock/loc0002"].severity.label == "warn"
+        assert by["chime/chi0001"].severity.label == "ok" and by["chime/chi0002"].severity.label == "warn"
+        assert f["nvr/doorbell_message"] == "WELCOME" and f["nvr/doorbell_custom_messages"] == 2
+        assert by["camera/cam0001"].severity.label == "info" and "motion" in by["camera/cam0001"].detail
+    finally:
+        await h.stop()
+    assert pr.violations == []
+
+
+async def test_locks_and_chimes_are_off_by_default_and_a_404_is_skipped(pr):
+    h = mk(pr)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert not [i for i in h.last.items if i.key.startswith(("lock/", "chime/"))]
+        assert "nvr/doorbell_message" in h.last.facts
+    finally:
+        await h.stop()
+    assert not any(p.endswith(("/locks", "/chimes")) for _m, p in pr.requests)
+    pr.missing = {"locks", "chimes"}
+    h = mk(pr, locks=True, chimes=True)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps)
+        assert not [i for i in h.last.items if i.key.startswith(("lock/", "chime/"))]
+    finally:
+        await h.stop()
