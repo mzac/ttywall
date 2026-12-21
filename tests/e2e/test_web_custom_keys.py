@@ -194,3 +194,33 @@ def test_custom_keys_in_the_browser(server, size):
                 stop.set()
         finally:
             br.close()
+
+
+def test_dashboard_save_keeps_header_overrides(server):
+    """#11: a dashboard's ``header`` (no form yet) survives a save in the dashboard editor; the browser view uses it."""
+    base = server["base"]
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, SIZES[0])
+            pg.goto(base + "displays#dashboards")
+            put = """b => fetch('/api/v1/dashboards/hdr', {method: 'PUT', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/json',
+                          'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+                body: JSON.stringify(b)}).then(r => r.status)"""
+            assert pg.evaluate(put, {"pages": ["main"], "header": {"clock": "off", "spinner": True}}) == 201
+            pg.reload()
+            pg.wait_for_selector("#dashboards tbody tr:has-text('hdr')")
+            pg.locator("#dashboards tbody tr", has_text="hdr").locator("button:has-text('Edit')").click()
+            pg.fill("#dash-title-in", "Header kept")
+            with pg.expect_navigation():  # a save reloads the page
+                pg.click("#dash-form button[type=submit]")
+            got = pg.evaluate("fetch('/api/v1/dashboards').then(r => r.json())")
+            doc = next(o["doc"] for o in got["dashboards"] if o["id"] == "hdr")
+            assert doc["header"] == {"clock": "off", "spinner": True} and doc["title"] == "Header kept"
+            view = pg.evaluate("fetch('/api/v1/view?dashboard=hdr&cols=80&rows=24').then(r => r.json())")
+            top = "".join(run[0] for run in view["lines"][0])
+            assert "MAIN" in top and ":" not in top, top  # clock off: no time in the header
+            ctx.close()
+        finally:
+            br.close()
