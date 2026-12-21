@@ -46,6 +46,7 @@ SEVERITY = {"type": "string", "enum": ["ok", "info", "warn", "crit", "unknown"]}
 COMPONENTS: dict[str, Schema] = {
     "Widget": obj("widget title", widget=STR, source=nullable(STR), title=STR, min=arr(INT), default=arr(INT),
                   max=nullable(arr(INT)), grow=STR,
+                  about={"type": "string", "description": "first sentence of the widget's own description; absent when it has none"},
                   options_schema={"type": "object", "additionalProperties": True,
                                   "description": "JSON Schema of the widget's box options; absent when it declares none"}),
     "Error": obj("error", error=obj("code message", code=STR, message=STR)),
