@@ -683,6 +683,7 @@ class RadarScene:
             self._colour_key(ds)
         self.static = st.point(self.canon) if self.canon else st
         self.ex_static = ex
+        self._cheap_clamp = bool(self.canon) or ex.getextrema()[1] >= self.lk.ramp_n   # the slow path needs the clamp
         self.fixed = self.static
 
     def _key_geom(self, f) -> tuple[int, int, int, int, tuple, str]:
@@ -1277,9 +1278,15 @@ class RadarScene:
         a16 = int(a * 65536) & 65535
         decay = self._decay_image_cheap(a16) if self.cheap_fade else self._decay_image(a16)
         lit = ImageChops.multiply(decay, self.ex_static)
-        if self.dither_img is not None:
-            lit = ImageChops.add(lit, self.dither_img)       # 0..3 ramp steps: a panel step is about 4
-        lit = lit.point(self.clamp_lut)                      # clamp to the ramp and fold equal panel colours
+        if self.cheap_fade:
+            # #174, short of CPU: no dither (about 0.7 ms of 1080p) and, where the product cannot leave the ramp and
+            # no colours fold (no canon table), no clamp either (0.4 ms); the exact path below is untouched
+            if self._cheap_clamp:
+                lit = lit.point(self.clamp_lut)
+        else:
+            if self.dither_img is not None:
+                lit = ImageChops.add(lit, self.dither_img)       # 0..3 ramp steps: a panel step is about 4
+            lit = lit.point(self.clamp_lut)                  # clamp to the ramp and fold equal panel colours
         scope = ImageChops.lighter(lit, self.fixed)
         d = ImageDraw.Draw(scope)
         cv = self.cv
