@@ -17,7 +17,13 @@ from pathlib import Path
 from urllib.parse import quote
 
 SKIP_DIRS = {"design", "images"}
-_COMMENT = re.compile(r"^\s*<!--.*-->\s*$")  # markers of generated parts (``<!-- BEGIN GENERATED:options -->``): not shown
+
+
+def _is_marker(line: str) -> bool:
+    """A one-line marker of a generated part (``<!-- BEGIN GENERATED:options -->``): not shown. Not a filter: every
+    other line is escaped, so a comment this misses is shown as text, never passed through."""
+    t = line.strip()
+    return t.startswith("<!--") and t.endswith("-->")
 
 
 def docs_dir() -> Path | None:
@@ -61,7 +67,7 @@ def _sections(text: str) -> list[tuple[str, str, str]]:
         if line.lstrip().startswith("```"):
             fence = not fence
         m = None if fence else re.match(r"#{1,4}\s+(.+?)\s*#*$", line)
-        if not fence and _COMMENT.match(line):
+        if not fence and _is_marker(line):
             continue
         if m:
             h = _plain(m.group(1))
@@ -166,7 +172,7 @@ def render_markdown(text: str, slug: str = "") -> str:
                 i += 1
             i += 1
             out.append("<pre><code>" + html.escape("\n".join(code)) + "</code></pre>")
-        elif not line.strip() or _COMMENT.match(line):
+        elif not line.strip() or _is_marker(line):
             i += 1
         elif (m := re.match(r"(#{1,6})\s+(.+?)\s*#*$", line)):
             lvl = min(len(m.group(1)) + 1, 6)  # the page title is the h1 of the template
@@ -207,7 +213,7 @@ def render_markdown(text: str, slug: str = "") -> str:
         else:
             para = []
             while i < n and lines[i].strip() and not lines[i].lstrip().startswith(("```", "#", "|", ">")) \
-                    and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]) and not _COMMENT.match(lines[i]):
+                    and not re.match(r"^\s*([-*]|\d+\.)\s+", lines[i]) and not _is_marker(lines[i]):
                 para.append(lines[i].strip())
                 i += 1
             if not para:  # a stray line that matched none of the starts above
