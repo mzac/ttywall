@@ -29,6 +29,7 @@ class Dashboard:
     theme: str | None = None
     keys: Mapping[str, KeyBinding] = field(default_factory=dict)  # custom keys (#155)
     goto_key: str | None = None  # another key for the go-to page list (#273)
+    header: Mapping[str, Any] = field(default_factory=dict)  # #11: header clock overrides (clock/date/seconds/spinner)
 
     def rotation_pages(self) -> tuple[str, ...]:
         return self.rotate_pages if self.rotate_pages else self.pages
@@ -48,6 +49,7 @@ def parse_dashboard(did: str, doc: Mapping[str, Any], parse_duration) -> Dashboa
         rotate_pages=tuple(doc["rotate_pages"]) if doc.get("rotate_pages") else None,
         hold_on_problem=bool(doc.get("hold_on_problem", True)),
         theme=doc.get("theme"),
+        header=dict(doc.get("header") or {}),
         keys=keys,
         goto_key=_goto_key(f"dashboards.{did}", doc.get("goto_key"), keys),
     )
@@ -90,6 +92,17 @@ def effective_theme_name(config: Any, state: Mapping[str, Any], display_id: str)
     d = config.displays.get(display_id)
     dash = effective_dashboard(config, state, display_id)
     return state.get("theme") or (d.theme if d else None) or (dash.theme if dash else None) or config.theme
+
+
+def effective_header(config: Any, state: Mapping[str, Any], display_id: str) -> dict[str, Any]:
+    """Header clock settings (#11): the display's ``header`` over its dashboard's over ``general.header_*``."""
+    d = config.displays.get(display_id)
+    dash = effective_dashboard(config, state, display_id)
+    out: dict[str, Any] = {"clock": config.header_clock, "date": config.header_date,
+                           "seconds": config.header_seconds, "spinner": config.header_spinner}
+    for layer in (dash.header if dash else {}, d.header if d else {}):
+        out.update(layer)
+    return out
 
 
 def schedules_enabled(config: Any, state: Mapping[str, Any], display_id: str) -> bool:

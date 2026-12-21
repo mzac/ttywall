@@ -553,7 +553,7 @@ def _size(body: dict[str, Any], ctx) -> tuple[int, int]:
 def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T.Theme, *, name: str = "preview",
                    identify: str | None = None, page_index: int = 0, page_count: int = 1,
                    rotating: bool = False, page_name: str = "preview", banner: tuple = (),
-                   messages: tuple | None = None) -> dict[str, Any]:
+                   messages: tuple | None = None, header: Mapping[str, Any] | None = None) -> dict[str, Any]:
     from ttywall.render.layout import render_page
 
     store = _PreviewStore(ctx.store, {"preview": page_doc})
@@ -561,10 +561,12 @@ def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T
         messages = tuple(ctx.store.messages.active())
     profile = T.apply_profile(LINUX, theme)
     cfg = ctx.config_getter()
+    hdr = {"clock": cfg.header_clock, "date": cfg.header_date, "seconds": cfg.header_seconds,
+           "spinner": cfg.header_spinner, **(header or {})}  # #11: a dashboard's header overrides
     info = HeaderInfo(display_id=name, page_name=page_name, page_index=page_index, page_count=page_count,
                       now=float(int(ctx.store.clock())), timezone=cfg.timezone, time_format=cfg.time_format,
-                      header_clock=cfg.header_clock, header_date=cfg.header_date, header_seconds=cfg.header_seconds,
-                      header_spinner=cfg.header_spinner, connected_since=None,
+                      header_clock=hdr["clock"], header_date=hdr["date"], header_seconds=hdr["seconds"],
+                      header_spinner=hdr["spinner"], connected_since=None,
                       rotating=rotating, camera_tiles=True, banner=banner, messages=messages)
     grid: Grid = render_page(store, "preview", cols, rows, profile, 0, info)  # type: ignore[arg-type]
     remap = theme.remap()
@@ -675,7 +677,8 @@ async def view(request: web.Request) -> web.Response:
     msgs = tuple(m for m in ctx.store.messages.active(now) if m.matches("", dash.id if dash else None))
     out = render_preview(ctx, page, cols, rows, theme, name="browser", page_name=name, page_index=index % len(names),
                          page_count=len(names), rotating=bool(dash and dash.every),
-                         banner=banner_for(list(msgs), now, flash_ok=False), messages=msgs)
+                         banner=banner_for(list(msgs), now, flash_ok=False), messages=msgs,
+                         header=dash.header if dash else None)
     rot = list(dash.rotation_pages()) if dash else []
     out.update(page=name, index=index % len(names), pages=names,
                dwell=[dash.dwell_for(n) if (dash and n in rot) else 0 for n in names] if dash else [0],

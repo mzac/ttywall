@@ -1558,7 +1558,7 @@
   // ================= dashboards and the page editor (M11) =================
   if (page === 'displays' && layout) {
     var ro = layout.readonly;
-    var dashDoc = null, dashLocked = false, dashPages = [];  // [{name, rotates, dwell}]
+    var dashDoc = null, dashLocked = false, dashPages = [], dashHeader = null;  // [{name, rotates, dwell}]
     function themeOpts(withEmpty) {
       var o = layout.themes.map(function (t) { return { value: t.id, label: t.id + (t.builtin ? '' : ' (custom)') }; });
       return withEmpty ? [{ value: '', label: '(server default)' }].concat(o) : o;
@@ -1625,6 +1625,7 @@
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
       $('dash-goto').value = d.goto_key || ''; dashGotoWarn();
+      dashHeader = d.header || null;  // #11: header clock overrides have no form yet; a save keeps them
       dashKeys = KeyTable($('dash-keys'), d.keys, { pages: function () { return dashPages.map(function (p) { return p.name; }); },
         dashboards: layout.dashboards.map(function (x) { return x.id; }) });
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
@@ -1648,6 +1649,7 @@
       var doc = { pages: dashPages.map(function (p) { return p.name; }), every: toSeconds($('dash-every').value), hold_on_problem: $('dash-hold').checked };
       try { var keys = dashKeys && dashKeys.get(); if (keys) doc.keys = keys; } catch (e) { return err(e); }
       if ($('dash-goto').value.trim()) doc.goto_key = $('dash-goto').value.trim();
+      if (dashHeader && Object.keys(dashHeader).length) doc.header = dashHeader;
       if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
       if ($('dash-theme').value) doc.theme = $('dash-theme').value;
       var rot = dashPages.filter(function (p) { return p.rotates; }).map(function (p) { return p.name; });
