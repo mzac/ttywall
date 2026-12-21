@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Walls</h1>
+<p class="error" id="form-error" role="alert"></p>
+<p id="save-result" class="note" role="status"></p>
+<script type="application/json" id="walls-data">{{ data|tojson }}</script>
+
+<p class="dim">A wall shows one page across a grid of displays (a 2x2 of Raspberry Pis, or one PC with several monitors, one client per console). Off unless you add a wall. Pages on the members follow the lead, the display at the top left. <a href="help?doc=video-wall">How it works</a></p>
+
+<section>
+<h2>Walls</h2>
+<table id="walls"><thead><tr><th>Wall</th><th>Grid</th><th>Page</th><th>Members</th><th>Size</th><th></th></tr></thead><tbody></tbody></table>
+<p class="actions"><button type="button" id="wall-new" class="cfg">New wall</button></p>
+</section>
+
+<section id="wall-edit" hidden>
+<h2 id="wall-title">Wall</h2>
+<form id="wall-form" novalidate>
+<p class="actions"><label>Id <input id="w-id" type="text" maxlength="64" size="14" aria-label="wall id"></label>
+<label>Rows <input id="w-rows" type="number" min="1" max="8" value="1" aria-label="rows of displays"></label>
+<label>Columns <input id="w-cols" type="number" min="1" max="8" value="2" aria-label="columns of displays"></label>
+<label><input id="w-enabled" type="checkbox" checked> Enabled</label></p>
+<p class="actions"><label>Page <select id="w-page" aria-label="page of the wall"></select></label>
+<label>Bezel columns <input id="w-bz-cols" type="number" min="0" max="20" value="0" aria-label="cells hidden between screens side by side"></label>
+<label>Bezel rows <input id="w-bz-rows" type="number" min="0" max="20" value="0" aria-label="cells hidden between screens on top of each other"></label></p>
+<p class="dim">The page: "follow the lead" shows what the display at the top left shows. Bezel: cells hidden between two screens, so a line that crosses the gap keeps its shape.</p>
+<div id="w-grid" class="wall-grid" role="group" aria-label="displays in the wall"></div>
+<p><button type="submit" class="cfg">Save wall</button> <button type="button" id="wall-preview-btn">Preview</button> <button type="button" id="wall-cancel">Cancel</button></p>
+</form>
+</section>
+
+<section id="wall-prev" hidden>
+<h2>Preview of the whole wall</h2>
+<p class="dim" id="wall-prev-info" role="status"></p>
+<div id="wall-fit" class="wall-fit"><div id="wall-stage" class="wall-stage"><pre id="wall-screen" class="mirror" aria-label="the wall as one picture"></pre><div id="wall-slices" class="wall-slices" aria-hidden="true"></div></div></div>
+<pre id="wall-meter" class="mirror" aria-hidden="true">MMMMMMMMMM</pre>
+</section>
+{% endblock %}

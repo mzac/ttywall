@@ -43,8 +43,35 @@ displays in each row. A display configuration that a wall still names cannot be 
 interface also renames it in `walls.<id>.page`, and the page counts as used by the wall. Wall ids are letters, digits,
 `_`, `.` and `-` (up to 64), not ending in `_file` or `_env`.
 
+## In the web interface
+
+Walls (admin) lists every wall with its members, what it shows and the commands. Edit sets the rows and columns,
+picks a display for each place, the page ("follow the lead" or a fixed one) and the bezel, and saves the `walls`
+setting (a wall managed by the configuration file is read-only here). Preview draws the whole wall as one picture
+with the part each display gets outlined; a display that is not connected counts with the size it last reported
+(else 160x45), a row or column nobody fills takes the largest known size.
+
+## Commands
+
+One command reaches every member: **screen** on/off, **page**, **next** and **previous page**, **identify**.
+
+- Web: the buttons on the Walls page, `POST /api/v1/walls/<id>/command` (control).
+- MQTT (Home Assistant): every enabled wall is a device `<instance> wall <id>` with Screen, Page, Next page, Previous
+  page, Identify and a "Members connected" sensor. Topics are under `<instance>/wall/<id>/`. A wall with a fixed
+  `page` offers that page only and refuses page commands.
+- Identify on one member (Displays > Identify, MQTT, API) shows the id on that display only, at its own size; the
+  others keep their slice.
+
+## One PC with several monitors
+
+Run one client per console (or per seat) and pair each as its own display. The installer sets up one client (the
+`ttywall-display.service` unit on `--tty`, default tty1); for every further monitor, copy that unit under another name
+and give its client its own console and files: `--tty /dev/ttyN`, `--config` (a copy of `client.conf` with its own
+`framebuffer: /dev/fbN` when graphics are used) and `--state-dir` (its own key and pin). Pair each one with
+`ttywall-tty --config ... --state-dir ... --pair`, then put the displays in a wall as above. The installer has no option
+for a second instance yet, and this has not been tried on real hardware.
+
 ## Left open
 
-Web editor with a preview of the whole wall, MQTT entities for the wall (page, screen on/off), graphics pages across
-displays, a wall `screen` command, per-wall rotation and keyboard on members, mixed terminal profiles (the page is
+Graphics pages across displays, per-wall rotation and keyboard on members, mixed terminal profiles (the page is
 rendered once per profile in use).

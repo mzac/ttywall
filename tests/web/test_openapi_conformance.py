@@ -221,7 +221,8 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
 
     timers = [{"id": "tea", "label": "Tea", "kind": "timer", "duration": "5m"}]
     cfg = build_config({"plugins": [{"id": "tm", "type": "timer", "timers": timers}], "pages": {"main": {"boxes": []}},
-                        "displays": {"d": {}}, "dashboards": {"day": {"pages": ["main"]}}})
+                        "displays": {"d": {}}, "dashboards": {"day": {"pages": ["main"]}},
+                        "walls": {"lobby": {"grid": [["d"]]}}})
     e = await build_env(data_dir=str(tmp_path / "data"), trusted=("127.0.0.1",), config=cfg)
     await e.login()
     eng = T.TimerEngine(e.clock)
@@ -287,6 +288,9 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
         await hit("GET", "/timers")
         await hit("POST", "/timers/{source}/{id}/{action}", "/timers/tm/tea/start", json={})
         await hit("POST", "/timers/quick", json={"label": "Tea", "minutes": 3})
+        await hit("GET", "/walls")
+        await hit("POST", "/walls/preview", json={"wall": {"grid": [["d"]]}})
+        await hit("POST", "/walls/{id}/command", "/walls/lobby/command", json={"command": "identify"})
         await hit("POST", "/users", json={"name": "bob", "password": "bobs password 12", "role": "viewer"})
         b = await hit("POST", "/system/backups", json={})
         await hit("GET", "/system/backups")

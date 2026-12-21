@@ -36,6 +36,11 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "steps": ["Pair a new display with the code shown on its console (tab Add).", "Pick pages or a dashboard for a display.",
                   "Make pages and dashboards in their tabs; the page editor arranges boxes on a page."],
         "links": [("Themes", "themes"), ("Schedules", "schedules"), ("Messages", "messages")], "doc": "display-device.md"},
+    "walls": {
+        "about": "One page across several displays, for example a 2x2 of screens. Off unless you add a wall.",
+        "steps": ["Add a wall, choose the rows and columns and a display for each place.", "Use Preview to see the whole wall and where each display's part lies.",
+                  "Use the commands on a wall to switch it on or off, change its page or identify every member."],
+        "links": [("Displays", "displays")], "doc": "video-wall.md"},
     "themes": {
         "about": "Colours for the displays: built-in looks and your own palettes.",
         "steps": ["Pick a look and check the preview.", "Copy a theme to make your own.", "Assign a theme to a display or a dashboard."],

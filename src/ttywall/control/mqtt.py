@@ -94,6 +94,19 @@ class Names:
     def d_entity_set(self, d: str, entity: str) -> str:
         return f"{self.instance}/display/{d}/{entity}/set"
 
+    # video walls (#134): one device per enabled wall, topics under <instance>/wall/<id>/
+    def wall_device(self, wall: str) -> str:
+        return f"{self.server_device}_wall_{ident(wall)}"
+
+    def w_state(self, wall: str) -> str:
+        return f"{self.instance}/wall/{wall}/state"
+
+    def w_entity_state(self, wall: str, entity: str) -> str:
+        return f"{self.instance}/wall/{wall}/{entity}/state"
+
+    def w_entity_set(self, wall: str, entity: str) -> str:
+        return f"{self.instance}/wall/{wall}/{entity}/set"
+
     # timers (#105): one device per configured timer, topics under <instance>/timer/<source>/<id>/
     def timer_device(self, src: str, tid: str) -> str:
         return f"{self.server_device}_timer_{ident(src)}_{ident(tid)}"
@@ -138,6 +151,13 @@ def page_options(config: Config, display: str) -> list[str]:
         for d in config.dashboards.values():
             out += [p for p in d.pages if p not in out]
     return out
+
+
+def wall_page_options(config: Config, wall: Any) -> list[str]:
+    """Options of a wall's Page select: the pages the lead can show (a fixed ``page`` is the only one)."""
+    if wall.page:
+        return [wall.page]
+    return page_options(config, wall.lead)
 
 
 def camera_options(config: Config, store: Store | None, displays: list[str] | None = None) -> dict[str, list[str]]:
@@ -403,6 +423,27 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("binary_sensor", dev, dev_block, "undervoltage", "Under-voltage", both, state_topic=n.d_state(d),
             value_template="{{ value_json.undervoltage }}", payload_on="ON", payload_off="OFF",
             device_class="problem", entity_category="diagnostic")
+    for w in config.walls.values():
+        if not w.enabled:
+            continue
+        dev = n.wall_device(w.id)
+        wblock = {"identifiers": [dev], "name": f"{n.instance} wall {w.id}", "manufacturer": "ttywall",
+                  "model": "ttywall video wall", "via_device": sdev}
+        add("switch", dev, wblock, "screen", "Screen", sa, command_topic=n.w_entity_set(w.id, "screen"),
+            state_topic=n.w_entity_state(w.id, "screen"), payload_on="ON", payload_off="OFF", icon="mdi:monitor-multiple")
+        add("select", dev, wblock, "page", "Page", sa, command_topic=n.w_entity_set(w.id, "page"),
+            state_topic=n.w_entity_state(w.id, "page"), options=wall_page_options(config, w) or [""],
+            icon="mdi:book-open-page-variant")
+        add("button", dev, wblock, "next_page", "Next page", sa,
+            command_topic=n.w_entity_set(w.id, "next_page"), payload_press="PRESS", icon="mdi:page-next")
+        add("button", dev, wblock, "prev_page", "Previous page", sa,
+            command_topic=n.w_entity_set(w.id, "prev_page"), payload_press="PRESS", icon="mdi:page-previous")
+        add("button", dev, wblock, "identify", "Identify", sa,
+            command_topic=n.w_entity_set(w.id, "identify"), payload_press="PRESS", icon="mdi:identifier")
+        add("sensor", dev, wblock, "members_connected", "Members connected", sa, state_topic=n.w_state(w.id),
+            value_template="{{ value_json.connected }}", state_class="measurement", icon="mdi:monitor-multiple",
+            json_attributes_topic=n.w_state(w.id),
+            json_attributes_template="{{ {'members': value_json.members, 'size': value_json.size} | tojson }}")
     return out
 
 
@@ -659,6 +700,21 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         dash_id = dash.id if dash is not None else None
         mine = [m for m in live if m.matches(d, dash_id)]
         out.append((n.d_entity_state(d, "message"), mine[0].text[:255] if mine else "", True))
+    for w in config.walls.values():
+        if not w.enabled:
+            continue
+        vs = [(d, registry.get(d) if registry is not None else None) for d in w.members()]
+        live = [(d, v) for d, v in vs if v is not None]
+        lay = registry.wall_layout(w) if registry is not None and hasattr(registry, "wall_layout") else None
+        wstate = {"connected": len(live), "members": [d for d, _ in live],
+                  "size": f"{lay.cols}x{lay.rows}" if lay else "unknown"}
+        out.append((n.w_state(w.id), json.dumps(wstate), False))
+        on = all(_status_screen(v, store, d) for d, v in live) if live else bool(store.display_state(w.lead).get("screen", True))
+        out.append((n.w_entity_state(w.id, "screen"), _onoff(on), True))
+        driver = live[0][1] if live else None
+        opts = wall_page_options(config, w)
+        page = w.page or getattr(driver, "page", None) or store.display_state(w.lead).get("page") or ""
+        out.append((n.w_entity_state(w.id, "page"), page if page in opts else (opts[0] if opts else ""), True))
     if timers is not None:
         out += timer_messages(config, timers, timer_minutes or {}, quick)
     return out
@@ -695,6 +751,17 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "bell", "screensaver", "ss_after", "ss_resume_after", "ss_blocked_acked", "lock_vt", "motion", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
                  "reset_radar_view"}
+    elif len(parts) == 3 and parts[0] == "wall":
+        wall = config.walls.get(parts[1])
+        if wall is None or not wall.enabled or parts[2] not in ("screen", "page", "next_page", "prev_page", "identify"):
+            return None
+        p = payload.strip()
+        if parts[2] == "screen":
+            b = _bool(p)
+            return None if b is None else Command("wall", wall.id, ("screen", b))
+        if parts[2] == "page":
+            return Command("wall", wall.id, ("page", p)) if p in wall_page_options(config, wall) else None
+        return Command("wall", wall.id, (parts[2], None)) if p.upper() == "PRESS" else None
     elif len(parts) == 4 and parts[0] == "timer":
         return _parse_timer(config, parts[1], parts[2], parts[3], payload.strip())
     elif len(parts) == 1:
@@ -997,7 +1064,14 @@ class MqttBridge:
         return True
 
     def _dispatch(self, c: Controller, cmd: Command, d: str | None, v: Any) -> None:
-        if cmd.name == "screen":
+        if cmd.name == "wall":
+            wall = self.config.walls.get(d or "")
+            if wall is not None:
+                try:
+                    c.wall_command(wall, v[0], v[1])  # type: ignore[attr-defined]
+                except ValueError as e:
+                    log.warning("mqtt wall command refused: %s", e)
+        elif cmd.name == "screen":
             c.set_screen(d, v)  # type: ignore[arg-type]
         elif cmd.name == "page":
             c.set_page(d, v)  # type: ignore[arg-type]
@@ -1195,6 +1269,7 @@ class MqttBridge:
             log.info("mqtt connected as %s", self.client_id)
             n = self.names
             await client.subscribe([(n.ha_status, 1), (f"{n.instance}/+/set", 1), (f"{n.instance}/display/+/+/set", 1),
+                                    (f"{n.instance}/wall/+/+/set", 1),
                                     (f"{n.instance}/timer/+/+/+/set", 1)])
             await client.publish(n.availability, "online", qos=1, retain=True)
             await self._announce(client)

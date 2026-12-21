@@ -118,6 +118,10 @@ OK = ref("Ok")
 # #405: components for the routes typed in the second pass
 _LINES = arr(arr(arr({})))  # per row: runs of [text, fg, bg, bold]
 _SCREEN = dict(cols=INT, rows=INT, lines=_LINES, palette=arr(STR), theme=STR)
+_WALL_MEMBER = obj("id x y cols rows connected", id=STR, x=INT, y=INT, cols=INT, rows=INT, connected=BOOL)
+_WALL = obj("id grid enabled bezel lead pages connected members", id=STR, grid=arr(arr(STR)), page=nullable(STR),
+            enabled=BOOL, bezel=obj(cols=INT, rows=INT), lead=STR, shown_page=nullable(STR), pages=arr(STR),
+            connected=INT, size=nullable(obj(cols=INT, rows=INT)), members=arr(_WALL_MEMBER))
 _SECTION = dict(section=STR, origin=nullable(STR), locked=BOOL, settings=nullable({}),
                 secrets=arr(obj("name set", name=STR, set=BOOL, updated=nullable(NUM), needs_reentry=BOOL)))
 _REPORT = dict(dry_run=BOOL, added=arr(STR), updated=arr(STR), removed=arr(STR), skipped_managed_by_file=arr(STR),
@@ -312,6 +316,10 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
         obj("key value", key=STR, value=STR)))))),
     "GET /timers": (200, obj("timers now time sources events", timers=arr(ref("Timer")), now=NUM, time=NUM,
                              sources=arr(STR), events=arr(_Y))),
+    "GET /walls": (200, obj("walls displays pages", walls=arr(_WALL), displays=arr(STR), pages=arr(STR))),
+    "POST /walls/preview": (200, obj("cols rows lines palette theme page members", **_SCREEN, page=STR,
+                                     members=arr(_WALL_MEMBER))),
+    "POST /walls/{id}/command": (200, obj("ok", ok=BOOL)),
     "POST /timers/quick": (201, obj("ok key", ok=BOOL, key=STR)),
     "POST /timers/{source}/{id}/{action}": (200, obj("ok state", ok=BOOL, state=nullable(STR))),
     "GET /schedules/status": (200, obj("timezone now displays", timezone=STR, now=NUM, displays=arr(obj(
@@ -428,6 +436,8 @@ REQUESTS: dict[str, Schema] = {
     "POST /settings/mqtt/test": obj(settings=_Y, secrets=_SECRETS),
     "POST /config/import": obj("yaml", yaml=STR, replace=BOOL, dry_run=BOOL),
     "POST /config/history/{rev}/revert": obj(dry_run=BOOL),
+    "POST /walls/preview": obj(id=STR, wall=_Y, theme=STR, theme_doc=_Y),
+    "POST /walls/{id}/command": obj("command", command=STR, on=BOOL, page=STR),
     "POST /timers/quick": obj(label=STR, minutes=NUM, seconds=NUM, source=STR),
     "POST /timers/{source}/{id}/{action}": obj(seconds=NUM, minutes=NUM, label=STR),
     "POST /system/backups": obj(passphrase=STR),

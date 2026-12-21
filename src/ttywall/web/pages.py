@@ -36,7 +36,7 @@ STATIC = Path(__file__).parent / "static"
 # (href, label, level needed to see the entry)
 NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
        ("sources", "Sources", "admin"),
-       ("displays", "Displays", "admin"), ("themes", "Themes", "admin"),
+       ("displays", "Displays", "admin"), ("walls", "Walls", "admin"), ("themes", "Themes", "admin"),
        ("timers", "Timers", "read"), ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
        ("settings", "Settings", "admin"), ("history", "History", "admin"),
        ("about", "About", "admin"))
@@ -382,6 +382,14 @@ async def timers_page(request: web.Request) -> web.Response:
     return render(request, "timers.html", title="Timers", page="timers", data=data)
 
 
+@require("admin")
+async def walls_page(request: web.Request) -> web.Response:
+    ctx = request.app[CTX]
+    cur = ctx.settings.get_section("walls")
+    data = {"readonly": ctx.readonly, "locked": bool(cur and cur[1] == "file")}
+    return render(request, "walls.html", title="Walls", page="walls", data=data)
+
+
 def _section(st, name: str, default: Any) -> tuple[Any, bool]:
     got = st.get_section(name)
     return (got[0], got[1] == "file") if got else (default, False)
@@ -552,6 +560,7 @@ def add_routes(app: web.Application) -> None:
     g("/themes", themes_page)
     g("/schedules", schedules_page)
     g("/timers", timers_page)
+    g("/walls", walls_page)
     g("/webhooks", webhooks_page)
     g("/alerts", alerts_page)
     g("/settings", settings_page)

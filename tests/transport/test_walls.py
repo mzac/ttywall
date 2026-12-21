@@ -165,3 +165,15 @@ def test_wall_ids_and_page_rename(tmp_path):
     from ttywall.web.api_layout import page_usage
 
     assert page_usage(SimpleNamespace(settings=st))["second"] == [{"kind": "wall", "id": "w", "detail": "wall w"}]
+
+
+def test_identify_of_one_member_shows_its_id_and_the_others_keep_the_page():
+    r = Rig(cfg(w={"grid": [["d1", "d2"]]}), ["d1", "d2"])
+    before = r.text("d1")
+    assert r.reg.command_identify("d2")
+    r.pass_()
+    ident = "\n".join(r.text("d2"))
+    assert "WALLBOX" not in ident and ident != "\n".join(r.text("d1"))
+    assert r.text("d1") == before  # the other member is not touched
+    r.pass_(6.0)  # the identify time runs out: the slice of the wall is back
+    assert "WALLBOX" in "\n".join(r.text("d1")) and "\n".join(r.text("d2")) != ident

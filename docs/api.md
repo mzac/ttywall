@@ -652,6 +652,24 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `DELETE /viewer-keys/{id}` returns 200: `ok`
 
+## walls
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/walls` | read | Video walls: grid, members with their size and state, what the wall shows |
+| POST | `/walls/preview` | admin | The whole wall drawn as one picture, with each member's slice (a saved wall by id, or a draft) |
+| POST | `/walls/{id}/command` | control | Send a command to every member of a wall (screen, page, next_page, prev_page, identify) |
+
+`GET /walls` returns 200: `walls`, `displays`, `pages`
+
+`POST /walls/preview` body: `id`, `wall`, `theme`, `theme_doc`
+
+`POST /walls/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `page`, `members`
+
+`POST /walls/{id}/command` body: `command` (required), `on`, `page`
+
+`POST /walls/{id}/command` returns 200: `ok`
+
 ## webhooks
 
 | Method | Path | Role | Summary |
