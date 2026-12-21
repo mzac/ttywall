@@ -129,6 +129,13 @@ async def test_token_rejected_after_login_is_an_auth_error(npm):
         await poll(npm)
 
 
+async def test_missing_view_permission_is_an_auth_error(npm):
+    npm.status_override = 403
+    with pytest.raises(AuthError, match="View Only"):
+        await poll(npm)
+    assert npm.logins == 1  # a 403 is not an expired token: no second sign-in
+
+
 async def test_scheduler_shows_auth_failed(npm, caplog):
     caplog.set_level(logging.DEBUG)
     cfg = {"id": "np", "type": "npm", "url": npm.url, "email": npm.email, "password_env": "NPM_TEST_PW"}

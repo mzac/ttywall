@@ -42,7 +42,7 @@ class NpmPlugin(Plugin):
     summary = "Nginx Proxy Manager proxy hosts and certificate expiry."
     keywords = ('reverse proxy', 'nginx', 'certificates', 'tls')
     default_interval = 120.0
-    secrets = {"password": "Password of the Nginx Proxy Manager user (NPM has no read-only role: use a dedicated user)"}
+    secrets = {"password": "Password of the Nginx Proxy Manager user (use a dedicated non-admin user with View Only permissions)"}
     config_schema = {
         "type": "object", "additionalProperties": False, "required": ["url", "email"],
         "properties": {
@@ -98,11 +98,14 @@ class NpmPlugin(Plugin):
             async with ctx.http().get(f"{base}/api/nginx/{path}",
                                       headers={"Authorization": f"Bearer {token}",
                                                "Accept": "application/json"}) as r:
-                if r.status in (401, 403):
+                if r.status == 401:
                     self._token = None
                     if attempt == 0:
                         continue  # the token expired: sign in once more
-                    raise AuthError(f"Nginx Proxy Manager rejected the token (HTTP {r.status}) for {path}")
+                    raise AuthError(f"Nginx Proxy Manager rejected the token (HTTP 401) for {path}")
+                if r.status == 403:
+                    raise AuthError(f"the Nginx Proxy Manager user may not read {path} (HTTP 403); give it "
+                                    "'View Only' for proxy hosts and certificates")
                 if r.status != 200:
                     raise ConnectionError(f"Nginx Proxy Manager answered HTTP {r.status} for {path}")
                 raw = await read_capped(r, MAX_BODY, "the Nginx Proxy Manager answer")

@@ -8,10 +8,16 @@ NPM. The plugin never creates, edits, enables, disables or deletes a host or cer
 
 ## The account to create
 
-NPM has **no read-only role**: every user it can sign in is an administrator. Create a **dedicated user** for ttywall
-(Users in the NPM interface) and treat its password as admin-equivalent. Enter its email as the `email` option and the
-password as the `password` secret. Use `ca_file` or `fingerprint` for an internal certificate authority; avoid
-`verify: false`.
+Create a **dedicated, non-admin user** for ttywall (Users in the NPM interface): leave the Administrator role off and,
+under Permissions, set **Item Visibility** to *All Items*, **Proxy Hosts** and **Certificates** to *View Only*, and
+everything else to *Hidden*. With *Created Items Only* the user sees only what it created itself (normally nothing), so
+the widgets stay empty; a section set to *Hidden* makes the source `auth failed` with HTTP 403.
+
+NPM's view permission is coarse: a *View Only* user can still see the host details NPM shows in its interface (targets,
+advanced nginx configuration, access lists it is allowed to see). If you sign in as an administrator instead, treat that
+password as **admin-equivalent**: an NPM administrator can change every host, certificate and user. Enter the user's
+email as the `email` option and the password as the `password` secret. Use `ca_file` or `fingerprint` for an internal
+certificate authority; avoid `verify: false`.
 
 ## Options
 
@@ -31,7 +37,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `password` | Password of the Nginx Proxy Manager user (NPM has no read-only role: use a dedicated user) | `password_file: /path` or `password_env: VARIABLE` |
+| `password` | Password of the Nginx Proxy Manager user (use a dedicated non-admin user with View Only permissions) | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem
@@ -43,7 +49,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | A certificate expires in fewer than `cert_crit_days` days (default 3), or has expired | crit |
 | Disabled hosts | never a problem (shown as `DISABLED`) |
 | NPM not reachable | the source is `failed`: an unknown problem, the last data stays on screen with its age |
-| Wrong user or password | `auth failed`, not retried quickly |
+| Wrong user or password, or the user may not view hosts or certificates (HTTP 403) | `auth failed`, not retried quickly |
 
 Certificates are all certificates NPM holds, including ones no host uses.
 
