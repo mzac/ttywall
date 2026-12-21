@@ -11,7 +11,7 @@ import time
 from typing import Any, Mapping
 
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
-from ttywall.plugins._common import C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, C_CYAN, C_BLUE, bar, fmt_num, notice
+from ttywall.plugins._common import spark, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, C_CYAN, C_BLUE, bar, fmt_num, notice
 
 SEVERITY_DEFAULTS = {"grid_outage": "crit", "battery_low": "warn", "battery_critical": "crit"}
 SEVERITY_TITLES = {"grid_outage": "Grid outage", "battery_low": "Battery below the low level",
@@ -47,6 +47,7 @@ ENTITY_OPTS = {**POWER_OPTS, **ENERGY_OPTS, **OTHER_OPTS}
 # sources start side by side: the Home Assistant source may need a moment for its first states, so "no values yet"
 # becomes a grey problem only when nothing has arrived this long after the start
 START_GRACE_S = 60.0
+SPARK_KEEP = 240  # points of a power series kept in the facts (a widget shows as many as it is wide)
 
 
 def _num(v: Any) -> float | None:
@@ -128,6 +129,20 @@ class EnergyPlugin(Plugin):
             return None
         return v * units[unit]
 
+    def _series(self, ctx: Context, opt: str, sign: int) -> list[float]:
+        """The sparkline series of a mapped entity, in W (kW converted by the entity's unit); [] = none or unknown unit."""
+        ent = ctx.config.get(opt)
+        if not ent:
+            return []
+        src, base = ctx.config["source"], f"entity/{ent}/"
+        raw = ctx.fact(src, base + "spark")
+        unit = str(ctx.fact(src, base + "unit", "w") or "w").strip().lower()
+        if not isinstance(raw, (list, tuple)) or unit not in POWER_UNITS:
+            return []
+        k = POWER_UNITS[unit] * sign
+        vals = [_num(v) for v in raw]
+        return [round(v * k, 1) for v in vals if v is not None][-SPARK_KEEP:]
+
     def read_all(self, ctx: Context) -> dict[str, Any]:
         cfg = ctx.config
         out: dict[str, Any] = {}
@@ -206,6 +221,13 @@ class EnergyPlugin(Plugin):
             facts["self_sufficiency_pct"] = round(min(100.0, max(0.0, (ld - imp) / ld * 100.0)), 1)
         if pvd and pvd > 0 and r.get("export_today") is not None:
             facts["self_consumption_pct"] = round(min(100.0, max(0.0, (pvd - r["export_today"]) / pvd * 100.0)), 1)
+
+        # sparklines: the series the Home Assistant source keeps for the sensors (None when it keeps none)
+        for key, opt, sign in (("pv", "pv", 1), ("load", "load", 1), ("grid", "grid", -1 if cfg.get("grid_invert") else 1),
+                               ("battery", "battery_power", -1 if cfg.get("battery_invert") else 1)):
+            ser = self._series(ctx, opt, sign)
+            if ser:
+                facts[f"{key}_spark"] = ser
 
         # problems
         outage = None
@@ -389,4 +411,33 @@ class TodayWidget:
             canvas.text(0, y, f"Self-sufficient {fmt_num(ss)}%", C_GREEN if ss >= 50 else C_GREY)
 
 
-EnergyPlugin.widgets = {"flow": FlowWidget, "today": TodayWidget}
+class PowerWidget:
+    """Sparklines of solar, house, grid and battery power over the last samples, with the current signed value.
+    Rows appear for the series the source has (Home Assistant history, or the samples a direct source keeps)."""
+
+    size_hints = SizeHints((30, 3), (60, 8), None, "both")
+    ROWS = (("Solar", "pv", C_YELLOW), ("House", "load", C_WHITE), ("Grid", "grid", C_CYAN), ("Battery", "battery", C_GREEN))
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        self.options = dict(options or {})
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        rows = [(n, k, fg) for n, k, fg in self.ROWS if isinstance(f.get(f"{k}_spark"), list)
+                and len(f[f"{k}_spark"]) >= 2]
+        if not f.get("has_data") or not rows:
+            notice(canvas, view, "no power history yet")
+            return
+        name_w, val_w = 7, 7
+        for y, (name, k, fg) in enumerate(rows[: canvas.h]):
+            canvas.text(0, y, name, C_WHITE)
+            cur = _num(f.get(f"{k}_w"))
+            # signed, like the facts: grid below 0 = export, battery below 0 = discharging
+            val = ("-" if cur is not None and round(cur) < 0 else "") + fmt_w(cur)
+            canvas.text(max(name_w, canvas.w - val_w), y, val.rjust(val_w), fg, bold=True)
+            sw = canvas.w - name_w - val_w - 2
+            if sw >= 3:
+                spark(canvas, name_w + 1, y, sw, f[f"{k}_spark"], fg, unit="W")
+
+
+EnergyPlugin.widgets = {"flow": FlowWidget, "today": TodayWidget, "power": PowerWidget}
