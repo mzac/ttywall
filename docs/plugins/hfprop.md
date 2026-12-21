@@ -14,6 +14,15 @@ personal is read, stored or sent. Documents with a DOCTYPE or entity declaration
 None. The ttywall host must reach `https://www.hamqsl.com` (or the mirror in `url`). A 401/403 is an ordinary failure,
 never `auth failed`.
 
+```yaml
+sources:
+  - id: hfprop
+    type: hfprop
+    warn_kp: 5        # optional: K 5 (a G1 storm) and up is a warning
+    warn_xray: M5     # optional: an R2 radio blackout and up is a warning
+    crit_xray: X1
+```
+
 ## Request rate
 
 Default interval one hour, one request per poll. The feed changes about every three hours; HAMQSL asks for no more

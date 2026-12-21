@@ -16,13 +16,13 @@ from typing import Any, Callable, Mapping
 from xml.parsers import expat
 
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
-from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, ProblemsWidget, draw_table, meter_row, notice,
-                                     read_capped)
+from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, Cell, ProblemsWidget,
+                                     draw_table, meter_row, notice, read_capped)
 
 MAX_BYTES = 200_000
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 QUALITY = {"poor": 0, "fair": 1, "good": 2}
-QUALITY_FG = {0: 1, 1: 3, 2: 2}  # red, yellow, green
+QUALITY_FG = {0: C_RED, 1: C_YELLOW, 2: C_GREEN}
 BAND_RE = re.compile(r"^[0-9]{1,3}m(-[0-9]{1,3}m)?$")
 XRAY_RE = re.compile(r"^([ABCMX])([0-9]{1,2}(?:\.[0-9])?)$")
 XRAY_BASE = {"A": 1e-8, "B": 1e-7, "C": 1e-6, "M": 1e-5, "X": 1e-4}
