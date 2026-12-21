@@ -176,6 +176,8 @@ async def test_golden_frames(pg):
     view = view_of(snap, NOW)
     check_golden("cnpg_summary", SummaryWidget(), view)
     check_golden("cnpg_clusters", ClustersWidget(), view)
+    old = next(r for r in snap.facts["clusters"] if r["name"] == "pg-old")
+    assert old["why"] == "WAL archiving failing"  # the PHASE column shows it instead of the healthy phase
     check_golden("cnpg_problems", ProblemsWidget(), view)
     empty = view_of(type(snap)(items=(), facts={"clusters": [], "cluster_count": 0}), NOW)
     check_golden("cnpg_empty", ClustersWidget(), empty)

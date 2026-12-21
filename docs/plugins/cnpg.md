@@ -71,7 +71,7 @@ in `ignore_clusters` (patterns with `*` and `?` matched against `name` and `name
 | Widget | Shows |
 |---|---|
 | `summary` | KPI blocks: clusters (healthy or unhealthy), instances ready of desired, clusters without a primary. Renders from 40x8 |
-| `clusters` | A table of clusters, the worst first: ready/desired instances, primary pod, phase |
+| `clusters` | A table of clusters, the worst first: ready/desired instances, primary pod, phase (or, when the phase is healthy, what is wrong, such as `WAL archiving failing`) |
 | `problems` | The problems this source raises |
 
 ## Not built

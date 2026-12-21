@@ -253,7 +253,7 @@ class CnpgPlugin(Plugin):
             items.append(Item(key, title, level, detail, since if level is not Severity.OK else None,
                               labels={"kind": "cluster", "namespace": ns, "phase": phase}))
             rows.append({"name": title, "phase": phase, "ready": ready, "desired": desired, "primary": primary,
-                         "hibernated": hibernated, "level": level.name.lower()})
+                         "hibernated": hibernated, "level": level.name.lower(), "why": _txt(", ".join(why), 120)})
         for k in [k for k in self._since if k.removeprefix("grace/") not in seen]:
             del self._since[k]
         rows.sort(key=lambda r: ({"crit": 0, "warn": 1, "info": 2}.get(r["level"], 3), r["name"]))
@@ -319,8 +319,18 @@ class ClustersWidget:
             fg = _FG.get(c.get("level"), C_WHITE)
             rows.append([c["name"], Cell(f"{c['ready']}/{c['desired']}", fg if c["ready"] < c["desired"] else C_WHITE),
                          Cell(c.get("primary") or "none", fg if not c.get("primary") else C_WHITE),
-                         Cell("hibernated" if c.get("hibernated") else c.get("phase") or "", fg)])
+                         Cell(_state_text(c), fg)])
         draw_table(canvas, CLUSTER_COLUMNS, rows)
+
+
+def _state_text(c: Mapping[str, Any]) -> str:
+    """The PHASE column: the phase, or the reason when the phase is healthy but something else is wrong."""
+    if c.get("hibernated"):
+        return "hibernated"
+    phase = str(c.get("phase") or "")
+    if c.get("level") != "ok" and c.get("why") and phase.lower() == HEALTHY_PHASE:
+        return str(c["why"])
+    return phase
 
 
 CnpgPlugin.widgets = {"summary": SummaryWidget, "clusters": ClustersWidget, "problems": ProblemsWidget}
