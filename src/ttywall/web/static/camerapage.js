@@ -605,7 +605,7 @@
     dom.captions = el('input', { type: 'checkbox', 'aria-label': 'captions' }); dom.captions.checked = true;
     dom.sharpen = el('input', { type: 'checkbox', 'aria-label': 'sharpen' });
     dom.video = el('input', { type: 'checkbox', 'aria-label': 'smooth video' });
-    dom.video.addEventListener('change', function () { pageGfx.video = dom.video.checked; setIntervalLimits(); });
+    dom.video.addEventListener('change', function () { pageGfx.video = dom.video.checked; setIntervalLimits(); drawSelected(); });  // the cameras' own interval fields follow
     function setIntervalLimits() { var v = dom.video.checked; dom.interval.min = v ? '0.1' : '0.5'; dom.interval.step = v ? '0.1' : '0.5'; }
     [dom.fit, dom.interval, dom.captions, dom.sharpen, dom.video].forEach(function (n) { n.addEventListener('input', changed); n.addEventListener('change', changed); });
     dom.layout.addEventListener('change', function () { layoutChanged(); changed(); });
@@ -650,7 +650,7 @@
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Page' }), el('p', { 'class': 'actions' }, [
       field('Layout', dom.layout), field('Fit', dom.fit), field('Interval (s)', dom.interval),
       el('label', {}, [dom.captions, ' captions']), el('label', {}, [dom.sharpen, ' sharpen']),
-        el('label', { title: 'One camera only: allows an interval from 0.1 s (up to 10 pictures a second). Raise the display fps and bandwidth to use it.' }, [dom.video, ' smooth video'])])]));
+      el('label', { title: 'One camera only: allows an interval from 0.1 s (up to 10 pictures a second). Raise the display fps and bandwidth to use it.' }, [dom.video, ' smooth video'])])]));
     root.appendChild(dom.custom);
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Available cameras' }), el('p', {}, [fl]), dom.avail]));
     dom.legend = el('legend', { text: 'On this page, in order' });
