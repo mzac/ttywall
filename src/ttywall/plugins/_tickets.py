@@ -312,7 +312,7 @@ class TicketsWidget:
         self.only = o.get("only") if o.get("only") in ("all", "problems", "unassigned") else "all"
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
-        items = [i for i in view.items if i.labels.get("kind") in ("ticket", "pr")]
+        items = [i for i in view.items if i.labels.get("kind") in ("ticket", "pr", "alert")]
         if self.queue:
             items = [i for i in items if i.labels.get("queue") == self.queue]
         if self.only == "problems":
