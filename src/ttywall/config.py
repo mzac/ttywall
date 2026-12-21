@@ -781,7 +781,7 @@ class DisplayConfig:
     motion: bool = True  # #562: pixel boxes that ask for it animate on this graphics display; off = still frames
     lock_vt: bool = False  # #272: the client refuses VT switching (Ctrl-Alt-Fn); off = a login prompt stays reachable
     bell: str = "off"  # #135: off | once (rings when a problem turns crit) | repeat (and again until ack)
-    bell_pattern: tuple[int, int, int] = (3, 60, 10)  # #543: (BELs per ring, seconds between repeats, rings per episode)
+    bell_pattern: tuple[int, int, int] = BELL_PATTERN_DEFAULT  # #543: (BELs per ring, seconds between repeats, rings per episode)
     bell_quiet: tuple[int, int, str] | None = None  # #256: (from, to minutes after midnight, "off" | "once"); None = no quiet hours
     keyboard: KeyboardConfig = field(default_factory=KeyboardConfig)  # 17.8
     screensaver: ScreensaverConfig = field(default_factory=ScreensaverConfig)  # #89
