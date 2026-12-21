@@ -245,7 +245,7 @@
         // settings of this camera (core/camentry.py): empty = the page's value
         var lab = el('input', { type: 'text', maxlength: 60, 'aria-label': 'label of ' + label(s), 'data-nodirty': true, placeholder: c ? c.label : '' }); lab.value = set.label || '';
         lab.addEventListener('input', function () { set.label = lab.value; changed(); });
-        var iv = el('input', { type: 'number', min: 0.5, max: 60, step: 0.5, 'aria-label': 'interval of ' + label(s), placeholder: 'page' }); iv.value = set.interval == null ? '' : set.interval;
+        var iv = el('input', { type: 'number', min: pageGfx.video ? 0.1 : 0.5, max: 60, step: pageGfx.video ? 0.1 : 0.5, 'aria-label': 'interval of ' + label(s), placeholder: 'page' }); iv.value = set.interval == null ? '' : set.interval;
         iv.addEventListener('input', function () { set.interval = num(iv.value); changed(); });
         var fit = selectOf([['', 'as the page'], ['fit', 'fit'], ['fill', 'fill']], set.fit || '', 'fit of ' + label(s));
         fit.addEventListener('change', function () { set.fit = fit.value || null; changed(); });
@@ -688,6 +688,8 @@
         if (isCustom()) placeAll();
         dom.fit.value = pageGfx.fit || 'fit';
         dom.interval.value = pageGfx.interval == null ? '' : pageGfx.interval;
+        // #283: a page with video: true (YAML/import) may go down to 0.1 s
+        dom.interval.min = pageGfx.video ? '0.1' : '0.5'; dom.interval.step = pageGfx.video ? '0.1' : '0.5';
         dom.captions.checked = pageGfx.captions !== false; dom.sharpen.checked = !!pageGfx.sharpen;
         [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen, dom.gc, dom.gr, dom.where, dom.half, fl].forEach(function (n) { n.disabled = locked && n !== fl; });
         histButtons();

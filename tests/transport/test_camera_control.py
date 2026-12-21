@@ -656,3 +656,29 @@ def test_custom_keys_are_never_cut_by_the_default_f_keys():
     sent = K.keys_for(K.OPERATE, chooser=True, custom=custom)
     assert len(sent) == K.MAX_SEND and set(custom) <= set(sent)
     assert set(K.FKEY_DEFAULTS) <= set(K.keys_for(K.OPERATE, chooser=True))
+
+
+# ---- #283: video pages -----------------------------------------------------------------------------------------------
+
+def test_video_page_reaches_the_hub_and_keeps_its_label_everywhere(rig):
+    from ttywall.render.layout import render_page
+    from ttywall.render.term import XTERM
+    from ttywall.render.widgets import HeaderInfo
+
+    conf = cfg(cams=[{"camera": "cams/Gate", "label": "Gate live", "interval": 0.1}], g={"video": True, "layout": "auto",
+                                                                                          "interval": 0.2})
+    r = rig(conf)
+    assert ("cams", "Gate", 0.1) in r.hub.wanted                     # the entry's interval, not clamped to 0.5
+    assert "Gate live" in camctl.options(r.reg.config, r.store, "d1")  # the select keeps the page's label
+    r.store.pages = conf.pages
+    info = HeaderInfo(display_id="d1", page_name="cams", page_index=0, page_count=2, now=NOW, timezone="UTC",
+                      connected_since=None, screen_on=True)
+    text = "\n".join(render_page(r.store, "cams", 60, 12, XTERM, 0, info).text_lines())
+    assert "[camera Gate live]" in text                               # the text version lists it too
+
+
+def test_video_page_interval_without_an_own_one(rig):
+    r = rig(cfg(cams=["cams/Gate"], g={"video": True, "layout": "auto", "interval": 0.2}))
+    assert ("cams", "Gate", 0.2) in r.hub.wanted
+    with pytest.raises(ConfigError, match="video"):
+        cfg(cams=["cams/Gate"], g={"interval": 0.2})
