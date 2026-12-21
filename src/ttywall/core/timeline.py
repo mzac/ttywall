@@ -227,3 +227,56 @@ def bucket_levels(segs: Iterable[tuple[float, float, int]], start: float, step: 
             if RANK[lv] > RANK[out[i]]:
                 out[i] = lv
     return out
+
+
+# ---- annotations (acks, mutes, schedule boundaries) ---------------------------------------------
+
+ACK, MUTE, UNMUTE, SCHED = "ack", "mute", "unmute", "sched"
+KINDS = (ACK, MUTE, UNMUTE, SCHED)
+MAX_NOTES = 200
+
+
+class Annotations:
+    """Marks on the timeline: when ttywall's own acknowledgements, a mute (start and end) and schedule boundaries
+    happened. Entries are ``[ts, kind, source]`` (``source`` only for acks; no problem text, no names of people or
+    displays), oldest first, at most ``MAX_NOTES`` and ``RETENTION`` old, saved in the runtime state. A mute's end is
+    recorded when it is set (a future time) and moved to now when it is lifted early."""
+
+    def __init__(self, limit: int = MAX_NOTES) -> None:
+        self._limit = limit
+        self._n: list[list[Any]] = []
+
+    def add(self, ts: float, kind: str, source: str = "", now: float | None = None) -> bool:
+        if kind not in KINDS or not _num(ts):
+            return False
+        e = [round(ts), kind, source[:100]]
+        if e in self._n:  # one mark per boundary, however many displays or properties it set
+            return False
+        self._n.append(e)
+        self._n.sort(key=lambda x: x[0])
+        del self._n[:max(0, len(self._n) - self._limit)]
+        if now is not None:
+            self._n = [x for x in self._n if x[0] >= now - RETENTION]
+        return True
+
+    def end_mute(self, now: float) -> None:
+        """A mute lifted early (or replaced): its recorded end, still in the future, moves to ``now``."""
+        fut = [x for x in self._n if x[1] == UNMUTE and x[0] > now]
+        for x in fut:
+            self._n.remove(x)
+        if fut:
+            self.add(now, UNMUTE)
+
+    def between(self, start: float, end: float) -> list[tuple[float, str, str]]:
+        return [(float(t), k, s) for t, k, s in self._n if start <= t <= end]
+
+    def to_doc(self) -> list[list[Any]]:
+        return [list(x) for x in self._n]
+
+    def load(self, doc: Any) -> None:
+        if not isinstance(doc, list):
+            return
+        for e in doc[-self._limit:]:
+            if isinstance(e, (list, tuple)) and len(e) == 3 and _num(e[0]) and e[1] in KINDS and isinstance(e[2], str):
+                self._n.append([round(e[0]), e[1], e[2][:100]])
+        self._n.sort(key=lambda x: x[0])

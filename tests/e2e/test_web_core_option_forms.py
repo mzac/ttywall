@@ -43,6 +43,10 @@ def test_core_option_forms(base, size, name):  # noqa: F811
             o = json.loads(pg.locator(OPT).first.input_value())
             assert o == {"sources": ["a", {"source": "b", "label": "BEE"}], "hours": 48, "uptime": False, "target": 99.5}, o
             assert pg.locator("#f-sources").input_value() == 'a\n{"source":"b","label":"BEE"}'
+            pg.select_option("#f-objects", "true")
+            pg.select_option("#f-annotations", "true")
+            o = json.loads(pg.locator(OPT).first.input_value())
+            assert o["objects"] is True and o["annotations"] is True, o
             shot(pg, "timeline-form-" + name)
             assert pg.errors == [], pg.errors
             ctx.close()

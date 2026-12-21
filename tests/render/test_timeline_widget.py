@@ -330,3 +330,49 @@ def test_saves_on_transitions_only_and_gone_objects_age_out(tmp_path, monkeypatc
     clk.advance(TL.RETENTION + 60)
     s.tick()
     assert TL.objects_of(s.object_timeline, "k8s") == []  # aged out and forgotten: its place is free again
+
+
+def test_annotations_row_marks_ack_mute_and_schedule():
+    s = mk_store()
+    now = s.clock()
+    s.annotations.add(now - 10 * H, TL.SCHED)
+    s.annotations.add(now - 5.5 * H, TL.ACK, "k8s")
+    s.annotations.add(now - 3 * H, TL.ACK, "other")  # not a listed source: left out
+    s.annotations.add(now - 8 * H, TL.MUTE)
+    s.annotations.add(now - 7 * H, TL.UNMUTE)
+    _, lines = draw(s, {"annotations": True, "sources": ["k8s", "net"]}, 60, 6)
+    assert lines[1].startswith("notes")
+    assert sorted(ch for ch in lines[1][5:] if ch in "AMmS") == ["A", "M", "S", "m"]
+    assert lines[2].startswith("K8S")
+    _, off = draw(s, {"sources": ["k8s", "net"]}, 60, 6)
+    assert off[1].startswith("K8S")
+    _, small = draw(s, {"annotations": True}, 40, 3)  # no room for a notes row: it is left out
+    assert not small[1].startswith("notes")
+
+
+def test_store_records_acks_mutes_and_schedule_boundaries(tmp_path):
+    clk = FakeClock(T0)
+    p = tmp_path / "state.json"
+    s = Store(path=p, clock=clk)
+    s.register_source("a", 60, widgets={})
+    pub(s, "a", Severity.CRIT)
+    key = s.problems()[0].key
+    s.ack(key)
+    s.mute(10)
+    clk.advance(120)
+    s.unmute()  # lifted early: the recorded end moves to now
+    s.annotate(T0 + 60, "sched")
+    s.annotate(T0 + 60, "sched")  # the same boundary of another display: one mark
+    notes = s.annotations.between(T0 - 1, T0 + 3600)
+    assert [(k, src) for _, k, src in notes] == [("ack", "a"), ("mute", ""), ("sched", ""), ("unmute", "")]
+    assert notes[-1][0] == T0 + 120
+    s.save()
+    s2 = Store(path=p, clock=FakeClock(T0 + 200))
+    assert s2.annotations.between(T0 - 1, T0 + 3600) == notes
+    t = TL.Annotations(limit=5)
+    for i in range(20):
+        t.add(float(i), TL.SCHED)
+    assert len(t.to_doc()) == 5
+    t.load("junk")
+    t.load([[1, "bogus", ""], "x", [2, "ack", 3]])
+    assert len(t.to_doc()) == 5
