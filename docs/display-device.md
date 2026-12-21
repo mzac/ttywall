@@ -444,8 +444,8 @@ page costs next to nothing). Limits per display (Displays > Settings, or `fps` a
 | `motion` | `true` | `true`, `false` | Pixel boxes that ask for it (plugin API 1.12 `pixel_motion`) animate; `false` shows still frames. Also an MQTT switch "Pixel motion" |
 
 The server also lowers the rate by itself when a picture takes too long to render or the client acknowledges slowly
-(down to 5 fps) and recovers slowly. Animation of pixel boxes stops first (full, then half, then still frames) before the rate is lowered, and comes back after a minute of calm (`ttywall_gfx_motion`, 1, 0.5 or 0). `GET /metrics` has `ttywall_gfx_frames_total`, `ttywall_gfx_skipped_total`,
-`ttywall_gfx_bytes_total`, `ttywall_gfx_render_seconds_total` and `ttywall_gfx_active` per display; the Displays page
+(down to 5 fps) and recovers slowly. While the server spends more than a fifth of a core on the pictures, delta pictures are compressed at zlib level 1 (about 2.3 times faster, about a third more bytes; the picture is the same), and a sweeping radar that has to slow down logs a hint to set `sweep: false` for that display. The beam angle always follows the clock: a slow server moves it in larger steps, never slower. Animation of pixel boxes stops first (full, then half, then still frames) before the rate is lowered, and comes back after a minute of calm (`ttywall_gfx_motion`, 1, 0.5 or 0). `GET /metrics` has `ttywall_gfx_frames_total`, `ttywall_gfx_skipped_total`,
+`ttywall_gfx_bytes_total`, `ttywall_gfx_render_seconds_total`, `ttywall_gfx_fps` (the rate the pump aims for now) and `ttywall_gfx_active` per display; the Displays page
 shows the live numbers. Rendering uses at most one core of the server (a worker thread shared by all displays), about
 10 to 15 ms per 1080p picture on a desktop CPU, and several times that on a Raspberry Pi: a server on a Pi 4 should
 use a lower `fps` or a smaller picture.

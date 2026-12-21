@@ -74,8 +74,8 @@ def encode(seq: int, cur: Image.Image, rects: list[Rect], key: bool, level: int 
         co = zlib.compressobj(level)
         parts = [P_HDR.pack(seq & 0xFFFFFFFF, flags, ENC_IDX8Z, len(grp))]
         parts += [RECT.pack(*r) for r in grp]
-        for x, y, w, h in grp:
-            parts.append(co.compress(cur.crop((x, y, x + w, y + h)).tobytes()))
+        raw = b"".join([cur.crop((x, y, x + w, y + h)).tobytes() for x, y, w, h in grp])
+        parts.append(co.compress(raw))
         parts.append(co.flush())
         msgs.append(b"".join(parts))
     return msgs
@@ -97,15 +97,16 @@ class PictureEncoder:
         """A picture covering everything (after ``G on``, on ``R``, on a palette change)."""
         return self._send(cur, [(0, 0, *cur.size)], True)
 
-    def delta(self, cur: Image.Image) -> list[bytes]:
+    def delta(self, cur: Image.Image, level: int | None = None) -> list[bytes]:
         """Only what changed since the last picture sent; an empty list when nothing did (no seq used). A first
-        picture, or one of another size, goes as a key picture."""
+        picture, or one of another size, goes as a key picture. ``level`` overrides the zlib level for this picture
+        (a slow server asks for 1: about 2.3 times faster than 6, about a third larger on a sweeping radar, #174)."""
         if self.prev is None or self.prev.size != cur.size:
             return self.key(cur)
         rects = dirty_rects(self.prev, cur)
-        return self._send(cur, rects, False) if rects else []
+        return self._send(cur, rects, False, level) if rects else []
 
-    def _send(self, cur: Image.Image, rects: list[Rect], key: bool) -> list[bytes]:
+    def _send(self, cur: Image.Image, rects: list[Rect], key: bool, level: int | None = None) -> list[bytes]:
         self.seq = (self.seq + 1) & 0xFFFFFFFF
         self.prev = cur
-        return encode(self.seq, cur, rects, key, self.level)
+        return encode(self.seq, cur, rects, key, self.level if level is None else level)

@@ -440,3 +440,15 @@ def test_a_layer_without_moving_boxes_lowers_the_rate_at_once(caplog):
     with caplog.at_level("WARNING", logger="ttywall.gfx"):
         p._adapt()
     assert p.scene.scale == 1.0 and p.fps == 10.0 and "pixel motion" not in caplog.text
+
+
+async def test_deltas_use_the_fast_zlib_level_only_when_the_server_is_short_of_cpu():
+    s, p = pump()
+    seen = []
+    orig = p._enc.delta
+    p._enc.delta = lambda img, level=None: (seen.append(level), orig(img, level))[1]
+    p._work(0.0, True)                   # key picture
+    for t, load in ((1.0, 0.01), (2.0, 0.9)):
+        p._load = load
+        p._work(t, False)
+    assert seen == [None, 1]

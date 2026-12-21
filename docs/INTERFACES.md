@@ -1267,7 +1267,7 @@ widget (step 2, section 17.1).
   `effective.motion` in the API; `PUT /displays/{id}/assignment {"motion": false}`) turns it off for the display. The pump
   (`transport/gfxpump.py`) steps `scene.motion_scale` 1 -> 0.5 -> 0 when it is overloaded while some box asks for motion (`LayerScene.wants_motion`) (load over budget, slow acks, or
   bandwidth cap spent) BEFORE it lowers the picture rate, logs it, and brings it back one step after 60 s of calm; metric
-  `ttywall_gfx_motion{display}` (1, 0.5, 0). Text displays, the mirror and `/view` never move.
+  `ttywall_gfx_motion{display}` (1, 0.5, 0), `ttywall_gfx_fps{display}` (the rate aimed for). Delta pictures use zlib level 1 (`PictureEncoder.delta(cur, level)`) while the pump's load is above `SLOW_LOAD` (#174); `BUDGET` is 0.4 of a core. Text displays, the mirror and `/view` never move.
 - **`render/cells.py`**: `PixelMark(index, widget, view, env, token, x, y, w, h)` (interior in cells) and
   `Grid.pixel_marks` (copied by `Grid.copy`). **`render/layout.py`**: `render_page(..., pixels: PixelEnv | None)`: with it a
   pixel box whose widget returns a token leaves its interior blank and appends a mark; interiors smaller than 4x2 cells

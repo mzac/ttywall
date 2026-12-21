@@ -33,7 +33,9 @@ MIN_FPS, MAX_FPS, FPS_FLOOR = 1.0, 30.0, 5.0
 ACK_TIMEOUT = 10.0                # an ack that never comes (with an empty write queue) reopens the window with a key picture
 ADAPT_EVERY = 2.0                 # seconds between rate decisions
 MOTION_CALM = 60.0                # seconds without overload before animation steps back up (#562)
-BUDGET = 0.5                      # share of one core the pump may use (render + diff + encode)
+BUDGET = 0.4                      # share of one core the pump may use (render + diff + encode)
+FAST_LEVEL = 1                    # zlib level of delta pictures while the server is short of CPU (#174)
+SLOW_LOAD = 0.5 * BUDGET          # above this share of the budget the deltas use FAST_LEVEL
 
 _pool: ThreadPoolExecutor | None = None
 
@@ -124,6 +126,7 @@ class GfxPump:
         self._calm_since = clock()
         self._motion_calm_since = clock()
         self._capped_seen = 0
+        self._hinted = False                 # the "sweep: false" hint is logged once
         self.motion = 1.0                    # animation step the pump allows (the scene's motion_scale)
         self._set_motion(1.0, log_it=False)
 
@@ -303,7 +306,13 @@ class GfxPump:
         # event loop only change the scene, so they wait for the render but not for the encoding
         if key:
             self._enc.reset()
-        msgs = self._enc.key(img) if key else self._enc.delta(img)
+        if key:
+            msgs = self._enc.key(img)
+        elif self.truecolour:
+            msgs = self._enc.delta(img)
+        else:
+            # a server short of CPU trades bandwidth for time: level 1 is about 2.3 times faster than 6 (#174)
+            msgs = self._enc.delta(img, FAST_LEVEL if self._load > SLOW_LOAD else None)
         return msgs, pal, time.perf_counter() - t0
 
     # ---- rate ------------------------------------------------------------------------------------------------
@@ -353,7 +362,13 @@ class GfxPump:
             self._set_motion(1.0 if self.motion >= 0.5 else 0.5)
         if overloaded:
             self._calm_since = now
+            cost = self._load / self.fps                     # smoothed seconds of work per picture
             self.fps = max(floor, self.fps / 2)
+            if self.fps < self.base_fps and not self._hinted and getattr(self.scene, "sweeping", False):
+                self._hinted = True
+                log.warning("graphics of display %s: the server needs %.0f ms per picture, the sweep runs at %.1f fps; "
+                            "'sweep: false' for this display (or a lower fps) saves CPU", getattr(getattr(self.session, "row", None), "id", "?"),
+                            cost * 1000.0, self.fps)
         elif now - self._calm_since > 10.0 and self.fps < self.base_fps and self._load < BUDGET / 2 \
                 and self._rtt < period_ms:
             self._calm_since = now
