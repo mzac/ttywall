@@ -120,6 +120,8 @@ class ChatPlugin(Plugin):
 
     def __init__(self) -> None:
         self.now = time.time
+        self._last: dict[str, list[Msg]] = {}  # per channel, the last answer (memory only)
+        self._turn = 0
 
     # ---- what a service adapter provides ---------------------------------------------------------------------
 
@@ -166,10 +168,36 @@ class ChatPlugin(Plugin):
         facts: dict[str, Any] = {}
         total = mention_total = 0
         used: set[str] = set()
+        # every channel is checked to be a channel (never a direct message), even when a title is given
+        titles = {line.id: await self.channel_title(ctx, line.id) for line in lines}
+        shows = {line.id: "counts" if "counts" in (mode, line.show) else "text" for line in lines}
+        # the history requests start at another channel on every poll, so a service that rate-limits the method
+        # (Slack outside the Marketplace) still refreshes every channel in turn; a rate-limited channel keeps its
+        # last answer, and only when no channel answers does the poll fail
+        start = self._turn % len(lines)
+        self._turn += 1
+        fetched: dict[str, list[Msg]] = {}
+        error: ConnectionError | None = None
+        for line in lines[start:] + lines[:start]:
+            try:
+                # counts mode: authors are never looked up (the text is dropped below anyway)
+                fetched[line.id] = await self.history(ctx, line.id, limit, now - max_age,
+                                                      "hidden" if shows[line.id] == "counts" else names)
+            except ConnectionError as e:
+                error = error or e
+        if error is not None and not fetched:
+            raise error
         for line in lines:
-            title = line.title or await self.channel_title(ctx, line.id)
-            show = "counts" if "counts" in (mode, line.show) else "text"
-            msgs = await self.history(ctx, line.id, limit, now - max_age, names)
+            if line.id in fetched:  # counts mode: the kept copy holds no text, only the matched word
+                self._last[line.id] = fetched[line.id] if shows[line.id] == "text" else [
+                    Msg(m.id, m.ts, "", next((w for w in words if w in m.text.lower()), ""))
+                    for m in fetched[line.id]]
+        for k in set(self._last) - set(titles):
+            del self._last[k]
+        for line in lines:
+            title = line.title or titles[line.id]
+            show = shows[line.id]
+            msgs = fetched[line.id] if line.id in fetched else self._last.get(line.id, [])
             msgs = sorted((m for m in msgs if now - max_age <= m.ts <= now + 300), key=lambda m: m.ts)[-limit:]
             name = base = slug(title)
             n = 1
@@ -238,24 +266,32 @@ class FeedWidget:
             notice(canvas, view, "no messages")
             return
         multi = len({i.labels.get("channel") for i in its}) > 1 and not self.channel
+        # on a narrow box the author and channel are cut and wrapped lines start further left, so the text keeps
+        # at least half the width
+        who_w = min(AUTHOR_MAX, max(6, canvas.w // 4))
+        chan_w = min(12, max(4, canvas.w // 6))
         rows: list[list[tuple[str, int, bool]]] = []
         for i in its:
             lb = i.labels
             hit = bool(lb.get("mention"))
             age = fmt_age(view.now - float(lb.get("ts") or view.now)).rjust(4)
-            who = (lb.get("author") or "")[:AUTHOR_MAX]
+            who = (lb.get("author") or "")[:who_w]
             head = age + " "
             if multi:
-                head += "#" + (lb.get("channel") or "")[:12] + " "
+                head += "#" + (lb.get("channel") or "")[:chan_w] + " "
             if who:
                 head += who + ": "
             text = i.detail or i.title
-            width = max(8, canvas.w - len(head))
-            parts = textwrap.wrap(text, width, break_long_words=True) or [""]
+            indent = min(len(head), max(5, canvas.w // 3))
+            first = max(8, canvas.w - len(head))
+            parts = textwrap.wrap(text, first, break_long_words=True) or [""]
+            if len(parts) > 1:
+                parts = parts[:1] + (textwrap.wrap(" ".join(parts[1:]), max(8, canvas.w - indent),
+                                                   break_long_words=True) or [""])
             fg = SEV_FG.get(i.severity, C_WHITE) if hit else C_WHITE
             rows.append([(head, C_DIM, False), (parts[0], fg, hit)])
             for p in parts[1:]:
-                rows.append([(" " * len(head), C_DIM, False), (p, fg, hit)])
+                rows.append([(" " * indent, C_DIM, False), (p, fg, hit)])
         for y, row in enumerate(rows[-canvas.h:]):
             x = 0
             for s, fg, bold in row:

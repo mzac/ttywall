@@ -24,16 +24,18 @@ SKIP_SUBTYPES = {"channel_join", "channel_leave", "channel_topic", "channel_purp
 USER_CACHE = 500
 
 
-def slack_text(text: str, users: dict[str, str]) -> str:
-    """Slack's mrkdwn to plain text: mentions become ``@name``, links their label, entities decoded."""
+def slack_text(text: str, users: dict[str, str], names: str = "full") -> str:
+    """Slack's mrkdwn to plain text: mentions become ``@name`` (under the ``names`` privacy mode, ``@someone`` when
+    hidden), links their label, entities decoded."""
     def tok(m: re.Match[str]) -> str:
         body = m.group(1)
         if body.startswith("@"):
             uid = body[1:].split("|")[0]
-            return "@" + (body.split("|", 1)[1] if "|" in body else users.get(uid, uid))
+            name = body.split("|", 1)[1] if "|" in body else users.get(uid, "")
+            return "@" + ((person(name, names) if name else uid) if names != "hidden" else "someone")
         if body.startswith("!"):
             word = body[1:].split("|")[0]
-            return "@" + (word if word in ("here", "channel", "everyone") else (body.split("|")[-1] or "group"))
+            return "@" + (word if word in ("here", "channel", "everyone") else (body.split("|")[-1].lstrip("@") or "group"))
         if body.startswith("#"):
             return "#" + (body.split("|", 1)[1] if "|" in body else body[1:])
         return body.split("|", 1)[1] if "|" in body else "[link]"
@@ -107,11 +109,14 @@ class SlackPlugin(ChatPlugin):
     async def _user(self, ctx: Context, uid: str) -> str:
         if uid not in self._users:
             try:
-                u = (await self._get(ctx, "users.info", {"user": uid})).get("user") or {}
-                p = u.get("profile") or {}
-                name = p.get("display_name") or u.get("real_name") or u.get("name") or uid
+                u = (await self._get(ctx, "users.info", {"user": uid})).get("user")
+            except ConnectionError:  # rate limited or unreachable: the id for now, asked again next time
+                return clean(uid, 40)
             except ValueError:  # such as missing_scope: names are optional
-                name = uid
+                u = None
+            u = u if isinstance(u, dict) else {}
+            p = u.get("profile") if isinstance(u.get("profile"), dict) else {}
+            name = p.get("display_name") or u.get("real_name") or u.get("name") or uid
             if len(self._users) >= USER_CACHE:
                 self._users.clear()
             self._users[uid] = clean(name, 40)
@@ -140,5 +145,5 @@ class SlackPlugin(ChatPlugin):
             for m in sorted(mention_ids)[:10] if names != "hidden" else ():
                 await self._user(ctx, m)
             out.append(Msg(str(raw["ts"]), ts, person(str(who), names),
-                           clean(slack_text(text, self._users), TEXT_MAX)))
+                           clean(slack_text(text, self._users, names), TEXT_MAX)))
         return out

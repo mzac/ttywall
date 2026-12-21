@@ -23,6 +23,7 @@ class FakeSlack(FakeBase):
         self.status = 200
         self.raw: str | None = None
         self.users_error: str | None = None
+        self.history_budget: int | None = None  # history calls answered before 429 (a rate limit per method)
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and path in ("/api/conversations.history", "/api/conversations.info",
@@ -39,6 +40,10 @@ class FakeSlack(FakeBase):
         if self.error and request.path.endswith("history"):
             return web.json_response({"ok": False, "error": self.error})
         if request.path.endswith("history"):
+            if self.history_budget is not None:
+                if self.history_budget <= 0:
+                    return web.Response(status=429, headers={"Retry-After": "60"})
+                self.history_budget -= 1
             rows = [m for m in self.messages.get(q["channel"], []) if float(m["ts"]) >= float(q["oldest"])]
             rows.sort(key=lambda m: -float(m["ts"]))
             return web.json_response({"ok": True, "messages": rows[: int(q["limit"])]})

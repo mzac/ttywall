@@ -45,7 +45,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 Identical to the Slack plugin (see [slack.md](slack.md)): `channels` lines `ID | title=name show=counts`,
 `mentions`, `mention_severity`, `mention_for`, `max_age`, `limit`, `names`, `show`; items `msg/<channel>/<id>`
 and `channel/<id>`; facts `<channel>_messages`, `<channel>_mentions`, `messages`, `mentions`; widgets `feed` and
-`channels`. The channel title is the display name (or the `title=` you give). Author names are the user names.
+`channels`. The channel title is the display name (or the `title=` you give). Author names are the user names;
+`names` applies to authors only, an `@username` written in a post stays as written.
 
 ## Request rate
 

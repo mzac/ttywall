@@ -185,3 +185,49 @@ async def test_slack_secret_marker_leak_via_caplog_and_unreachable_clears(slack,
     snap = await run(slack_plugin(), slack, S, channels=CH, mentions=["nothing matches"])
     assert snap.facts["mentions"] == 0
     assert SL_TOKEN not in caplog.text
+
+
+async def test_slack_title_does_not_skip_the_direct_message_check(slack):
+    with pytest.raises(ValueError, match="direct messages"):
+        await run(slack_plugin(), slack, S, channels=["D01 | title=harmless"])
+
+
+async def test_slack_rate_limit_rotates_channels_and_keeps_last_answer(slack):
+    p = slack_plugin()
+    h = Harness(p, {"url": slack.url + "/api", "channels": CH, "mentions": ["@here"]}, S)
+    try:
+        slack.history_budget = 1  # one history call per poll, like Slack's limit outside the Marketplace
+        snap = await p.poll(h.ctx)
+        assert snap.facts["ops_messages"] == 3 and snap.facts["random_messages"] == 0
+        slack.history_budget = 1
+        snap = await p.poll(h.ctx)  # the next poll starts at the other channel; ops keeps its last answer
+        assert snap.facts["ops_messages"] == 3 and snap.facts["random_messages"] == 1
+        assert snap.facts["mentions"] == 1
+        slack.history_budget = 0
+        with pytest.raises(ConnectionError):  # no channel answers: the poll fails
+            await p.poll(h.ctx)
+    finally:
+        slack.history_budget = None
+        await h.sessions.close()
+
+
+async def test_slack_counts_mode_keeps_no_text_between_polls(slack):
+    p = slack_plugin()
+    h = Harness(p, {"url": slack.url + "/api", "channels": CH, "show": "counts", "mentions": ["@here"]}, S)
+    try:
+        await p.poll(h.ctx)
+        assert "db is down" not in repr(p._last) and "deploy" not in repr(p._last)
+        assert not [r for _, r in slack.requests if "users.info" in r]  # counts: no author lookups
+        slack.history_budget = 1
+        snap = await p.poll(h.ctx)  # ops comes from the kept copy: the match still counts
+        assert snap.facts["mentions"] == 1
+    finally:
+        slack.history_budget = None
+        await h.sessions.close()
+
+
+def test_slack_text_names_mode():
+    users = {"U1": "Alex Example"}
+    assert slack_text("<@U1> hi", users, "initials") == "@A.E. hi"
+    assert slack_text("<@U1> <@U2|Bo Sample>", users, "hidden") == "@someone @someone"
+    assert slack_text("<!subteam^S1|@oncall>", {}) == "@oncall"

@@ -7,8 +7,11 @@ problem so it flashes the wall. Read-only, in both senses: ttywall only sends `G
 joins a channel or marks anything read. Slack's Socket Mode (live push) is not used; the source polls.
 
 Privacy: a chat on a wall is visible to anyone in the room. Only the channels you list are read, direct messages
-and group chats are refused, message text is kept in memory only (never in `/metrics`, MQTT or logs), and
-`show: counts` (for all channels, or per channel) drops the text at once and keeps numbers only. Message text from
+and group chats are refused, message text is kept in memory only (never in `/metrics`, MQTT or logs; a matching
+message's problem is titled with the channel and the author, and that title is published like any problem's), and `show: counts` (for all
+channels, or per channel) drops the text at once, looks up no names and keeps numbers only. `names` also applies
+to people mentioned in a message (`<@U123>` becomes `@A.E.` with `initials`, `@someone` with `hidden`). A `title=`
+on a channel line does not skip the check that the id is a channel and not a direct message. Message text from
 Slack is untrusted: only printable characters are kept and long messages are cut.
 
 ## The account to create
@@ -61,8 +64,10 @@ per channel; Slack's read state is not available to a bot, so there are no unrea
 ## Request rate
 
 Per poll and channel: one `conversations.history` (limit at most 15) plus, once per channel and per new user, an
-`info` call (cached). Slack rate-limits `conversations.history` for apps outside the Marketplace to about one
-request per minute per workspace and method, so the default interval is 60 s: with several channels use a larger
-interval (a rate-limited poll fails and retries with back-off).
+`info` call (cached). Slack limits `conversations.history` much more tightly for some apps (commercially
+distributed apps outside the Marketplace: about one request per minute). The source copes: each poll starts at
+the next channel, a channel whose request is rate-limited keeps its last messages, and the poll only fails when no
+channel answers. Under such a limit each poll refreshes at least one channel, so with N channels a channel's
+messages are at most N polls old.
 
 Not built: Socket Mode, Discord, Matrix, IRC, threads, reactions, files, sending (needs an owner decision, #136).
