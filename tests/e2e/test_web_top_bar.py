@@ -223,7 +223,7 @@ def test_forced_password_change_has_no_menu(tmp_path, size):
             try:
                 ctx, pg = sign_in(br, url, size, "admin", "admin")
                 pg.wait_for_url(url + "password")
-                assert entries(pg) == []
+                assert entries(pg) == [] and pg.locator("nav").count() == 0
                 assert pg.locator(".navcount, .syswarn, #help-toggle, footer a").count() == 0
                 pg.click("#nav-toggle" if phone else "#usermenu > summary")
                 assert pg.is_visible("#logout") and pg.is_visible("#theme-toggle")

@@ -36,12 +36,12 @@
   {% endif %}
   {% if user %}
   <button type="button" id="nav-toggle" class="navtoggle" aria-expanded="false">Menu</button>
-  <nav class="mainnav" aria-label="Main">
+  {% if groups %}<nav class="mainnav" aria-label="Main">
     {% for group, entries in groups %}{% if not loop.first %}<span class="navsep" aria-hidden="true"></span>{% endif %}
     {% if groups|length > 1 %}<span class="navgrp">{{ group }}</span>{% endif %}
     {% for href, label in entries %}<a href="{{ href }}" data-entry="{{ label }}"{% if entry == label %} class="on" aria-current="page"{% endif %}>{{ label }}{% if label == "Problems" %} {{ problems_count() }}{% endif %}</a>
     {% endfor %}{% endfor %}
-  </nav>
+  </nav>{% endif %}
   {% endif %}
   {% if warn_count %}<a class="syswarn" href="./" title="{{ warn_count }} warning{{ '' if warn_count == 1 else 's' }} about this server: see Overview"><span aria-hidden="true">&#9888;</span> {{ warn_count }}<span class="sr"> warning{{ '' if warn_count == 1 else 's' }} about this server</span></a>{% endif %}
   {% if help %}<button type="button" id="help-toggle" class="help-toggle" aria-expanded="false" aria-controls="help-panel" aria-label="Help for this page" title="Help for this page">?</button>{% endif %}

@@ -1934,7 +1934,7 @@ A backup is one zip file, `ttywall-backup-<UTC time>.zip`, mode 0600:
 
 Scheduled backups sit on the same volume as the data. They protect against a bad change, a failed upgrade and
 a damaged database; they do not protect against losing the volume. For that: download them, pull them with an
-API token from a job, snapshot the volume, or rely on Home Assistant backups (16.4). The Status page warns when
+API token from a job, snapshot the volume, or rely on Home Assistant backups (16.4). The Overview page warns when
 the newest backup is older than two schedule periods.
 
 Separate from backups: **configuration export** (15.1) is readable YAML without users, keys or secrets, meant

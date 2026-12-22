@@ -1,4 +1,4 @@
-// Status page (#550): a source row opens a read-only dialog with what the source publishes now: state, last success,
+// Overview page (#550): a source row opens a read-only dialog with what the source publishes now: state, last success,
 // age, last error, interval, its items and facts (each with a filter) and series (sparkline). Data: GET api/v1/plugins/<id>/data.
 // Text goes through textContent only; links are relative (Home Assistant ingress); the edit link only shows for admins.
 (function () {

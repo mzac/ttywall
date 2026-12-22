@@ -598,7 +598,7 @@
     var byType = {}; types.forEach(function (t) { byType[t.type] = t; });
     var form = $('source-form'), box = $('source-form-box');
     var current = null;  // {mode: 'add'|'edit', type, id, src}
-    var editAtLoad = /^#(?:.*&)?edit=([^&]+)/.exec(location.hash || '');   // #edit=<id> (the Status page's source dialog): read before the sort rewrites the hash
+    var editAtLoad = /^#(?:.*&)?edit=([^&]+)/.exec(location.hash || '');   // #edit=<id> (the Overview page's source dialog): read before the sort rewrites the hash
 
     // the fact picker: one fact of a configured source, plus the name the entry needs; the line is added to the field
     function openFactPicker(btn) {

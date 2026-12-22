@@ -256,3 +256,12 @@ async def test_status_warns_on_plaintext_displays(env):
     env.ctx.config_getter = lambda: cfg
     assert any("Plaintext displays are allowed" in w for w in warnings(env.ctx))
     assert "Plaintext displays are allowed" in await (await env.client.get("/")).text()
+    # the top bar's chip (#755) counts the warnings on every page, for administrators only
+    n = len(warnings(env.ctx))
+    for path in ("/", "/problems"):
+        page = await (await env.client.get(path)).text()
+        assert 'class="syswarn"' in page and f'title="{n} warning' in page
+    env.add_user("vera", "viewer", "viewer-password-1")
+    await env.login("vera", "viewer-password-1")
+    page = await (await env.client.get("/problems")).text()
+    assert 'class="mainnav"' in page and "syswarn" not in page and 'href="settings"' not in page

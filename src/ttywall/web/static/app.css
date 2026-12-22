@@ -56,6 +56,7 @@ nav.partof a[aria-current] { color:var(--green); text-decoration:none; }
   header.topbar.open .navsep { display:none; }
   header.topbar.open .navgrp { display:block; color:var(--dim); font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; padding:.7rem .4rem .15rem; }
   header.topbar.open .syswarn { display:block; flex-basis:100%; padding:.3rem .6rem; }
+  header.topbar.open .syswarn .sr { position:static; width:auto; height:auto; clip:auto; }   /* "1 warning about this server" in words */
   header.topbar.open .help-toggle { display:block; flex-basis:100%; width:100%; height:auto; border-radius:4px; padding:.4rem; }
   header.topbar.open .help-toggle::after { content:" Help for this page"; font-weight:normal; }
   header.topbar.open details.usermenu { display:block; flex-basis:100%; margin:0; border-top:1px solid var(--line); }
@@ -645,7 +646,7 @@ button.info { border-radius:50%; width:1.3rem; height:1.3rem; min-width:0; paddi
   .info-tip { width:auto; max-width:100%; right:0; }
 }
 
-/* Status page: what a source publishes (#550) */
+/* Overview page: what a source publishes (#550) */
 button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; text-align:left; }
 .srcdata-facts { display:grid; grid-template-columns:max-content 1fr; gap:.15rem 1rem; margin:.5rem 0; }
 .srcdata-facts dt { color:var(--dim); } .srcdata-facts dd { margin:0; overflow-wrap:anywhere; }

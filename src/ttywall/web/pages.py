@@ -115,6 +115,7 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     groups = [(g, entries) for g, entries in groups if entries]
     admin = ready and p.allows("admin")
     entry = nav_entry(page)
+    warn = kw["warnings"] if "warnings" in kw else (warnings(ctx) if admin else [])  # Overview has them already
     # the displays page holds two entries, so it carries both rows (the one of the URL hash is shown, app.js)
     partof = [(e, PART_OF[e]) for e in (("Displays", "Pages") if page == "displays" else (entry,))
               if e in PART_OF] if admin else []
@@ -125,7 +126,7 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     allowed = {h for _, entries in groups for h, _ in entries} | {h for _, links in partof for h, _, _ in links}
     body = request.app[JINJA].get_template(template).render(
         user=p, csrf=p.csrf if p else None, groups=groups, entry=entry, partof=partof, admin=admin,
-        counts=ctx.store.counts() if ready else None, warn_count=len(warnings(ctx)) if admin else 0,
+        counts=ctx.store.counts() if ready else None, warn_count=len(warn) if admin else 0,
         version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending, readonly=ctx.readonly,
         help=help_for(page, allowed) if ready else None, ingress=ingress, proxy_user=proxy_user,
         sso=mode == "oidc", own_password=mode == "password", **kw)
