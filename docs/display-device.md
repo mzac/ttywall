@@ -474,7 +474,7 @@ lamp is `{label: NTP LOCK, source: ntp, fact: lock, on: locked, colour: green}` 
 `ON AIR` lamp from Home Assistant reads the entity's state fact: `{label: ON AIR, source: ha, fact:
 "entity/input_boolean.on_air/state", on: "on", colour: red}`; for a `binary_sensor` with a device class that fact is the
 word the source shows (`Open`, `Detected`, ...), so set `on` to that word.
-In the web interface, **Displays > Pages > New clock page** (or a clock page's Edit) has a clock form: style, face,
+In the web interface, **Pages > New clock page** (or a clock page's Edit) has a clock form: style, face,
 seconds, date and the other switches, the preset and a colour picker per part (picking a colour gives that part its own;
 unticking it follows the preset again), and a picture of the clock as a graphics display shows it now. Zones, lamps and the
 countdown are set in the YAML (Settings > Import/Export) or the API; the form keeps them as they are. The text version (text displays, the mirror, `/view`) is generated when the

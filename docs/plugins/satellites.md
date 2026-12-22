@@ -135,7 +135,7 @@ they are.
 
 ![Satellites page](../design/satellites-page.png)
 
-In the web interface: **Displays > Pages > New satellites page**. In YAML:
+In the web interface: **Pages > New satellites page**. In YAML:
 
 ```yaml
 pages:

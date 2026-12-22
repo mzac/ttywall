@@ -33,9 +33,14 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "links": [("Overview", "./"), ("Settings", "settings")], "doc": "plugins.md"},
     "displays": {
         "about": "The screens that show ttywall, and what each one shows: pages, dashboard, theme, font and schedules.",
-        "steps": ["Pair a new display with the code shown on its console (tab Add).", "Pick pages or a dashboard for a display.",
-                  "Make pages and dashboards in their tabs; the page editor arranges boxes on a page."],
-        "links": [("Themes", "themes"), ("Schedules", "schedules"), ("Messages", "messages")], "doc": "display-device.md"},
+        "steps": ["Pair a new display with the code shown on its console (Add display).", "Pick pages or a dashboard for a display.",
+                  "Walls and schedules are in the side menu; pages and dashboards are made under Pages."],
+        "links": [("Pages", "displays#pages"), ("Schedules", "schedules"), ("Messages", "messages")], "doc": "display-device.md"},
+    "pages": {
+        "about": "What the displays can show: pages, dashboards (pages in rotation) and themes.",
+        "steps": ["Make a page, or start from a template; the page editor arranges boxes on it.",
+                  "Put pages in a dashboard to rotate through them.", "Pick the page or dashboard of a display under Displays."],
+        "links": [("Displays", "displays"), ("Themes", "themes"), ("Sources", "sources")], "doc": "examples.md"},
     "walls": {
         "about": "One page across several displays, for example a 2x2 of screens. Off unless you add a wall.",
         "steps": ["Add a wall, choose the rows and columns and a display for each place.", "Use Preview to see the whole wall and where each display's part lies.",
@@ -44,7 +49,7 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
     "themes": {
         "about": "Colours for the displays: built-in looks and your own palettes.",
         "steps": ["Pick a look and check the preview.", "Copy a theme to make your own.", "Assign a theme to a display or a dashboard."],
-        "links": [("Displays", "displays")], "doc": "architecture.md"},
+        "links": [("Pages", "displays#pages"), ("Displays", "displays")], "doc": "architecture.md"},
     "timers": {
         "about": "Countdowns, timers and stopwatches that can be shown on a page.",
         "steps": ["Add a timer and choose its kind.", "Start, pause or clear it here or with a key on the display."],

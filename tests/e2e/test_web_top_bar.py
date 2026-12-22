@@ -139,26 +139,32 @@ def test_administrator(base, size):
                     pg.click("#nav-toggle")
                 pg.click(f"nav.mainnav a[data-entry={label}]")
 
-            # Pages and Displays are one page: the hash moves the mark and the row of related pages
+            # Pages and Displays are one page: the hash moves the mark, the heading and the side menu (#756)
             follow("Pages")
             pg.wait_for_url("**/displays#pages")
             assert marked(pg) == "Pages" and pg.is_visible("#tab-pages")
-            assert pg.locator("nav.partof:visible a").all_inner_texts() == ["Pages", "Dashboards", "Themes"]
+            assert menu(pg) == ["Pages", "Dashboards", "Themes"] and pg.inner_text("main > h1") == "Pages"
             follow("Displays")
             pg.wait_for_timeout(200)
             assert marked(pg) == "Displays"
-            assert pg.locator("nav.partof:visible a").all_inner_texts() == ["Displays", "Walls", "Schedules"]
+            assert menu(pg) == ["Displays", "Add display", "Walls", "Schedules"]
             if phone:
                 assert not pg.is_visible("nav.mainnav")   # a change of the hash only still closes the menu
-            # what left the bar is one click away from the entry it belongs to
+            # what left the bar is in the side menu of the entry it belongs to
             for entry, label, url in (("Displays", "Walls", "walls"), ("Displays", "Schedules", "schedules"),
                                       ("Pages", "Themes", "themes"), ("Settings", "History", "history"),
                                       ("Settings", "About", "about")):
                 follow(entry)
-                pg.locator("nav.partof:visible a", has_text=label).click()
+                if phone and entry == "Settings":   # more than four items: a select
+                    pg.select_option("select.sidenav-select", url)
+                else:
+                    pg.locator("nav.sidemenu:visible a", has_text=label).click()
                 pg.wait_for_url(base + url)
                 assert marked(pg) == entry, url
-                assert pg.locator("nav.partof:visible a[aria-current=page]").inner_text() == label
+                if phone and entry == "Settings":
+                    assert pg.input_value("select.sidenav-select") == url
+                else:
+                    assert pg.locator("nav.sidemenu a[aria-current=page]").evaluate("e => e.firstChild.textContent.trim()") == label
                 fits(pg, size)
             # documentation and change password, from the account menu; both have the page help
             for href in ("help", "password", "about"):
@@ -170,6 +176,11 @@ def test_administrator(base, size):
             ctx.close()
         finally:
             br.close()
+
+
+def menu(pg):
+    """The labels of the side menu that is shown, without their counts."""
+    return pg.evaluate("[...document.querySelectorAll('nav.sidemenu:not([hidden]) a')].map(a => a.firstChild.textContent.trim())")
 
 
 @pytest.mark.parametrize("width", [761, 900, 1024])
@@ -196,7 +207,7 @@ def test_viewer_and_light_theme(base, size):
         try:
             ctx, pg = sign_in(br, base, size, "vera")
             assert entries(pg) == USE
-            assert pg.locator(".syswarn, .navsep, nav.partof").count() == 0
+            assert pg.locator(".syswarn, .navsep, nav.sidemenu, .sidenav-select").count() == 0
             assert pg.locator("footer a").count() == 0
             pg.click("#nav-toggle" if phone else "#usermenu > summary")
             assert pg.locator("#usermenu a[href=about]").count() == 0 and pg.is_visible("#usermenu a[href=help]")

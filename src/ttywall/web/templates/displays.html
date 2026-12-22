@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
+{% from "_sidenav.html" import sidenav %}
 <h1>Displays</h1>
 {% if plaintext %}<p class="warn">Displays may connect over plain HTTP (the API key travels unencrypted). Turn it off under general.allow_plaintext_displays.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
@@ -7,12 +8,7 @@
 <script type="application/json" id="layout-data">{{ layout|tojson }}</script>
 <script type="application/json" id="display-data">{{ {"pages": page_names, "displays": assign, "dashboards": dashboard_names, "themes": theme_names}|tojson }}</script>
 <div class="sidenav-layout">
-<nav class="subtabs" id="displays-tabs" role="tablist" aria-orientation="vertical" aria-label="Displays sections"{% if not displays %} data-default="add"{% endif %}>
-<a href="#displays" role="tab" id="tabl-displays" aria-controls="tab-displays" data-tab="displays">Displays{% if displays %} <span class="count">{{ displays|length }}</span>{% endif %}</a>
-<a href="#add" role="tab" id="tabl-add" aria-controls="tab-add" data-tab="add">Add display</a>
-<a href="#dashboards" role="tab" id="tabl-dashboards" aria-controls="tab-dashboards" data-tab="dashboards">Dashboards <span class="count">{{ layout.dashboards|length }}</span></a>
-<a href="#pages" role="tab" id="tabl-pages" aria-controls="tab-pages" data-tab="pages">Pages <span class="count">{{ layout.pages|length }}</span></a>
-</nav>
+{{ sidenav(menus, {"Displays": "displays-tabs", "Pages": "pages-tabs"}, "" if displays else "add") }}
 
 <section id="tab-displays" data-tabpanel="displays" role="tabpanel" aria-labelledby="tabl-displays">
 <table id="displays" class="cards"><thead><tr><th data-sort="name">Display</th><th data-sort="state">State</th><th data-sort="showing">Showing</th><th data-sort="health">Health</th><th><span class="sr">Actions</span></th></tr></thead>
@@ -246,7 +242,7 @@
 </div>
 </section>
 <section id="tab-dashboards" data-tabpanel="dashboards" role="tabpanel" aria-labelledby="tabl-dashboards" hidden>
-<p class="dim">A dashboard is an ordered list of pages with rotation settings and a theme. Assign one to a display with its Settings button on the Displays tab.</p>
+<p class="dim">A dashboard is an ordered list of pages with rotation settings and a theme. Assign one to a display with its Settings button under Displays.</p>
 <p><button type="button" id="dash-new" class="cfg">New dashboard</button></p>
 <table id="dashboards" class="cards"><thead><tr><th data-sort="id">Name</th><th data-sort="pages">Pages</th><th data-sort="every">Every</th><th data-sort="hold">Hold on crit</th><th data-sort="theme">Theme</th><th></th></tr></thead>
 <tbody></tbody></table>

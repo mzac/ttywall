@@ -1251,23 +1251,30 @@
     renderRules();
   }
 
+  function menuCount(key, n) {   // the number beside a side menu item (#756)
+    [].forEach.call(document.querySelectorAll('nav.sidemenu [data-count="' + key + '"]'), function (c) { c.textContent = n; });
+  }
+
   // ================= sub-tabs of settings, displays (displays, add, dashboards, pages) and alerts (kept in the URL hash) =================
+  // The menus come from templates/_sidenav.html; the displays page has two (Displays and Pages, app.js shows one).
   var st_tabs = $('settings-tabs') || $('displays-tabs') || $('alerts-tabs');
   if (st_tabs) {
-    var st_links = st_tabs.querySelectorAll('a[data-tab]');
+    var st_menus = document.querySelectorAll('nav.sidemenu');
+    var st_links = document.querySelectorAll('nav.sidemenu a[data-tab]');
     var st_panels = document.querySelectorAll('[data-tabpanel]');
     var st_names = [].map.call(st_links, function (a) { return a.getAttribute('data-tab'); });
     var st_showTab = function () {
       var want = (location.hash || '').replace(/^#/, '').split('&')[0];
       var cur = st_names.indexOf(want) >= 0 ? want : (st_names.indexOf(st_tabs.getAttribute('data-default')) >= 0 ? st_tabs.getAttribute('data-default') : st_names[0]);
+      var menu = document.querySelector('nav.sidemenu a[data-tab="' + cur + '"]').closest('nav');
       [].forEach.call(st_panels, function (p) { p.hidden = p.getAttribute('data-tabpanel') !== cur; });
       [].forEach.call(st_links, function (a) {
         var on = a.getAttribute('data-tab') === cur;
         a.classList.toggle('on', on); a.setAttribute('aria-selected', on ? 'true' : 'false'); a.tabIndex = on ? 0 : -1;
-        if (on && st_tabs.scrollWidth > st_tabs.clientWidth) {   // phones: scroll the tab row (never the page) so the chosen tab is in view
-          var r = a.getBoundingClientRect(), b = st_tabs.getBoundingClientRect();
-          if (r.right > b.right) st_tabs.scrollLeft += r.right - b.right + 8;
-          else if (r.left < b.left) st_tabs.scrollLeft -= b.left - r.left + 8;
+        if (on && menu.scrollWidth > menu.clientWidth) {   // phones: scroll the tab row (never the page) so the chosen tab is in view
+          var r = a.getBoundingClientRect(), b = menu.getBoundingClientRect();
+          if (r.right > b.right) menu.scrollLeft += r.right - b.right + 8;
+          else if (r.left < b.left) menu.scrollLeft -= b.left - r.left + 8;
         }
       });
     };
@@ -1276,22 +1283,27 @@
     // The side menu is sticky on wide screens and never leaves the view, so the check uses the layout around it, and
     // there a panel chosen while the page is scrolled down starts at its top (a shorter panel has already clamped the
     // scroll position by the time the hash changes, so "scrolled at all" is the test).
-    var st_box = st_tabs.parentNode.classList.contains('sidenav-layout') ? st_tabs.parentNode : st_tabs;
+    var st_box = st_tabs.parentNode;   // the layout around the menus
     var st_mq = window.matchMedia ? window.matchMedia('(min-width:900px)') : null;   // same breakpoint as app.css
     var st_toTabs = function (switched) {
       if (st_box.getBoundingClientRect().top < 0 || (switched && st_mq && st_mq.matches && window.scrollY > 0)) window.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', function () { st_showTab(); st_toTabs(true); });
     window.addEventListener('load', function () { setTimeout(function () { if (!document.querySelector('tr.fresh')) st_toTabs(); }, 0); });  // a just-approved display stays in view
-    st_tabs.addEventListener('keydown', function (ev) {
-      var i = st_names.indexOf(document.activeElement && document.activeElement.getAttribute('data-tab'));
-      if (i < 0 || ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(ev.key) < 0) return;
-      var n = ev.key === 'Home' ? 0 : ev.key === 'End' ? st_names.length - 1
-        : (i + (ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : st_names.length - 1)) % st_names.length;
-      ev.preventDefault(); location.hash = st_names[n]; st_links[n].focus();
+    [].forEach.call(st_menus, function (menu) {   // arrows move between the sections; page links are reached with Tab
+      var links = menu.querySelectorAll('a[data-tab]');
+      menu.addEventListener('keydown', function (ev) {
+        var i = [].indexOf.call(links, document.activeElement);
+        if (i < 0 || ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(ev.key) < 0) return;
+        var n = ev.key === 'Home' ? 0 : ev.key === 'End' ? links.length - 1
+          : (i + (ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : links.length - 1)) % links.length;
+        ev.preventDefault(); location.hash = links[n].getAttribute('data-tab'); links[n].focus();
+      });
     });
     if (st_mq) {   // vertical menu on wide screens, one row on phones
-      var st_orient = function () { st_tabs.setAttribute('aria-orientation', st_mq.matches ? 'vertical' : 'horizontal'); };
+      var st_orient = function () {
+        [].forEach.call(document.querySelectorAll('nav.sidemenu [role=tablist]'), function (l) { l.setAttribute('aria-orientation', st_mq.matches ? 'vertical' : 'horizontal'); });
+      };
       st_orient(); if (st_mq.addEventListener) st_mq.addEventListener('change', st_orient);
     }
     st_showTab();
@@ -1609,7 +1621,7 @@
         cells[0].classList.add('who-cell'); cells[cells.length - 1].classList.add('acts-cell');
         var acts = cells[cells.length - 1].firstChild; if (acts) acts.classList.add('row-acts');
       });
-      var c = $('tabl-' + tab) && $('tabl-' + tab).querySelector('.count'); if (c) c.textContent = list.length;
+      menuCount(tab, list.length);
     }
     function renderDashList() {
       var tb = $('dashboards').querySelector('tbody'); tb.textContent = '';
@@ -2865,6 +2877,7 @@
           el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Rename', function () { renameObj('themes', o.id, 'theme'); }, 'act'), btn('Delete', function () { delTheme(o); }, 'act')]))]),
           o, { lines: o.doc.lines || 'default' }));
       });
+      menuCount('themes', layout.themes.length);
       sortList('themes', $('themes'), { filter: true, visible: rowText });
     }
     function delTheme(o) { ask('Delete theme', 'Delete ' + o.id + '?', 'Delete theme', function () { return api('DELETE', 'themes/' + encodeURIComponent(o.id)).then(reload, err); }); }
@@ -2957,6 +2970,7 @@
           o, { displays: (d.displays || []).join(', ') || 'all', start: d.start || '', end: d.end || '' }));
       });
       if (!layout.schedules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no schedules yet' })]));
+      menuCount('schedules', layout.schedules.length);
       sortList('schedules', $('schedules'), { filter: true, visible: rowText });
     }
     function checks(box, names, labelOf, chosen) {

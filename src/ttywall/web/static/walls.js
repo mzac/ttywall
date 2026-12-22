@@ -37,6 +37,7 @@
   function command(w, body) { clearErr(); api('POST', 'walls/' + encodeURIComponent(w.id) + '/command', body).then(load, err); }
   function renderList() {
     var tb = $('walls').querySelector('tbody'); tb.textContent = '';
+    [].forEach.call(document.querySelectorAll('nav.sidemenu [data-count=walls]'), function (c) { c.textContent = state.walls.length; });
     if (!state.walls.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no walls: every display shows its own page' })]));
     state.walls.forEach(function (w) {
       var acts = [btn('Preview', function () { preview({ id: w.id }); })];

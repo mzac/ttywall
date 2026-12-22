@@ -1,0 +1,25 @@
+{#- The side menu (#756), one for every page that has one; pages.py (SIDE_MENUS) says what is in it.
+    The sections of this page are tabs (config.js shows the chosen one), other pages are plain links. On a narrow
+    screen a menu of more than four items becomes a select (app.js). -#}
+{%- macro count(it) -%}
+{%- if it.count_id %} <span class="count" id="{{ it.count_id }}" hidden></span>
+{%- elif it.count is not none %} <span class="count" data-count="{{ it.key }}">{{ it.count }}</span>{% endif -%}
+{%- endmacro %}
+
+{%- macro items(rows, tabs) -%}
+{% for it in rows %}{% if it.group and (loop.first or loop.previtem.group != it.group) %}
+<span class="sidegrp" role="presentation">{{ it.group }}</span>{% endif %}
+<a href="{{ it.href }}"{% if tabs %} role="tab" id="tabl-{{ it.tab }}" aria-controls="tab-{{ it.tab }}" data-tab="{{ it.tab }}"{% elif it.current %} class="on" aria-current="page"{% endif %}>{{ it.label }}{{ count(it) }}</a>{% endfor %}
+{%- endmacro %}
+
+{%- macro sidenav(menus, ids={}, default="") -%}
+{% for m in menus %}
+<nav class="subtabs sidemenu"{% if m.entry in ids %} id="{{ ids[m.entry] }}"{% endif %} data-menu="{{ m.entry }}" aria-label="{{ m.entry }} sections"{% if default and loop.first %} data-default="{{ default }}"{% endif %}{% if m.hidden %} hidden{% endif %}>
+{% if m.tabs %}<div class="tabs" role="tablist" aria-orientation="vertical" aria-label="{{ m.entry }} sections">{{ items(m.tabs, true) }}
+</div>{% endif %}{{ items(m.links, false) }}
+</nav>
+{% if m["items"]|length > 4 %}<select class="sidenav-select" data-menu="{{ m.entry }}" aria-label="{{ m.entry }} sections" hidden>
+{% for it in m["items"] %}{% if it.group and (loop.first or loop.previtem.group != it.group) %}<optgroup label="{{ it.group }}">{% endif %}<option value="{{ it.href }}"{% if it.current %} selected{% endif %}>{{ it.label }}</option>{% if it.group and (loop.last or loop.nextitem.group != it.group) %}</optgroup>{% endif %}{% endfor %}
+</select>
+{% endif %}{% endfor %}
+{%- endmacro %}

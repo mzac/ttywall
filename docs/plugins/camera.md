@@ -160,7 +160,7 @@ pages as text.
 
 ### The web editor
 
-Displays > Pages > **New camera page** (or Kind: camera page on a page) shows a Cameras form instead of YAML:
+Pages > **New camera page** (or Kind: camera page on a page) shows a Cameras form instead of YAML:
 
 - **Available cameras**: every camera the `camera`, `protect` and `homeassistant` sources list, grouped by source, with a
   filter box and a status (`last picture 12 s ago, 1280x720`, `no picture: timeout`, or `not fetched now`: pictures are

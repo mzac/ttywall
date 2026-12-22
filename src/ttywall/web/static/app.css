@@ -38,10 +38,6 @@ details.usermenu[open] > summary { color:var(--green); border-color:var(--green)
 .usermenu .menu a, .usermenu .menu button { display:flex; justify-content:space-between; gap:1rem; width:100%; margin:0; padding:.35rem .9rem; border:0; border-radius:0; background:none; color:var(--fg); font:inherit; text-align:left; text-decoration:none; }
 .usermenu .menu a:hover, .usermenu .menu button:hover { background:var(--bg); color:var(--green); filter:none; }
 .usermenu .menu hr { border:0; border-top:1px solid var(--line); margin:.3rem 0; }
-nav.partof { flex:none; gap:.25rem .9rem; margin:0 0 .6rem; font-size:.9rem; }
-nav.partof[hidden] { display:none; }
-nav.partof a { text-decoration:underline; }
-nav.partof a[aria-current] { color:var(--green); text-decoration:none; }
 @media (max-width:760px) {
   header.topbar { gap:.6rem; }
   header.topbar .brand { margin-right:auto; }
@@ -342,6 +338,17 @@ tr.row-off td:first-child { box-shadow:inset 3px 0 0 var(--amber); }
 /* displays: tabs, compact table (cards on phones), health meters */
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .sidenav-layout { display:block; }
+/* #756: the side menu. Its tabs sit in a tablist that takes no box of its own, so tabs and page links line up */
+nav.sidemenu .tabs { display:contents; }
+nav.sidemenu[hidden], select.sidenav-select[hidden] { display:none; }
+.sidegrp { color:var(--dim); font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; padding:.7rem .8rem .15rem; white-space:nowrap; }
+.sidenav-body { min-width:0; }
+.sidenav-body > :first-child, .sidenav-body > section:first-child > :first-child { margin-top:0; }
+@media (max-width:899px) {
+  nav.sidemenu.has-select { display:none; }
+  select.sidenav-select { width:100%; margin:0 0 1rem; }
+}
+@media (min-width:900px) { select.sidenav-select { display:none; } }
 @media (min-width:900px) {
   .sidenav-layout { display:grid; grid-template-columns:14.5rem minmax(0,1fr); gap:0 1.5rem; align-items:start; }
   .sidenav-layout > nav.subtabs { grid-column:1; grid-row:1 / span 99; position:sticky; top:1rem; flex-direction:column; overflow:visible; border-bottom:0; margin:0; gap:.1rem; }

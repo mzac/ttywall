@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.helpers import section
+
 CHROMIUM = "/usr/bin/chromium"
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
@@ -79,7 +81,7 @@ def test_users_page(tmp_path):
                     # no Delete button for yourself
                     assert page.locator("#users-table tbody tr:has-text('(you)') button:has-text('Delete')").count() == 0
                     # token: shown once, listed without the secret, revoked
-                    page.click("#tabl-tokens")
+                    section(page, "tokens")
                     page.click("#token-add")
                     page.fill(".modal input[type=text]", f"job{n}")
                     page.select_option(".modal select", "control")
@@ -98,7 +100,7 @@ def test_users_page(tmp_path):
                     page.click(".modal button:has-text('Revoke')")
                     page.wait_for_selector(trow, state="detached")
                     # viewer key
-                    page.click("#tabl-viewer-keys")
+                    section(page, "viewer-keys")
                     page.click("#vk-add")
                     page.fill(".modal input[type=text]", f"laptop{n}")
                     page.fill(".modal textarea", KEY)
@@ -113,14 +115,14 @@ def test_users_page(tmp_path):
                         "() => fetch('/api/v1/viewer-keys').then(r => r.json())"
                         ".then(j => j.viewer_keys.some(k => k.keyboard === 'operate'))")
                     page.reload()
-                    page.click("#tabl-viewer-keys")
+                    section(page, "viewer-keys")
                     page.wait_for_selector(vsel)
                     assert page.input_value(vsel) == "operate"
                     if shots:
                         page.screenshot(path=f"{shots}/viewer-keys-{size['width']}.png", full_page=True)
                     page.click(f"#vk-table tbody tr:has-text('laptop{n}') button:has-text('Remove')")
                     page.wait_for_selector(f"#vk-table tbody tr:has-text('laptop{n}')", state="detached")
-                    page.click("#tabl-users")
+                    section(page, "users")
                     # delete the new user
                     page.click(row + " button:has-text('Delete')")
                     page.click(".modal button:has-text('Delete')")

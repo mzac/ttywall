@@ -1,16 +1,12 @@
 {% extends "base.html" %}
 {% block body %}
+{% from "_sidenav.html" import sidenav %}
 <h1>Alerts</h1>
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so alert behaviour is managed outside the web interface.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
 <div class="sidenav-layout">
-<nav class="subtabs" id="alerts-tabs" role="tablist" aria-orientation="vertical" aria-label="Alerts sections" data-default="flashing">
-<a href="#flashing" role="tab" id="tabl-flashing" aria-controls="tab-flashing" data-tab="flashing">Flashing</a>
-<a href="#ack-mute" role="tab" id="tabl-ack-mute" aria-controls="tab-ack-mute" data-tab="ack-mute">Acknowledge and mute</a>
-<a href="#overrides" role="tab" id="tabl-overrides" aria-controls="tab-overrides" data-tab="overrides">Overrides <span class="count" id="ov-count" hidden></span></a>
-<a href="#rules" role="tab" id="tabl-rules" aria-controls="tab-rules" data-tab="rules">Rules <span class="count" id="rule-count" hidden></span></a>
-</nav>
+{{ sidenav(menus, {"Alerts": "alerts-tabs"}, "flashing") }}
 {% set lock_p %}{% if problems_locked %}<p class="warn"><span class="lock">&#128274;</span> Managed by the configuration file (<code>problems:</code>); change it there.</p>{% endif %}{% endset %}
 <form id="alerts-form" data-doc="{{ problems|tojson|forceescape }}" data-locked="{{ 'yes' if problems_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}" data-displays="{{ displays|tojson|forceescape }}" novalidate>
 <section id="tab-flashing" data-tabpanel="flashing" role="tabpanel" aria-labelledby="tabl-flashing">

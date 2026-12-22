@@ -20,3 +20,12 @@ def settle(pg, boxes: str = OVERLAY_BOXES) -> None:
         last = now
         pg.wait_for_timeout(50)
     assert calm >= 6, "the boxes never came to rest"
+
+
+def section(pg, name: str) -> None:
+    """Choose a section in the side menu: its tab, or the select a long menu becomes on a narrow screen (#756)."""
+    pg.wait_for_load_state("load")
+    if pg.locator("select.sidenav-select").is_visible():
+        pg.select_option("select.sidenav-select", "#" + name)
+    else:
+        pg.click(f"#tabl-{name}")

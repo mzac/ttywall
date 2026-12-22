@@ -133,24 +133,47 @@
   });
   window.addEventListener('pageshow', function (ev) { if (ev.persisted) { setMenu(false); if (account) account.open = false; } });
   // the displays page holds two entries, Displays and Pages: the URL hash says which one this is
+  function hashTab() { return (location.hash || '').replace(/^#/, '').split('&')[0]; }
   if (document.body.dataset.page === 'displays') {
     var markEntry = function () {
-      var tab = (location.hash || '').replace(/^#/, '').split('&')[0];
-      var entry = tab === 'pages' || tab === 'dashboards' ? 'Pages' : 'Displays';
-      if (tab !== 'pages' && tab !== 'dashboards') tab = 'displays';
+      var entry = hashTab() === 'pages' || hashTab() === 'dashboards' ? 'Pages' : 'Displays';
       [].forEach.call(document.querySelectorAll('nav.mainnav a'), function (a) {
         var on = a.dataset.entry === entry;
         a.classList.toggle('on', on);
         if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       });
-      [].forEach.call(document.querySelectorAll('nav.partof'), function (n) { n.hidden = n.dataset.partof !== entry; });
-      [].forEach.call(document.querySelectorAll('nav.partof a'), function (a) {
-        if (a.dataset.id === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-      });
+      [].forEach.call(document.querySelectorAll('nav.sidemenu'), function (n) { n.hidden = n.dataset.menu !== entry; });
+      document.querySelector('main > h1').textContent = entry;
+      document.title = entry + ' - ttywall';
+      [].forEach.call(document.querySelectorAll('[data-help]'), function (h) { h.hidden = h.dataset.help !== entry; });
+      if ($('help-title')) $('help-title').textContent = 'Help: ' + entry;
     };
     window.addEventListener('hashchange', markEntry);
     markEntry();
   }
+
+  // ---- side menu (#756): a long one is a select on narrow screens (app.css shows one or the other) ----
+  [].forEach.call(document.querySelectorAll('select.sidenav-select'), function (sel) {
+    var menu = document.querySelector('nav.sidemenu[data-menu="' + sel.dataset.menu + '"]');
+    var sync = function () {   // the section of the URL hash, else the page we are on, else the first section
+      var on = menu.querySelector('a[aria-current=page]'), want = '#' + hashTab();
+      var has = [].some.call(sel.options, function (o) { return o.value === want; });
+      sel.value = on ? on.getAttribute('href') : has ? want : sel.options[0].value;
+    };
+    sel.addEventListener('change', function () {
+      if (sel.value.charAt(0) === '#') location.hash = sel.value; else location.href = sel.value;
+    });
+    window.addEventListener('hashchange', sync);
+    window.addEventListener('pageshow', sync);   // back from another page: not the entry that was chosen to leave
+    sync();
+    sel.hidden = false; menu.classList.add('has-select');
+  });
+
+  // phones: a menu that is one row scrolls sideways; a page of its own (Walls, Themes) keeps its item in view
+  [].forEach.call(document.querySelectorAll('nav.sidemenu a[aria-current]'), function (a) {
+    var menu = a.closest('nav'), r = a.getBoundingClientRect(), b = menu.getBoundingClientRect();
+    if (menu.scrollWidth > menu.clientWidth && r.right > b.right) menu.scrollLeft += r.right - b.right + 8;
+  });
 
   // ---- problems: acknowledge, mute ----
   function reload() { location.reload(); }

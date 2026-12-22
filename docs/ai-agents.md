@@ -68,8 +68,8 @@ Good habits to ask for:
 
 In **Settings > Import and export**, choose the agent's file and press **Preview (dry run)**: you get the exact diff
 and any validation error (a box outside the grid, an unknown widget, a key that is built in, a page a dashboard does
-not have) before anything is saved. Press **Import** when it looks right. Open the new pages with **Open** on
-Displays > Pages, or put the dashboard on a display.
+not have) before anything is saved. Press **Import** when it looks right. Open the new pages with **Open** under
+Pages, or put the dashboard on a display.
 
 Every import is a revision: the **History** page shows it and can revert it.
 

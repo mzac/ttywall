@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from tests.e2e.helpers import section
 from tests.e2e.test_web_theme_view import CHROMIUM, IDS, SIZES, base, login, shot  # noqa: F401  (base is a fixture)
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
@@ -18,7 +19,7 @@ def _general(pg):
 
 def _open(pg, base):  # noqa: F811
     pg.goto(base + "settings#general")
-    pg.click("#settings-tabs a[data-tab=general]")
+    section(pg, "general")
 
 
 def test_proxy_signin_form(base):  # noqa: F811

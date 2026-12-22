@@ -1,5 +1,5 @@
-"""Displays, Add display, Dashboards and Pages are four sub-tabs of one top-menu entry (hash, keyboard, redirects,
-modals above everything) at 1280x800 and 390x844. ``TTYWALL_E2E_SCREENS=<dir>`` keeps screenshots."""
+"""Displays and Add display (entry Displays), Pages and Dashboards (entry Pages) are sections of one page, each pair
+in its own side menu (#756): hash, keyboard, redirects, modals above everything, at 1280x800 and 390x844. ``TTYWALL_E2E_SCREENS=<dir>`` keeps screenshots."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from tests.e2e.test_web_theme_view import CHROMIUM, IDS, SIZES, base, login, sho
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
-TABS = ("displays", "add", "dashboards", "pages")
+TABS = ("displays", "add", "pages", "dashboards")
+MENUS = {"#displays-tabs": ("displays", "add"), "#pages-tabs": ("pages", "dashboards")}
 
 
 def shown(pg):
@@ -21,7 +22,7 @@ def shown(pg):
 
 
 @pytest.mark.parametrize("size", SIZES, ids=IDS)
-def test_four_tabs(base, size, request):  # noqa: F811
+def test_four_sections(base, size, request):  # noqa: F811
     tag = request.node.callspec.id
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
@@ -30,7 +31,8 @@ def test_four_tabs(base, size, request):  # noqa: F811
             pg.goto(base + "displays")
             nav = pg.locator("nav.top, header nav, nav").first.inner_text()
             assert "Dashboards" not in nav.split("Displays")[1].split("Themes")[0]
-            assert [a.get_attribute("data-tab") for a in pg.locator("#displays-tabs a").all()] == list(TABS)
+            for menu, tabs in MENUS.items():
+                assert [a.get_attribute("data-tab") for a in pg.locator(menu + " a[data-tab]").all()] == list(tabs)
             # no displays: the Add tab is the default
             assert shown(pg) == ["add"]
             # deep links
@@ -40,18 +42,18 @@ def test_four_tabs(base, size, request):  # noqa: F811
                 assert shown(pg) == [t], t
                 assert pg.locator(f"#tabl-{t}").get_attribute("aria-selected") == "true"
                 # the tab name is also a table id: the browser must not scroll the heading and tab bar away
-                assert pg.locator("#displays-tabs").bounding_box()["y"] >= 0, t
-            # keyboard: arrows move and wrap
-            pg.goto(base + "displays#displays")
-            pg.focus("#tabl-displays")
-            pg.keyboard.press("ArrowRight"); pg.keyboard.press("ArrowRight")
-            assert shown(pg) == ["dashboards"] and pg.evaluate("location.hash") == "#dashboards"
-            pg.keyboard.press("ArrowRight")
-            assert shown(pg) == ["pages"]
-            pg.keyboard.press("ArrowRight")
-            assert shown(pg) == ["displays"]
-            pg.keyboard.press("ArrowLeft")
-            assert shown(pg) == ["pages"]
+                menu = "#displays-tabs" if t in MENUS["#displays-tabs"] else "#pages-tabs"
+                assert pg.locator(menu).bounding_box()["y"] >= 0, t
+            # keyboard: arrows move and wrap inside the menu that is shown
+            for first, second in MENUS.values():
+                pg.goto(base + "displays#" + first)
+                pg.focus("#tabl-" + first)
+                pg.keyboard.press("ArrowRight")
+                assert shown(pg) == [second] and pg.evaluate("location.hash") == "#" + second
+                pg.keyboard.press("ArrowRight")
+                assert shown(pg) == [first]
+                pg.keyboard.press("ArrowLeft")
+                assert shown(pg) == [second]
             # the old URLs
             for old, new in (("pages", "pages"), ("dashboards", "dashboards")):
                 pg.goto(base + old)
@@ -93,7 +95,7 @@ def test_four_tabs(base, size, request):  # noqa: F811
             if pg.locator(".modal button", has_text="Discard").count():  # unsaved change: leave without saving
                 pg.locator(".modal button", has_text="Discard").click()
             for t in TABS:
-                pg.click(f"#tabl-{t}"); assert shown(pg) == [t]
+                pg.goto(base + "displays#" + t); assert shown(pg) == [t]   # the two menus are not on screen together
                 assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), t
                 shot(pg, f"nav-tabs-{t}-{tag}")
             assert pg.errors == [], pg.errors

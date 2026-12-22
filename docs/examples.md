@@ -4,7 +4,7 @@ Importable YAML files in `examples/dashboards/` show how pages and dashboards fi
 mock-ups and page ideas of `docs/architecture.md` section 7 and use only widgets that exist today. All names,
 addresses and hosts are placeholders (`example.com`, `192.0.2.1`, `node1`); no file holds a secret.
 
-## Built-in templates (Displays > Pages > New from template)
+## Built-in templates (Pages > New from template)
 
 Templates are dashboards whose pages name roles instead of sources (`src/ttywall/templates/*.yaml`, `ttywall.core.templates`).
 In the web interface choose **New from template**, pick which source fills each role (a role may stay empty: the boxes

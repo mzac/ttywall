@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from tests.e2e.helpers import section
 from tests.e2e.test_web_theme_view import CHROMIUM, IDS, SIZES, base, login, shot  # noqa: F401  (base is a fixture)
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
@@ -23,7 +24,7 @@ def test_header_clock_options(base):  # noqa: F811
             for size, tag in zip(SIZES, IDS):
                 ctx, pg = login(br, base, size)
                 pg.goto(base + "settings#general")
-                pg.click("#settings-tabs a[data-tab=general]")
+                section(pg, "general")
                 assert pg.input_value("#g-header_clock") == ""
                 assert pg.is_checked("#g-header_date") and pg.is_checked("#g-header_seconds")
                 assert not pg.is_checked("#g-header_spinner")
@@ -31,7 +32,7 @@ def test_header_clock_options(base):  # noqa: F811
                 ctx.close()
             ctx, pg = login(br, base, SIZES[0])
             pg.goto(base + "settings#general")
-            pg.click("#settings-tabs a[data-tab=general]")
+            section(pg, "general")
             pg.select_option("#g-header_clock", "right")
             pg.uncheck("#g-header_seconds")
             pg.check("#g-header_spinner")
@@ -39,7 +40,7 @@ def test_header_clock_options(base):  # noqa: F811
                 pg.click("#general-form button[type=submit]")
             assert resp.value.ok, resp.value.text()
             pg.goto(base + "settings#general")
-            pg.click("#settings-tabs a[data-tab=general]")
+            section(pg, "general")
             assert pg.input_value("#g-header_clock") == "right"
             assert pg.is_checked("#g-header_date") and not pg.is_checked("#g-header_seconds")
             assert pg.is_checked("#g-header_spinner")
