@@ -59,7 +59,9 @@ serviceAccount:
 The role needs the policy above and a trust policy for that ServiceAccount. The path is an option; the file's content
 is treated as a secret: it is sent to STS only, never logged or shown, and only a file that looks like a token (a JWT)
 is sent. A source added in the web interface can send it only to an AWS STS host; another `sts_endpoint` needs the
-source in the configuration file (the web Test button refuses it even then). EKS Pod Identity (the newer agent) is not supported yet.
+source in the configuration file (the web Test button refuses it even then). For such a source certificates are always
+checked, also when `verify` is off (use `ca_file` for a private CloudWatch endpoint). The Sources page may still list
+the access key secrets under "to enter": leave them empty. EKS Pod Identity (the newer agent) is not supported yet.
 
 ## Several regions
 
@@ -123,9 +125,9 @@ example `prod-*=crit` and `*-lowprio=warn`.
 matches takes the value of that tag (`ok`, `info`, `warn` or `crit`), else `alarm_default`. It costs one
 `ListTagsForResource` request per such alarm; an answer is kept for 10 minutes and at most 100 are asked per poll (an
 alarm not read yet has `alarm_default` until then).
-Item keys: `alarm/<name>`, `health/<event arn>`. The age of an alarm is the time of its last state change; of a Health
+Item keys: `alarm/<name>` (`alarm/<region>/<name>` with several regions), `health/<event arn>`. The age of an alarm is the time of its last state change; of a Health
 event its start time. Facts: `alarms_alarm`, `alarms_insufficient`, `alarms_truncated` (true when more than 500
-alarms are in a state), `health_open`, `health_upcoming`. Text from AWS (state reasons, names) is untrusted: only
+alarms of a region are in a state), `health_open`, `health_upcoming`. Text from AWS (state reasons, names) is untrusted: only
 printable characters reach the screen.
 
 ## Widgets

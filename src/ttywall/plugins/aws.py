@@ -187,7 +187,8 @@ class AwsPlugin(Plugin):
                               "x-ttywall": {"order": 10, "advanced": True}},
             "endpoint": {"type": "string", "format": "uri", "title": "CloudWatch endpoint",
                          "description": "Overrides https://monitoring.<region>.amazonaws.com (VPC endpoint, "
-                                        "compatible server); {region} is replaced by the region", "x-ttywall": {"order": 11, "advanced": True}},
+                                        "compatible server); {region} is replaced by the region",
+                         "x-ttywall": {"order": 11, "advanced": True}},
             "health_endpoint": {"type": "string", "format": "uri", "title": "Health endpoint",
                                 "description": "Overrides https://health.<health region>.amazonaws.com",
                                 "x-ttywall": {"order": 12, "advanced": True}},
@@ -240,7 +241,8 @@ class AwsPlugin(Plugin):
         token = await asyncio.to_thread(_read_token, path)
         form = {"Action": STS_ACTION, "Version": "2011-06-15", "RoleArn": role, "RoleSessionName": "ttywall",
                 "WebIdentityToken": token}
-        # no redirect may carry the token elsewhere; a web-configured source cannot turn verification off
+        # No redirect may carry the token elsewhere; a web-configured source cannot turn verification off. The
+        # source has one shared session, created here because credentials come before the first signed request.
         http = ctx.http() if ctx.origin == "file" else ctx.http(verify=True)
         async with http.request("POST", url, data=urlencode(form).encode(), allow_redirects=False,
                                 headers={"Content-Type": "application/x-www-form-urlencoded"}) as r:
