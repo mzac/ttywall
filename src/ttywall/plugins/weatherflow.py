@@ -30,7 +30,7 @@ import ttywall.plugins._tempest_api as tapi
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, draw_big, fmt_age,
-                                     notice, spark, zone)
+                                     notice, spark, zone, temp_colour)
 
 log = logging.getLogger(__name__)
 
@@ -1317,16 +1317,18 @@ class NowWidget:
             return
         tu, wu = f.get("temp_unit", "C"), f.get("wind_unit", "")
         lines: list[list[tuple[str, int, bool]]] = []
-        feels = [("feels ", C_DIM, False), (_n(f.get("apparent"), 1, tu), C_WHITE, False)]
+        warm = temp_colour(f.get("temperature"), tu)
+        feels_like = wx.get(f, "feels_like")
+        feels = [("feels ", C_DIM, False), (_n(feels_like, 1, tu), temp_colour(feels_like, tu), False)]
         big = None
         left = 0
         if canvas.w >= 56 and canvas.h >= 7 and "temperature" in f:
-            big = draw_big(canvas, 0, 1, _n(f["temperature"], 0), C_WHITE, canvas.w // 2 - 2, canvas.h - 1)
+            big = draw_big(canvas, 0, 1, _n(f["temperature"], 0), warm, canvas.w // 2 - 2, canvas.h - 1)
         if big:
             left = big[0] + 2
             lines.append(feels)
         else:
-            lines.append([(_n(f.get("temperature"), 1, tu), C_WHITE, True), ("  feels ", C_DIM, False), (_n(f.get("apparent"), 1, tu), C_WHITE, False)])
+            lines.append([(_n(f.get("temperature"), 1, tu), warm, True), ("  ", C_DIM, False), *feels])
         lines.append([("humidity ", C_DIM, False), (_n(f.get("humidity"), 0, "%"), C_WHITE, False),
                       ("  dew ", C_DIM, False), (_n(f.get("dew_point"), 1, tu), C_WHITE, False)])
         pu = f.get("pressure_unit", "")

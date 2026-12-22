@@ -30,6 +30,7 @@ from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas
 from ttywall.render.gfx import wx as G
 from ttywall.render.gfx import wxextra as GX
+from ttywall.render.tempramp import temp_colour
 from ttywall.render.term import TermProfile
 
 KINDS = WX_KINDS
@@ -87,11 +88,6 @@ def _f(x: Any) -> float | None:
 
 def _round(v: float | None, n: int = 1) -> float | None:
     return None if v is None else round(v, n)
-
-
-def temp_text_colour(c: float) -> int:
-    return (W.C_MAGENTA if c <= -10 else W.C_BLUE if c <= 0 else W.C_CYAN if c <= 10 else W.C_GREEN if c <= 20
-            else W.C_AMBER if c <= 33 else W.C_RED)
 
 
 def spread_arc(counts: Any) -> tuple[float, float] | None:
@@ -789,8 +785,7 @@ def _big(canvas: Canvas, x: int, y: int, text: str, fg: int, w: int, h: int, cap
 def _t_thermo(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
     w, h = canvas.w, canvas.h
     t, unit = d["temp"], "°" + d["unit"]
-    c = (d["temp"] - 32) * 5 / 9 if t is not None and d["fahr"] else t
-    col = temp_text_colour(c) if t is not None else W.C_DIM
+    col = temp_colour(t, "F" if d["fahr"] else "C") if t is not None else W.C_DIM
     frac = None if t is None else (t - d["lo"]) / (d["hi"] - d["lo"])
     _vtube(canvas, frac, col)
     x = 3

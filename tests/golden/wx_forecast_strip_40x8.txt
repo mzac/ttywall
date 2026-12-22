@@ -4,16 +4,16 @@ Clear sky Partly c… Light ra… Thunders…
 10% rain  40% rain  80% rain  60% rain  
                                         
                                         
-                                        
+··███████ ·███████· ·███████· ███████·· 
 daily high/low, C  obs 08:00, 0 s       
 --- fg
 ffffff7777ffffff7777ffffff7777ffffff7777
 fffffffff7fffffffff7fffffffff7fffffffff7
-ffffff7777ffffff7777ffffff7777ffffff7777
+aaffff7777aaffff7777aaffff7777aafeef7777
 8888888877888888887788888888778888888877
 7777777777777777777777777777777777777777
 7777777777777777777777777777777777777777
-7777777777777777777777777777777777777777
+88fffaaaa78ffffaaa878ffffaaa87effffaa887
 8888888888888888888888888888888887777777
 --- bg
 0000000000000000000000000000000000000000

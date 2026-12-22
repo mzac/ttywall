@@ -91,9 +91,9 @@ the fact `air_error` says why. The `air_quality` widget shows them.
 
 | Widget | Shows |
 |---|---|
-| `current` | Place, temperature (in big digits when the box is at least 10 rows high) and condition, feels-like, humidity, wind with compass direction and gust, rain now and chance today, today's high/low, the number of alerts. From 30x6 |
+| `current` | Place, temperature (in big digits when the box is at least 10 rows high) and condition, feels-like, humidity, wind with compass direction and gust, rain now, today's amount and chance, today's high/low, the number of alerts. From 30x6 |
 | `hourly` | The next hours as columns: hour, temperature, condition tag, rain chance and a temperature sparkline. Option `step` (hours per column, default 3) |
-| `daily` | The next days as columns: weekday and date, high, low, condition tag, rain chance and a sparkline of the highs |
+| `daily` | The next days as columns: weekday and date, high, low, condition tag, rain chance and amount, and high/low bars on one shared scale ([temperature colours](../weather-widgets.md#temperature-colours-and-bars)) |
 | `problems` | The alerts (and a failed alert check) of this source |
 | `station_plot`, `metar_line`, `wind_components` | the professional panels of the weather data contract (pixel boxes on graphics displays, text elsewhere): [docs/weather-pro.md](../weather-pro.md). Without a history or a wind limit here, the meteogram, observation table and wind limit panels are not offered; Open-Meteo values are model values, not an observation |
 

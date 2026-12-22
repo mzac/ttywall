@@ -4,16 +4,16 @@ Clear sky Light ra… Clear sky Light ra…
 0% rain   10% rain  20% rain  30% rain  
 0.0 mm    1.0 mm    2.0 mm    3.0 mm    
                                         
-                                        
+██████··· ·██████·· ··██████· ···██████ 
 daily high/low, C  obs 08:00, 0 s       
 --- fg
 ffffff7777ffffff7777ffffff7777ffffff7777
 fffffffff7fffffffff7fffffffff7fffffffff7
-ffff777777ffff777777fffff77777fffff77777
+efef777777efef777777eefef77777fffef77777
 8888888777888888887788888888778888888877
 8888887777888888777788888877778888887777
 7777777777777777777777777777777777777777
-7777777777777777777777777777777777777777
+eeeeee88878eeeeee88788eeeeee87888eeeeef7
 8888888888888888888888888888888887777777
 --- bg
 0000000000000000000000000000000000000000
