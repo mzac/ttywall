@@ -9,7 +9,9 @@ is far below them, and its "current" values update at that rate anyway. Use `url
 
 ## The account to create: none
 
-Only the place, as the **secret** `location` (`lat,lon` in decimal degrees, e.g. `48.8584,2.2945`). It is required.
+Only the place, as the **secret** `location` (`lat,lon` in decimal degrees, e.g. `48.8584,2.2945`, or a Maidenhead grid square
+(locator) of 4, 6 or 8 characters such as `JJ00aa`, which means its centre). It is required. 4 characters cover about
+2 by 1 degrees: accepted, but 6 or more are better for local weather.
 
 ```yaml
 sources:
@@ -57,7 +59,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945 (required; write-only, sent only to Open-Meteo and, with alerts: nws, to NWS) | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945, or a grid square (locator, such as JJ00aa; 6 or more characters are better for local weather) (required; write-only, sent only to Open-Meteo and, with alerts: nws, to NWS) | `location_file: /path` or `location_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem

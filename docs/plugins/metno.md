@@ -11,7 +11,9 @@ changes hourly anyway; an `interval` under 5 minutes is refused. Data is license
 
 ## The account to create: none
 
-Only the place, as the **secret** `location` (`lat,lon` in decimal degrees, e.g. `59.9139,10.7522`). It is required.
+Only the place, as the **secret** `location` (`lat,lon` in decimal degrees, e.g. `59.9139,10.7522`, or a Maidenhead grid square
+(locator) of 4, 6 or 8 characters such as `JJ00aa`, which means its centre). It is required. 4 characters cover about
+2 by 1 degrees: accepted, but 6 or more are better for local weather.
 
 ```yaml
 sources:
@@ -46,7 +48,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | The place as 'lat,lon' in decimal degrees, e.g. 59.9139,10.7522 (required; write-only, sent only to MET Norway, rounded to four decimals) | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | The place as 'lat,lon' in decimal degrees, e.g. 59.9139,10.7522, or a grid square (locator, such as JJ00aa; 6 or more characters are better for local weather) (required; write-only, sent only to MET Norway, rounded to four decimals) | `location_file: /path` or `location_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem

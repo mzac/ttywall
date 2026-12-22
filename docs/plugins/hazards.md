@@ -18,7 +18,8 @@ weather), or the mirrors in `usgs_url` / `swpc_url`. A 401/403 is an ordinary fa
 
 ## Your location (secret)
 
-The write-only secret `location` holds your position as `lat,lon` in decimal degrees (for example `47.5,8.2`). It is
+The write-only secret `location` holds your position as `lat,lon` in decimal degrees (for example `47.5,8.2`) or as a
+Maidenhead grid square (locator) of 4, 6 or 8 characters (for example `JJ00aa`), which means its centre. It is
 used for one thing: to keep quakes within `radius_km` and to show their distance. It is never published, logged,
 returned by the API or shown. Rows carry the distance **rounded to 5 km** and no bearing and no coordinate. Without
 the secret (or with `radius_km: 0`) quakes are worldwide and have no distance. A malformed value makes the source fail
@@ -60,7 +61,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Your position as 'lat,lon', used only to filter quakes by distance and to show the distance (never published, logged or shown). Without it quakes are worldwide, without a distance | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | Your position as 'lat,lon' or a grid square (locator, such as JJ00aa), used only to filter quakes by distance and to show the distance (never published, logged or shown). Without it quakes are worldwide, without a distance | `location_file: /path` or `location_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 Choose `feed` at or below `min_magnitude`: the `2.5` feed cannot contain a quake of magnitude 2.0. `significant`

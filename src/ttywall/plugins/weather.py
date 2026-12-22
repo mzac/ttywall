@@ -4,7 +4,8 @@ Read-only: one ``GET <url>/v1/forecast`` of Open-Meteo (public, no key) per poll
 ``GET <nws_url>/alerts/active?point=<lat>,<lon>`` of the US National Weather Service (public, a User-Agent without
 personal data is required). Nothing else is ever requested.
 
-The place is private: it is the write-only secret ``location`` (``lat,lon``), sent only to those two services and
+The place is private: it is the write-only secret ``location`` (``lat,lon`` or a grid square), sent only to those two services
+and
 never put in facts, items, logs or error texts (the fallback place name is "Weather", not the coordinates).
 """
 
@@ -167,7 +168,8 @@ class WeatherPlugin(Plugin):
         },
     }
 
-    secrets = {"location": "The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945 (required; write-only, "
+    secrets = {"location": "The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945, or a grid square (locator, such "
+                           "as JJ00aa; 6 or more characters are better for local weather) (required; write-only, "
                            "sent only to Open-Meteo and, with alerts: nws, to NWS)"}
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
@@ -202,7 +204,7 @@ class WeatherPlugin(Plugin):
         hours, days = int(cfg.get("hours") or 24), int(cfg.get("days") or 7)
         loc = ctx.secret("location")
         if not loc:
-            raise ValueError("the location secret is not set (lat,lon in decimal degrees)")
+            raise ValueError("the location secret is not set (lat,lon in decimal degrees, or a grid square)")
         lat, lon = parse_location(loc)
         params = {
             "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": str(cfg.get("timezone") or "auto"),

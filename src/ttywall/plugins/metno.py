@@ -87,7 +87,8 @@ class MetNoPlugin(Plugin):
                     "description": "Only for a proxy or mirror", "x-ttywall": {"order": 9, "advanced": True}},
         },
     }
-    secrets = {"location": "The place as 'lat,lon' in decimal degrees, e.g. 59.9139,10.7522 (required; write-only, "
+    secrets = {"location": "The place as 'lat,lon' in decimal degrees, e.g. 59.9139,10.7522, or a grid square (locator, such "
+                           "as JJ00aa; 6 or more characters are better for local weather) (required; write-only, "
                            "sent only to MET Norway, rounded to four decimals)"}
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
@@ -107,7 +108,7 @@ class MetNoPlugin(Plugin):
         cfg = ctx.config
         loc = ctx.secret("location")
         if not loc:
-            raise ValueError("the location secret is not set (lat,lon in decimal degrees)")
+            raise ValueError("the location secret is not set (lat,lon in decimal degrees, or a grid square)")
         lat, lon = parse_location(loc)
         _zone(cfg.get("timezone"))  # a bad option fails with its own message, not as "unexpected answer"
         base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")

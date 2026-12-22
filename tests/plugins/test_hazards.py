@@ -243,3 +243,7 @@ def test_widget_options_schemas():
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"max": 0}, HazardsPlugin.widgets["quakes"].options_schema)
     assert issubclass(LocationError, ValueError)
+
+
+def test_location_as_grid_square():
+    assert parse_location("JJ00aa") == pytest.approx((1 / 48, 1 / 24))

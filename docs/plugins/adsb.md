@@ -45,7 +45,7 @@ second instead of every poll. Set **Input** to `sbs`:
 |---|---|
 | `host` | the receiver's host name or address, e.g. `192.0.2.10` |
 | `port` | default `30003` |
-| `location` (secret) | the receiver position, `lat,lon` (a plain SBS stream has none; without it the list shows no distances and the radar says "set a location or use a receiver with GPS") |
+| `location` (secret) | the receiver position, `lat,lon` or a grid square of 6 or 8 characters (a plain SBS stream has none; without it the list shows no distances and the radar says "set a location or use a receiver with GPS") |
 
 How it behaves:
 
@@ -161,7 +161,8 @@ Your receiver's position is your address. The plugin is built so that it does no
 
 1. **No coordinates at all.** When the decoder sends the distance and bearing of every aircraft (`r_dst`, `r_dir` in
    recent readsb and tar1090) the plugin uses those.
-2. Otherwise the **secret** `location` (`lat,lon`, decimal degrees) when it is set: it wins over the next one, for both
+2. Otherwise the **secret** `location` (`lat,lon` in decimal degrees, or a Maidenhead grid square of 6 or 8
+   characters such as `JJ00aa`; 4 characters are refused, the radar is centred on the position) when it is set: it wins over the next one, for both
    inputs. Write-only in the web interface, encrypted in the store, `location_file:` / `location_env:` in a bootstrap
    file.
 3. Otherwise the receiver position from the decoder's own `receiver.json` (`lat`, `lon`) or the FR24 box's GPS, read
@@ -218,7 +219,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Receiver position as 'lat,lon' (wins over the decoder's receiver.json and the FR24 box's GPS; it never leaves ttywall: positions are converted to km from it on arrival) | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | Receiver position as 'lat,lon' or a grid square (locator) of 6 or 8 characters, such as JJ00aa (wins over the decoder's receiver.json and the FR24 box's GPS; it never leaves ttywall: positions are converted to km from it on arrival) | `location_file: /path` or `location_env: VARIABLE` |
 | `password` | Password for HTTP Digest authentication, or Basic over https (FR24 receiver box, or a decoder behind a login) | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 

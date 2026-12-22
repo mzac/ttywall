@@ -5,7 +5,8 @@ Read-only, public feeds, no keys: the USGS earthquake GeoJSON summary feed (``<u
 ``alerts.json``). Nothing is a problem unless a threshold is set: quakes are ``ok`` rows until ``warn_magnitude`` /
 ``crit_magnitude`` say otherwise, the Kp index and the G/R/S scales likewise (``warn_kp``, ``warn_scale``, ...).
 
-Privacy: the optional ``location`` secret ("lat,lon") is used for the distance only. Quake rows carry the distance
+Privacy: the optional ``location`` secret ("lat,lon" or a grid square) is used for the distance only.
+Quake rows carry the distance
 rounded to 5 km and never a bearing or a coordinate of yours; the feed's own epicentre is not published either.
 """
 
@@ -18,8 +19,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
-from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, ProblemsWidget, draw_table, fmt_age,
-                                     meter_row, notice, read_capped)
+from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, LocationError, ProblemsWidget, distance_bearing,
+                                     draw_table, fmt_age, meter_row, notice, parse_location, read_capped)
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 FEEDS = ["significant", "4.5", "2.5", "1.0", "all"]
@@ -27,7 +28,6 @@ PERIODS = ["hour", "day", "week"]
 MAX_BYTES = 8_000_000
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 SCALES = (("G", "Geomagnetic storm"), ("R", "Radio blackout"), ("S", "Solar radiation storm"))
-EARTH_KM = 6371.0
 PART_TITLES = {"quakes": "Earthquakes (USGS)", "kp": "Kp index (SWPC)", "scales": "NOAA scales (SWPC)",
                "alerts": "SWPC alerts"}
 ALERT_PREFIXES = ("EXTENDED WARNING", "CONTINUED ALERT", "ALERT", "WARNING", "WATCH", "SUMMARY")
@@ -40,26 +40,8 @@ def clean(v: Any, n: int) -> str:
     return " ".join("".join(c if " " <= c <= "~" else " " for c in v).split())[:n]
 
 
-class LocationError(ValueError):
-    """The location secret is malformed: a configuration error that fails the source (never a grey row)."""
-
-
-def parse_location(text: str) -> tuple[float, float]:
-    """``"lat,lon"`` in decimal degrees. The message never quotes the value."""
-    try:
-        a, b = (float(x) for x in text.strip().split(","))
-    except ValueError:
-        raise LocationError("the location secret must be 'lat,lon' in decimal degrees") from None
-    if not (math.isfinite(a) and math.isfinite(b)) or not (-90 <= a <= 90 and -180 <= b <= 180):
-        raise LocationError("the location secret is outside -90..90, -180..180")
-    return a, b
-
-
 def distance_km(lat0: float, lon0: float, lat: float, lon: float) -> float:
-    p1, p2 = math.radians(lat0), math.radians(lat)
-    a = (math.sin((p2 - p1) / 2) ** 2
-         + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon - lon0) / 2) ** 2)
-    return 2 * EARTH_KM * math.asin(min(1.0, math.sqrt(a)))
+    return distance_bearing(lat0, lon0, lat, lon)[0]
 
 
 def _num(v: Any, lo: float, hi: float) -> float | None:
@@ -104,7 +86,8 @@ class HazardsPlugin(Plugin):
     summary = "Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales."
     keywords = ("earthquake", "quake", "usgs", "space weather", "kp", "aurora", "geomagnetic", "noaa", "swpc", "radio")
     default_interval = 300.0
-    secrets = {"location": "Your position as 'lat,lon', used only to filter quakes by distance and to show the distance "
+    secrets = {"location": "Your position as 'lat,lon' or a grid square (locator, such as JJ00aa), "
+                           "used only to filter quakes by distance and to show the distance "
                            "(never published, logged or shown). Without it quakes are worldwide, without a distance"}
     config_schema = {
         "type": "object",
