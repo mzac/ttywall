@@ -3121,6 +3121,9 @@
         $('assign-ss-after').value = sv.style && sv.style !== 'off' ? sv.after : '';
         $('assign-ss-fps').value = sv.style && sv.style !== 'off' && sv.fps !== 5 ? sv.fps : '';
         $('assign-ss-kb').value = sv.style && sv.style !== 'off' && sv.max_kbytes !== 32 ? sv.max_kbytes : '';
+        $('assign-ss-speed').value = sv.speed && sv.speed !== 'normal' ? sv.speed : '';
+        $('assign-ss-speed').dataset.pixelFps = sv.pixel_fps && sv.pixel_fps !== 30 ? sv.pixel_fps : '';   // no field: kept as set
+        ssPixelNote();
         var ssOn = sv.style && sv.style !== 'off', ssInt = sv.interrupt_on || ['problem', 'message', 'key'];
         $('assign-ss-resume').value = ssOn && sv.resume_after ? sv.resume_after : '';
         $('assign-ss-every').value = ssOn && sv.every ? sv.every : '';
@@ -3201,6 +3204,12 @@
       api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
     }
     $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
+    var ssPixelNote = function () {     // which styles a graphics display draws in pixels (#793)
+      var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow'];
+      $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws these in pixels: digital rain, starfield, wireframe, bouncing logo, clock, fireworks, snow; the others stay text.' :
+        px.indexOf(st) >= 0 ? 'A display in graphics mode draws this one in pixels (frame rate and bandwidth cap apply to text only).' : 'This one is always drawn as text.';
+    };
+    $('assign-ss-style').addEventListener('change', ssPixelNote);
     $('assign-ss-preview').addEventListener('click', function () {
       var id = this.dataset.id, pic = $('assign-ss-pic'), st = $('assign-ss-style').value, ps = $('assign-ss-pstyle');
       if (st !== 'off' && st !== 'random' && !ps.dataset.touched) ps.value = st;  // follow the style until one is picked here
@@ -3380,6 +3389,8 @@
           max_kbytes: $('assign-ss-kb').value.trim() === '' ? null : Number($('assign-ss-kb').value),
           resume_after: $('assign-ss-resume').value.trim() === '' ? null : Number($('assign-ss-resume').value),
           every: $('assign-ss-every').value.trim() === '' ? null : Number($('assign-ss-every').value),
+          speed: $('assign-ss-speed').value || null,
+          pixel_fps: Number($('assign-ss-speed').dataset.pixelFps) || null,
           interrupt_on: ['problem', 'message', 'key'].filter(function (k) { return $('assign-ss-int-' + k).checked; }),
           blocked_by: $('assign-ss-acked').checked ? ['acked'] : null,
           with_problems: $('assign-ss-with').checked ? true : null,

@@ -11,6 +11,11 @@ from typing import Any, Mapping
 
 SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock", "fireworks", "snow", "boids")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
 STYLES = ("off",) + SAVERS + ("random",)
+# the savers a display client can draw in pixels itself (#793, docs/wire.md 2.5a); the others are always text
+PIXEL_SAVERS = ("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow")
+SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
+MIN_PIXEL_FPS, MAX_PIXEL_FPS, DEFAULT_PIXEL_FPS = 5, 60, 30
+MAX_OPEN = 100000  # the most open problems of a kind sent to a client
 DEFAULT_AFTER = 10.0  # minutes without a problem or a key before a configured saver starts
 FORCED_AFTER = 30.0  # seconds without a problem or a key before a saver started by command or schedule shows
 MIN_FPS, MAX_FPS, DEFAULT_FPS = 1, 10, 5
@@ -34,6 +39,8 @@ class ScreensaverConfig:
     playlist: tuple[str, ...] = ()  # style "random" picks from these (default: all savers)
     with_problems: bool = False  # open problems do not keep it away; only a new or worse one ends it (#792)
     every: float = 0.0  # minutes; with style "random" the saver changes this often while showing (0 = once per start)
+    speed: str = "normal"  # SPEEDS: how fast things move, text and pixel savers alike (#793)
+    pixel_fps: int = DEFAULT_PIXEL_FPS  # frames per second of a saver the client draws itself
 
 
 SCHEMA: dict[str, Any] = {
@@ -51,6 +58,8 @@ SCHEMA: dict[str, Any] = {
         "playlist": {"type": "array", "items": {"enum": list(SAVERS)}, "maxItems": MAX_PLAYLIST},
         "with_problems": {"type": "boolean"},
         "every": {"type": "number", "minimum": 0, "maximum": 1440},
+        "speed": {"enum": list(SPEEDS)},
+        "pixel_fps": {"type": "integer", "minimum": MIN_PIXEL_FPS, "maximum": MAX_PIXEL_FPS},
     },
 }
 
@@ -69,6 +78,8 @@ def parse(raw: Any) -> ScreensaverConfig:
         playlist=tuple(x for x in _list(d.get("playlist")) if x in SAVERS)[:MAX_PLAYLIST],
         with_problems=bool(d.get("with_problems", False)),
         every=float(d.get("every", 0.0)),
+        speed=str(d.get("speed", "normal")),
+        pixel_fps=int(d.get("pixel_fps", DEFAULT_PIXEL_FPS)),
     )
 
 

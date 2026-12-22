@@ -374,7 +374,7 @@ Pi with KMS the framebuffer is the console's. `journalctl -u ttywall-display` an
 not offer graphics (`gfx_error`). The mode is set in Displays > Settings (with `fps` and the bandwidth cap), by the MQTT
 select "Display mode", or for now only in Displays > Settings > "Right now" (the override goes back to the setting).
 
-The console is only in graphics while a graphics page is shown. On a page change the server first sends the next text
+The console is only in graphics while a graphics page is shown, or while a [screensaver drawn in pixels](screensavers.md#drawn-in-pixels) runs: the client animates that one itself, and the same rules apply (text mode and a black framebuffer when it ends, on another VT, on screen off, disconnect and exit). On a page change the server first sends the next text
 page (the console keeps it invisibly), then `G off`: no black frame, no stale text. If the connection drops, the client
 returns the console to text and draws `DISCONNECTED` as always; it also restores text when it is killed or restarted
 (even `kill -9`: a small guard process puts the console back in text mode and says the client stopped). With the keyboard lock on
