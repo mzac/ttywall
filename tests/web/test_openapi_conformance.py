@@ -258,6 +258,7 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
         assert s["id"] == "ag"
         await hit("GET", "/plugins/{id}", "/plugins/ag")
         await hit("GET", "/plugins/{id}/references", "/plugins/ag/references")
+        await hit("POST", "/plugins", json={"id": "hzx", "type": "hazards", "config": {}}, want=201)
         await hit("PUT", "/plugins/{id}", "/plugins/ag", json={"config": {"url": "https://ag2.example.com"}})
         await hit("PATCH", "/plugins/{id}", "/plugins/ag", json={"enabled": False})
         await hit("PUT", "/plugins/{id}/secrets/{name}", "/plugins/ag/secrets/password", json={"value": "synthetic-pw"})
@@ -315,6 +316,9 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
         await hit("POST", "/pages/preview", json={"page": PAGE, "cols": 80, "rows": 24})
         await hit("POST", "/pages/clock-preview", json={"graphics": {"scene": "clock"}})
         await hit("POST", "/pages/template-preview", json={"text": "hi {x}"})
+        await hit("GET", "/templates")
+        await hit("POST", "/templates/{id}/instantiate", "/templates/weather/instantiate",
+                  json={"roles": {"hazards": "hzx"}, "name": "wxt"}, want=201)
         await hit("POST", "/pages/layout", json={"page": PAGE, "op": "pack"})
         await hit("POST", "/themes/preview", json={"page": PAGE, "cols": 80, "rows": 24})
         await hit("POST", "/screensaver/preview", json={"style": "rain", "cols": 80, "rows": 24})

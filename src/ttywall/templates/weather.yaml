@@ -1,0 +1,46 @@
+# Built-in template "Weather" (#144): four text pages and a dashboard that rotates through them. The pages name ROLES
+# (@weather, @station, @hazards), not source ids: "Add from template" asks which source fills each role and writes normal,
+# editable pages. A box that needs a role nobody fills is left out. tests/test_templates.py keeps these pages equal to
+# examples/dashboards/weather.yaml (roles replaced by wx, wf, hz).
+id: weather
+title: Weather
+description: Now, next hours, next days and around, from a weather source, your own station and the hazards source.
+prefix: weather
+roles:
+  weather: {label: Weather source (forecast and alerts), types: [weather], help: "Open-Meteo or NWS: a source of type weather."}
+  station: {label: Weather station source, types: [weatherflow], help: "Your own station on the local network (Tempest, AIR+SKY)."}
+  hazards: {label: Hazards source, types: [hazards], help: "A source of type hazards."}
+pages:
+  now:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: "@weather.current", at: [0, 0, 12, 6], title: Now}
+      - {widget: "@station.now", at: [12, 0, 12, 6], title: Station}
+      - {widget: wind, at: [0, 6, 8, 3], title: Wind, options: {source: "@station"}}
+      - {widget: "@station.history", at: [8, 6, 8, 3], title: Last hours}
+      - {widget: "@hazards.space", at: [16, 6, 8, 3], title: Space weather}
+      - {widget: problems, at: [0, 9, 24, 3], title: Problems}
+  hours:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: forecast, at: [0, 0, 24, 4], title: Next hours, options: {source: "@weather", mode: hourly, step: 1}}
+      - {widget: "@station.history", at: [0, 4, 16, 4], title: "Station, last hours"}
+      - {widget: wind, at: [16, 4, 8, 4], title: Wind, options: {source: "@station"}}
+      - {widget: "@weather.problems", at: [0, 8, 24, 4], title: Weather alerts}
+  days:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: forecast, at: [0, 0, 24, 4], title: Next days, options: {source: "@weather", mode: daily}}
+      - {widget: "@hazards.quakes", at: [0, 4, 14, 5], title: Earthquakes}
+      - {widget: "@hazards.space", at: [14, 4, 10, 5], title: Space weather}
+      - {widget: "@weather.problems", at: [0, 9, 24, 3], title: Weather alerts}
+  around:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: suntimes, at: [0, 0, 12, 3], title: Sun, options: {source: "@station"}}
+      - {widget: trend, at: [12, 0, 12, 5], title: Pressure, options: {source: "@station"}}
+      - {widget: "@hazards.quakes", at: [0, 3, 12, 6], title: Earthquakes nearby}
+      - {widget: "@hazards.space", at: [12, 5, 12, 4], title: Space weather}
+      - {widget: "@weather.problems", at: [0, 9, 24, 3], title: Weather alerts}
+# the dashboard has the name of the prefix; its pages are <prefix>-<page>
+dashboard: {every: 25}

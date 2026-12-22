@@ -4,6 +4,16 @@ Importable YAML files in `examples/dashboards/` show how pages and dashboards fi
 mock-ups and page ideas of `docs/architecture.md` section 7 and use only widgets that exist today. All names,
 addresses and hosts are placeholders (`example.com`, `192.0.2.1`, `node1`); no file holds a secret.
 
+## Built-in templates (Displays > Pages > New from template)
+
+Templates are dashboards whose pages name roles instead of sources (`src/ttywall/templates/*.yaml`, `ttywall.core.templates`).
+In the web interface choose **New from template**, pick which source fills each role (a role may stay empty: the boxes
+that need it are left out) and a name; ttywall creates ordinary pages `<name>-<page>` and a dashboard `<name>` that you can
+edit like any other. Nothing is overwritten (a name in use is refused). The same through the API:
+`GET /api/v1/templates`, `POST /api/v1/templates/{id}/instantiate` (admin, `dry_run` supported). The template `weather` has
+the roles `weather` (source type weather), `station` (weatherflow) and `hazards`, and four pages: Now, Next hours, Next days,
+Around (the same as `weather.yaml` below, kept equal by `tests/test_templates.py`).
+
 | File | Page and dashboard | Sources (ids) |
 |---|---|---|
 | `overview.yaml` | `example-overview`: source strip, problems, clock, cluster, Icinga and Tailscale summaries | `clock`, `k8s`, `icinga`, `ts` |

@@ -180,6 +180,8 @@ async def test_weather_pages_with_data():
             text = "\n".join(g.text_lines())
             for bad in ("render error", "widget error", "no data", "waiting for packets", "no forecast", "no sun times"):
                 assert bad not in text, f"{name} {cols}x{rows}: {bad}"
+            if cols == 80:
+                check_golden(f"example_{name.removeprefix('example-')}_data_80x24", g)
             if cols >= 160:
                 assert all(w_ in text for w_ in words), (name, cols, [w_ for w_ in words if w_ not in text])
 

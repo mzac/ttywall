@@ -60,6 +60,8 @@ SUMMARIES: dict[str, str] = {
     "POST /screensaver/preview": "A screensaver (a saver style) drawn at a size or a display's size, in a theme",
     "POST /pages/clock-preview": "Studio clock picture for the page editor",
     "POST /pages/template-preview": "Filled text of a template box from the live state, with the mistakes of each placeholder",
+    "GET /templates": "Built-in templates with their roles and the sources that can fill them",
+    "POST /templates/{id}/instantiate": "Create the pages and dashboard of a template for the chosen sources (dry run supported)",
     "POST /pages/layout": "Layout rules of the page editor",
     "GET /dashboards": "Dashboards",
     "PUT /dashboards/{id}": "Create or replace a dashboard",
