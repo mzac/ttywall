@@ -210,6 +210,58 @@ def test_file_objects(tmp_path):
     st = open_store(tmp_path)
     st.put_object("themes", "mine", {"palette": list(BUILTIN["dark16"].palette)})
     st.put_object("plugins", "ha", dict(HA, id="ha"))
+    st.put_object("pages", "own", {"boxes": [{"widget": "ha.states", "at": [0, 0, 6, 6]}]})
+    st.import_bootstrap({
+        "plugins": [{"id": "fc", "type": "clock"}],
+        "pages": {"filed": {"boxes": [{"widget": "ha.states", "at": [0, 0, 6, 6]}]}},
+        "dashboards": {"wall": {"pages": ["filed"], "theme": "mine"}},
+        "rules": [{"match": {"source": "h*"}, "action": "ignore"}],
+    })
+    before, rev = st.export(), st.revision
+    with pytest.raises(LockedError):
+        R.rename(st, "plugins", "fc", "other")
+    with pytest.raises(LockedError, match="dashboards/wall"):  # the file would name a theme that does not exist
+        R.rename(st, "themes", "mine", "yours")
+    assert st.export() == before and st.revision == rev
+
+    res = R.rename(st, "plugins", "ha", "newsrc")  # a source is renamed, with a warning
+    assert res.updated == ["pages/own"]
+    assert any("pages/filed" in w and "'ha'" in w for w in res.warnings)
+    assert any("'h*'" in w for w in res.warnings)
+    assert st.get_object("pages", "filed").doc["boxes"][0]["widget"] == "ha.states"
+
+
+def test_reverts_across_renames_keep_each_secret_with_its_source(tmp_path):
+    st = open_store(tmp_path)
+    for i in ("a", "b"):
+        st.put_object("plugins", i, dict(HA, id=i, url=f"http://{i}.example.com:8123"))
+        st.set_secret("plugins", i, "token", f"token-of-{i}")
+    rev, before = st.revision, st.export()
+
+    def tokens():
+        return {o.doc["url"][7]: st.get_secret("plugins", o.id, "token") for o in st.list_objects("plugins")}
+
+    right = {"a": "token-of-a", "b": "token-of-b"}
+    for old, new in (("a", "c"), ("b", "a"), ("c", "b")):  # the two swap their names
+        R.rename(st, "plugins", old, new)
+    swapped, after = st.revision, st.export()
+    assert after != before and tokens() == right
+    st.revert(rev, dry_run=True)
+    assert st.export() == after and len(st.renames_since(rev)) == 3
+    st.revert(rev)
+    assert st.export()["plugins"] == before["plugins"] and tokens() == right
+    st.revert(swapped)  # undo the undo
+    assert {p["id"]: p["url"] for p in st.export()["plugins"]} == {p["id"]: p["url"] for p in after["plugins"]}
+    assert tokens() == right
+
+
+def test_page_rename_is_undone_by_a_revert(tmp_path):
+    st = open_store(tmp_path)
+    st.put_object("pages", "one", {"boxes": []})
+    rev = st.revision
+    st.rename_page("one", "two")
+    assert st.renames_since(rev) == [("pages", "one", "two")]
+    assert st.revert(rev).renamed == [("pages", "two", "one")]
 
 
 def test_running_timers_follow_their_source():

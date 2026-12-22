@@ -318,6 +318,7 @@ def rename(store: Any, kind: str, old: str, new: str, *, actor: str = "system",
             if dry_run:
                 raise _Rollback
             rev = store._committed(f"rename {kind}/{old} to {new}", actor)
+            store._record_renames(rev, [(kind, old, new)])
     except _Rollback:
         return res
     store._notify(rev)

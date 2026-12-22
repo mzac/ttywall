@@ -28,6 +28,26 @@ async def test_rename_source_api(wenv):  # noqa: F811
     assert r.status == 404
 
 
+async def test_acks_and_history_follow_a_rename_and_its_revert(wenv):  # noqa: F811
+    e = wenv
+    # nothing listens there: the source keeps the items it has
+    e.settings.put_object("plugins", "clk", {"id": "clk", "type": "homeassistant", "url": "http://127.0.0.1:9",
+                                             "entities": ["sensor.example"]}, actor="t")
+    await e.ctx.reapply("t")
+    rev = e.settings.revision
+    e.store.publish("clk", Snapshot(items=(Item("k", "K", Severity.CRIT),)))
+    e.store.sweep_stale()
+    assert e.store.ack("clk|k")
+    r = await e.client.post("/api/v1/plugins/clk/rename", headers=e.hdr(), json={"to": "wall"})
+    assert r.status == 200, await r.text()
+    assert "wall|k" in e.store._acks and "clk" not in e.store.source_ids()
+    assert "wall" in e.store.timeline.sources() and "clk" not in e.store.timeline.sources()
+    r = await e.client.post(f"/api/v1/config/history/{rev}/revert", headers=e.hdr(), json={})
+    assert r.status == 200, await r.text()
+    assert "clk|k" in e.store._acks and "wall" not in e.store.source_ids()
+    assert "clk" in e.store.timeline.sources()
+
+
 async def test_file_managed_is_409(wenv):  # noqa: F811
     e = wenv
     e.settings.import_bootstrap({"plugins": [{"id": "fc", "type": "clock"}]})

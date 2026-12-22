@@ -27,6 +27,7 @@ from ttywall.settings.secrets import MasterKeyError, NeedsReentry, SecretBox
 log = logging.getLogger(__name__)
 
 HISTORY_KEEP = 20
+RENAMES_META = "renames"  # meta key: [[revision, kind, old, new], ...] of the revisions in the history (#230)
 DB_FILE = "ttywall.db"
 
 # bootstrap top-level key -> storage. Sections are one JSON row each.
@@ -406,6 +407,7 @@ class SettingsStore:
                                 (_dumps(_norm(d)), time.time(), o.id))
             self._check()
             rev = self._committed(f"rename pages/{old} to {new}", actor)
+            self._record_renames(rev, [("pages", old, new)])
         self._notify(rev)
         return [f"{k}/{o.id}" for k, o, _ in changed] + [f"walls/{w}" for w in wall_ids]
 
@@ -508,20 +510,35 @@ class SettingsStore:
         if snap is None:
             raise KeyError(revision)
         return self.import_document(snap, replace=True, actor=actor, dry_run=dry_run,
-                                    summary=f"revert to revision {revision}", renames=self._renames_since(revision))
+                                    summary=f"revert to revision {revision}", renames=self._undo_renames(revision, snap))
 
-    def _renames_since(self, revision: int) -> list[tuple[str, str, str]]:
-        """(kind, name now, name then) of the objects renamed after ``revision``: a revert renames them back, so that
-        their secrets and position come with them."""
-        now: dict[tuple[str, str], str] = {}  # (kind, name before the renames) -> name now
-        rows = self.db.query("SELECT summary FROM history WHERE revision > ? ORDER BY revision", (revision,))
-        for r in rows:
-            m = re.fullmatch(r"rename (\w+)/(\S+) to (\S+)", r["summary"])
-            if m and m[1] in OBJECT_KINDS:
-                kind, old, new = m[1], m[2], m[3]
-                first = next((o for (k, o), n in now.items() if k == kind and n == old), old)
-                now[(kind, first)] = new
-        return [(kind, cur, then) for (kind, then), cur in now.items() if cur != then]
+    def renames_since(self, revision: int) -> list[tuple[str, str, str]]:
+        """(kind, old name, new name) of every rename after ``revision``, oldest first (also those a revert did). The
+        running server moves its runtime state by this list when it applies a configuration (#230)."""
+        try:
+            log_ = json.loads(self.meta(RENAMES_META) or "[]")
+        except ValueError:
+            return []
+        return [(k, old, new) for rev, k, old, new in log_ if rev > revision]
+
+    def _record_renames(self, rev: int, renames: Iterable[tuple[str, str, str]]) -> None:
+        """Inside the transaction that did them; kept as long as the history is."""
+        kept = [e for e in json.loads(self.meta(RENAMES_META) or "[]") if e[0] > rev - HISTORY_KEEP]
+        self._set_meta(RENAMES_META, json.dumps(kept + [[rev, *r] for r in renames]))
+
+    def _undo_renames(self, revision: int, snap: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+        """The renames that take the objects of ``snap`` (the configuration of ``revision``) back to the names they
+        had then, newest first: one step at a time, so that names two objects swapped come back right too."""
+        _, objects = self._declared(snap)
+        known = {(kind, oid) for kind, rows in objects.items() for oid, _ in rows}
+        first: dict[tuple[str, str], tuple[str, str]] = {}  # (kind, name now) -> (kind, name at ``revision``)
+        steps = []
+        for kind, old, new in self.renames_since(revision):
+            origin = first.pop((kind, old), (kind, old))
+            first[(kind, new)] = origin
+            if origin in known:
+                steps.append((kind, new, old))
+        return steps[::-1]
 
     # ---- secrets -------------------------------------------------------------------
 
@@ -755,10 +772,8 @@ class SettingsStore:
         with self.db.transaction():
             before = self._export(False) if dry_run else None
             for kind, name, then in renames:
-                declared = {oid for oid, _ in objects[kind]}
                 cur = self.get_object(kind, name)
-                if cur and not cur.locked and then in declared and name not in declared \
-                        and self.get_object(kind, then) is None:
+                if cur and not cur.locked and self.get_object(kind, then) is None:
                     move_row(self, kind, name, then)
                     rep.renamed.append((kind, name, then))
             for s, doc in sections.items():
@@ -819,6 +834,8 @@ class SettingsStore:
             back = [f"{k}/{name} -> {then}" for k, name, then in rep.renamed]
             rev = self._committed(summary + ": " + (", ".join(rep.added + rep.updated + rep.removed + back) or "no change"),
                                   actor) if rep.changed or back else None
+            if rev is not None and rep.renamed:
+                self._record_renames(rev, rep.renamed)
         if rev is not None:
             self._notify(rev)
         return rep

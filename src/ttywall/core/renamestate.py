@@ -1,10 +1,11 @@
 """The runtime half of a rename (issue #230, ``settings/rename.py`` is the configuration half): what the running server
-keeps under the old name moves to the new one. Call it right after the settings change, before the configuration is
-applied (applying it first would drop the old source's acks and history)."""
+keeps under the old name moves to the new one. The server calls it when it applies a configuration, under the same lock
+and just before (``app.reapply``), with the renames since the configuration it runs on: applying first would drop the
+old source's acks and history, and moving outside the lock could meet an apply that is still under way."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable
 
 
 def move_runtime(kind: str, old: str, new: str, *, store: Any, webhooks: Any = None) -> None:
@@ -23,3 +24,9 @@ def move_runtime(kind: str, old: str, new: str, *, store: Any, webhooks: Any = N
         store.rename_display_value("theme", old, new)
     elif kind == "schedules":
         store.rename_schedule(old, new)
+
+
+def move_renamed(renames: Iterable[tuple[str, str, str]], *, store: Any, webhooks: Any = None) -> None:
+    """``renames``: ``SettingsStore.renames_since`` (a revert's renames are in it too)."""
+    for kind, old, new in renames:
+        move_runtime(kind, old, new, store=store, webhooks=webhooks)

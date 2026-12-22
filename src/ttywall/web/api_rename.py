@@ -7,7 +7,6 @@ from __future__ import annotations
 from aiohttp import web
 
 from ttywall.config import ConfigError
-from ttywall.core.renamestate import move_runtime
 from ttywall.settings.rename import NAME_RE, NAME_RULE, NameTaken, rename
 from ttywall.settings.store import LockedError
 from ttywall.web.api_write import _audit, _changed, _fail, _truthy, guard_locked, guard_readonly
@@ -35,7 +34,7 @@ def _rename(kind: str):
         if cur is None:
             raise ApiError(404, "not_found", f"no such {label}")
         guard_locked(f"{label} {old!r}", cur.origin)
-        try:  # no await from here to the runtime move: nothing may apply the new configuration in between
+        try:
             res = rename(ctx.settings, kind, old, new, actor=request[PRINCIPAL].actor, dry_run=dry)
         except LockedError as e:
             raise ApiError(409, "managed_by_file", str(e)) from None
@@ -44,9 +43,8 @@ def _rename(kind: str):
         except (ConfigError, KeyError) as e:
             raise _fail(e) from None
         if not dry and new != old:
-            move_runtime(kind, old, new, store=ctx.store, webhooks=ctx.webhooks)
             _audit(ctx, request, f"{label}_rename", f"{old} -> {new}")
-            await _changed(ctx)
+            await _changed(ctx)  # moves the runtime state too (core/renamestate.py)
         return web.json_response({"id": old if dry else new, "updated": res.updated, "warnings": res.warnings,
                                   "dry_run": dry})
 
