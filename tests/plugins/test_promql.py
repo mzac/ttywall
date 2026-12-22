@@ -12,7 +12,7 @@ import pytest
 from tests.plugins.fakes.prometheus import FakePrometheus
 from tests.plugins.harness import Harness, check_golden, view_of
 from tests.plugins.s2_helpers import Clock, scheduled, wait_state
-from ttywall.core.state import SourceState
+from ttywall.core.state import SourceState, SourceStatus, SourceView
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.promql import PromqlPlugin, parse_queries
@@ -203,6 +203,76 @@ async def test_test_method(prom):
         assert await h.plugin.test(h.ctx) == "connected; 3 queries configured"
     finally:
         await h.sessions.close()
+
+
+# ---- range queries (graphs, #319) --------------------------------------------------------------------------------
+
+GRAPHS = ["wan.rx | unit=bit/s scale=8 | rx", "wan.tx | unit=bit/s warn=50 | tx"]
+
+
+def graph_harness(prom, clock, graphs=GRAPHS, **config):
+    return Harness(PromqlPlugin(now=lambda: clock[0]), {"url": prom.url, "graphs": graphs, **config}, {"token": TOKEN})
+
+
+async def test_range_queries_become_series_and_are_refreshed_on_their_own_interval(prom):
+    prom.set_range("rx", [(NOW - 600, 1), (NOW - 300, "NaN"), (NOW, 2)])
+    prom.set_range("tx", [(NOW, 60)])
+    clock = [NOW + 7]
+    h = graph_harness(prom, clock)
+    try:
+        snap = await h.plugin.poll(h.ctx)
+        s = {x.name: x for x in snap.series}
+        assert s["wan.rx"].points == ((NOW - 600, 8.0), (NOW, 16.0)) and s["wan.tx"].unit == "bit/s"
+        assert snap.facts["wan.rx"] == 16.0 and snap.facts["queries"] == 2 and snap.facts["queries_failed"] == 0
+        (item,) = snap.items  # only the line with a threshold is a row
+        assert item.key == "g/wan.tx" and item.severity is Severity.WARN
+        assert prom.ranges[0] == {"query": "rx", "start": str(int(NOW) - 86400), "end": str(int(NOW)), "step": "300"}
+        clock[0] += 30
+        assert (await h.plugin.poll(h.ctx)).series == snap.series and len(prom.ranges) == 2  # cached
+        clock[0] += 30
+        await h.plugin.poll(h.ctx)
+        assert len(prom.ranges) == 4 and {m for m, _ in prom.requests} == {"GET"} and not prom.violations
+    finally:
+        await h.sessions.close()
+
+
+async def test_a_graph_with_several_series_or_a_bad_query_is_unknown(prom):
+    prom.set_range("many", [(NOW, 1)], [(NOW, 2)])
+    prom.rejected.add("broken(")
+    h = graph_harness(prom, [NOW], ["a | | many", "b | | broken(", "c | empty=warn | nothing"])
+    try:
+        snap = await h.plugin.poll(h.ctx)
+        k = {i.key: i for i in snap.items}
+        assert "2 series" in k["g/a/error"].detail and k["g/b/error"].severity is Severity.UNKNOWN
+        assert k["g/c"].severity is Severity.WARN and not snap.series and snap.facts["queries_failed"] == 2
+        with pytest.raises(ValueError, match="2 of 3"):
+            await h.plugin.test(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+def test_graph_options_are_checked_when_saved():
+    base = {"id": "p", "type": "promql", "url": "http://prom.example.net:9090"}
+    validate_options(PromqlPlugin, {**base, "graphs": ["wan.rx | | up"]})
+    for bad in (base, {**base, "graphs": ["x | bogus=1 | up"]},
+                {**base, "graphs": ["x | | up"], "queries": ["x | | up"]},
+                {**base, "graphs": ["x | | up"], "range_hours": 168, "step": 60},
+                {**base, "graphs": [f"s{i} | | up" for i in range(17)]}):
+        with pytest.raises(jsonschema.ValidationError):
+            validate_options(PromqlPlugin, bad)
+
+
+async def test_graph_golden_frames(prom):
+    for q, base in (("rx", 40e6), ("tx", 8e6)):
+        prom.set_range(q, [(NOW - 300 * (99 - i), base * (1 + (i % 17) / 17)) for i in range(100)])
+    h = graph_harness(prom, [NOW], ["wan.rx | unit=bit/s | rx", "wan.tx | unit=bit/s | tx"])
+    try:
+        snap = await h.plugin.poll(h.ctx)
+        view = SourceView("t1", snap.items, snap.facts, SourceStatus(state=SourceState.FRESH, last_ok=NOW), NOW, "UTC",
+                          {s.name: s for s in snap.series})
+    finally:
+        await h.sessions.close()
+    check_golden("promql_graph", PromqlPlugin.widgets["graph"]({}), view)
 
 
 # ---- widgets -----------------------------------------------------------------------------------------------------

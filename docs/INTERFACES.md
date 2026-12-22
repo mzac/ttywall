@@ -1585,6 +1585,10 @@ mirrored graph from `PixelCanvas`, a time axis under it from 8 graph rows, a lat
 `unifi` (classic API, option `wan_history`, default on) publishes `wan.rx`, `wan.rx_max`, `wan.tx`, `wan.tx_max` (bit/s),
 `wan.latency`, `wan.latency_max` (ms) and `wan.loss` (%) from `GET <base>/v2/api/site/<site>/aggregated-dashboard?historySeconds=86400`
 every 5 minutes; a failing or forbidden history never fails the source.
+`promql` (option `graphs`, `GET /api/v1/query_range`) and `influxdb` (InfluxQL, Flux, SQL) publish one series per
+configured `name | options | query` line (`plugins/_series.py`: at most 16 lines; name `a` or `a.b`; the newest value is the fact
+`<name>`). `influxdb` passes every query through `plugins/_influxguard.py` (reads only) in `check_config` and again before
+sending; 2.x is the one `POST` (Flux has no `GET`).
 
 ### 23.1 Core weather widgets and the history graph (#162; user documentation in `docs/weather-widgets.md`)
 
