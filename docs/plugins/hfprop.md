@@ -102,5 +102,5 @@ Facts (for value widgets and rules): `sfi`, `ssn`, `a`, `k`, `k_night`, `xray` (
 ## Not built yet
 
 This is the first step of the ham radio umbrella: the nearest-ionosonde MUF (KC2G), the SWPC extras, spots from
-PSKReporter, WSPR, RBN or a DX cluster, WSJT-X and rig status, and a map. Callsign and locator, when those steps need
-them, will be write-only secrets.
+WSPR, RBN or a DX cluster, WSJT-X and rig status, and a map. Spots from PSK Reporter are their own source
+([`pskreporter`](pskreporter.md)).

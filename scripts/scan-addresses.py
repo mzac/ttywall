@@ -30,7 +30,7 @@ V6_OK = [ipaddress.ip_network(n) for n in ("2001:db8::/32", "fe80::/10", "fc00::
 
 # Domains: reserved names and the project's own / well-known public software hosts that docs must name.
 DOMAIN_OK_SUFFIX = (
-    "example.com", "hamqsl.com", "example.net", "example.org", "example", "test", "invalid", "local", "lan", "internal",
+    "example.com", "hamqsl.com", "pskreporter.info", "retrieve.pskreporter.info", "example.net", "example.org", "example", "test", "invalid", "local", "lan", "internal",
     "localhost", "home.arpa", "github.com", "githubusercontent.com", "ghcr.io", "github.io", "githubassets.com",
     "python.org", "pypi.org", "pythonhosted.org", "docker.com", "kubernetes.io", "helm.sh", "home-assistant.io",
     "mozilla.org", "w3.org", "ietf.org", "rfc-editor.org", "wikipedia.org", "creativecommons.org", "mit-license.org",
