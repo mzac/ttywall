@@ -243,6 +243,8 @@ async def test_es256_token_and_oidc_user_has_no_password():
         claims = r.prov.claims(q["nonce"], exp=r.prov.now + 600, iat=r.prov.now)
         resp = await callback(r, q, grant(r, q, token=r.prov.token_for(claims, alg="ES256", kid="ec1")))
         assert resp.status == 302 and resp.headers["Location"] == "../../../../"
+        page = await (await r.e.client.get("/")).text()   # the account menu (#755): no password to change, a sign-out
+        assert "signed in with single sign-on" in page and 'href="password"' not in page and 'id="logout"' in page
         r2 = await r.e.client.post("/api/v1/auth/login", json={"username": "dana", "password": "anything-at-all"})
         assert r2.status == 401
     finally:

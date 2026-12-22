@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Status</h1>
+<h1>Overview</h1>
 {% for w in warnings %}<p class="warn">{{ w }}</p>{% endfor %}
 {% if checklist and not checklist|selectattr("done")|list|length == checklist|length %}
 <section id="checklist" class="checklist" aria-labelledby="checklist-title" hidden>

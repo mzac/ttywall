@@ -661,7 +661,7 @@ plugin registry) and runs `AuthService.bootstrap()` before anything listens.
 | `api_write.py` | M10 writes, admin (section 12.1) |
 | `api_users.py` | admin: `PATCH/DELETE /users/{id}`, `PUT /users/{id}/password`, `DELETE /users/{id}/sessions`, `DELETE /sessions/{id}`, `GET/POST/DELETE /tokens`, `GET/POST/PATCH/DELETE /viewer-keys` (section 12.3) |
 | `api_displays.py` | M8: displays, keys, command, pairing, display WebSocket, `/client/*` (section 6a). The text mirror is M10/M11 |
-| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Status, `/login`, `/password`, `/problems`, `/messages`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts` (sub-tabs `#flashing`, `#ack-mute`, `#overrides`, `#rules`), `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`; all chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; `static/app.js` (no framework), `app.css`, `logo.svg` |
+| `pages.py`, `templates/`, `static/` | server-rendered shell: `/` Overview, `/login`, `/password`, `/problems`, `/messages`, `/sources`, `/displays` (sub-tabs `#displays`, `#add`, `#dashboards`, `#pages`; `/dashboards` and `/pages` redirect to them), `/alerts` (sub-tabs `#flashing`, `#ack-mute`, `#overrides`, `#rules`), `/settings` (sub-tabs `#backup`, `#general`, `#import-export`, `#mqtt`; all chosen by the URL hash in `config.js`), `/users`, `/history`, `/about`; the top bar is `pages.NAV_GROUPS` (nine entries), pages that are no entry of their own are listed in `pages.PART_OF` (a row of links above the page), and `app.js` moves the mark between Displays and Pages by the URL hash (#755); `static/app.js` (no framework), `app.css`, `logo.svg` |
 
 **Authorisation model (what M8+ must reuse).** Every handler is DEFAULT-DENY: no marker = `admin`, pages included; only `/livez`, `/readyz`, `/metrics` (which checks its own optional bearer token), `/static/` and the router's own 404/405 go unchecked (`auth._unguarded`), so M8's `/client/*` needs `@public_open`.
 Mark handlers with `@require("read"|"control"|"admin")`, `@public` (no principal, but answers 403 `setup_required` while
@@ -793,7 +793,7 @@ existing file database (if it fails, the migration does not run). Schedule setti
 
 | Endpoint | Meaning |
 |---|---|
-| `GET /system/backups` | `{backups: [{name, kind, size, mtime, created, schema, keys, readable}], schedule, warning, min_passphrase}`; `warning` when scheduled backups are on and the newest is older than 2 days (also shown on Status) |
+| `GET /system/backups` | `{backups: [{name, kind, size, mtime, created, schema, keys, readable}], schedule, warning, min_passphrase}`; `warning` when scheduled backups are on and the newest is older than 2 days (also shown on Overview) |
 | `POST /system/backups` `{passphrase?}` | manual backup into the data directory, 201 |
 | `PUT /system/backups/schedule` `{enabled, time, keep}` | 422 on invalid; 409 read-only |
 | `POST /system/backups/download` `{password, name?, passphrase?}` | the stored file, or (no `name`) a fresh archive that is not kept; `password` = the signed-in user's password (403 `password_required` / `wrong_password`, throttled like sign-in) |
@@ -1653,13 +1653,13 @@ reads the schema from the layout data (`appearance_schema`, and `defaults_schema
 `check_appearance(..., DEFAULT_PROPS)`). `fill_box` paints cells with background 0 with the role slot `V_FILL` (24, theme role
 `fill`, 0-7). Page key `appearance` is in `CONFIG_SCHEMA` (a test keeps it equal to `DEFAULT_PROPS`). See docs/architecture.md 17.7.
 
-## 27. Source data on the Status page (#550)
+## 27. Source data on the Overview page (#550)
 
 `GET /api/v1/plugins/{id}/data` (role read, 404 for a source the store does not know): state, `last_ok`, `age`, `last_error` (URL
 credentials masked), `interval`, `items` (key, severity, title, detail, since, acked; at most 500, `items_total`), `facts` (key, value as
 text up to 300 characters, lists and mappings as JSON text; at most 500, `facts_total`), `series` (name, unit, count, latest, at most 60
 points thinned for a sparkline) and `pages` (ids of the pages that use the source). All text has control characters made visible. Options and
-secrets are never part of it. `web/static/sourcedata.js` shows it in a dialog from a Status page source row (refreshed every 5 s while open);
+secrets are never part of it. `web/static/sourcedata.js` shows it in a dialog from an Overview source row (refreshed every 5 s while open);
 the edit link `sources#edit=<id>` (admins only) opens that source's editor on the Sources page.
 
 ## 28. The weather scene (#599; user documentation in `docs/weather.md`)

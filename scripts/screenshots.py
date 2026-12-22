@@ -185,19 +185,17 @@ def shoot(base: str, pw: str, out: Path) -> None:
 
         api("PUT", "displays/living-room/assignment", {"dashboard": "wall"})
 
-        # the display itself: Displays > Live view (what the 160x45 console shows)
-        pg.goto(base + "displays")
+        # the display itself: Displays > Open (the live view of what the 160x45 console shows)
         for page, theme, name in (("overview", "dark16", "dashboard-overview"),
                                   ("infrastructure", "dark16", "dashboard-infrastructure"),
                                   ("alerts", "amber", "dashboard-alerts-amber")):
             api("POST", "displays/living-room/command", {"command": "theme", "theme": theme})
             api("POST", "displays/living-room/command", {"command": "page", "page": page})
-            pg.reload()
-            pg.get_by_text("Live view").first.click()
-            pg.wait_for_function("p => document.querySelector('#mirror-info').textContent.includes(p)",
+            pg.goto(base + "view?display=living-room")
+            pg.wait_for_function("p => document.querySelector('#view-info').textContent.includes(p)",
                                  arg=f"page {page}", timeout=15000)
             pg.wait_for_timeout(1500)
-            save(pg.locator("#mirror"), name + ".png")
+            save(pg.locator("#view-screen"), name + ".png")
         api("POST", "displays/living-room/command", {"command": "theme", "theme": "dark16"})
         api("POST", "displays/living-room/command", {"command": "page", "page": "overview"})
 
@@ -208,16 +206,13 @@ def shoot(base: str, pw: str, out: Path) -> None:
         pg.goto(base + "sources")
         pg.wait_for_timeout(1500)
         save(pg.locator("table").last, "sources.png")
-        pg.select_option("select", "promql")
-        pg.get_by_role("button", name="Add").click()
-        pg.wait_for_selector(".modal input")
+        pg.click("#new-source")
+        pg.fill(".sp-search", "promql")
+        pg.click(".sp-tile[data-type=promql]")
+        pg.wait_for_selector(".modal [id=src-id]")
         modal = pg.locator(".modal").first
-        inputs = modal.locator("input[type=text], input:not([type]), textarea")
-        inputs.nth(0).fill("prom-lab")
-        inputs.nth(1).fill("http://prometheus.example.net:9090")
-        inputs.nth(2).fill('cpu | title=CPU unit=% warn=70 crit=90 rows=instance | 100 - avg by (instance) '
-                           '(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100\nnodes_up | title="Targets up" '
-                           '| count(up == 1)')
+        pg.fill(".modal [id=src-id]", "prom-lab")
+        pg.fill(".modal [id=f-url]", "http://prometheus.example.net:9090")
         pg.wait_for_timeout(300)
         save(modal, "source-add.png")
         pg.keyboard.press("Escape")
@@ -237,9 +232,9 @@ def shoot(base: str, pw: str, out: Path) -> None:
         pg.wait_for_timeout(1200)
         pg.get_by_role("tab", name="MQTT").click() if pg.get_by_role("tab", name="MQTT").count() else pg.get_by_text("MQTT", exact=True).last.click()
         pg.wait_for_timeout(600)
-        pg.get_by_label("Broker host").fill("mqtt.example.net")
+        pg.locator("#m-host").fill("mqtt.example.net")
         pg.locator("#m-port").fill("1883")
-        pg.get_by_label("User name").fill("ttywall")
+        pg.locator("#m-username").fill("ttywall")
         pg.wait_for_timeout(300)
         save(pg, "settings.png", clip={"x": 0, "y": 0, "width": 1500, "height": 640})
         br.close()

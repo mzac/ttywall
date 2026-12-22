@@ -28,18 +28,43 @@
 <script src="static/templates.js?v={{ asset }}" defer></script>
 </head>
 <body data-page="{{ page }}"{% if user %} data-role="{{ user.role }}"{% endif %}{% if page == "view" %} class="view"{% endif %}>
-<header>
+<header class="topbar">
   <a class="brand" href="./"><img src="static/logo.svg" alt="" width="28" height="28"><span>ttywall</span></a>
-  {% if user %}
-  <nav>{% for href, label in nav %}<a href="{{ href }}"{% if page == (label|lower) %} class="on"{% endif %}>{{ label }}</a>{% endfor %}</nav>
-  <div class="who"><span>{{ user.name }} ({{ user.role }})</span>{% if ingress %} <span class="muted">Home Assistant</span>{% elif proxy_user %} <span class="muted">signed in by the proxy</span>{% else %}{% if user.must_change %}{% else %} <a href="password">Password</a>{% endif %} <button type="button" id="logout" class="link">Sign out</button>{% endif %}</div>
+  {% macro problems_count() %}{% set n = counts.crit + counts.warn + counts.unknown %}<span class="navcount {{ 'crit' if counts.crit else ('warn' if counts.warn else 'none') }}" title="{{ counts.crit }} critical, {{ counts.warn }} warning, {{ counts.unknown }} unknown"{% if not n %} hidden{% endif %}><span class="n">{{ n }}</span><span class="sr"> open</span></span>{% endmacro %}
+  {% if groups %}
+  <a class="navprob" href="problems">Problems {{ problems_count() }}</a>
   {% endif %}
+  {% if user %}
+  <button type="button" id="nav-toggle" class="navtoggle" aria-expanded="false">Menu</button>
+  {% if groups %}<nav class="mainnav" aria-label="Main">
+    {% for group, entries in groups %}{% if not loop.first %}<span class="navsep" aria-hidden="true"></span>{% endif %}
+    {% if groups|length > 1 %}<span class="navgrp">{{ group }}</span>{% endif %}
+    {% for href, label in entries %}<a href="{{ href }}" data-entry="{{ label }}"{% if entry == label %} class="on" aria-current="page"{% endif %}>{{ label }}{% if label == "Problems" %} {{ problems_count() }}{% endif %}</a>
+    {% endfor %}{% endfor %}
+  </nav>{% endif %}
+  {% endif %}
+  {% if warn_count %}<a class="syswarn" href="./" title="{{ warn_count }} warning{{ '' if warn_count == 1 else 's' }} about this server: see Overview"><span aria-hidden="true">&#9888;</span> {{ warn_count }}<span class="sr"> warning{{ '' if warn_count == 1 else 's' }} about this server</span></a>{% endif %}
   {% if help %}<button type="button" id="help-toggle" class="help-toggle" aria-expanded="false" aria-controls="help-panel" aria-label="Help for this page" title="Help for this page">?</button>{% endif %}
-  <button type="button" id="theme-toggle" class="theme-toggle">Theme: auto</button>
+  {% if user %}
+  <details class="usermenu" id="usermenu">
+    <summary><span class="uname">{{ user.name }}</span> <span aria-hidden="true">&#9662;</span></summary>
+    <div class="menu">
+      <p class="mhead"><b>{{ user.name }}</b><span>role: {{ user.role }}</span>{% if ingress %}<span>signed in by Home Assistant</span>{% elif proxy_user %}<span>signed in by the proxy</span>{% elif sso %}<span>signed in with single sign-on</span>{% endif %}</p>
+      {% if own_password and not user.must_change %}<a href="password">Change password</a>{% endif %}
+      <button type="button" id="theme-toggle" class="theme-toggle">Theme: auto</button>
+      {% if groups %}<hr><a href="help">Documentation</a>
+      {% if admin %}<a href="about">About this server <span class="dim">{{ version }}</span></a>{% endif %}{% endif %}
+      {% if not ingress and not proxy_user %}<hr><button type="button" id="logout">Sign out</button>{% endif %}
+    </div>
+  </details>
+  {% else %}
+  <button type="button" id="theme-toggle" class="theme-toggle signed-out">Theme: auto</button>
+  {% endif %}
 </header>
 <main>
 {% if readonly and user %}<p class="warn">Configuration is read-only (TTYWALL_CONFIG_READONLY).</p>{% endif %}
-{% block body %}{% endblock %}
+{% for name, links in partof %}<nav class="partof" data-partof="{{ name }}" aria-label="{{ name }}: related pages"{% if name != entry %} hidden{% endif %}><span class="dim">{{ name }}:</span>{% for href, label, id in links %} <a href="{{ href }}" data-id="{{ id }}"{% if page == id %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+{% endfor %}{% block body %}{% endblock %}
 </main>
 {% if help %}
 <aside id="help-panel" class="help-panel" role="complementary" aria-labelledby="help-title" tabindex="-1" hidden>
@@ -52,6 +77,6 @@
   <p><a href="help?doc={{ help.doc_slug|urlencode }}">Full documentation</a> &middot; <a href="help">All documents</a></p>
 </aside>
 {% endif %}
-<footer>ttywall {{ version }}</footer>
+<footer>{% if admin %}<a href="about">ttywall {{ version }}</a>{% else %}ttywall {{ version }}{% endif %}</footer>
 </body>
 </html>

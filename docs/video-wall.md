@@ -61,7 +61,7 @@ with the part each display gets outlined; a display that is not connected counts
 
 One command reaches every member: **screen** on/off, **page**, **next** and **previous page**, **identify**.
 
-- Web: the buttons on the Walls page, `POST /api/v1/walls/<id>/command` (control).
+- Web: the buttons on the Walls page (under Displays), `POST /api/v1/walls/<id>/command` (control).
 - MQTT (Home Assistant): every enabled wall is a device `<instance> wall <id>` with Screen, Page, Next page, Previous
   page, Identify and a "Members connected" sensor. Topics are under `<instance>/wall/<id>/`. A wall with a fixed
   `page` offers that page only and refuses page commands.

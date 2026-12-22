@@ -1731,11 +1731,18 @@ script file without a framework and without a build step, one stylesheet. Every 
 (Home Assistant ingress, a reverse proxy sub-path). Live parts (status, problems, text mirror, pairing list)
 update over one event stream. Forms for sources and widget options are generated from JSON Schemas (3.4).
 
+The top bar (#755; design notes in `docs/design/admin-nav/`) has nine entries in two groups: **Overview**, **Problems**
+(with the number of open ones), **Messages**, **Timers**, then, for administrators, **Displays**, **Pages**,
+**Sources**, **Alerts**, **Settings**; a chip with the number of server warnings; the "?" help; and an account menu
+(change password, theme, documentation, about, sign out). Narrow screens show Problems and a Menu button. Walls and
+Schedules are reached through a row of links under Displays, Themes under Pages, History and About under Settings.
+Until the first password change there is no menu besides theme and sign out.
+
 | Page | Shows and does | Role |
 |---|---|---|
 | First login | First run only: change the default `admin` password. | - |
 | Login | User name and password; buttons for configured single sign-on. Not shown through Home Assistant ingress. | - |
-| Status | Sources with state and age; problem counts; displays with connection, dashboard, page, screen; MQTT state; warnings (plaintext displays allowed, secrets needing re-entry, backup overdue). | viewer |
+| Overview | Sources with state and age; problem counts; displays with connection, dashboard, page, screen; MQTT state; warnings (plaintext displays allowed, secrets needing re-entry, backup overdue). | viewer |
 | Problems | The problem list with acknowledge (one, all), mute and unmute. | viewer |
 | Displays | List. **Add display**: opens the pairing window, lists pending requests with their codes, shows the installer commands with URL, pin and checksum filled in; or creates a key to paste. Per display: name, dashboard, font and size (only what the device reports it has), theme override, schedules on/off, keyboard (mode, hint bar, wake on key, reachable dashboards: 17.8, planned), screen on/off, identify, reconnect, rotate key, revoke, delete; client version, address, size, temperature, last seen; **text mirror**. | admin (mirror and screen/page: viewer) |
 | Displays > Dashboards, Pages (tabs of Displays) | Dashboards: list; per dashboard: ordered pages, rotation, theme. Page editor (a large dialog): grid size; boxes (widget, position, options) moved and resized by drag and drop on a preview that scales to the window, by arrow keys and buttons, Add box (first free space), Auto-arrange, Fill gaps, Undo, with x/y/width/height under Advanced; the server validates every layout; the server-rendered preview at a chosen size (240x67, 160x45, 120x33, or a display's real size). | admin |
@@ -1927,7 +1934,7 @@ A backup is one zip file, `ttywall-backup-<UTC time>.zip`, mode 0600:
 
 Scheduled backups sit on the same volume as the data. They protect against a bad change, a failed upgrade and
 a damaged database; they do not protect against losing the volume. For that: download them, pull them with an
-API token from a job, snapshot the volume, or rely on Home Assistant backups (16.4). The Status page warns when
+API token from a job, snapshot the volume, or rely on Home Assistant backups (16.4). The Overview page warns when
 the newest backup is older than two schedule periods.
 
 Separate from backups: **configuration export** (15.1) is readable YAML without users, keys or secrets, meant

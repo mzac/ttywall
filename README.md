@@ -98,7 +98,7 @@ Built and tested:
   and console font (`setfont`) on command, and it reports the Pi's temperature and under-voltage. One generated
   installer script sets the device up and undoes it.
 - **Web interface** (server-rendered, no front-end build, works on a phone): sign-in with local users (first run
-  `admin` / `admin`, then a forced password change), Status, Problems with acknowledge and mute, and configuration of
+  `admin` / `admin`, then a forced password change), Overview, Problems with acknowledge and mute, and configuration of
   everything:
   - **Sources** with forms generated from each plugin's schema, write-only secrets and a Test button;
   - **Displays**: pairing, assignment, rename, identify, key rotation and revocation, and a live text mirror;

@@ -17,7 +17,7 @@
       if (e.key === 'Escape' && !e.defaultPrevented && !panel.hidden && !document.querySelector('.modal-backdrop')) close(true);
     });
   }
-  // first-run checklist on the Status page: shown unless dismissed in this browser
+  // first-run checklist on the Overview page: shown unless dismissed in this browser
   var cl = document.getElementById('checklist');
   if (cl) {
     var gone = false;
