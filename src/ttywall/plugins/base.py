@@ -57,6 +57,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "energy": "ttywall.plugins.energy:EnergyPlugin",
     "enphase": "ttywall.plugins.enphase:EnphasePlugin",
     "exec": "ttywall.plugins.exec:ExecPlugin",
+    "fleet": "ttywall.plugins.fleet:FleetPlugin",
     "frigate": "ttywall.plugins.frigate:FrigatePlugin",
     "fronius": "ttywall.plugins.fronius:FroniusPlugin",
     "gatus": "ttywall.plugins.gatus:GatusPlugin",

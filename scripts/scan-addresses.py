@@ -51,6 +51,7 @@ DOMAIN_OK_SUFFIX = (
     # Public services that source plugins read (their docs pages name them); a tenant domain only as "example.".
     "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
     "gatech.edu",
+    "fleetdm.com",
     "atlassian.com", "example.atlassian.net",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
     # Public references cited by the research in docs/design/weather-graphics.md (standards bodies, met services,
