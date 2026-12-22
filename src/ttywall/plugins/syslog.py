@@ -186,7 +186,7 @@ class SyslogPlugin(Plugin):
         items: list[Item] = []
         if self.no_senders:
             items.append(Item("senders", "syslog", Severity.INFO, "no senders allowed: nothing is accepted"))
-        silent = self._clock() - max(r.last_accepted, started)
+        silent = self._clock() - max(r.last_heard, started)
         if quiet_after and silent > quiet_after:
             items.append(Item("quiet", "syslog", Severity.WARN, "no message from any sender"))
         patterns = [*r.keep.patterns, *r.redactor.patterns, *(p for _, p in r.highlights)]

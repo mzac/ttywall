@@ -245,7 +245,10 @@ def listening_calls(path: str) -> list[str]:
     """Calls that open a listening socket, in the plugin and the ``ttywall.plugins`` helpers it imports."""
     files, found = [Path(path)], set()
     for node in ast.walk(ast.parse(Path(path).read_text())):
-        for m in ([a.name for a in node.names] if isinstance(node, ast.Import) else []):
+        names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
+        for m in names:
             if m.startswith("ttywall.plugins._"):
                 files.append(Path(path).with_name(m.rsplit(".", 1)[1] + ".py"))
     for f in files:

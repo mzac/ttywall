@@ -33,6 +33,7 @@ MAX_HOST = 64
 MAX_APP = 48
 LINE_OVERHEAD = 96          # bytes counted per stored line on top of its text
 PATTERN_MAX = 256           # characters of one user pattern
+REPEATS_MAX = 100_000       # product of the fixed repeats of a pattern: compiling expands them in memory
 PATTERNS_MAX = 32           # patterns per list group of an instance
 MATCH_TIMEOUT = 0.01        # seconds one user pattern may take on one line
 REDACT_TIMEOUT = 0.05
@@ -77,7 +78,7 @@ def sanitise(text: str) -> str:
 
 # ---- redaction -------------------------------------------------------------------------------------------------------
 
-_SECRET_WORDS = r"(?:password|passwd|passphrase|pwd|secret|token|api[-_]?key|access[-_]?key|authorization|cookie)"
+_SECRET_WORDS = r"(?:password|passwd|passphrase|pwd|secret|token|api[-_]?key|access[-_]?key|authorization)"
 REDACTIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "tokens": (
         (r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}+", r"\1 " + REDACTED),
@@ -86,6 +87,9 @@ REDACTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         (r"(://)[^/\s:@]{0,128}+:[^/\s@]{0,256}+@", r"\1" + REDACTED + "@"),
     ),
     "secrets": (
+        # a cookie header holds several values, an authorization header several words: up to the closing quote or the end
+        (r"(?i)((?:cookie|authorization)[\"']?\s{0,4}+[=:]\s{0,4}+[\"']?)[^\"']++", r"\1" + REDACTED),
+        (r"(?i)(--" + _SECRET_WORDS + r"[A-Za-z0-9_-]{0,24}+\s{1,4}+)(\"[^\"]*+\"?|'[^']*+'?|[^\s-]\S*+)", r"\1" + REDACTED),
         (r"(?i)(" + _SECRET_WORDS + r"[A-Za-z0-9_-]{0,24}+[\"']?\s{0,4}+[=:]\s{0,4}+(?:(?:bearer|basic|token)\s+)?)"
          r"(\"[^\"]*+\"?|'[^']*+'?|[^\s&;,\"']++)", r"\1" + REDACTED),
     ),
@@ -477,7 +481,7 @@ class Receiver:
         self.dropped = {"not_allowed": 0, "rate_sender": 0, "rate_total": 0, "filtered": 0, "too_big": 0,
                         "invalid": 0, "connections": 0}
         self.rates: deque[list[int]] = deque()   # [second, messages per severity 0..7]
-        self.last_accepted = 0.0
+        self.last_heard = 0.0     # any message of an allowed sender, also one that was filtered out or over a limit
 
     def allowed(self, address: str) -> bool:
         ok = self._allowed.get(address)
@@ -523,7 +527,7 @@ class Receiver:
             self.refuse(address)
             return
         s = self.sender(address)
-        s.last = self.buffer.clock()
+        s.last = self.last_heard = self.buffer.clock()
         if len(data) > MAX_MESSAGE:
             self.dropped["too_big"] += 1
             s.dropped += 1
@@ -553,8 +557,7 @@ class Receiver:
         self.buffer.add(p, colour)
         self.accepted[transport] += 1
         s.accepted += 1
-        self.last_accepted = self.buffer.clock()
-        second = int(self.last_accepted)
+        second = int(self.buffer.clock())
         if not self.rates or self.rates[-1][0] != second:
             self.rates.append([second, *([0] * 8)])
             while self.rates[0][0] <= second - RATE_SECONDS:
@@ -780,10 +783,18 @@ def local_subnets(proc: str = "/proc/net") -> list[tuple[str, str]]:
     return [(n, i) for n, i in out if not (n in seen or seen.add(n))]
 
 
+_REPEAT = regex.compile(r"\{([0-9]+)")
+
+
 def pattern_error(source: Any) -> str | None:
     """A rule name when ``source`` cannot be used as a pattern, else None."""
     if not isinstance(source, str) or not source or len(source) > PATTERN_MAX:
         return "pattern-length"
+    repeats = 1
+    for n in _REPEAT.findall(source):
+        repeats *= max(1, int(n))
+    if repeats > REPEATS_MAX:
+        return "pattern-repeats-too-large"
     try:
         regex.compile(source)
     except (regex.error, ValueError, OverflowError, RecursionError, MemoryError):

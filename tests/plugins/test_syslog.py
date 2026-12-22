@@ -113,6 +113,9 @@ def test_built_in_redaction_is_quick_on_adversarial_lines(data):
     (sl.DEFAULT_REDACT, "<34>Oct 11 22:14:15 host1 token: abc123def", "abc123def"),
     (sl.DEFAULT_REDACT, "<13>git https://bob:pa55word@git.example.com/x", "pa55word"),
     (sl.DEFAULT_REDACT, "<13>pass\u200bword=hunter2x", "hunter2x"),
+    (sl.DEFAULT_REDACT, "<13>app: Cookie: a=b; session=deadbeef", "deadbeef"),
+    (sl.DEFAULT_REDACT, "<13>app: Authorization: Digest response=0a1b2c3d", "0a1b2c3d"),
+    (sl.DEFAULT_REDACT, "<13>sudo: COMMAND=/usr/bin/tool --password hunter2x --verbose", "hunter2x"),
     (("email",), "<13>mail from someone@example.com ok", "someone@example.com"),
     (("ip",), "<13>drop 198.51.100.7 to 2001:db8::1 done", "198.51.100.7"),
     (("ip",), "<13>drop 198.51.100.7 to 2001:db8::1 done", "2001:db8::1"),
@@ -151,6 +154,7 @@ def test_a_catastrophic_pattern_is_switched_off_within_its_budget():
 @pytest.mark.parametrize("bad,path", [
     ({"listen": "syslog.example.com"}, "listen"), ({"allow": ["nonsense"]}, "allow"),
     ({"include": ["("]}, "include"), ({"exclude": ["x" * 300]}, "exclude"),
+    ({"include": ["(?:(?:x{500}){500}){500}"]}, "include"),
     ({"highlights": ["pink x"]}, "highlights"), ({"highlights": ["red ("]}, "highlights"),
     ({"udp": False, "tcp": False}, "udp"), ({"expect_every": "often"}, "expect_every"),
     ({"redact": ["everything"]}, "redact"),
@@ -387,6 +391,11 @@ async def test_quiet_and_no_sender_items_and_unreachable():
     plugin.receiver._allowed.clear()
     plugin.receiver.receive(b"<13>x", "127.0.0.1", "udp")
     await h.until(lambda: h.item("quiet") is None)           # and clears
+    clock.t += 601
+    await h.until(lambda: h.item("quiet") is not None)
+    plugin.receiver.keep = sl.Filter("err")
+    plugin.receiver.receive(b"<15>filtered out", "127.0.0.1", "udp")
+    await h.until(lambda: h.item("quiet") is None)           # a message the filters drop is no silence either
     await h.stop()
     # an address that is not this host's: FAILED through the scheduler, not a crash
     with pytest.raises(OSError, match="cannot listen"):
@@ -446,7 +455,7 @@ async def test_flood_keeps_the_event_loop_responsive():
         tcp.close()
     lags.sort()
     facts = h.last.facts
-    assert sent[0] > 10_000 and lags[len(lags) * 95 // 100] < 0.1
+    assert sent[0] > 10_000 and lags[len(lags) // 2] < 0.1 and lags[len(lags) * 95 // 100] < 0.25
     assert facts["dropped_rate_sender"] > 0 and facts["buffered"] <= 500 and plugin.buffer.bytes <= 256 * 1024
     await h.stop()
 

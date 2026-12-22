@@ -21,7 +21,8 @@ Log lines regularly hold secrets and personal data. These are rules of the plugi
 - Escape sequences, control characters, bidirectional overrides and zero-width characters are removed on arrival, so
   a log line can never move the cursor or recolour a screen.
 - **Redaction** happens on arrival, before a line is stored. `redact` chooses the built-in sets: `tokens` (bearer and
-  JWT-like tokens, well-known key prefixes, passwords in URLs), `secrets` (`password=...`, `token: ...`, ...), `email`,
+  JWT-like tokens, well-known key prefixes, passwords in URLs), `secrets` (`password=...`, `token: ...`, `--password ...`, whole
+  `Cookie:` and `Authorization:` values), `email`,
   `ip`, `mac`. `tokens` and `secrets` are on by default. `redact_patterns` adds your own expressions. Redaction is
   **best effort**: it cannot know every way a program prints a secret. If a redaction pattern is too slow, whole lines
   are replaced by `[redacted]` rather than shown unredacted.
@@ -148,7 +149,7 @@ Everything is bounded; what is over a limit is dropped and counted, never queued
 | Message size | 8 KiB accepted, 2048 characters kept |
 | TCP | 4 connections per sender, 64 in total, closed after 10 minutes of silence; a frame over 8 KiB or a bad octet count closes the connection |
 | Buffer | `lines` 2000 (at most 20000), `buffer_kib` 4 MiB, `keep_for` (optional age) |
-| Patterns | 256 characters, 32 per list; each match has a time limit |
+| Patterns | 256 characters, 32 per list; fixed repeats such as `x{500}` multiply to at most 100000; each match has a time limit |
 
 The facts `rate`, `rate_error`, `rate_warning`, `accepted_udp`, `accepted_tcp`, `buffered`, `senders`, `seq` and
 `dropped_not_allowed`, `dropped_rate_sender`, `dropped_rate_total`, `dropped_filtered`, `dropped_too_big`,
@@ -178,7 +179,7 @@ A log line is never a problem by itself. The source raises:
 
 | Object | Condition | Severity |
 |---|---|---|
-| `quiet` | `expect_every` is set and no sender has said anything for that long | warn |
+| `quiet` | `expect_every` is set and no allowed sender has said anything for that long (messages the filters drop count as heard) | warn |
 | `pattern/<name>` | A pattern was switched off for being too slow | warn |
 | `senders` | `allow` is empty, so nothing is accepted | info |
 
