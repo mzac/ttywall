@@ -117,7 +117,8 @@ time. A page without `boxes` shows the `status`, `outages` and `problems` widget
 the mirror, `/view`); a page with `boxes` shows those.
 
 A `starlink.status` box on a mixed page is drawn as a picture too (option `pixels: off` keeps the text). Small boxes
-leave out the dome and then the lower rows.
+leave out the dome and then the lower rows; a dish alert that is a problem then takes the place of the uptime. The
+border has the colour of the worst state.
 
 ![Starlink box](../images/starlink-box.png)
 

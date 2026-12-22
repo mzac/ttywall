@@ -2,6 +2,8 @@
 sizes, the states (searching, no current data, wrong source) and the shared time axis. Synthetic data only."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 pytest.importorskip("PIL")
@@ -11,7 +13,8 @@ from PIL import ImageChops  # noqa: E402
 from tests.render.gfx.starlink_data import NOW, view  # noqa: E402
 from tests.render.gfx.transit_data import view as transit_view  # noqa: E402
 from ttywall.core import pagescenes  # noqa: E402
-from ttywall.core.state import SourceState  # noqa: E402
+from ttywall.core.severity import Severity  # noqa: E402
+from ttywall.core.state import Item, SourceState, SourceView  # noqa: E402
 from ttywall.render import starlinkmodel as SM  # noqa: E402
 from ttywall.render.gfx import make_scene  # noqa: E402
 from ttywall.render.gfx.starlink import box_picture  # noqa: E402
@@ -91,6 +94,19 @@ def test_page_at_any_size(size, caplog):
 def test_box_at_any_size(size):
     for v in (view(), view(True), None):
         assert box_picture(SM.dish(v, NOW, history=False), *size).size == size
+
+
+@pytest.mark.parametrize("size", [(960, 540), (480, 270), (320, 128)])
+def test_box_never_hides_a_problem_alert(size):
+    """A small box has no row for the alerts: the alert replaces the uptime, and the border shows its level."""
+    v = view(alerts=["thermal_shutdown"], uptime=None)
+    v = SourceView("dish", (*v.items, Item("alert/thermal_shutdown", "", Severity.CRIT, "")), v.facts, v.status, NOW)
+    d = SM.dish(v, NOW, history=False)
+    assert d.state == "connected" and d.alerts == (("crit", "thermal shutdown"),)
+    hot, calm, no_words = (box_picture(x, *size) for x in (d, replace(d, alerts=()), replace(d, alerts=(("crit", ""),))))
+    box = ImageChops.difference(hot, calm).getbbox()
+    assert box[0] < 10 and box[2] > size[0] - 10                            # the border
+    assert ImageChops.difference(hot, no_words).getbbox()                   # and the words
 
 
 def test_scene_draws_again_only_when_the_picture_changes():

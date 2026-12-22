@@ -457,15 +457,20 @@ class StarlinkScene(P.PageScene):
 
 
 # ---------------------------------------------------------------- the box
-def _box_state(c: wx.C, x: float, y: float, w: float, d: SM.Dish) -> None:
-    """Glyph, state word and, when there is room, the uptime or the cause at the right."""
+def _box_state(c: wx.C, x: float, y: float, w: float, d: SM.Dish, alert: bool) -> None:
+    """Glyph, state word and, when there is room, the uptime or the cause at the right; ``alert``: a dish alert that
+    is a problem goes there instead (the row of the alerts is not shown)."""
     P.sev_glyph(c, x + 20, y - 14, 40, d.link_level)
     word = "UNKNOWN" if d.reason else d.state.upper()
     ww = c.text(x + 52, y, P.fit(c, word, 38, w - 52, True), 38, _state_colour(d.link_level), bold=True)
     note = d.reason or (f"cause: {d.cause}" if d.state != "connected" and d.cause else
                         f"up {SM.fmt_uptime(d.uptime)}" if d.state == "connected" and d.uptime is not None else "")
     room = w - 52 - ww - 24
-    if note and room > 80:
+    if alert and d.alerts and d.alerts[0][0] in ("warn", "crit") and room > 80:
+        lv, label = d.alerts[0]
+        P.sev_glyph(c, x + w - 10, y - 8, 18, lv)
+        c.text(x + w - 26, y - 2, P.fit(c, label, 17, room - 26, True), 17, P.level_colour(lv), anchor="rs", bold=True)
+    elif note and room > 80:
         c.text(x + w, y - 2, P.fit(c, note, 17, room), 17, wx.LABEL, anchor="rs")
 
 
@@ -500,7 +505,8 @@ def box_picture(d: SM.Dish, w: int, h: int) -> Image.Image:
     scale = max(min(w / 960, h / 540), min(0.55, w / 560, h / 230))
     c = P.canvas(w, h, scale)
     rw, rh = w / scale, h / scale
-    level = "unknown" if d.reason else d.level
+    level = "unknown" if d.reason else min((d.level, d.loss_level, d.latency_level, *(a[0] for a in d.alerts)),
+                                          key=lambda s: SM.ORDER.get(s, 5))
     P.card(c, 4, 4, rw - 8, rh - 8, level="ok" if level == "info" else level)
     title = rh >= 330
     full = rw >= 860 and rh >= 500
@@ -523,7 +529,7 @@ def box_picture(d: SM.Dish, w: int, h: int) -> Image.Image:
         bx = (rw - cw) / 2
         dy = 0.0
     # rows of the right column: (height, draw(y)); those that do not fit are left out
-    rows: list[tuple[float, Callable[[float], None]]] = [(68, lambda y: _box_state(c, bx, y + 48, cw, d)),
+    rows: list[tuple[float, Callable[[float], None]]] = [(68, lambda y: _box_state(c, bx, y + 48, cw, d, len(shown) < 5)),
                                                         (150, lambda y: _box_speeds(c, bx, y, cw, d))]
 
     def stats(y: float) -> None:
