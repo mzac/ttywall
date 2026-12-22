@@ -80,6 +80,7 @@ between. The poll interval (default 10 s) only recomputes positions locally.
 | `hours` | integer | `24` | **Look ahead.** (hours) |
 | `max_passes` | integer | `12` | **Most passes listed.** |
 | `per_satellite` | integer | `3` | **Passes per satellite.** |
+| `time_format` | `inherit` / `24h` / `12h` | `"inherit"` | **Time format.** Pass times: 24h, or 12h with AM/PM. inherit: the page's own setting or the server's (text boxes: 24h) |
 | `alert_minutes` | integer |  | **Announce a pass this many minutes ahead.** Unset: passes are facts only and never an item with a severity (min) |
 | `alert_visible_only` | boolean | `true` | **Only visible passes.** Dark sky and a sunlit satellite |
 | `alert_severity` | `info` / `warn` | `"info"` | **Severity of an announced pass.** |
@@ -147,7 +148,8 @@ pages:
       show_position: false   # optional: true marks where you are on the world map
 ```
 
-Further options: `hour_format` (`inherit`, `24h`, `12h`), `tz`, and `alerts: false` (no coloured border while there is
+Further options: `hour_format` (`24h`, `12h`, or `inherit`: the source's `time_format`, else the server setting; with
+12 hours the pass times say AM or PM), `tz`, and `alerts: false` (no coloured border while there is
 a problem).
 
 - **Sky plot and countdown**: the pass in progress (time until it sets, ticking every second) or the next one (time

@@ -105,3 +105,26 @@ def test_the_position_is_drawn_only_when_the_page_asks():
         remember_home("sky", None)
     with pytest.raises(ConfigError, match="show_position"):
         cfg({"show_position": "yes"})
+
+
+@pytest.mark.parametrize("server,source,page,want", [
+    ("24h", None, None, "24h"), ("12h", None, None, "12h"), ("24h", "12h", None, "12h"), ("12h", "24h", None, "24h"),
+    ("24h", "12h", "24h", "24h")])
+def test_time_format_page_then_source_then_server(server, source, page, want):
+    """#782: with 12 hours a pass time says AM or PM."""
+    clock = FakeClock(NOW)
+    c = build_config({"general": {"timezone": "UTC", "time_format": server},
+                      "plugins": [{"id": "sky", "type": "satellites"}],
+                      "pages": {"text": {"boxes": []}, "sat": {"boxes": [], "graphics": {
+                          "scene": "satellites", "source": "sky", **({"hour_format": page} if page else {})}}},
+                      "displays": {"d1": {"pages": ["text", "sat"], "mode": "graphics"}}})
+    r = CamRig(clock, c)
+    v = view(now=clock())
+    r.store.register_source("sky", 10.0, SatellitesPlugin.widgets)
+    r.store.publish("sky", Snapshot(items=v.items, facts={**v.facts, **({"time_format": source} if source else {})}))
+    r.reg.add(r.v)
+    r.go("sat")
+    sc = r.pumps[0].scene
+    rises = [p.rise for p in sc.model(sc._view, clock())[0].passes]
+    assert sc.hour_format == want and rises
+    assert all(t.endswith((" AM", " PM")) for t in rises) is (want == "12h"), rises

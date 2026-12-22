@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ttywall.render import satmodel
+from ttywall.render.satmodel import pass_time  # noqa: F401  (the text widgets write times the same way)
 
 
 class PixelSky:
@@ -13,7 +14,7 @@ class PixelSky:
     def init_pixels(self, o: Mapping[str, Any]) -> None:
         px = o.get("pixels", "auto")
         self.pixels = "off" if px is False or px == "off" else "auto"  # YAML reads an unquoted ``off`` as false
-        self.hour_format = "12h" if o.get("hour_format") == "12h" else "24h"
+        self.hour_format = o.get("hour_format") if o.get("hour_format") in ("24h", "12h") else None   # None: the source's
         self._model: Any = None
 
     def pixel_state(self, view: Any, env: Any, now: float) -> Any:
@@ -23,7 +24,8 @@ class PixelSky:
         return self._model
 
     def _read(self, view: Any, env: Any, now: float) -> Any:
-        m = satmodel.model(view, now, tz=env.timezone, hour_format=self.hour_format)
+        hf = self.hour_format or satmodel.source_format(view) or "24h"
+        m = satmodel.model(view, now, tz=env.timezone, hour_format=hf)
         return satmodel.boxed(m)
 
     def render_pixels(self, view: Any, env: Any, w: int, h: int, now: float) -> Any:
