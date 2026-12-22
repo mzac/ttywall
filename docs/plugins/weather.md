@@ -1,8 +1,9 @@
 # Weather plugin (`weather`)
 
 Shows the weather at one place: current conditions, the next hours and the next days, from
-[Open-Meteo](https://open-meteo.com/) (public, **no account and no key**). With `alerts: nws` it also shows the
-active weather alerts of the US National Weather Service (United States only). Read-only: it only issues `GET` requests.
+[Open-Meteo](https://open-meteo.com/) (public, **no account and no key**). It can also show the
+official weather alerts of the US National Weather Service, Environment Canada or MeteoAlarm (Europe), see
+[Weather alerts](#weather-alerts); off by default. Read-only: it only issues `GET` requests.
 
 Open-Meteo's free service is for non-commercial use with fair-use limits; one poll every 15 minutes (the default)
 is far below them, and its "current" values update at that rate anyway. Use `url` for your own Open-Meteo server.
@@ -25,10 +26,78 @@ sources:
 
 Where you live is private, so the place is a write-only secret like a password: encrypted in the settings store,
 never shown back in the web interface, and not in exports or unencrypted backups. ttywall sends it, rounded to four
-decimals, only to Open-Meteo (the forecast and, with `air_quality: true`, the air quality service) and (with `alerts: nws`) to NWS, which need it to answer. It is not put in facts, items,
+decimals, only to Open-Meteo (the forecast and, with `air_quality: true`, the air quality service) and (with `alerts: nws`) to NWS, which need it to answer.
+Environment Canada and MeteoAlarm are **not** told the place (see below). It is not put in facts, items,
 the screen, logs or error texts: without `name` the place shows as "Weather", never as coordinates. An invalid value
 fails the source with a message that does not quote it. Nothing else is sent but the units, the time zone and the
 number of hours and days.
+
+## Weather alerts
+
+Each active alert is an item `alert/<hash>`, so it is in the problem list, the `problems` widget and the count of the
+`current` widget like any other. `alerts` picks one provider:
+
+| `alerts` | Covers | What is sent, to whom | Needs |
+|---|---|---|---|
+| `nws` | United States | the place, to `api.weather.gov` | nothing more |
+| `canada` | Canada | nothing about you, to `api.weather.gc.ca`: all of the country's alerts are downloaded and matched against their polygons here | nothing more |
+| `meteoalarm` | the European countries in the `alert_country` list | the country only (it is in the address), to `feeds.meteoalarm.org` | `alert_country` and the secret `alert_area` |
+
+All requests carry the User-Agent `ttywall (+https://github.com/mzac/ttywall)`; none needs a key.
+
+```yaml
+sources:
+  - id: weather
+    type: weather
+    location_env: TTYWALL_WEATHER_LOCATION
+    alerts: meteoalarm
+    alert_country: austria
+    alert_area_env: TTYWALL_WEATHER_ALERT_AREA   # a code such as XX001, or the area name; several with ';'
+```
+
+**The warning area (MeteoAlarm).** The feeds name areas instead of drawing them, so the area is matched by its code
+(`EMMA_ID`; the feed's own `NUTS3` and similar codes work too) or by its exact name. Open
+[meteoalarm.org](https://meteoalarm.org), click your area and take the code from the address (`geocode=EMMA_ID:...`)
+or the name from the page. Because it says roughly where you live it is a write-only secret. A wrong value is not
+reported: it simply matches no alert, so check it once while your area has a warning.
+
+**An active alert names its area.** The published text is shown unchanged and it contains the area ("... Warning issued
+for Austria - ..."), on the wall and wherever problems go (web interface, API, MQTT, notifications). That is a district, never your
+coordinates, and only while an alert is active. Environment Canada alerts name their region in the same way.
+
+**How often.** With `canada` or `meteoalarm` the alerts are read at least every 5 minutes, also when `interval` (the
+weather poll) is longer. The download is the whole country each time: about 1 MB compressed for Canada on a winter
+day, up to a few MB for a large European country; more in a storm. The limit is 16 MiB per answer; a feed over it
+shows "alerts unavailable". MeteoAlarm asks for at most 10 minutes of delay, so keep it so.
+
+**Updates, cancellations, expiry.** Only actual alerts, not tests or exercises. A newer message of the same alert
+replaces the older one and keeps its key (an acknowledgement stays until the severity rises; a MeteoAlarm warning
+acknowledged before it begins is a new item once it is in force). An ended or cancelled
+alert and one past its expiry time are removed; so is one the provider stops listing. An alert Environment Canada
+marks as replaced is kept only when no other alert published at the same time or later is listed for the place. When
+one read fails, the alerts of the last good one stay for up to 10 minutes, next to the "alerts" item that says what
+failed. At most 20, the most severe first.
+
+**Severity** (`alert_severity`, the same setting for all three; `ok` hides that level): MeteoAlarm yellow is
+`moderate`, orange `severe`, red `extreme`, green is no warning; Environment Canada's yellow, orange and red risk
+colours map the same way, and without a colour a warning is `severe`, a watch or advisory `moderate`, a statement
+`minor`.
+
+**Language.** English. `alert_language: fr` gives French for Canada. National-language MeteoAlarm texts are not used.
+
+**Terms and attribution.**
+
+- Environment Canada: [ECCC Data Server End-use Licence](https://eccc-msc.github.io/open-data/en/licence/); the
+  content of an alert must not be altered. ttywall shows the alert's name and area as published (not the long text),
+  and "Data Source: Environment and Climate Change Canada" on the `current` widget; each item says ECCC and the time
+  of issue. [Usage policy](https://eccc-msc.github.io/open-data/en/usage-policy/): under one request a second.
+- MeteoAlarm: [terms](https://meteoalarm.org/en/live/page/terms-and-conditions) (CC BY 4.0 with conditions). ttywall
+  shows the alert's title unchanged, the name of the country's weather service, the time of issue (and the start, for a warning that has not begun) and
+  `www.meteoalarm.org`. If others see your display, publish their disclaimer with it: "Time delays between this website
+  and the www.meteoalarm.org website are possible. For the most up-to-date awareness information as published by the
+  participating National Meteorological and Hydrological Services, please refer to www.meteoalarm.org."
+
+Do not rely on a wall display for your safety.
 
 ## Options
 
@@ -42,14 +111,18 @@ number of hours and days.
 | `days` | integer | `7` | **Forecast days.** |
 | `hours` | integer | `24` | **Forecast hours.** |
 | `air_quality` | boolean | `false` | **Air quality and pollen.** Also ask the Open-Meteo air quality service (one more request per poll, the same place) for the air quality index, particles and gases and, in Europe, pollen |
-| `alerts` | `none` / `nws` | `"none"` | **Weather alerts.** nws: active alerts of the US National Weather Service for the place (United States only). Each becomes an item (a problem from warn up) |
+| `alerts` | `none` / `nws` / `canada` / `meteoalarm` | `"none"` | **Weather alerts.** Official alerts for the place, each one an item (a problem from warn up). nws: US National Weather Service. canada: Environment Canada (matched here, the place is not sent). meteoalarm: Europe; also set the country and the secret warning area. MeteoAlarm: time delays between this display and www.meteoalarm.org are possible |
 | `aqi_scale` | `eu` / `us` | `"eu"` | **Air quality index.** eu: the European index (0-100 and above). us: the US AQI (0-500) |
-| `alert_severity` | group |  | **NWS severity mapping.** What each NWS severity means here; ok hides that alert *Advanced.* |
+| `alert_country` | `andorra` / `austria` / `belgium` / `bosnia-herzegovina` / `bulgaria` / `croatia` / `cyprus` / `czechia` / `denmark` / `estonia` / `finland` / `france` / `germany` / `greece` / `hungary` / `iceland` / `ireland` / `israel` / `italy` / `latvia` / `lithuania` / `luxembourg` / `malta` / `moldova` / `montenegro` / `netherlands` / `norway` / `poland` / `portugal` / `republic-of-north-macedonia` / `romania` / `serbia` / `slovakia` / `slovenia` / `spain` / `sweden` / `switzerland` / `ukraine` / `united-kingdom` |  | **MeteoAlarm country.** With alerts: meteoalarm. Only the country is in the request |
+| `alert_language` | `en` / `fr` | `"en"` | **Alert language (Canada).** Language of Environment Canada alerts. MeteoAlarm is English |
+| `alert_severity` | group |  | **Alert severity mapping.** What each alert severity means here; ok hides that alert. MeteoAlarm yellow is moderate, orange severe, red extreme; Canada yellow, orange and red the same, else warning severe, watch and advisory moderate, statement minor *Advanced.* |
 | `alert_severity.extreme` | `ok` / `info` / `warn` / `crit` | `"crit"` | **extreme.** |
 | `alert_severity.severe` | `ok` / `info` / `warn` / `crit` | `"warn"` | **severe.** |
 | `alert_severity.moderate` | `ok` / `info` / `warn` / `crit` | `"info"` | **moderate.** |
 | `alert_severity.minor` | `ok` / `info` / `warn` / `crit` | `"info"` | **minor.** |
 | `url` | string (uri) | `"https://api.open-meteo.com"` | **Open-Meteo URL.** Only for your own Open-Meteo server *Advanced.* |
+| `canada_url` | string (uri) | `"https://api.weather.gc.ca"` | **Environment Canada URL.** *Advanced.* |
+| `meteoalarm_url` | string (uri) | `"https://feeds.meteoalarm.org"` | **MeteoAlarm feeds URL.** *Advanced.* |
 | `nws_url` | string (uri) | `"https://api.weather.gov"` | **NWS URL.** *Advanced.* |
 | `air_url` | string (uri) | `"https://air-quality-api.open-meteo.com"` | **Air quality URL.** Only for your own Open-Meteo server *Advanced.* |
 
@@ -60,6 +133,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Secret | Description | Bootstrap file |
 |---|---|---|
 | `location` | The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945, or a grid square (locator, such as JJ00aa; 6 or more characters are better for local weather) (required; write-only, sent only to Open-Meteo and, with alerts: nws, to NWS) | `location_file: /path` or `location_env: VARIABLE` |
+| `alert_area` | For alerts: meteoalarm: your warning area, as the area code (EMMA_ID, such as XX001) or the area name as MeteoAlarm writes it; several separated by ';' (write-only, matched here, never sent) | `alert_area_file: /path` or `alert_area_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem
@@ -67,8 +141,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Condition | Severity |
 |---|---|
 | The weather itself | never a problem: item `current` is always `ok` (it carries the text) |
-| An NWS alert (`alerts: nws`) | by the alert's severity, mapped by `alert_severity`: Extreme crit, Severe warn, Moderate info, Minor info by default; `ok` hides that severity. Only actual alerts (not tests/exercises), at most 20; an item per alert, key `alert/<hash>`, cleared when NWS stops listing it |
-| NWS unreachable or unreadable | item `alerts` is `unknown` ("NWS answered HTTP 503"); the weather stays fresh |
+| A weather alert (`alerts`) | by the alert's severity, mapped by `alert_severity`: extreme crit, severe warn, moderate info, minor info by default; `ok` hides that severity. See [Weather alerts](#weather-alerts) |
+| The alert provider unreachable or unreadable | item `alerts` is `unknown` ("NWS answered HTTP 503"); the weather stays fresh |
 | Open-Meteo unreachable, HTTP error, malformed answer | the source is `failed`: the last data stays on screen with its age, nothing is invented |
 
 For a weather threshold (frost, heat, wind) use a `rules:` entry or a `value` widget with thresholds on the facts below.
@@ -77,7 +151,7 @@ For a weather threshold (frost, heat, wind) use a `rules:` entry or a `value` wi
 
 `temperature`, `apparent`, `humidity` (%), `wind`, `wind_gust`, `wind_dir` (degrees), `precipitation`, `pressure`
 (hPa), `condition` (text), `weather_code` (WMO), `is_day`, `high`, `low`, `rain_chance` (today, %), `temp_unit`,
-`wind_unit`, `rain_unit`, `place`, `observed` (local time of the reading), `alerts` (count, with `alerts: nws`),
+`wind_unit`, `rain_unit`, `place`, `observed` (local time of the reading), `alerts` (count, with `alerts` set), `alerts_source` (the attribution, Canada and MeteoAlarm),
 and `hourly` / `daily` (lists for the widgets). The `strip` text is such as `21C Partly cloudy`.
 There are no `latitude`/`longitude` facts: the place stays private.
 
@@ -104,8 +178,9 @@ width of the box.
 ## Request rate
 
 One `GET /v1/forecast` per poll (default every 15 minutes), plus one `GET /alerts/active?point=...` with
-`alerts: nws`. The NWS requests carry the User-Agent `ttywall (+https://github.com/mzac/ttywall)`, which NWS asks
-for; no personal data is sent. MeteoAlarm (Europe) alerts are not built.
+`alerts: nws`; with `canada` or `meteoalarm` one alert download at least every 5 minutes (Canada: pages of 500 alerts).
+The NWS requests carry the User-Agent `ttywall (+https://github.com/mzac/ttywall)`, which NWS asks
+for; no personal data is sent.
 
 ## Weather data contract
 

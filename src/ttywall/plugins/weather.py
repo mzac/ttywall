@@ -1,21 +1,27 @@
-"""weather plugin: current conditions, forecast and (US) alerts (docs/plugins/weather.md).
+"""weather plugin: current conditions, forecast and official alerts (docs/plugins/weather.md).
 
 Read-only: one ``GET <url>/v1/forecast`` of Open-Meteo (public, no key) per poll, and with ``alerts: nws`` one
 ``GET <nws_url>/alerts/active?point=<lat>,<lon>`` of the US National Weather Service (public, a User-Agent without
-personal data is required). Nothing else is ever requested.
+personal data is required). ``alerts: canada`` and ``alerts: meteoalarm`` read Environment Canada and MeteoAlarm
+instead (``_weather_alerts.py``); those two are never told the place. Nothing else is ever requested.
 
-The place is private: it is the write-only secret ``location`` (``lat,lon`` or a grid square), sent only to those two
-services and never put in facts, items, logs or error texts (the fallback place name is "Weather", not the coordinates).
+The place is private: it is the write-only secret ``location`` (``lat,lon`` or a grid square), sent only to Open-Meteo
+and NWS and never put in facts, items, logs or error texts (the fallback place name is "Weather", not the coordinates).
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import math
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
+import aiohttp
+
 import ttywall.plugins._weather as wx
+import ttywall.plugins._weather_alerts as wa
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
@@ -28,6 +34,9 @@ USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"  # NWS asks for an ide
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 ALERT_DEFAULTS = {"extreme": "crit", "severe": "warn", "moderate": "info", "minor": "info"}
 MAX_ALERTS = 20
+LOCAL_ALERTS = ("canada", "meteoalarm")   # matched here, and re-read at least this often:
+ALERT_EVERY = 300.0   # MeteoAlarm's terms: never more than 10 minutes behind, 5 on average
+ALERT_KEEP = 600.0    # so alerts of an earlier answer are never shown longer than that
 TEMP_UNITS = {"metric": "C", "imperial": "F"}
 WIND_UNITS = {"kmh": "km/h", "ms": "m/s", "mph": "mph", "kn": "kn"}
 DEFAULT_WIND = {"metric": "kmh", "imperial": "mph"}
@@ -116,8 +125,9 @@ class WeatherPlugin(Plugin):
     name = "weather"
     title = "Weather (Open-Meteo)"
     category = "generic"
-    summary = "Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS."
-    keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws")
+    summary = "Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts."
+    keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws", "meteoalarm",
+                "environment canada", "alerts")
     provides = ("weather",)   # the weather data contract (docs/weather-contract.md)
     weather_fields = frozenset({
         "temperature", "feels_like", "humidity", "pressure", "pressure_trend", "pressure_tendency", "wind", "wind_gust",
@@ -142,12 +152,24 @@ class WeatherPlugin(Plugin):
                      "x-ttywall": {"order": 7}},
             "hours": {"type": "integer", "minimum": 1, "maximum": 48, "default": 24, "title": "Forecast hours",
                       "x-ttywall": {"order": 8}},
-            "alerts": {"enum": ["none", "nws"], "default": "none", "title": "Weather alerts",
-                       "description": "nws: active alerts of the US National Weather Service for the place "
-                                      "(United States only). Each becomes an item (a problem from warn up)",
+            "alerts": {"enum": ["none", "nws", "canada", "meteoalarm"], "default": "none", "title": "Weather alerts",
+                       "description": "Official alerts for the place, each one an item (a problem from warn up). nws: "
+                                      "US National Weather Service. canada: Environment Canada (matched here, the place "
+                                      "is not sent). meteoalarm: Europe; also set the country and the secret warning "
+                                      "area. MeteoAlarm: time delays between this display and www.meteoalarm.org are "
+                                      "possible",
                        "x-ttywall": {"order": 9}},
-            "alert_severity": {"type": "object", "additionalProperties": False, "title": "NWS severity mapping",
-                               "description": "What each NWS severity means here; ok hides that alert",
+            "alert_country": {"enum": list(wa.METEOALARM_COUNTRIES), "title": "MeteoAlarm country",
+                              "description": "With alerts: meteoalarm. Only the country is in the request",
+                              "x-ttywall": {"order": 10}},
+            "alert_language": {"enum": ["en", "fr"], "default": "en", "title": "Alert language (Canada)",
+                               "description": "Language of Environment Canada alerts. MeteoAlarm is English",
+                               "x-ttywall": {"order": 10}},
+            "alert_severity": {"type": "object", "additionalProperties": False, "title": "Alert severity mapping",
+                               "description": "What each alert severity means here; ok hides that alert. MeteoAlarm "
+                                              "yellow is moderate, orange severe, red extreme; Canada yellow, orange and "
+                                              "red the same, else warning severe, watch and advisory moderate, "
+                                              "statement minor",
                                "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k}
                                               for k, d in ALERT_DEFAULTS.items()},
                                "x-ttywall": {"order": 10, "advanced": True}},
@@ -162,6 +184,10 @@ class WeatherPlugin(Plugin):
                     "description": "Only for your own Open-Meteo server", "x-ttywall": {"order": 11, "advanced": True}},
             "nws_url": {"type": "string", "format": "uri", "default": DEFAULT_NWS_URL, "title": "NWS URL",
                         "x-ttywall": {"order": 12, "advanced": True}},
+            "canada_url": {"type": "string", "format": "uri", "default": wa.DEFAULT_CANADA_URL,
+                           "title": "Environment Canada URL", "x-ttywall": {"order": 12, "advanced": True}},
+            "meteoalarm_url": {"type": "string", "format": "uri", "default": wa.DEFAULT_METEOALARM_URL,
+                               "title": "MeteoAlarm feeds URL", "x-ttywall": {"order": 12, "advanced": True}},
             "air_url": {"type": "string", "format": "uri", "default": DEFAULT_AIR_URL, "title": "Air quality URL",
                         "description": "Only for your own Open-Meteo server", "x-ttywall": {"order": 13, "advanced": True}},
         },
@@ -169,10 +195,20 @@ class WeatherPlugin(Plugin):
 
     secrets = {"location": "The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945, or a grid square (locator, such "
                            "as JJ00aa; 6 or more characters are better for local weather) (required; write-only, "
-                           "sent only to Open-Meteo and, with alerts: nws, to NWS)"}
+                           "sent only to Open-Meteo and, with alerts: nws, to NWS)",
+               "alert_area": "For alerts: meteoalarm: your warning area, as the area code (EMMA_ID, such as XX001) or the "
+                             "area name as MeteoAlarm writes it; several separated by ';' (write-only, matched here, "
+                             "never sent)"}
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        if options.get("alerts") == "meteoalarm" and not options.get("alert_country"):
+            return ["alert_country"], "choose the country for MeteoAlarm alerts"
+        return None
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        self._last_alerts: tuple[float, list[Item]] = (float("-inf"), [])   # Canada, MeteoAlarm: the last good answer
 
     async def _get(self, ctx: Context, what: str, url: str, params: Mapping[str, str], accept: str) -> Any:
         with private_url(what):  # the query is the place
@@ -196,7 +232,23 @@ class WeatherPlugin(Plugin):
                 except ValueError:
                     raise ValueError(f"{what} answered non-JSON") from None
 
+    async def run(self, ctx: Context) -> None:
+        """The default loop, except that Canada and MeteoAlarm alerts are re-read every few minutes in between the
+        (slower) weather polls."""
+        if ctx.config.get("alerts") not in LOCAL_ALERTS or ctx.interval <= ALERT_EVERY:
+            await super().run(ctx)
+            return
+        steps = math.ceil(ctx.interval / ALERT_EVERY)
+        while True:
+            items, facts, lat, lon = await self._weather(ctx)
+            for step in range(steps):
+                ctx.publish(await self._with_alerts(ctx, items, facts, lat, lon))
+                await asyncio.sleep(ctx.interval / steps)
+
     async def poll(self, ctx: Context) -> Snapshot:
+        return await self._with_alerts(ctx, *await self._weather(ctx))
+
+    async def _weather(self, ctx: Context) -> tuple[list[Item], dict[str, Any], float, float]:
         cfg = ctx.config
         units = cfg.get("units") or "metric"
         wind = cfg.get("wind_unit") or DEFAULT_WIND[units]
@@ -225,17 +277,58 @@ class WeatherPlugin(Plugin):
             raise ValueError(f"unexpected answer from Open-Meteo ({type(e).__name__})") from None
         items = [Item("current", str(facts["place"]), Severity.OK,
                       f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}", labels={"kind": "weather"})]
-        if cfg.get("alerts") == "nws":
-            alert_items, alerts_error = await self._nws(ctx, lat, lon)
+        if cfg.get("air_quality"):
+            facts.update(await self._air(ctx, lat, lon, str(cfg.get("aqi_scale") or "eu")))
+        facts["strip"] = f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}"
+        return items, facts, lat, lon
+
+    async def _with_alerts(self, ctx: Context, items: list[Item], facts: Mapping[str, Any], lat: float,
+                           lon: float) -> Snapshot:
+        provider = ctx.config.get("alerts")
+        items, facts = list(items), dict(facts)
+        if provider in ("nws", *LOCAL_ALERTS):
+            if provider == "nws":
+                alert_items, alerts_error = await self._nws(ctx, lat, lon)
+            else:
+                alert_items, alerts_error = await self._local_alerts(ctx, str(provider), lat, lon)
+                facts["alerts_source"] = wa.source_line(str(provider), str(ctx.config.get("alert_country") or ""))
             items += alert_items
             facts["alerts"] = len(alert_items)
             if alerts_error:
                 facts["alerts_error"] = alerts_error
                 items.append(Item("alerts", "alerts", Severity.UNKNOWN, alerts_error, labels={"kind": "alerts"}))
-        if cfg.get("air_quality"):
-            facts.update(await self._air(ctx, lat, lon, str(cfg.get("aqi_scale") or "eu")))
-        facts["strip"] = f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}"
         return Snapshot(items=tuple(items), facts=facts)
+
+    async def _local_alerts(self, ctx: Context, provider: str, lat: float, lon: float) -> tuple[list[Item], str]:
+        """Environment Canada or MeteoAlarm alerts; a failure is text, like ``_nws``. One missed answer does not take
+        the alerts (and their acknowledgements) away: the last ones stay, for at most ``ALERT_KEEP``."""
+        out, error = await self._read_local(ctx, provider, lat, lon)
+        if not error:
+            self._last_alerts = (self._now(), out)
+        elif self._now() - self._last_alerts[0] < ALERT_KEEP:
+            out = self._last_alerts[1]
+        return out, error
+
+    async def _read_local(self, ctx: Context, provider: str, lat: float, lon: float) -> tuple[list[Item], str]:
+        sev = {**ALERT_DEFAULTS, **(ctx.config.get("alert_severity") or {})}
+        what = "Environment Canada" if provider == "canada" else "MeteoAlarm"
+        try:
+            if provider == "canada":
+                out = await wa.canada(ctx, lat, lon, sev, str(ctx.config.get("alert_language") or "en"),
+                                      self._now(), USER_AGENT)
+            else:
+                areas = {wa.text(a, wa.AREA_MAX).casefold() for a in (ctx.secret("alert_area") or "").split(";") if a.strip()}
+                if not areas:
+                    return [], "the alert_area secret is not set"
+                out = await wa.meteoalarm(ctx, str(ctx.config.get("alert_country") or ""), areas, sev, self._now(),
+                                          USER_AGENT)
+        except ConnectionError as e:
+            return [], str(e)
+        except (aiohttp.ClientError, TimeoutError):
+            return [], f"{what} could not be reached"
+        except (KeyError, TypeError, AttributeError, ValueError, SyntaxError, RecursionError):
+            return [], f"{what} answered something unexpected"
+        return sorted(out, key=lambda i: (-int(i.severity), i.key))[:MAX_ALERTS], ""
 
     def _facts(self, body: Any, units: str, wind: str, hours: int, days: int, name: Any) -> dict[str, Any]:
         if not isinstance(body, dict):
@@ -372,6 +465,8 @@ class WeatherPlugin(Plugin):
         snap = await self.poll(ctx)
         f = snap.facts
         extra = f", {f['alerts']} alerts" if "alerts" in f else ""
+        if f.get("alerts_error"):
+            extra = f"; alerts: {f['alerts_error']}"
         return f"connected; {f['place']}: {_fmt(f['temperature'])}{f['temp_unit']} {f['condition']}{extra}"
 
 
@@ -417,6 +512,8 @@ class CurrentWidget:
         stale = view.status.state.value != "fresh" and view.age is not None
         if stale:
             lines.append([(f"data {int(view.age // 60)}m old", C_GREY, False)])
+        if n and f.get("alerts_source"):   # last: a small box drops this line, not the age
+            lines.append([(str(f["alerts_source"]), C_DIM, False)])
         y0 = 0
         if canvas.h >= len(lines) + 3 and canvas.w >= 24 and f.get("temperature") is not None:
             # Room to spare: the temperature in big digits (#90), unit and condition beside it.
