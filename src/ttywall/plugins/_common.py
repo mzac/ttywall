@@ -579,10 +579,10 @@ def parse_location(text: str) -> tuple[float, float]:
 @contextmanager
 def private_url(what: str) -> Iterator[None]:
     """Around a request whose URL holds something private (a place, a password, a session id). The text of aiohttp's
-    response and URL errors (a redirect loop, a bad redirect target) quotes the URL with its query, and the scheduler
-    only redacts a secret's own value, not its parts or every encoding of it. They become a ``ConnectionError`` that
-    names only the error type."""
+    response, URL and connection timeout errors (a redirect loop, a bad redirect target) quotes the URL with its query,
+    and the scheduler only redacts a secret's own value, not its parts or every encoding of it. They become a
+    ``ConnectionError`` that names only the error type."""
     try:
         yield
-    except (aiohttp.ClientResponseError, aiohttp.InvalidURL) as e:
+    except (aiohttp.ClientResponseError, aiohttp.InvalidURL, aiohttp.ConnectionTimeoutError) as e:
         raise ConnectionError(f"{what} request failed ({type(e).__name__})") from None

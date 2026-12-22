@@ -13,7 +13,6 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Context, Item, Plugin, Severity, Snapshot
