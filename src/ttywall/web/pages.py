@@ -33,13 +33,30 @@ from ttywall.web.oidc import MESSAGES as OIDC_MESSAGES
 TEMPLATES = Path(__file__).parent / "templates"
 STATIC = Path(__file__).parent / "static"
 
-# (href, label, level needed to see the entry)
-NAV = (("./", "Status", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
-       ("sources", "Sources", "admin"),
-       ("displays", "Displays", "admin"), ("walls", "Walls", "admin"), ("themes", "Themes", "admin"),
-       ("timers", "Timers", "read"), ("schedules", "Schedules", "admin"), ("alerts", "Alerts", "admin"),
-       ("settings", "Settings", "admin"), ("history", "History", "admin"),
-       ("about", "About", "admin"))
+# The top bar (#755): nine entries in two groups, "use it" then "set it up": (href, label, level needed to see it)
+NAV_GROUPS = (("Use", (("./", "Overview", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
+                       ("timers", "Timers", "read"))),
+              ("Set up", (("displays", "Displays", "admin"), ("displays#pages", "Pages", "admin"),
+                          ("sources", "Sources", "admin"), ("alerts", "Alerts", "admin"),
+                          ("settings", "Settings", "admin"))))
+NAV = tuple(e for _, entries in NAV_GROUPS for e in entries)
+# Pages that are no entry of their own: they belong to one, and a row of links above the page leads to them
+# (until the side menus take them in, #756 and #757). entry -> ((href, label, page id), ...), all for administrators.
+PART_OF = {
+    "Displays": (("displays#displays", "Displays", "displays"), ("walls", "Walls", "walls"),
+                 ("schedules", "Schedules", "schedules")),
+    "Pages": (("displays#pages", "Pages", "pages"), ("displays#dashboards", "Dashboards", "dashboards"),
+              ("themes", "Themes", "themes")),
+    "Settings": (("settings", "Settings", "settings"), ("history", "History", "history"), ("about", "About", "about")),
+}
+
+
+def nav_entry(page: str) -> str | None:
+    """The top-bar entry a page belongs to ("displays#..." also holds Pages: app.js moves the mark by the hash)."""
+    for entry, links in PART_OF.items():
+        if any(page == p for _, _, p in links):
+            return "Displays" if page == "displays" else entry
+    return next((label for _, label, _ in NAV if label.lower() == page), None)
 
 
 def make_env() -> jinja2.Environment:
@@ -91,13 +108,27 @@ ASSET_VERSION = _asset_version()
 def render(request: web.Request, template: str, status: int = 200, **kw: Any) -> web.Response:
     ctx = request.app[CTX]
     p = request.get(PRINCIPAL)
-    nav = [(h, label) for h, label, lvl in NAV if p is not None and p.allows(lvl)] if p else []
+    page = kw.get("page", "")
+    # nothing but the password page works until the default password is changed: no menu to lead anywhere else
+    ready = p is not None and not p.must_change
+    groups = [(g, [(h, label) for h, label, lvl in entries if p.allows(lvl)]) for g, entries in NAV_GROUPS] if ready else []
+    groups = [(g, entries) for g, entries in groups if entries]
+    admin = ready and p.allows("admin")
+    entry = nav_entry(page)
+    # the displays page holds two entries, so it carries both rows (the one of the URL hash is shown, app.js)
+    partof = [(e, PART_OF[e]) for e in (("Displays", "Pages") if page == "displays" else (entry,))
+              if e in PART_OF] if admin else []
     # a session principal without a session row is signed in by Home Assistant ingress or the trusted proxy (14.4)
     ingress = ctx.auth.is_ingress(request) and p is not None and p.session_hash is None
+    proxy_user = p is not None and p.kind == "session" and p.session_hash is None and not ingress
+    mode = ctx.auth.reauth_mode(p) if p is not None and not ingress and not proxy_user else None
+    allowed = {h for _, entries in groups for h, _ in entries} | {h for _, links in partof for h, _, _ in links}
     body = request.app[JINJA].get_template(template).render(
-        user=p, csrf=p.csrf if p else None, nav=nav, version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending,
-        readonly=ctx.readonly, help=help_for(kw.get("page", ""), {h for h, _ in nav}) if p else None, ingress=ingress,
-        proxy_user=p is not None and p.kind == "session" and p.session_hash is None and not ingress, **kw)
+        user=p, csrf=p.csrf if p else None, groups=groups, entry=entry, partof=partof, admin=admin,
+        counts=ctx.store.counts() if ready else None, warn_count=len(warnings(ctx)) if admin else 0,
+        version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending, readonly=ctx.readonly,
+        help=help_for(page, allowed) if ready else None, ingress=ingress, proxy_user=proxy_user,
+        sso=mode == "oidc", own_password=mode == "password", **kw)
     return web.Response(text=body, status=status, content_type="text/html")
 
 
@@ -163,7 +194,7 @@ async def password_page(request: web.Request) -> web.Response:
 @require("read")
 async def status_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
-    return render(request, "status.html", title="Status", page="status", state=state_doc(ctx),
+    return render(request, "status.html", title="Overview", page="overview", state=state_doc(ctx),
                   warnings=warnings(ctx), checklist=first_run_checklist(ctx) if request[PRINCIPAL].allows("admin") else None)
 
 

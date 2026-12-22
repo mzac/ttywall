@@ -11,7 +11,7 @@ from typing import Any
 DOCS = "https://github.com/mzac/ttywall/blob/main/docs/"
 
 PAGE_HELP: dict[str, dict[str, Any]] = {
-    "status": {
+    "overview": {
         "about": "The overview: how many problems there are, which sources are healthy and which displays are connected.",
         "steps": ["Open Problems to acknowledge or mute what is flashing.", "A source that is stale or failed shows as unknown.",
                   "Add a source, make a page and pair a display to get started."],
@@ -30,7 +30,7 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "about": "Where the data comes from: one entry per monitored system. ttywall only reads from them.",
         "steps": ["Add a source, pick its type and fill in the form (hover the info icons).",
                   "Secrets are write-only: leave a stored secret empty to keep it.", "Use Test to check the settings before saving."],
-        "links": [("Status", "./"), ("Settings", "settings")], "doc": "plugins.md"},
+        "links": [("Overview", "./"), ("Settings", "settings")], "doc": "plugins.md"},
     "displays": {
         "about": "The screens that show ttywall, and what each one shows: pages, dashboard, theme, font and schedules.",
         "steps": ["Pair a new display with the code shown on its console (tab Add).", "Pick pages or a dashboard for a display.",
@@ -76,7 +76,20 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
     "about": {
         "about": "Version, platform, the display certificate pin and the server log (secrets removed).",
         "steps": ["Copy the pin when pairing a display by hand.", "Check the log for source errors."],
-        "links": [("Status", "./")], "doc": "security.md"},
+        "links": [("Overview", "./")], "doc": "security.md"},
+    "documentation": {
+        "about": "The documentation that comes with this server: guides and one page per source plugin.",
+        "steps": ["Search for a word, or pick a document from the lists.", "All documents, at the top of one, leads back here."],
+        "links": [("Overview", "./")], "doc": "architecture.md"},
+    "password": {
+        "about": "Change the password of your own local account.",
+        "steps": ["Enter the current password and the new one twice (at least 10 characters).",
+                  "Your other sessions are signed out."],
+        "links": [("Overview", "./")], "doc": "security.md"},
+    "view": {
+        "about": "A read-only copy of what a display, a dashboard or a page shows.",
+        "steps": ["Change the text size to fit the window.", "A display's view follows the display live."],
+        "links": [("Overview", "./")], "doc": "display-device.md"},
 }
 
 

@@ -8,7 +8,8 @@ from ttywall.web.pages import NAV
 
 def test_every_nav_page_has_help():
     for href, label, _lvl in NAV:
-        assert help_for(label.lower()) is not None, label
+        page = {"./": "overview", "displays#pages": "displays"}.get(href, href)  # Pages is a tab of the displays page
+        assert help_for(page) is not None, label
 
 
 def test_help_entries_are_short_and_relative():
@@ -22,8 +23,8 @@ def test_help_entries_are_short_and_relative():
 
 def test_links_follow_the_users_navigation():
     viewer = {"./", "problems", "messages", "timers"}
-    assert help_for("status", viewer)["links"] == [("Problems", "problems")]
-    assert ("Sources", "sources") in help_for("status")["links"]
+    assert help_for("overview", viewer)["links"] == [("Problems", "problems")]
+    assert ("Sources", "sources") in help_for("overview")["links"]
 
 
 # --- bundled documentation (/help) and the first-run checklist (#560) ---

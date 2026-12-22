@@ -72,6 +72,11 @@ def login(br, base, size, scheme="dark"):
     return ctx, pg
 
 
+def open_account(pg, size):
+    """The account menu (#755): its own button on a wide screen, part of the Menu on a phone."""
+    pg.click("#nav-toggle" if size["width"] <= 760 else "#usermenu > summary")
+
+
 def shot(pg, name):
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True)
@@ -107,11 +112,12 @@ def test_theme_follows_system_and_toggle_is_remembered(base, size):
             # the system says light, nothing chosen (auto): light
             ctx, pg = login(br, base, size, "light")
             assert rgb(bg(pg)) == (255, 255, 255)
-            assert pg.inner_text("#theme-toggle") == "Theme: auto"
+            assert pg.locator("#theme-toggle").text_content() == "Theme: auto"
             assert pg.evaluate("document.documentElement.dataset.theme") is None
             shot(pg, f"theme-light-{size['width']}")
             # auto -> light -> dark -> auto, each one remembered
-            pg.click("#theme-toggle")
+            open_account(pg, size)
+            pg.click("#theme-toggle")   # the menu stays open while the choice cycles
             assert pg.inner_text("#theme-toggle") == "Theme: light"
             assert pg.evaluate("localStorage.getItem('ttywall-theme')") == "light"
             assert rgb(bg(pg)) == (255, 255, 255)
@@ -125,6 +131,7 @@ def test_theme_follows_system_and_toggle_is_remembered(base, size):
             assert rgb(bg(pg)) == (13, 17, 23)
             assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
             shot(pg, f"theme-dark-{size['width']}")
+            open_account(pg, size)
             pg.click("#theme-toggle")
             assert pg.inner_text("#theme-toggle") == "Theme: auto"
             assert pg.evaluate("localStorage.getItem('ttywall-theme')") is None

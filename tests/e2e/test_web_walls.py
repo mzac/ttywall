@@ -65,7 +65,8 @@ def test_walls_page(server, size):
             ctx, pg = _login(br, base, size)
             w = Watch(pg)
             pg.goto(base + "walls")
-            assert pg.locator("nav a.on").inner_text() == "Walls"
+            assert pg.locator("header nav a.on").inner_text() == "Displays"
+            assert pg.locator("nav.partof a[aria-current]").inner_text() == "Walls"
             pg.wait_for_selector("#walls tbody td.empty")
             pg.click("#wall-new")
             pg.fill("#w-id", "lobby")

@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   var M = window.TTYModal;
-  if (document.body.dataset.page !== 'status') return;
+  if (document.body.dataset.page !== 'overview') return;
   var REFRESH = 5000;
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; }

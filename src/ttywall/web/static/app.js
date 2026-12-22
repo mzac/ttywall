@@ -100,6 +100,58 @@
   var out = $('logout');
   if (out) out.addEventListener('click', function () { api('POST', 'auth/logout', {}).then(function () { location.href = 'login'; }, function () { location.href = 'login'; }); });
 
+  // ---- top bar (#755): the phone menu, the account menu, and which entry is marked ----
+  var header = document.querySelector('header.topbar'), navBtn = $('nav-toggle'), account = $('usermenu');
+  var phone = window.matchMedia ? window.matchMedia('(max-width:760px)') : null;   // same breakpoint as app.css
+  function menuOpen() { return !!header && header.classList.contains('open'); }
+  function setMenu(open) {
+    if (!navBtn) return;
+    header.classList.toggle('open', open);
+    navBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    navBtn.textContent = open ? 'Close' : 'Menu';
+    if (account) account.open = open;   // on a phone the account entries are part of the one menu
+  }
+  if (navBtn) {
+    navBtn.addEventListener('click', function () { setMenu(!menuOpen()); });
+    if (phone && phone.addEventListener) phone.addEventListener('change', function () { setMenu(false); });
+  }
+  // a link followed, also one that only changes the hash of this page, and a click outside close the menus
+  document.addEventListener('click', function (ev) {
+    var link = ev.target.closest && ev.target.closest('header.topbar a');
+    if (menuOpen()) { if (link || !header.contains(ev.target)) setMenu(false); }
+    else if (account && account.open && (link || !account.contains(ev.target))) account.open = false;
+  });
+  if (account) account.addEventListener('focusout', function (ev) {   // tabbed past the last entry
+    if (!menuOpen() && ev.relatedTarget && !account.contains(ev.relatedTarget)) account.open = false;
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || ev.defaultPrevented || document.querySelector('.modal-backdrop')) return;
+    if (menuOpen()) { setMenu(false); navBtn.focus(); }
+    else if (account && account.open) { account.open = false; account.querySelector('summary').focus(); }
+    else return;
+    ev.preventDefault();
+  });
+  window.addEventListener('pageshow', function (ev) { if (ev.persisted) { setMenu(false); if (account) account.open = false; } });
+  // the displays page holds two entries, Displays and Pages: the URL hash says which one this is
+  if (document.body.dataset.page === 'displays') {
+    var markEntry = function () {
+      var tab = (location.hash || '').replace(/^#/, '').split('&')[0];
+      var entry = tab === 'pages' || tab === 'dashboards' ? 'Pages' : 'Displays';
+      if (tab !== 'pages' && tab !== 'dashboards') tab = 'displays';
+      [].forEach.call(document.querySelectorAll('nav.mainnav a'), function (a) {
+        var on = a.dataset.entry === entry;
+        a.classList.toggle('on', on);
+        if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      });
+      [].forEach.call(document.querySelectorAll('nav.partof'), function (n) { n.hidden = n.dataset.partof !== entry; });
+      [].forEach.call(document.querySelectorAll('nav.partof a'), function (a) {
+        if (a.dataset.id === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      });
+    };
+    window.addEventListener('hashchange', markEntry);
+    markEntry();
+  }
+
   // ---- problems: acknowledge, mute ----
   function reload() { location.reload(); }
   var ackAll = $('ack-all');
@@ -206,6 +258,13 @@
 
   // ---- live update from the event stream ----
   function render(state) {
+    var open = state.counts.crit + state.counts.warn + state.counts.unknown;
+    [].forEach.call(document.querySelectorAll('.navcount'), function (e) {
+      e.hidden = !open;
+      e.className = 'navcount ' + (state.counts.crit ? 'crit' : state.counts.warn ? 'warn' : 'none');
+      e.title = state.counts.crit + ' critical, ' + state.counts.warn + ' warning, ' + state.counts.unknown + ' unknown';
+      e.querySelector('.n').textContent = open;
+    });
     var c = $('counts');
     if (c) {
       var spans = c.querySelectorAll('span');
@@ -372,7 +431,7 @@
   })();
 
   var page = document.body.dataset.page;
-  if ((page === 'status' || page === 'problems') && window.EventSource) {
+  if ((page === 'overview' || page === 'problems') && window.EventSource) {
     var es = new EventSource('api/v1/events');
     es.addEventListener('state', function (ev) { try { render(JSON.parse(ev.data)); } catch (e) { /* ignore a bad frame */ } });
   }
