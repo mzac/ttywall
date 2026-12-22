@@ -18,6 +18,7 @@ from xml.parsers import expat
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, Cell, ProblemsWidget,
                                      draw_table, meter_row, notice, read_capped)
+from ttywall.plugins._hfprop_box import PixelBands
 
 MAX_BYTES = 200_000
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
@@ -181,6 +182,12 @@ class HfPropPlugin(Plugin):
         updated = clean(doc.get("updated"), 24)
         if updated:
             facts["updated"] = updated
+        for key in ("warn_kp", "crit_kp"):          # the limits, for the marks on the pictures' scales
+            if (limit := _thr(cfg, key)) is not None:
+                facts[key] = limit
+        for key in ("warn_xray", "crit_xray"):
+            if isinstance(cfg.get(key), str):
+                facts[key] = cfg[key]
         # solar items
         warn_k, crit_k = _thr(cfg, "warn_kp"), _thr(cfg, "crit_kp")
         if "k" in facts:
@@ -249,14 +256,18 @@ def _xray_ge(flux: float, limit: Any) -> bool:
 BAND_COLUMNS = (Column("BAND", 7, 9), Column("DAY", 4, 5), Column("NIGHT", 5, 5))
 
 
-class BandsWidget:
-    """Calculated conditions per band group, day and night (Poor red, Fair yellow, Good green). Footer: HAMQSL.com."""
+class BandsWidget(PixelBands):
+    """Calculated conditions per band group, day and night (Poor red, Fair yellow, Good green). Footer: HAMQSL.com.
+    On a graphics display whose client shows pixel boxes it is a picture with the K index and X-ray class beside the
+    table (``plugins/_hfprop_box.py``). Options: ``pixels``."""
 
     size_hints = SizeHints((32, 6), (60, 12), None, "both")
-    options_schema = {"type": "object", "additionalProperties": False, "properties": {}}
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
-        pass
+        self.init_pixels(options or {})
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         bands = [i for i in view.items if i.labels.get("kind") == "band"]

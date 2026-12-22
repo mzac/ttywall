@@ -7,12 +7,13 @@ State is named by a level: ``"ok"``, ``"info"``, ``"warn"``, ``"crit"``, ``"unkn
 
 A new page: subclass ``PageScene``, implement ``model(view, t)`` (a hashable value of everything the picture shows:
 the picture is drawn again only when it changes) and ``draw(c, model)``; register the scene in ``core/pagescenes.py``
-and ``gfx.make_scene``."""
+and ``gfx.make_scene``. A page whose cards change at different times subclasses ``PartsScene`` and implements
+``parts(model)`` instead of ``draw``."""
 from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Hashable, Iterable, Sequence
+from typing import Any, Callable, Hashable, Iterable, Sequence
 
 from PIL import Image, ImageDraw
 
@@ -337,4 +338,43 @@ class PageScene:
         if any(self._hints):
             ClockScene._draw_hints(self, out)  # type: ignore[arg-type]
         self._out, self._out_key = out, okey
+        return out
+
+
+class PartsScene(PageScene):
+    """A page made of parts that are drawn again only when their own values change."""
+
+    def __init__(self, w: int, h: int, **kw: Any) -> None:
+        super().__init__(w, h, **kw)
+        self.drawn: dict[str, int] = {}             # how often each part was drawn
+        self._parts: dict[str, tuple[Any, Image.Image]] = {}
+
+    def parts(self, model: Any) -> list[tuple[str, tuple[int, int, int, int], Hashable, Callable[[wx.C], None]]]:
+        """``(name, rectangle, key, draw)`` in reference units: a part is drawn again only when its key changes."""
+        raise NotImplementedError
+
+    def _draw_base(self, model: Any, bar: int) -> Image.Image:
+        w, h = self.size[0], max(16, self.size[1] - bar)
+        s = min(w / wx.REF_W, h / wx.REF_H)
+        ox = (w - max(1, round(wx.REF_W * s))) // 2
+        oy = (h - max(1, round(wx.REF_H * s))) // 2
+        ss = 3 if s <= 1.01 else 2
+        out = Image.new("RGB", self.size, wx.BG)
+        for name, rect, key, draw in self.parts(model):
+            x, y, rw, rh = rect
+            x0, y0, x1, y1 = round(x * s), round(y * s), round((x + rw) * s), round((y + rh) * s)
+            hit = self._parts.get(name)
+            full = (key, bar)
+            if hit is None or hit[0] != full:
+                try:
+                    c = wx.C(scale=s * ss / wx.SS, origin=(x, y), size=(rw, rh), bg=wx.BG)
+                    draw(c)
+                    hit = (full, c.done(max(1, x1 - x0), max(1, y1 - y0)))
+                except Exception:   # noqa: BLE001 a bug in one card must not stop the pump
+                    log.exception("page picture: the %s part failed", name)
+                    hit = (full, Image.new("RGB", (max(1, x1 - x0), max(1, y1 - y0)), wx.CARD))
+                self._parts[name] = hit
+                self.drawn[name] = self.drawn.get(name, 0) + 1
+            out.paste(hit[1], (ox + x0, oy + y0))
+        self.builds += 1
         return out

@@ -2676,6 +2676,7 @@
     $('page-newtransit').addEventListener('click', function () { editPage(null, 'transit'); });
     $('page-newenergy').addEventListener('click', function () { editPage(null, 'energy'); });
     $('page-newstarlink').addEventListener('click', function () { editPage(null, 'starlink'); });
+    $('page-newhfprop').addEventListener('click', function () { editPage(null, 'hfprop'); });
     $('page-newsatellites').addEventListener('click', function () { editPage(null, 'satellites'); });
     $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });
     $('pe-pick').addEventListener('change', function () { selectBox(Number($('pe-pick').value), true); });
