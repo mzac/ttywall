@@ -66,6 +66,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._hfprop_box",
     "ttywall.plugins._ical",
     "ttywall.plugins._icmp",
+    "ttywall.plugins._modbus",
     "ttywall.plugins._mqtt",
     "ttywall.plugins._orbit",
     "ttywall.plugins._promtext",

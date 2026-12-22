@@ -1,5 +1,6 @@
 """What the energy page and box show (#743), read from the facts, items and ``day.*`` series of an ``energy``,
-``enphase``, ``fronius`` or ``shelly_em`` source (used by ``render/gfx/energy.py``). Hashable, so a picture is drawn
+``enphase``, ``fronius``, ``p1``,
+``shelly_em`` or ``victron`` source (used by ``render/gfx/energy.py``). Hashable, so a picture is drawn
 again only when it changes. Pure: no Pillow, no I/O.
 
 Power is in kW (grid positive = import, battery positive = charging), energy in kWh. The day's curve is placed on the
