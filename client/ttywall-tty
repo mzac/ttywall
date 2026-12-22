@@ -1834,9 +1834,11 @@ class Tty:
             return b""
 
     def flow_on(self) -> None:
-        """Scroll Lock stops console output; restart it (called with every heartbeat)."""
+        """Scroll Lock stops console output; restart it (called with every heartbeat and by a write that waits).
+        Linux lets TCOON end only a stop made with TCOOFF, not one made by a key: take the stop over first (#748)."""
         if self.owned and self.in_fd is not None:
             try:
+                termios.tcflow(self.fd, termios.TCOOFF)
                 termios.tcflow(self.fd, termios.TCOON)
             except (termios.error, OSError):
                 pass

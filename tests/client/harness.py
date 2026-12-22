@@ -64,11 +64,12 @@ class Server:
         code, doc = await self.api("GET", "pairing/requests")
         return doc["server"]["pin"]
 
-    async def pair(self, name: str, tty, tt, state_dir: str, *, pin: str | None = None, term: str = "linux", **kw):
+    async def pair(self, name: str, tty, tt, state_dir: str, *, pin: str | None = None, term: str = "linux",
+                   retry: float = 0.3, **kw):
         """Open a window, start a client, approve its request. Returns (client, run task)."""
         await self.api("POST", "pairing/window", {"open": True})
         s = tt.Settings(server=self.url, pin=pin or "", tty=tty, blank_method="black", state_dir=state_dir, term=term)
-        client = tt.Client(s, tt.Tty(tty, "black"), probes=False, backoff=lambda n: 0.3, **kw)
+        client = tt.Client(s, tt.Tty(tty, "black"), probes=False, backoff=lambda n: retry, **kw)
         task = asyncio.ensure_future(client.run())
         for _ in range(100):
             code, doc = await self.api("GET", "pairing/requests")

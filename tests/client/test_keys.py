@@ -349,19 +349,30 @@ def test_flow_on_calls_tcflow_on_the_owned_tty(tt, monkeypatch):
     try:
         t = tt.Tty(path, "black")
         t.flow_on()
-        assert calls == [(t.fd, tt.termios.TCOON)]
+        assert calls == [(t.fd, tt.termios.TCOOFF), (t.fd, tt.termios.TCOON)]
         t.close()
     finally:
         close_pty(master, slave)
 
 
-async def test_a_write_to_stopped_output_restarts_it(tt, monkeypatch):
-    """#748: a write that waits on stopped output holds up the session loop, so it restarts the output itself."""
+@pytest.mark.parametrize("how", ["tcooff", "key"])
+async def test_a_write_to_stopped_output_restarts_it(tt, monkeypatch, how):
+    """#748: a write that waits on stopped output holds up the session loop, so it restarts the output itself.
+    A stop by a key (Ctrl-S here, Scroll Lock on a console) is not undone by TCOON alone."""
     monkeypatch.setattr(tt, "FLOW_RETRY", 0.05)
     master, slave, path = pty_pair()
     try:
         t = tt.Tty(path, "black")
-        termios.tcflow(t.fd, termios.TCOOFF)
+        if how == "tcooff":
+            termios.tcflow(t.fd, termios.TCOOFF)
+        else:
+            attr = termios.tcgetattr(t.fd)
+            attr[0] |= termios.IXON
+            termios.tcsetattr(t.fd, termios.TCSANOW, attr)
+            os.write(master, b"\x13")
+            await asyncio.sleep(0.1)
+        with pytest.raises(BlockingIOError):
+            os.write(t.fd, b"x")  # really stopped
         await asyncio.wait_for(t.write(b"x" * 100_000), 10)  # more than the pty takes while stopped
         t.close()
     finally:

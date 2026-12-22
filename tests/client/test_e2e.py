@@ -115,7 +115,7 @@ async def test_pairing_survives_failed_handshakes_without_anyone_looking_at_the_
         return await real(*args, **kwargs)
 
     monkeypatch.setattr(tt, "open_conn", flaky)
-    client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin())
+    client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin(), retry=0.05)
     try:
         await until(lambda: client.connected, 15, "connected")
         assert len(calls) > 15
