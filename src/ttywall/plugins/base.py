@@ -58,6 +58,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "enphase": "ttywall.plugins.enphase:EnphasePlugin",
     "exec": "ttywall.plugins.exec:ExecPlugin",
     "fleet": "ttywall.plugins.fleet:FleetPlugin",
+    "freshservice": "ttywall.plugins.freshservice:FreshservicePlugin",
     "frigate": "ttywall.plugins.frigate:FrigatePlugin",
     "fronius": "ttywall.plugins.fronius:FroniusPlugin",
     "gatus": "ttywall.plugins.gatus:GatusPlugin",
@@ -132,6 +133,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "weatherflow": "ttywall.plugins.weatherflow:WeatherFlowPlugin",
     "zabbix": "ttywall.plugins.zabbix:ZabbixPlugin",
     "zammad": "ttywall.plugins.zammad:ZammadPlugin",
+    "zendesk": "ttywall.plugins.zendesk:ZendeskPlugin",
     "zfs": "ttywall.plugins.zfs:ZfsPlugin",
 }
 
