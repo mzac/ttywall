@@ -1,0 +1,137 @@
+# Observatory plugin (`observatory`)
+
+Shows the state of a telescope setup as its own software reports it: mount, guiding, camera, focuser, filter wheel,
+rotator, dome or roof, safety monitor, weather sensors and switches. Two adapters: **ASCOM Alpaca** (HTTP) and the
+**PHD2 event server** (guiding). **Watch only**: Alpaca is asked with `GET` and nothing else (in Alpaca every action
+and every set is a `PUT`), and ttywall never writes a byte to PHD2. No command can be sent to any device.
+
+**This is not a safety system.** A wall display must never be what closes a roof or protects a telescope: the
+network, the server or the display may be down exactly when it matters. "Safe" only repeats what your own safety
+monitor says. Nothing here says it is safe to look at or near the Sun.
+
+## The account to create
+
+None at PHD2, and Alpaca defines none. Some Alpaca servers add HTTP basic authentication: then enter the user and
+password (stored write-only).
+
+**Alpaca and PHD2 have no authentication of their own, so anything on that network can already command the
+telescope. Keep them on a trusted network** and never expose their ports to the internet.
+
+- Alpaca: give the server's address (`http://192.0.2.10:11111`). The port differs from product to product. There is
+  no discovery broadcast: type the host.
+- Windows drivers (ASCOM COM) are reachable through **ASCOM Remote**, which presents them as an Alpaca server.
+- PHD2: enable **Tools > Enable Server**; the event server listens on TCP 4400 (4401 for a second instance).
+
+## Options
+
+<!-- BEGIN GENERATED:options -->
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `alpaca_url` | string (uri) |  | **Alpaca server URL.** For example http://192.0.2.10:11111. Empty: no Alpaca devices |
+| `devices` | list of rows |  | **Devices.** Which devices to show, in this order. Empty: all the server lists |
+| `phd2_host` | string |  | **PHD2 host.** The machine PHD2 runs on. Empty: no guiding |
+| `phd2_port` | integer | `4400` | **PHD2 port.** *Advanced.* |
+| `pixel_scale` | number |  | **Guide camera pixel scale.** Arc seconds per pixel. Empty: guiding errors are shown in pixels (arcsec/px) |
+| `rms_window` | integer | `600` | **Guiding window.** The last so many seconds make the RMS, the graph and the counts (s) *Advanced.* |
+| `unsafe` | `off` / `info` / `warn` / `crit` | `"off"` | **Not safe.** The safety monitor reports not safe (or cannot be read) |
+| `guide_warn` | number |  | **Guiding warning.** Total RMS at or above this (needs the pixel scale) (arcsec) |
+| `guide_crit` | number |  | **Guiding critical.** Total RMS at or above this (needs the pixel scale) (arcsec) |
+| `star_lost` | integer |  | **Guide star lost.** Warning when the star has been lost this long (s) |
+| `cooler_warn` | number |  | **Cooler power warning.** Camera cooler power at or above this (%) |
+| `temp_delta_warn` | number |  | **Sensor temperature warning.** Sensor this far from its set point while the cooler is on (C) |
+| `roof_open_by_day` | `off` / `info` / `warn` / `crit` | `"off"` | **Roof open by day.** Dome shutter or roof open during the day hours |
+| `not_tracking_while_guiding` | `off` / `info` / `warn` / `crit` | `"off"` | **Not tracking while guiding.** PHD2 guides but the mount says it is not tracking |
+| `flip_minutes` | integer |  | **Meridian notice.** An information item this many minutes before the meridian (min) |
+| `day_hours` | string | `"07:00-18:00"` | **Day hours.** When an open roof counts as open by day, HH:MM-HH:MM *Advanced.* |
+| `timezone` | string | `"UTC"` | **Time zone.** Time zone of the day hours *Advanced.* |
+
+`*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `alpaca_user` | User name, for an Alpaca server behind HTTP basic auth (optional) | `alpaca_user_file: /path` or `alpaca_user_env: VARIABLE` |
+| `alpaca_password` | Password of that user (optional) | `alpaca_password_file: /path` or `alpaca_password_env: VARIABLE` |
+<!-- END GENERATED:options -->
+
+Give an Alpaca URL, a PHD2 host, or both. `devices` limits and orders what is shown and can name each device; empty
+means all the server lists (`/management/v1/configureddevices`, at most 16). The names you give are shown by `equipment`. A second device of a type
+gets the prefix `camera2`, `focuser2` and so on; only the first telescope and the first observing-conditions device
+are read into `mount.*` and `conditions.*`. If the Alpaca server refuses the user name or password, the whole source is `auth_failed`, guiding included, until that is corrected (repeating a refused login could lock it).
+
+```yaml
+plugins:
+  - id: obs
+    type: observatory
+    alpaca_url: http://192.0.2.10:11111
+    phd2_host: 192.0.2.10
+    pixel_scale: 1.9
+    unsafe: crit
+    guide_warn: 1.0
+```
+
+## What counts as a problem
+
+Nothing, until you set a limit: a parked telescope by day is normal and stays quiet. The one exception is an adapter
+that cannot be reached while the other can (grey `unknown`); when nothing can be reached the source itself fails.
+PHD2 not running counts as unreachable, so leave `phd2_host` empty if you start PHD2 only now and then and do not
+want to see that.
+
+| Option | Condition | Severity |
+|---|---|---|
+| `unsafe` | the safety monitor says not safe; `unknown` when it cannot be read | as chosen |
+| `guide_warn`, `guide_crit` | total guiding RMS at or above the limit, while guiding (needs `pixel_scale`) | warning, critical |
+| `star_lost` | the guide star has been lost for so many seconds | warning |
+| `cooler_warn` | camera cooler power at or above the percentage | warning |
+| `temp_delta_warn` | sensor further than this from the set point while the cooler is on | warning |
+| `roof_open_by_day` | shutter open or opening during `day_hours` in `timezone` (clock hours, not the Sun) | as chosen |
+| `not_tracking_while_guiding` | PHD2 guides while the mount says it is not tracking | as chosen |
+| `flip_minutes` | the target reaches the meridian within so many minutes | information |
+
+## The meridian and your position
+
+The telescope's site members (latitude, longitude, elevation) and its sidereal time are **never read**. The time to
+the meridian is worked out from the mount's altitude, azimuth and declination and from which way they move while it
+tracks, so it appears a few reads after tracking starts and is not shown for a mount that is stopped or within a
+degree of the celestial pole. It is a hint, **not the mount's own flip plan**: your mount or capture software decides
+when it flips.
+
+The coordinates and the meridian time on the wall, together with the clock, let a reader who knows astronomy work
+out roughly where the telescope stands, as a photograph of any planetarium screen would. If that matters, do not put
+the `status` box on a display that visitors see.
+
+## Widgets
+
+| Widget | Shows |
+|---|---|
+| `status` | mount state in large letters, target RA and Dec, altitude and azimuth, pier side, time to the meridian |
+| `guiding` | total RMS in big digits, RA and Dec, a graph of the window (RA and Dec are different marks), "star lost" |
+| `equipment` | safety, camera, focuser, filter, rotator, roof or dome, cover, switches |
+| `conditions` | the values of the observing-conditions device |
+| `problems` | the items above that are warnings or critical |
+
+Facts for `value` and `template` boxes are flat keys such as `mount.state`, `mount.meridian_in_s`,
+`guide.rms_total`, `camera.ccd_temperature`, `focuser.position`, `filter.name`, `dome.shutter`, `safe`,
+`conditions.cloudcover`, `switches.values`. Sequence progress and frame statistics are not available from these two
+adapters and are absent.
+
+## Guiding numbers
+
+RMS is the standard deviation of PHD2's raw RA and Dec distances over `rms_window` seconds, without the frames of a
+dither and its settling. Without `pixel_scale` they are in pixels: PHD2 would have to be asked for the scale, and
+ttywall asks it nothing. "Lost" counts the guide frames without a star, so one long loss counts several. History and counts start when ttywall connects.
+
+## Request rate
+
+Alpaca: the telescope every `interval` (default 5 s: 10 `GET`s, one after the other), everything else every 30 s (one
+`GET` per value). PHD2: one TCP connection, listening; it is opened again after 5 minutes of silence (90 s while
+guiding).
+
+## A manual check with the simulator
+
+Not part of CI. The official [ASCOM Alpaca Simulators](https://github.com/ASCOMInitiative/ASCOM.Alpaca.Simulators)
+run on Linux x64 and aarch64 (release downloads, or build the repository's Dockerfile). Start them on a trusted
+machine, add a source with `alpaca_url: http://192.0.2.10:32323` (use the port the simulator prints), press Test,
+then open a page with the `status` and `equipment` widgets and change the simulated devices in the simulator's own
+web page. PHD2 can be tried with its built-in camera and mount simulators.
