@@ -73,4 +73,4 @@ the next channel, a channel whose request is rate-limited keeps its last message
 channel answers. Under such a limit each poll refreshes at least one channel, so with N channels a channel's
 messages are at most N polls old.
 
-Not built: Socket Mode, Discord, Matrix, IRC, threads, reactions, files, sending (needs an owner decision, #136).
+Matrix and Discord have the same feed: [matrix.md](matrix.md), [discord.md](discord.md). Not built: Socket Mode, IRC, threads, reactions, files, sending (needs an owner decision, #136).

@@ -28,6 +28,7 @@ MEDIA = {"m.image": "[image]", "m.file": "[file]", "m.audio": "[audio]", "m.vide
          "m.location": "[location]"}
 USER_CACHE = 500
 MAX_PAGE = 60
+BODY_SCAN = 10 * TEXT_MAX  # what is looked at of a message (up to 64 KiB, written by anybody in the room)
 
 
 def strip_reply(text: str) -> str:
@@ -77,7 +78,7 @@ class MatrixPlugin(ChatPlugin):
         if not token:
             raise AuthError("no access token set")
         base = str(ctx.config["url"]).rstrip("/")
-        async with ctx.http().get(f"{base}{path}", params=params,
+        async with ctx.http().get(f"{base}{path}", params=params, allow_redirects=False,  # never off the allow-list
                                   headers={"Authorization": f"Bearer {token}", "User-Agent": "ttywall"}) as r:
             if r.status == 401:
                 raise AuthError("Matrix refused the token (HTTP 401)")
@@ -118,7 +119,7 @@ class MatrixPlugin(ChatPlugin):
             if not name:
                 alias = await self._get(ctx, state + "m.room.canonical_alias", missing_ok=True)
                 name = (alias or {}).get("alias")
-            title = clean(name or "", 30)
+            title = clean(name or "", 31).lstrip("# ")[:30]  # the widgets put the "#" in front
             if not title:  # an unmarked direct chat has neither: fail closed
                 raise ValueError("a room without a name or alias is not read (it may be a direct chat); name it")
             if await self._get(ctx, state + "m.room.encryption", missing_ok=True) is not None:
@@ -164,6 +165,8 @@ class MatrixPlugin(ChatPlugin):
                 rel = _dict(content.get("m.relates_to"))
             except (KeyError, TypeError, ValueError, AttributeError):
                 raise ValueError("unexpected answer from Matrix (event)") from None
+            if ts < oldest and rel.get("rel_type") != "m.replace":
+                continue  # would be dropped anyway: no display name lookup for it
             if rel.get("rel_type") == "m.replace":
                 edits.setdefault((str(rel.get("event_id")), sender), _dict(content.get("m.new_content")))
                 continue
@@ -174,7 +177,7 @@ class MatrixPlugin(ChatPlugin):
             kind = content.get("msgtype")
             text = MEDIA.get(kind) if isinstance(kind, str) else None
             if text is None:
-                text = strip_reply(str(content.get("body") or ""))
+                text = strip_reply(str(content.get("body") or ""))[:BODY_SCAN]
                 if kind == "m.emote":
                     text = "* " + text
             ids = _dict(content.get("m.mentions")).get("user_ids")

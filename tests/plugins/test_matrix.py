@@ -91,7 +91,8 @@ async def test_matrix_refused_rooms_and_errors(mx):
         with pytest.raises(ValueError, match=why):
             await run(mx, channels=[f"{room} | title=t"])
         assert not any("/messages" in p for _, p in mx.requests)
-    assert (await run(mx, channels=["!alias:example.com"])).facts["lab_example_com_messages"] == 0
+    snap = await run(mx, channels=["!alias:example.com"])
+    assert snap.facts["lab_example_com_messages"] == 0 and snap.items[0].title == "#lab:example.com"
     with pytest.raises(AuthError) as e:
         await run(mx, token="WRONG-TOKEN-9")
     assert "WRONG-TOKEN" not in str(e.value)
@@ -99,6 +100,16 @@ async def test_matrix_refused_rooms_and_errors(mx):
         mx.raw = raw
         with pytest.raises(ValueError):
             await run(mx)
+
+
+async def test_matrix_old_messages_need_no_name_lookup_and_ids_are_hidden(mx):
+    mx.events[OPS].append(event("$old", "@dave:example.com", "old", ms(7 * 3600)))
+    mx.events[OPS].append(event("$long", "@bob:example.com", "@" * 60000, ms(10)))
+    snap = await run(mx)
+    assert "old" not in [i.detail for i in messages(snap)] and len(messages(snap)) == 5
+    assert not any("dave" in p for _, p in mx.requests)
+    snap = await run(mx, names="hidden")
+    assert not any("example.com" in i.detail or i.labels["author"] for i in messages(snap))
 
 
 async def test_matrix_allow_list(mx):

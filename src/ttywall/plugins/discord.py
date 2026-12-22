@@ -85,7 +85,7 @@ class DiscordPlugin(ChatPlugin):
         if not token:
             raise AuthError("no bot token set")
         base = str(ctx.config.get("url") or DEFAULT_URL).rstrip("/")
-        async with ctx.http().get(f"{base}{path}", params=params,
+        async with ctx.http().get(f"{base}{path}", params=params, allow_redirects=False,  # never off the allow-list
                                   headers={"Authorization": f"Bot {token}",
                                            "User-Agent": "DiscordBot (ttywall, 1.0)"}) as r:
             if r.status == 401:
