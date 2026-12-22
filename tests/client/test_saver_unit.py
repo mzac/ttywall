@@ -270,3 +270,20 @@ def test_no_capability_without_graphics(tt, tmp_path):
     assert "saver" not in hello["caps"] and "savers" not in hello
     c.saver_start(message())
     assert c.saver is None
+
+
+def test_wireframe_shows_only_finished_lines(tt, tmp_path):
+    """Seen on a Raspberry Pi: gaps in the lines. No byte of the screen is written twice in one frame."""
+    class Screen(bytearray):
+        def __setitem__(self, key, value):
+            for i in range(*key.indices(len(self))):
+                writes[i] = writes.get(i, 0) + 1
+            super().__setitem__(key, value)
+
+    saver, fb, _, now = run(tt, tmp_path, "wireframe")
+    fb.mm = Screen(fb.mm)
+    for _ in range(20):
+        writes: dict[int, int] = {}
+        now[0] += 0.033
+        saver.frame()
+        assert writes and max(writes.values()) == 1

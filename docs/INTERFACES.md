@@ -1640,7 +1640,7 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   (#556); schedule property `screensaver`; MQTT select `screensaver` (`<prefix>/display/<id>/screensaver/set|state`), numbers
   `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked` (same topic pattern, #556); API: assignment field `screensaver` (object or null), display command
   `screensaver`, display document fields `screensaver` and `effective.screensaver` (`style`, `showing`, `reason`:
-  `off|not_connected|failed|problem|waiting`).
+  `off|not_connected|failed|problem|message|key|other|waiting`).
 - Pixel savers (#793, wire 2.5a): `PIXEL_SAVERS`, `SPEEDS`, `ScreensaverConfig.speed` (a text saver takes 0.5/1/2 steps a
   frame) and `.pixel_fps`. `Viewer.pixel_savers` (hello `savers`, only with caps `gfx` and `saver`), `Viewer.saver_pixels`
   (None = a text saver or none; else what the client was last told). `ViewerRegistry._draws_pixels` (style offered, `gfx`,

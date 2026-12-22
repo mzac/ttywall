@@ -3138,7 +3138,7 @@
         if (sv.style && sv.style !== 'off' && sv.style !== 'random') $('assign-ss-pstyle').value = sv.style;
         var ssn = (info.effective && info.effective.screensaver) || null;
         $('assign-ss-info').textContent = visible('0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.' +
-          (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
+          (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', message: 'a message is showing', key: 'the keyboard is in use', other: 'the display is busy or its screen is off', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
         var bp = info.bell_pattern || {}, bpDef = { count: 3, every: 60, max: 10 };
         ['count', 'every', 'max'].forEach(function (k) { $('assign-bp-' + k).value = bp[k] != null && bp[k] !== bpDef[k] ? bp[k] : ''; });
         var bq = info.bell_quiet || {};
