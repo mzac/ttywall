@@ -22,7 +22,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-asyncio"]
+dev = ["pytest", "pytest-asyncio", "sgp4>=2.23"]
+satellites = ["sgp4>=2.23"]  # source `satellites` (SGP4, MIT); imported only by plugins/_orbit.py; the image installs it
 
 [project.scripts]
 ttywall = "ttywall.app:main"
@@ -95,6 +96,7 @@ protect = "ttywall.plugins.protect:ProtectPlugin"
 proxmox = "ttywall.plugins.proxmox:ProxmoxPlugin"
 redmine = "ttywall.plugins.redmine:RedminePlugin"
 rtl433 = "ttywall.plugins.rtl433:Rtl433Plugin"
+satellites = "ttywall.plugins.satellites:SatellitesPlugin"
 scrutiny = "ttywall.plugins.scrutiny:ScrutinyPlugin"
 selftest = "ttywall.plugins.selftest:SelfTestPlugin"
 servarr = "ttywall.plugins.servarr:ServarrPlugin"

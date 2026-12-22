@@ -50,7 +50,7 @@ DOMAIN_OK_SUFFIX = (
     "llmstxt.org", "codeberg.org", "overpass-api.de", "kumi.systems", "private.coffee", "mictronics.de",
     # Public services that source plugins read (their docs pages name them); a tenant domain only as "example.".
     "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
-    "gatech.edu",
+    "gatech.edu", "celestrak.org", "space-track.org",
     "fleetdm.com",
     "atlassian.com", "example.atlassian.net",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two

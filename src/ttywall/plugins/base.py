@@ -104,6 +104,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "proxmox": "ttywall.plugins.proxmox:ProxmoxPlugin",
     "redmine": "ttywall.plugins.redmine:RedminePlugin",
     "rtl433": "ttywall.plugins.rtl433:Rtl433Plugin",
+    "satellites": "ttywall.plugins.satellites:SatellitesPlugin",
     "scrutiny": "ttywall.plugins.scrutiny:ScrutinyPlugin",
     "self": "ttywall.plugins.self_health:SelfPlugin",
     "selftest": "ttywall.plugins.selftest:SelfTestPlugin",

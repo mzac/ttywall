@@ -8,7 +8,7 @@ ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /src
 COPY pyproject.toml ./
 COPY src ./src
-RUN python -m venv /opt/ttywall && /opt/ttywall/bin/pip install . \
+RUN python -m venv /opt/ttywall && /opt/ttywall/bin/pip install ".[satellites]" \
  # Pillow (graphics pages, D26) must come as a wheel with FreeType; the server runs text-only without it.
  && /opt/ttywall/bin/python -c "from PIL import features; assert features.check('freetype2')"
 
