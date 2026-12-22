@@ -495,6 +495,16 @@ def test_mode_change_screen_off_and_a_client_that_cannot(keys, clock):
     assert orders(ctl)[-1] is None and v.saver is not None and v.saver_pixels is None
 
 
+def test_screen_off_and_on_before_the_next_pass_starts_it_again(keys, clock):
+    """The client drops its saver at once when it goes dark, so the server may not think it still runs."""
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock)
+    run(reg, clock, 70)
+    assert reg.command_screen("d1", False) and reg.command_screen("d1", True)
+    assert v.saver_pixels is None
+    run(reg, clock, 70)
+    assert orders(ctl)[-1]["style"] == "starfield" and len([m for m in orders(ctl) if m]) == 2
+
+
 def test_random_moves_between_pixel_and_text_savers(keys, clock):
     store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style="random", every=1.0, playlist=("snow", "maze"))
     seen = []

@@ -42,8 +42,8 @@ styles, and every display in text mode or with an older client, show the text sa
 ![Six screensavers drawn in pixels](images/screensavers-pixels.png)
 
 - The server still decides when a saver starts and ends; it sends only the style, a seed, the speed, the time, the
-  number of open problems and the theme's colours ([wire.md 2.5a](wire.md)). No picture goes over the network and no
-  server CPU is used while it runs.
+  number of open problems and the theme's colours ([wire.md 2.5a](wire.md)). No picture goes over the network, and
+  the server only draws the text version once a second for the text mirror.
 - 30 frames per second (`pixel_fps`, 5-60; YAML or API, no field in the web form). The client lowers the rate by itself
   when its frames take too long. `fps` and `max_kbytes` concern text savers only.
 - The status line (time, and "all clear since" or the number of open problems) stays on screen and swaps between top and

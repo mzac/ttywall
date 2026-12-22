@@ -2665,7 +2665,7 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
     return g, ""
 
 
-# ---------------------------------------------------------------- screensavers drawn here (#793, docs/wire.md 2.7)
+# ---------------------------------------------------------------- screensavers drawn here (#793, docs/wire.md 2.5a)
 # The server says when a saver runs, which one and with what (C {"saver": {...}}); the client only animates it on the
 # framebuffer. All drawing is filled rectangles and prepared bitmaps written straight into the mapping: what moved is
 # erased, nothing else is touched. Time, not frames, drives the movement.
@@ -3282,7 +3282,7 @@ class LocalSaver:
         self.update(p)
 
     def update(self, p: dict[str, Any]) -> None:
-        """New counts, clock or colours; another style, seed or speed starts the animation again."""
+        """New counts, clock or colours; another style, seed or theme starts the animation again."""
         same = self.p and all(self.p[k] == p[k] for k in ("style", "seed", "colours"))
         self.p, self.at = p, self._clock()
         if same:
@@ -3988,6 +3988,7 @@ class Client:
         self.last_error = ""
         self.fatal: tuple[str, str] | None = None
         self._reconnect = False
+        self._saver_error = ""  # reported to the session it happened in: a new one may try again
         self._hb_t = None  # an echo belongs to this session's heartbeats only (#391)
         try:
             trust = self.trust()

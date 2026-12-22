@@ -157,7 +157,7 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 
 `keys`: the client reads key presses from its terminal (section 4; built, M14).
 
-`saver` (with `gfx`): the client can animate screensavers itself (2.7); `savers` lists the styles it can draw.
+`saver` (with `gfx`): the client can animate screensavers itself (2.5a); `savers` lists the styles it can draw.
 
 ### 2.5 `C` payloads
 
@@ -174,7 +174,7 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 | `{"pin": "sha256:<64 hex>"}` | 2 | Adds an accepted certificate pin (at most 2 extra; a pin used successfully replaces the others). Ignored when trust is `system`. The server sends it for a staged certificate (`POST /api/v1/tls/next`) to every connected display and again to each display that connects while it is staged. After the switch, the first successful connection that presented an extra pin makes it the pin and drops the rest. |
 | `{"keys": {"send": [...]}}` | 2 | Section 4: the key names to send from now on; an empty list switches keys off. |
 | `{"vt_lock": true}` | 2 | #272: refuse (`true`) or allow (`false`) switching away from the console (section 4.4), applied at once. Sent at attach and on every change of the display's effective setting, only to a client listing `vtlock` in `caps` (an older client would only log the unknown key). A `lock_vt` in `client.conf` wins; the client then reports `vt_lock_local: true` in `S`. `S` carries `vt_lock` (bool): what is in force. |
-| `{"saver": {...}}` / `{"saver": null}` | 2 | Starts, updates or ends a screensaver the client draws itself (2.7). Only sent to a client listing `saver`. |
+| `{"saver": {...}}` / `{"saver": null}` | 2 | Starts, updates or ends a screensaver the client draws itself (2.5a). Only sent to a client listing `saver`. |
 | `{"bell": {"count": 3}}` | 2 | Rings the console bell: writes BEL (`0x07`) to the tty `count` times (an integer 1 to 5, default 1, 0.3 s apart; the Linux console turns BEL into a beep). The client rings at most once per 2 s whatever it is sent and ignores `{"bell": true}`. The server decides when (see below); the client has no timers of its own and nothing to stop: an acknowledge or a mute just stops the server sending. |
 
 **Bell (#135).** Display setting `bell` (`displays.<id>.bell`): `off` (default), `once` (one ring, `count` 3, when a problem

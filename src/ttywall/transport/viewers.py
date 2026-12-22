@@ -588,6 +588,8 @@ class ViewerRegistry:
         v = self._viewers.get(display)
         if v is None:
             return False
+        if not on and v.saver_pixels is not None:
+            self._saver_end(v)  # the client drops its saver when it goes dark; off and on again starts a new one (#793)
         v.screen_on = on
         self._m_screen.set(1 if on else 0, display=display)
         if v.send_control:
@@ -1336,7 +1338,7 @@ class ViewerRegistry:
         savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  {note}", alert=bool(crit or others))
         return themes.recolour(grid, theme.remap())
 
-    # ---- savers the client draws itself (#793, docs/wire.md 2.7) ---------------------------------------------
+    # ---- savers the client draws itself (#793, docs/wire.md 2.5a) --------------------------------------------
 
     def _draws_pixels(self, v: Viewer, name: str) -> bool:
         """This display is in graphics mode and its client can draw this saver."""

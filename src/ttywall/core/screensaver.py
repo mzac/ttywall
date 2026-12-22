@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock", "fireworks", "snow", "boids")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
 STYLES = ("off",) + SAVERS + ("random",)
-# the savers a display client can draw in pixels itself (#793, docs/wire.md 2.7); the others are always text
+# the savers a display client can draw in pixels itself (#793, docs/wire.md 2.5a); the others are always text
 PIXEL_SAVERS = ("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow")
 SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 MIN_PIXEL_FPS, MAX_PIXEL_FPS, DEFAULT_PIXEL_FPS = 5, 60, 30
