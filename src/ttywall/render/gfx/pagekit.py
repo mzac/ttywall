@@ -229,6 +229,7 @@ class PageScene:
     the help list and the key bar are laid over it as on the other scenes. Nothing moves."""
 
     truecolour = True
+    exact = True            # drawn, no camera noise: every changed pixel is sent (#774)
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", alerts: bool = True, tc: Sequence = (),
                  **_ignored: Any) -> None:

@@ -48,6 +48,11 @@ class LayerScene:
         self.max_fps = 10.0                   # the pump's picture rate: a box never moves faster
         self.motion_draws = 0                 # frames drawn for motion (tests, metrics)
 
+    @property
+    def exact(self) -> bool:
+        """Every changed pixel is sent, unless a box shows a camera picture (its noise needs the tolerance; #774)."""
+        return not any(it is not None and getattr(it[0], "pixel_noise", False) for it in self._items)
+
     def set_motion(self, on: bool) -> None:
         self.motion = bool(on)
 

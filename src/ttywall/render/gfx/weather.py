@@ -43,6 +43,7 @@ def _module(style: str) -> Any:
 
 class WeatherScene:
     truecolour = True
+    exact = True            # drawn, no camera noise: every changed pixel is sent (#774)
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", style: str = "dashboard", source: str = "", forecast: str = "",
                  title: str = "", tz: str = "UTC", hour_format: str = "24h", latitude: float | None = None,

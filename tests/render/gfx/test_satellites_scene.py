@@ -200,3 +200,41 @@ def test_world_map_projects_shades_and_breaks_paths():
     assert sum(day) > sum(night)
     runs = m.runs([(0, 170), (0, 175), (0, -175), (0, -170)])
     assert len(runs) == 2 and runs[0][-1][0] == 400 and runs[1][0][0] == 0
+
+
+def test_drawn_pages_are_compared_exactly():
+    """#774: the plot and the card differ by less than the camera tolerance, so blocks of the card stayed in the sky."""
+    from ttywall.render.gfx.truecolour import TrueColourEncoder
+
+    v = view(quiet=True)
+    before = scene(replace(v, facts=dict(v.facts, no_location=True, passes=[]))).render(v.now)
+    s = scene(v)
+    after = s.render(v.now)
+    assert s.exact and make_scene("weather", 1280, 720, fmt="rgb565").exact
+    enc = TrueColourEncoder("rgb565", 0)
+    enc.key(before)
+    enc.delta(after)
+    assert ImageChops.difference(enc.shown, after).getbbox() is None
+
+
+def test_next_label_stays_clear_of_the_notice(monkeypatch):
+    """#774: whatever way the next pass goes, its label is beside the notice or left out."""
+    from ttywall.render.gfx import wxcanvas as wx
+
+    v = view(quiet=True)
+    m = SM.model(v, v.now)
+    assert not m.above and m.nxt
+    seen: list = []
+    real = wx.C.halo_text
+    monkeypatch.setattr(wx.C, "halo_text", lambda self, x, y, text, size, *a, **k: (
+        seen.append((x, y, x + self.tw(text, size), y - size, text)), real(self, x, y, text, size, *a, **k))[1])
+    placed = 0
+    for turn in range(0, 360, 15):
+        arc = tuple(((az + turn) % 360, el) for az, el in m.nxt.arc)
+        seen.clear()
+        S.sky(P.canvas(960, 960, 1.0), 480, 480, 302, replace(m, nxt=replace(m.nxt, arc=arc)))
+        for x0, base, x1, top, text in seen:
+            if text.startswith("next"):
+                placed += 1
+                assert x1 <= 480 - 160 or x0 >= 480 + 160 or base <= 480 - 52 or top >= 480 + 30, (turn, text)
+    assert placed
