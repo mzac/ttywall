@@ -1298,6 +1298,8 @@ class ViewerRegistry:
         already open."""
         ds = self.store.display_state(v.display_id)
         mode = dash.effective_bell(self.config, ds, v.display_id)
+        dc = self.config.displays.get(v.display_id)
+        count, every, maxrings = dc.bell_pattern if dc else (BELL_COUNT, BELL_REPEAT_EVERY, BELL_REPEAT_MAX)  # #543
         quiet = dash.bell_quiet_now(self.config, v.display_id, now, ds)  # #256: quiet hours force off, or down to once
         if quiet is not None and (mode == "repeat" or quiet == "off"):
             mode = quiet
@@ -1326,14 +1328,14 @@ class ViewerRegistry:
         if new:
             ring = True
             v.bell_rung = 1
-            v.bell_next = now + BELL_REPEAT_EVERY
-        elif mode == "repeat" and now >= v.bell_next and v.bell_rung < BELL_REPEAT_MAX:
+            v.bell_next = now + every
+        elif mode == "repeat" and now >= v.bell_next and v.bell_rung < maxrings:
             ring = True
             v.bell_rung += 1
-            v.bell_next = now + BELL_REPEAT_EVERY
+            v.bell_next = now + every
         if ring:
             v.bell_last = now
-            self._safe_control(v, {"bell": {"count": BELL_COUNT}})
+            self._safe_control(v, {"bell": {"count": count}})
 
     def on_timer_event(self, ev: Any) -> None:
         """A timer finished (``TimerEngine`` listener): when it asks for a bell, every display that rings may ring."""
@@ -1359,7 +1361,7 @@ class ViewerRegistry:
             v.bell_ev_seen = seen  # too soon after the last ring: it waits
         elif due:
             v.bell_last = now
-            self._safe_control(v, {"bell": {"count": BELL_COUNT}})
+            self._safe_control(v, {"bell": {"count": c.bell_pattern[0] if c else BELL_COUNT}})
 
     # ---- message board (#130, docs/messages.md) ---------------------------------------------------------------
 

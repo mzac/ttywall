@@ -161,6 +161,9 @@
 <div class="grid2">
 <label>Messages <select id="assign-messages" aria-label="message board on this display"><option value="banner">banner and box</option><option value="widget-only">box only</option><option value="off">off</option></select></label>
 <label>Bell on critical <select id="assign-bell" aria-label="console bell when a problem turns critical"><option value="off">off</option><option value="once">once per new critical</option><option value="repeat">repeat until ack</option></select></label>
+<label>BELs per ring <input id="assign-bp-count" type="number" min="1" max="5" step="1" placeholder="3" aria-label="bell: BEL characters per ring, 1 to 5"></label>
+<label>Repeat every (s) <input id="assign-bp-every" type="number" min="10" max="3600" step="1" placeholder="60" aria-label="bell: seconds between repeats, 10 to 3600"></label>
+<label>At most (rings) <input id="assign-bp-max" type="number" min="1" max="50" step="1" placeholder="10" aria-label="bell: rings per critical episode, 1 to 50"></label>
 <label>Quiet hours from <input id="assign-bq-from" type="time" aria-label="bell quiet hours start"></label>
 <label>to <input id="assign-bq-to" type="time" aria-label="bell quiet hours end"></label>
 <label>During quiet hours <select id="assign-bq-mode" aria-label="bell during quiet hours"><option value="off">no bell</option><option value="once">once only (no repeat)</option></select></label>

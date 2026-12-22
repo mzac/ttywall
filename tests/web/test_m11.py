@@ -540,6 +540,15 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
                 {"from": "22:00", "to": "07:00", "x": 1}, "22:00"):
         r = await call(e, "put", f"displays/{row.id}/assignment", {"bell_quiet": bad})
         assert r[0] in (400, 422) and r[1]["error"].get("field", "").startswith("bell_quiet"), (bad, r)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell_pattern": {"count": 1, "every": 30}})   # #543
+    assert st == 200 and d["bell_pattern"] == {"count": 1, "every": 30}
+    assert e.ctx.config_getter().displays[row.id].bell_pattern == (1, 30, 10)
+    assert (await call(e, "get", f"displays/{row.id}"))[1]["bell_pattern"] == {"count": 1, "every": 30, "max": 10}
+    for bad in ({"count": 6}, {"every": 5}, {"max": 0}, {"loud": 1}, {"count": 2.5}, [1, 2], "x"):
+        r = await call(e, "put", f"displays/{row.id}/assignment", {"bell_pattern": bad})
+        assert r[0] == 422 and r[1]["error"].get("field") == "bell_pattern", (bad, r)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"bell_pattern": None})
+    assert st == 200 and "bell_pattern" not in d and e.ctx.config_getter().displays[row.id].bell_pattern == (3, 60, 10)
     e.store.set_display_state(row.id, bell_quiet_from="23:00", bell_quiet_mode="off")   # MQTT overrides (#442)
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"theme": ""})   # without bell_quiet: kept
     assert e.store.display_state(row.id)["bell_quiet_from"] == "23:00"
