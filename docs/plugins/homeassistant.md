@@ -20,7 +20,7 @@ Create a dedicated user in Home Assistant (Settings, People, Users) and a **long
 - The plugin only reads: it sends `subscribe_entities` (limited to the selected entity ids), `subscribe_events` for
   the four registry-updated events (and `timer.finished` when `timer_bell` is set; to our knowledge Home Assistant allows
   that one only to administrators, so for the recommended non-administrator user it is refused and timers ring on their active ->
-  idle change at the end, which needs the clocks of both hosts within 5 s), the registry list commands, one `history/history_during_period` read at start
+  idle change at the end, which needs the clocks of both hosts within 5 s), the registry list commands, the `history/history_during_period` reads at start
   (selected numeric sensors, last few hours, no attributes) and `weather.get_forecasts`, which changes nothing.
   It never calls any other service.
 - Home Assistant has no practical per-entity read limits: the token can read **every** state. Treat it as sensitive;
@@ -166,7 +166,7 @@ Only state, unit, name, area, device class and the attributes you list in `attri
 cameras and media artwork are never fetched. Updates arrive by push (under a second); the plugin publishes at most
 four snapshots a second. It sends a ping when the connection is quiet and treats three silent intervals-thirds as a
 hung connection (it then fails and reconnects with back-off). The forecast is read every `weather_interval`
-(30 min), the history once at start.
+(30 min), the history at start.
 
 ## Weather data contract
 
@@ -192,3 +192,7 @@ counts as the rain unit `mm`). Values are never converted in the source: within 
 speeds, pressures, rain, distances) the first sensor sets the unit and a sensor in another unit is left out; when the
 sensors' unit differs from the weather entity's, the entity's values of that group (and its forecast, for temperature
 and rain) are left out. A sensor that is unavailable or not a number leaves its field empty (`---`).
+
+With a `pressure` (or else `pressure_station`) sensor mapped, the source also fills `pressure_trend` (the change over
+3 hours) and `pressure_tendency` (WMO code): it reads that sensor's last 3 hours from the recorder at start and follows
+its states from then on. Both stay empty when the recorder does not reach back 3 hours.

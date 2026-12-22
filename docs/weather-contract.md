@@ -57,7 +57,9 @@ Which source fills what (first wave): `weatherflow` the observation, statistics 
 `hourly` and `daily`, and with `air_quality: true` the air quality and pollen fields; `metno` (MET Norway) temperature, dew point, humidity, pressure, wind and direction, cloud cover, condition, today's high/low and rain, `hourly` and `daily` (no pressure history, so no tendency); `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
 gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
 units the entity reports, and with `weather_sensors` it fills fields from sensor entities (a station integrated in Home
-Assistant: Ecowitt, Davis, Netatmo, Ambient, ...; docs/plugins/homeassistant.md).
+Assistant: Ecowitt, Davis, Netatmo, Ambient, ...; docs/plugins/homeassistant.md). `mqtt_topic` fills the single-value
+fields its `weather` option maps to topics (docs/plugins/mqtt_topic.md); lists, histories and the HH:MM times of the
+high and low cannot be mapped.
 
 ## Several sources on one page
 
@@ -70,9 +72,10 @@ group the page does not have yet takes the fallback's unit with the first field.
 fallback, never a source's own facts.
 
 The WMO tendency code (`pressure_tendency`) and the 3 hour change (`pressure_trend`) come from the source's own history
-for the Tempest, and for Open-Meteo from the hourly sea-level pressure of the last 3 hours (`_weather.tendency_from_series`).
-A source without pressure history leaves them blank.
+for the Tempest, for Open-Meteo from the hourly sea-level pressure of the last 3 hours, and for Home Assistant from the
+3 hour history of the pressure sensor mapped in `weather_sensors` (`_weather.tendency_from_series`). A source without
+pressure history leaves them blank (a `weather.*` entity alone, met.no; `mqtt_topic` only shows what a topic sends).
 
 Not done yet: the page editor greying out widgets a source cannot feed (`weather_fields` is declared; only the
-professional panels use it, through `widgets_for`; the weather scene has no editor form), the tendency code for the
-Home Assistant source, the other adapters (Ecowitt, Davis, Ambient, Netatmo, NWS as a forecast source, `mqtt_topic` mappings).
+professional panels use it, through `widgets_for`; the weather scene has no editor form), the other adapters
+(Ecowitt, Davis, Ambient, Netatmo, NWS as a forecast source).

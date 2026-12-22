@@ -165,3 +165,87 @@ def test_open_meteo_tendency_needs_all_hours():
     block["pressure_msl"][2] = 1014.0
     assert WeatherPlugin._tendency(block, "2026-12-17T14:15") == (7, -3.0)          # steady fall
     assert WeatherPlugin._tendency({"time": block["time"]}, "2026-12-17T14:15") == (None, None)  # no pressure column
+
+
+async def test_home_assistant_pressure_tendency():
+    """#587: a mapped pressure sensor's 3 hour history gives the trend and WMO tendency, in the sensor's unit."""
+    from ttywall.plugins.homeassistant import _State
+
+    now = 1_000_000.0
+    sensors = {"pressure": "sensor.p"}
+    rows = [{"s": "1008.0", "lu": now - 3 * 3600}, {"s": "1009.0", "lu": now - 5400}, {"s": "1011.0", "lu": now - 60}]
+    asked = []
+
+    class Conn:
+        async def call(self, msg):
+            asked.append(msg)
+            return {"sensor.p": rows}
+
+    class Ctx:
+        config = {"weather_sensors": sensors}
+
+    pl = HomeAssistantPlugin(now=lambda: now)
+    pl._states = {"sensor.p": _State("1011.0", {"unit_of_measurement": "hPa"})}
+    await pl._prefill_pressure(Ctx(), Conn())
+    assert asked[0]["type"] == "history/history_during_period" and asked[0]["entity_ids"] == ["sensor.p"]
+    f = pl._weather_contract("", sensors)
+    assert f["pressure_trend"] == 3.0 and f["pressure_tendency"] in (1, 2, 3)
+    assert not wx.check_facts(f, HomeAssistantPlugin.weather_fields)
+    # less than 3 hours of history: blank, not guessed
+    del rows[0]
+    await pl._prefill_pressure(Ctx(), Conn())
+    g = pl._weather_contract("", sensors)
+    assert "pressure_trend" not in g and "pressure_tendency" not in g
+    # inHg: the thresholds are applied in hPa, the change is given back in inHg
+    rows[:] = [{"s": "29.80", "lu": now - 4 * 3600}, {"s": "29.71", "lu": now - 100}]
+    pl._states["sensor.p"] = _State("29.71", {"unit_of_measurement": "inHg"})
+    await pl._prefill_pressure(Ctx(), Conn())
+    h = pl._weather_contract("", sensors)
+    assert h["pressure_trend"] == -0.09 and h["pressure_tendency"] in (6, 7, 8)
+    # later states extend the history
+    pl._pressure_sample("sensor.p", "29.75", now - 10)
+    assert pl._pressure["sensor.p"][-1] == (now - 10, 29.75)
+    pl._states["sensor.p"] = _State("unavailable", {})
+    assert pl._weather_contract("", sensors) == {}
+
+
+def test_mqtt_weather_mapping():
+    """#587: ``weather`` lines of the MQTT source fill the contract; several may read one JSON topic."""
+    from ttywall.plugins.mqtt_topic import MqttTopicPlugin, WeatherValues, parse_weather
+
+    clock = [1000.0]
+    rules = parse_weather([
+        "temperature s/out path=t unit=°C", "humidity s/out path=h", "pressure s/out path=p scale=0.01 unit=hPa",
+        "condition_code s/out path=sky", "wind s/wind unit=m/s stale=60", "rain_rate s/rain unit=mm/h"])
+    w = WeatherValues(rules, lambda: clock[0])
+    w.message("s/out", b'{"t": 12.5, "h": 70, "p": 101300, "sky": 61}', False)
+    w.message("s/wind", b"4.2", False)
+    w.message("s/rain", b"unavailable", False)
+    w.message("other", b"1", False)
+    f = w.facts(0)
+    assert f["temperature"] == 12.5 and f["temp_unit"] == "C" and f["humidity"] == 70 and f["pressure"] == 1013.0
+    assert f["condition_code"] == "rain" and f["condition"] == "Rain" and f["wind"] == 4.2 and f["observed_ts"] == 1000
+    assert "rain_rate" not in f and "rain_unit" not in f
+    assert not wx.check_facts(f, MqttTopicPlugin.weather_fields)
+    clock[0] += 120
+    g = w.facts(0)
+    assert "wind" not in g and "wind_unit" not in g and g["temperature"] == 12.5
+    w.message("s/out", b"", False)   # an empty retained message clears the topic
+    assert w.facts(0) == {}
+    w.message("s/out", b'{"t": 1, "sky": "partlycloudy"}', True)
+    h = w.facts(0)
+    assert h["condition_code"] == "partly_cloudy" and "observed_ts" not in h   # a retained value's age is unknown
+
+
+@pytest.mark.parametrize("lines", [
+    ["temperature s/t"], ["temperature s/t unit=K"], ["nonsense s/t"], ["hourly s/t"], ["temperature_history s/t"],
+    ["temperature s/+ unit=C"], ["temperature s/t unit=C warn=3"], ["humidity s/t", "humidity s/u"],
+    ["temperature s/t unit=C", "dew_point s/d unit=F"], ["humidity"]])
+def test_mqtt_weather_bad_lines(lines):
+    import jsonschema
+
+    from ttywall.plugins.base import validate_options
+    from ttywall.plugins.mqtt_topic import MqttTopicPlugin
+
+    with pytest.raises(jsonschema.ValidationError):
+        validate_options(MqttTopicPlugin, {"id": "m", "type": "mqtt_topic", "weather": lines})
