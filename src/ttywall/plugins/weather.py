@@ -76,6 +76,11 @@ def _round(v: float | None, n: int = 1) -> float | None:
     return None if v is None else round(v, n)
 
 
+def _rain_digits(unit: str) -> int:
+    """Decimals of a rain amount: a tenth of an inch is too coarse."""
+    return 2 if unit.lower() in ("in", "inch") else 1
+
+
 def _series(block: Any, names: tuple[str, ...], limit: int) -> list[dict[str, Any]]:
     """Rows of an Open-Meteo column block ``{"time": [...], "<name>": [...]}``; missing values stay None."""
     if not isinstance(block, dict) or not isinstance(block.get("time"), list):
@@ -256,13 +261,14 @@ class WeatherPlugin(Plugin):
         today = daily[0] if daily else {}
         ptrend = self._tendency(body.get("hourly"), cur["time"])
         place = str(name).strip() if name and str(name).strip() else "Weather"
+        rdig = _rain_digits(RAIN_UNITS[units])
         facts: dict[str, Any] = {
             "place": place, "temperature": _round(temp), "apparent": _round(_num(cur.get("apparent_temperature"), "apparent", optional=True)),
             "humidity": _round(_num(cur.get("relative_humidity_2m"), "humidity", optional=True), 0),
             "wind": _round(_num(cur.get("wind_speed_10m"), "wind", optional=True)),
             "wind_gust": _round(_num(cur.get("wind_gusts_10m"), "gust", optional=True)),
             "wind_dir": _round(_num(cur.get("wind_direction_10m"), "wind direction", optional=True), 0),
-            "precipitation": _round(_num(cur.get("precipitation"), "precipitation", optional=True)),
+            "precipitation": _round(_num(cur.get("precipitation"), "precipitation", optional=True), rdig),
             "pressure": _round(_num(cur.get("pressure_msl"), "pressure", optional=True), 0),
             "is_day": bool(cur.get("is_day", 1)), "weather_code": code, "condition": condition,
             "high": _round(today.get("temperature_2m_max")), "low": _round(today.get("temperature_2m_min")),
@@ -272,12 +278,12 @@ class WeatherPlugin(Plugin):
             "hourly": [{"time": h["time"], "temp": _round(h["temperature_2m"]), "pop": h["precipitation_probability"],
                         "code": h["weather_code"]} for h in hourly],
             "daily": [{"date": d["time"][:10], "high": _round(d["temperature_2m_max"]), "low": _round(d["temperature_2m_min"]),
-                       "rain": _round(d["precipitation_sum"]), "pop": d["precipitation_probability_max"],
+                       "rain": _round(d["precipitation_sum"], rdig), "pop": d["precipitation_probability_max"],
                        "code": d["weather_code"]} for d in daily],
         }
         facts.update(pressure_unit="hPa", condition_code=wx.condition_from_wmo(code),
                      cloud_cover=_round(_num(cur.get("cloud_cover"), "cloud cover", optional=True), 0),
-                     rain_today=_round(today.get("precipitation_sum")))
+                     rain_today=_round(today.get("precipitation_sum"), rdig))
         if ptrend[0] is not None:
             facts.update(pressure_tendency=ptrend[0], pressure_trend=ptrend[1])
         offset = body.get("utc_offset_seconds")
@@ -393,10 +399,6 @@ def _rain_today(f: Mapping[str, Any]) -> list[tuple[str, int, bool]]:
     return parts
 
 
-def _rain_digits(unit: str) -> int:
-    return 2 if unit.lower() in ("in", "inch") else 1
-
-
 class CurrentWidget:
     """Place, temperature and condition, feels-like, humidity, wind, rain, today's high/low, alerts."""
 
@@ -420,7 +422,7 @@ class CurrentWidget:
              (_val(f.get("humidity"), "%"), C_WHITE, False)],
             [("wind ", C_DIM, False), (f"{_val(f.get('wind'))} {f['wind_unit']} {compass(f.get('wind_dir'))}".rstrip(), C_WHITE, False)]
             + ([(f"  gust {_val(f['wind_gust'])}", C_DIM, False)] if f.get("wind_gust") is not None else []),
-            [("rain ", C_DIM, False), (_val(f.get("precipitation"), " " + f["rain_unit"], 1), C_WHITE, False)]
+            [("rain ", C_DIM, False), (_val(f.get("precipitation"), " " + f["rain_unit"], _rain_digits(f["rain_unit"])), C_WHITE, False)]
             + _rain_today(f),
             [("today ", C_DIM, False), ("high ", C_WHITE, False), (_val(f.get("high"), tu), temp_colour(f.get("high"), tu), False),
              ("  low ", C_WHITE, False), (_val(f.get("low"), tu), temp_colour(f.get("low"), tu), False)],

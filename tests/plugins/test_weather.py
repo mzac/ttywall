@@ -14,7 +14,7 @@ from tests.plugins.harness import SIZES, Harness, check_golden, render, view_of
 from ttywall.render.term import LINUX_BLOCKS
 from tests.plugins.s2_helpers import Clock, scheduled, wait_state
 from ttywall.core.state import SourceState
-from ttywall.plugin_api import AuthError, Severity
+from ttywall.plugin_api import AuthError, Item, Severity, Snapshot
 from ttywall.plugins._common import private_url
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.weather import WeatherPlugin, compass, describe
@@ -65,6 +65,19 @@ async def test_metric_facts_and_request(wx):
     q = wx.requests[0][1]
     assert "latitude=0.0000" in q and "temperature_unit=celsius" in q and "timezone=auto" in q
     assert "ttywall" in wx.user_agents[0] and "@" not in wx.user_agents[0]
+
+
+def test_rain_in_inches_keeps_two_decimals():
+    body = {"current": {"time": "2026-12-17T14:00", "temperature_2m": 50, "precipitation": 0.04},
+            "hourly": {"time": []},
+            "daily": {"time": ["2026-12-17"], "weather_code": [61], "temperature_2m_max": [52], "temperature_2m_min": [40],
+                      "precipitation_sum": [0.043], "precipitation_probability_max": [80]}}
+    for units, amount in (("imperial", 0.04), ("metric", 0.0)):
+        f = WeatherPlugin()._facts(body, units, "mph", 24, 7, "Null Island")
+        assert (f["precipitation"], f["rain_today"], f["daily"][0]["rain"]) == (amount,) * 3
+    f = WeatherPlugin()._facts(body, "imperial", "mph", 24, 7, "Null Island")
+    view = view_of(Snapshot(items=(Item("current", "now"),), facts=f))
+    assert "rain 0.04 in  today 0.04 in  80% chance" in render(WeatherPlugin.widgets["current"]({}), view, 60, 8, LINUX_BLOCKS)
 
 
 async def test_imperial_units_and_options(wx):
@@ -161,7 +174,6 @@ async def test_widget_golden_frames(wx):
 
 
 async def test_widgets_survive_tiny_empty_and_stale_views(wx):
-    from ttywall.core.state import Snapshot
     from ttywall.render.term import LINUX
 
     snap = await poll(wx, alerts="nws")

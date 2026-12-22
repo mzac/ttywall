@@ -214,7 +214,7 @@ class MetNoPlugin(Plugin):
             if not v["t"] or (dd > today and v["until"] < 18):  # the feed's last day, cut short: no high/low of it
                 continue
             daily.append({"date": dd.isoformat(), "high": rnd(temp(max(v["t"]))), "low": rnd(temp(min(v["t"]))),
-                          "rain": rnd(rain(v["rain"])) if v["have_rain"] else None,
+                          "rain": rnd(rain(v["rain"]), 2 if imp else 1) if v["have_rain"] else None,
                           "pop": None if v["pop"] is None else int(v["pop"]), "code": v["code"]})
         t0 = daily[0] if daily and daily[0]["date"] == today.isoformat() else {}
         facts: dict[str, Any] = {
