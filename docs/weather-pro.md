@@ -27,7 +27,7 @@ plugin; a source offers the panels its declared `weather_fields` can feed:
 | Source | Panels |
 |---|---|
 | `weatherflow` | all six (it keeps the 2-minute and 10-minute wind statistics, the WMO tendency code, the hourly history and the `wind_limit` option) |
-| `weather` (Open-Meteo), `homeassistant` (`weather_entity`), `rtl433` (a station marked `weather`) | `station_plot`, `metar_line`, `wind_components` |
+| `weather` (Open-Meteo), `homeassistant` (`weather_entity`), `rtl433` (a station marked `weather`), `mqtt_topic` (option `weather`) | `station_plot`, `metar_line`, `wind_components` |
 
 Without the Tempest's wind statistics the main wind number is the contract `wind` over the source's own
 `wind_period` (labelled `mean`, or `10-min mean` when the source says so) and the gust is `wind_gust` (labelled

@@ -61,12 +61,43 @@ A first matching line wins when topics overlap. An empty (retained) message remo
 topics per source (more are ignored and counted as `ignored`), and only the first 4096 characters of a payload are looked at.
 Payload text is untrusted: only printable characters are shown.
 
+## Weather pages from MQTT (`weather`)
+
+The `weather` option fills the [weather data contract](../weather-contract.md), so the weather pages and weather
+widgets work with a station that publishes to MQTT. One field per line: the field name, one topic (no `+` or `#`),
+then optionally `path`, `regex`, `unit`, `scale`, `decimals` and `stale`. Several lines may read the same JSON topic.
+
+```
+temperature station/outdoor path=temp unit=C
+humidity station/outdoor path=hum
+pressure station/outdoor path=baro unit=hPa
+wind station/wind path=speed unit=m/s stale=600
+wind_dir station/wind path=dir
+condition_code station/outdoor path=sky
+```
+
+- Fields: the single values of the contract (`temperature`, `feels_like`, `dew_point`, `humidity`, `pressure`,
+  `pressure_station`, `pressure_trend`, `wind`, `wind_gust`, `wind_dir`, `rain_rate`, `rain_today`, `uv`, `solar`,
+  `lightning_count`, `visibility`, `aqi`, `condition`, `condition_code`, `sunrise_ts`, ...). Lists, histories and
+  forecasts cannot be mapped (use a forecast source as the page's `forecast`).
+- A value with a unit needs `unit=`: temperature `C` or `F`; wind `km/h`, `m/s`, `mph`, `kn`; pressure `hPa`, `mbar`,
+  `inHg`; rain `mm`, `in`; distance `km`, `mi`. All lines of one kind must use the same unit. Nothing is converted
+  except by your `scale` (a pressure in Pa: `scale=0.01 unit=hPa`).
+- Times (`observed_ts`, `sunrise_ts`, ...) are epoch seconds; for a topic in milliseconds use `scale=0.001`.
+- `condition_code` takes a contract code, a WMO weather code (a number) or a Home Assistant weather state.
+- A field is left blank until its topic has sent a value that fits, and again after `stale` / `stale_after` seconds
+  without a message. With neither (the default) the last value stays, so set `stale` for a sensor that can die.
+- The mapping raises no problems of its own. To be warned, list the topic under `topics` too.
+
+`topics` may be empty when `weather` is set.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `topics` * | list of text |  | **Topics.** One per line: a topic or filter (+ and # work), then optional key=value pairs: title, path (JSON, a.b[0]), regex, unit, warn, crit, dir=above/below, map=offline:crit,online:ok, stale (seconds), scale, decimals. Example: home/+/temperature path=value unit=C warn=26 crit=30 |
+| `topics` | list of text |  | **Topics.** One per line: a topic or filter (+ and # work), then optional key=value pairs: title, path (JSON, a.b[0]), regex, unit, warn, crit, dir=above/below, map=offline:crit,online:ok, stale (seconds), scale, decimals. Example: home/+/temperature path=value unit=C warn=26 crit=30 |
+| `weather` | list of text |  | **Weather values.** Fills the weather pages. One per line: a weather field (temperature, humidity, pressure, wind, wind_dir, rain_today ...), one topic, then path, regex, unit, scale, decimals, stale. Values with a unit need unit=. Example: temperature station/outdoor path=temp unit=C |
 | `host` | string |  | **Broker.** Host name of another MQTT broker, e.g. mqtt.example.net. Empty: the broker ttywall uses (Settings > MQTT), with its port, TLS and login |
 | `port` | integer |  | **Port.** Default 1883, or 8883 with TLS |
 | `tls` | boolean |  | **TLS.** Connect with TLS (verified like every source: the common options ca_file and verify apply) |
@@ -102,6 +133,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | `list` | One row per topic: name, value, state, age; worst first. Renders from 40x8 |
 | `tile` | KPI blocks, one per topic, with a trend line. Box option `topic: <name or topic>` shows one |
 | `big` | One value in big digits: box option `topic`, else the worst topic |
+| `station_plot`, `metar_line`, `wind_components` | With the `weather` option: the professional weather panels, see [docs/weather-pro.md](../weather-pro.md) |
 
 ## Request rate
 

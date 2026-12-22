@@ -6,8 +6,8 @@ Two roles over one connection, both read-only:
   binary sensors that are on, values past thresholds, low batteries, pending updates;
 - display: entities with the display label (default ``ttywall``), listed ids/globs, shown by the widgets.
 
-Only ``subscribe_entities`` (limited to the selected ids), registry list commands, one history read at
-start and ``weather.get_forecasts`` are ever sent. Facts hold state, unit, name, area and device class,
+Only ``subscribe_entities`` (limited to the selected ids), registry list commands, history reads at
+start (sparklines; the mapped pressure sensors) and ``weather.get_forecasts`` are ever sent. Facts hold state, unit, name, area and device class,
 never other attributes (unless listed in ``attributes``).
 """
 
@@ -62,6 +62,9 @@ WEATHER_SENSOR_FIELDS = {
     "rain_year": "Rain this year", "uv": "UV index", "solar": "Solar radiation", "illuminance": "Illuminance",
     "lightning_count": "Lightning strikes (last hour)", "lightning_dist": "Lightning distance",
     "visibility": "Visibility", "cloud_cover": "Cloud cover"}
+PRESSURE_WINDOW = 3 * 3600.0  # the WMO pressure tendency compares now with 1.5 and 3 hours ago
+PRESSURE_SAMPLES = 2000       # per mapped pressure sensor; a chattier one simply has no tendency
+HPA_PER = {"hpa": 1.0, "mbar": 1.0, "mb": 1.0, "kpa": 10.0, "pa": 0.01, "inhg": 33.8639, "mmhg": 1.33322}
 # units of a duration sensor (a UPS runtime) in seconds, for the strip text
 _DURATION_UNITS = {"s": 1, "min": 60, "h": 3600, "d": 86400}
 CAMERA_ID = re.compile(r"camera\.[a-z0-9_]+")
@@ -292,7 +295,8 @@ class HomeAssistantPlugin(Plugin):
     weather_fields = frozenset({
         "temperature", "feels_like", "dew_point", "humidity", "pressure", "wind", "wind_gust", "wind_dir", "uv",
         "visibility", "cloud_cover", "condition", "condition_code", "temp_high", "temp_low", "hourly", "daily",
-        *WEATHER_SENSOR_FIELDS})   # the last ones only with weather_sensors
+        *WEATHER_SENSOR_FIELDS,
+        "pressure_trend", "pressure_tendency"})   # the last ones only with weather_sensors
     default_interval = 30.0
     REG_DEBOUNCE = 2.0  # seconds: a burst of registry edits is read once
     secrets = {"token": "Long-lived access token of a dedicated user"}
@@ -398,6 +402,8 @@ class HomeAssistantPlugin(Plugin):
         self._sel: tuple[frozenset[str], frozenset[str], frozenset[str]] = (frozenset(), frozenset(), frozenset())
         self._series: dict[str, deque[float]] = {}
         self._series_at: dict[str, float] = {}
+        # (time, value) of the mapped pressure sensors over the last 3 hours, for the pressure tendency
+        self._pressure: dict[str, deque[tuple[float, float | None]]] = {}
         self._forecasts: dict[str, dict[str, list[dict[str, Any]]]] = {}
         self._sub_id: int | None = None
         self._reg_due: float | None = None
@@ -809,6 +815,7 @@ class HomeAssistantPlugin(Plugin):
             lc = d.get("lc") or d.get("lu")
             st.changed = float(lc) if lc else now
             self._sample(eid, st.state, now)
+            self._pressure_sample(eid, st.state, st.changed)
         elif not st.changed:
             st.changed = now
         a = d.get("a")
@@ -828,6 +835,68 @@ class HomeAssistantPlugin(Plugin):
             self._series_at[eid] = now
         else:
             self._series[eid][-1] = v
+
+    # -- pressure tendency --
+
+    def _pressure_sample(self, eid: str, state: str, at: float) -> None:
+        ring = self._pressure.get(eid)
+        if ring is None or (ring and at <= ring[-1][0]):
+            return
+        ring.append((at, _num(state)))
+        while len(ring) > 1 and ring[1][0] <= self._now() - PRESSURE_WINDOW:
+            ring.popleft()   # keep one sample from before the window: it is the value 3 h ago
+
+    async def _prefill_pressure(self, ctx: Context, conn: _Conn) -> None:
+        """One history read of the mapped pressure sensors' last 3 hours; live states extend it."""
+        sensors = self._opt(ctx, "weather_sensors", {}) or {}
+        ids = sorted({v for k, v in sensors.items() if k in ("pressure", "pressure_station") and v})
+        self._pressure = {e: deque(maxlen=PRESSURE_SAMPLES) for e in ids}
+        if not ids:
+            return
+        now = self._now()
+        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat()  # noqa: E731
+        try:
+            res = await conn.call({"type": "history/history_during_period", "start_time": iso(now - PRESSURE_WINDOW),
+                                   "end_time": iso(now), "entity_ids": ids, "minimal_response": True,
+                                   "no_attributes": True, "significant_changes_only": False})
+        except (HAError, asyncio.TimeoutError):
+            return
+        for eid in ids:
+            old = []
+            for r in (res or {}).get(eid) or []:
+                at = _num(r.get("lu")) if isinstance(r, dict) else None
+                if at is not None:
+                    old.append((float(at), _num(r.get("s"))))
+            live = [x for x in self._pressure[eid] if not old or x[0] > old[-1][0]]
+            self._pressure[eid] = deque(sorted(old, key=lambda x: x[0]) + live, maxlen=PRESSURE_SAMPLES)
+
+    def _pressure_tendency(self, out: dict[str, Any], sensors: Mapping[str, str]) -> None:
+        """``pressure_trend`` and ``pressure_tendency`` from the sensor behind ``pressure`` (sea level first). Left
+        blank without 3 hours of history, or for a unit that cannot be put in hPa."""
+        sid = sensors.get("pressure") or sensors.get("pressure_station")
+        ring = self._pressure.get(sid or "")
+        st = self._states.get(sid or "")
+        factor = HPA_PER.get(str(out.get("pressure_unit", "")).lower())
+        if not ring or st is None or factor is None or _num(st.state) is None:
+            return
+        if wx.unit_key(st.attrs.get("unit_of_measurement")) != wx.unit_key(out["pressure_unit"]):
+            return
+        now = self._now()
+
+        def at(t: float) -> float | None:
+            v = None
+            for ts, x in ring:
+                if ts > t:
+                    break
+                v = x
+            return None if v is None else v * factor
+
+        code, change = wx.tendency_from_series(at(now - PRESSURE_WINDOW), at(now - PRESSURE_WINDOW / 2),
+                                               float(_num(st.state)) * factor)
+        if code is None or change is None:
+            return
+        out.setdefault("pressure_trend", round(change / factor, 3))
+        out.setdefault("pressure_tendency", code)
 
     # -- history and forecast --
 
@@ -1007,6 +1076,7 @@ class HomeAssistantPlugin(Plugin):
         out = self._weather_entity_facts(eid, st) if st is not None and st.state not in DOWN else {}
         if sensors:
             self._weather_sensor_facts(out, sensors)
+            self._pressure_tendency(out, sensors)
         return wx.alias({k: v for k, v in out.items() if v is not None and v != ""})   # no empty unit facts
 
     def _weather_sensor_facts(self, out: dict[str, Any], sensors: Mapping[str, str]) -> None:
@@ -1177,6 +1247,7 @@ class HomeAssistantPlugin(Plugin):
                                 "active -> idle change at the end")
         await self._settle(conn)
         await self._prefill(ctx, conn)
+        await self._prefill_pressure(ctx, conn)
         weather_every = float(self._opt(ctx, "weather_interval", 1800))
         tick = max(0.2, min(ctx.interval / 3, 5.0))
         next_weather = 0.0

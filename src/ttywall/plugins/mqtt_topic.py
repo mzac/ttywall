@@ -17,6 +17,8 @@ import time
 from collections import deque
 from typing import Any, Callable, Mapping
 
+import ttywall.plugins._weather as wx
+import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, Cell, KpiTile, draw_big,
@@ -110,6 +112,125 @@ def _walk(doc: Any, path: list[str | int]) -> Any:
                 raise KeyError(k)
             doc = doc[k]
     return doc
+
+
+# ---- the weather data contract (option ``weather``) -----------------------------------------------------------
+
+# lists, histories and HH:MM texts cannot come from one value on one topic
+_NOT_MAPPABLE = {"wind_dir_hist", "wind_dir_hist16", "wind_dir_bands", "lightning_band_edges", "lightning_bands",
+                 "strikes", "hourly", "daily", "temp_high_time", "temp_low_time", "history_long_hours"}
+WEATHER_FIELDS = frozenset(n for n in wx.FIELDS if n not in _NOT_MAPPABLE and "_history" not in n)
+_TIME_FIELDS = {"observed_ts", "lightning_time", "sunrise_ts", "sunset_ts"}
+_MAX_EPOCH = 1e11    # seconds; above it a topic sends milliseconds (needs scale=0.001), which no clock can show
+_WEATHER_OPTIONS = ("path", "regex", "unit", "scale", "decimals", "stale")
+# unit fact -> accepted spelling (lower case, no degree sign) -> what the weather widgets read
+_UNITS = {"temp_unit": {"c": "C", "f": "F"},
+          "wind_unit": {"km/h": "km/h", "kmh": "km/h", "m/s": "m/s", "ms": "m/s", "mph": "mph", "kn": "kn", "kt": "kn"},
+          "pressure_unit": {"hpa": "hPa", "mbar": "mbar", "inhg": "inHg"},
+          "rain_unit": {"mm": "mm", "mm/h": "mm", "in": "in", "in/h": "in", "inch": "in"},
+          "dist_unit": {"km": "km", "mi": "mi"}}
+
+
+def parse_weather(lines: Any) -> list[dict[str, Any]]:
+    """The ``weather`` option: ``FIELD topic [path=...] [regex=...] [unit=...] [scale=N] [decimals=N] [stale=N]``,
+    one contract field per line (several lines may read the same JSON topic)."""
+    out: list[dict[str, Any]] = []
+    units: dict[str, str] = {}
+    for n, line in enumerate((str(x) for x in (lines or []) if str(x).strip()), 1):
+        where = f"option weather, line {n}"
+        head, rest = (line.split(None, 1) + [""])[:2]
+        if head not in WEATHER_FIELDS:
+            raise ValueError(f"{where}: starts with a weather field name such as temperature, humidity or wind")
+        if any(r["field"] == head for r in out):
+            raise ValueError(f"{where}: {head} is mapped twice")
+        try:
+            rule = parse_rule(rest, n)
+        except ValueError as e:
+            raise ValueError(str(e).replace("option topics", "option weather")) from None
+        if "+" in rule["filter"] or "#" in rule["filter"]:
+            raise ValueError(f"{where}: name one topic (no + or #)")
+        if set(rule) - {"filter", *_WEATHER_OPTIONS}:
+            raise ValueError(f"{where}: only path, regex, unit, scale, decimals and stale apply here")
+        fact = wx.FIELDS[head][0]
+        if fact:
+            unit = _UNITS[fact].get(rule.get("unit", "").replace("\u00b0", "").strip().lower())
+            if unit is None:
+                allowed = ", ".join(dict.fromkeys(_UNITS[fact].values()))
+                raise ValueError(f"{where}: {head} needs unit= one of {allowed}")
+            if units.setdefault(fact, unit) != unit:
+                raise ValueError(f"{where}: another line gives this kind of value in {units[fact]} (nothing is converted)")
+            rule["unit"] = unit
+        out.append({**rule, "field": head})
+    if len(out) > MAX_RULES:
+        raise ValueError(f"option weather: at most {MAX_RULES} lines")
+    return out
+
+
+def _condition_code(text: str, num: float | None) -> str:
+    """A contract code as it is, a WMO weather code, else a Home Assistant weather state."""
+    if num is not None:
+        return wx.condition_from_wmo(int(num)) if num == int(num) else "unknown"
+    t = text.strip().lower()
+    return t if t in wx.CONDITIONS else wx.condition_from_ha(t)
+
+
+class WeatherValues:
+    """The last payload of each mapped weather topic, turned into contract facts."""
+
+    def __init__(self, rules: list[dict[str, Any]], clock: Callable[[], float]) -> None:
+        self.rules, self.clock = rules, clock
+        self.cur: dict[str, tuple[str, float, bool]] = {}   # topic -> payload, received, retained
+
+    def message(self, topic: str, payload: bytes, retained: bool) -> None:
+        if not any(r["filter"] == topic for r in self.rules):
+            return
+        if not payload:
+            self.cur.pop(topic, None)
+            return
+        self.cur[topic] = (payload[:MAX_TEXT * 4].decode("utf-8", "replace")[:MAX_TEXT], self.clock(), retained)
+
+    def facts(self, default_stale: float) -> dict[str, Any]:
+        """Only what was received, fits its rule and is not older than its ``stale``; never a guess."""
+        now = self.clock()
+        out: dict[str, Any] = {}
+        live: float | None = None          # newest value that was not a retained one (whose age is unknown)
+        for r in self.rules:
+            got = self.cur.get(r["filter"])
+            if got is None:
+                continue
+            payload, ts, retained = got
+            stale = float(r.get("stale", default_stale) or 0)
+            text, num, err = read_payload(r, payload)
+            if err or (stale and now - ts > stale) or text.strip().lower() in ("", "null", "unknown", "unavailable"):
+                continue
+            field = r["field"]
+            value: Any
+            if field == "condition_code":
+                value = _condition_code(text, num)
+            elif field == "condition":
+                value = _clean(text)[:24]
+            elif field == "aqi_scale":
+                value = text.lower() if text.lower() in ("us", "eu") else None
+            elif num is None:
+                value = None
+            else:
+                value = num * r.get("scale", 1.0)
+                if not math.isfinite(value) or (field in _TIME_FIELDS and not 0 < value < _MAX_EPOCH):
+                    continue
+                value = round(value, r["decimals"] if "decimals" in r else 4)
+            if value is None:
+                continue
+            out[field] = value
+            unit_fact = wx.FIELDS[field][0]
+            if unit_fact:
+                out[unit_fact] = r["unit"]
+            if not retained:
+                live = ts if live is None else max(live, ts)
+        if out.get("condition_code") and not out.get("condition"):
+            out["condition"] = wx.CONDITION_LABELS[out["condition_code"]]
+        if out and live is not None:
+            out.setdefault("observed_ts", int(live))
+        return wx.alias(out)
 
 
 # ---- reading a payload -----------------------------------------------------------------------------------------
@@ -262,20 +383,28 @@ class MqttTopicPlugin(Plugin):
     title = "MQTT topics"
     category = "generic"
     summary = "Values and states from any MQTT topic, read from your broker."
-    keywords = ("mqtt", "broker", "topic", "zigbee2mqtt", "tasmota", "sensor")
+    keywords = ("mqtt", "broker", "topic", "zigbee2mqtt", "tasmota", "sensor", "weather")
+    provides = ("weather",)          # from the option ``weather``, see docs/weather-contract.md
+    weather_fields = WEATHER_FIELDS
     default_interval = 30.0
     inherits_server_mqtt = True      # no host: the broker ttywall itself uses (scheduler, docs/plugins/mqtt_topic.md)
     secrets = {"password": "Password of the MQTT user (optional; leave empty to use the server's own MQTT password when no broker is named)"}
     config_schema = {
-        "type": "object", "additionalProperties": False, "required": ["topics"],
+        "type": "object", "additionalProperties": False,
         "properties": {
-            "topics": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_RULES,
+            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_RULES,
                        "title": "Topics",
                        "description": "One per line: a topic or filter (+ and # work), then optional key=value pairs: "
                                       "title, path (JSON, a.b[0]), regex, unit, warn, crit, dir=above|below, "
                                       "map=offline:crit,online:ok, stale (seconds), scale, decimals. "
                                       "Example: home/+/temperature path=value unit=C warn=26 crit=30",
                        "x-ttywall": {"order": 1}},
+            "weather": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_RULES, "title": "Weather values",
+                        "description": "Fills the weather pages. One per line: a weather field (temperature, humidity, "
+                                       "pressure, wind, wind_dir, rain_today ...), one topic, then path, regex, unit, "
+                                       "scale, decimals, stale. Values with a unit need unit=. "
+                                       "Example: temperature station/outdoor path=temp unit=C",
+                        "x-ttywall": {"order": 1.5}},
             "host": {"type": "string", "maxLength": 253, "title": "Broker",
                      "description": "Host name of another MQTT broker, e.g. mqtt.example.net. Empty: the broker ttywall uses "
                                     "(Settings > MQTT), with its port, TLS and login",
@@ -301,12 +430,23 @@ class MqttTopicPlugin(Plugin):
 
     # -- configuration
 
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        try:
+            weather = parse_weather(options.get("weather"))
+        except ValueError as e:
+            return ["weather"], str(e)
+        if not weather and not any(str(x).strip() for x in options.get("topics") or []):
+            return ["topics"], "give at least one entry in topics or weather"
+        return None
+
     @staticmethod
-    def _rules(ctx: Context) -> list[dict[str, Any]]:
+    def _rules(ctx: Context) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         lines = [str(x) for x in (ctx.config.get("topics") or []) if str(x).strip()]
-        if not lines:
-            raise ValueError("option topics needs at least one entry")
-        return [parse_rule(line, n) for n, line in enumerate(lines, 1)]
+        weather = parse_weather(ctx.config.get("weather"))
+        if not lines and not weather:
+            raise ValueError("options topics and weather are empty")
+        return [parse_rule(line, n) for n, line in enumerate(lines, 1)], weather
 
     def _sub(self, ctx: Context) -> Subscriber:
         host = str(ctx.config.get("host") or "")
@@ -348,12 +488,13 @@ class MqttTopicPlugin(Plugin):
     # -- run
 
     async def run(self, ctx: Context) -> None:
-        rules = self._rules(ctx)
+        rules, mapped = self._rules(ctx)
         default_stale = float(ctx.config.get("stale_after") or 0)
-        sub = await self._open(ctx, rules)
+        sub = await self._open(ctx, rules + mapped)
         tick = max(1.0, min(ctx.interval / 2, 15.0))
         try:
             topics = Topics(rules, self._clock)
+            weather = WeatherValues(mapped, self._clock)
             last, dirty = 0.0, True
             broker = f"{sub.host}:{sub.port}"
             while True:
@@ -363,15 +504,18 @@ class MqttTopicPlugin(Plugin):
                 msg = await sub.next(wait)
                 if msg is not None:
                     topics.message(*msg)
+                    weather.message(*msg)
                     dirty = True
                 now = time.monotonic()
                 if (dirty and now - last >= PUBLISH_EVERY) or now - last >= tick:
-                    ctx.publish(self.snapshot(topics, default_stale, broker, getattr(sub, "refused", []), sub.dropped))
+                    ctx.publish(self.snapshot(topics, default_stale, broker, getattr(sub, "refused", []), sub.dropped,
+                                              weather.facts(default_stale)))
                     last, dirty = now, False
         finally:
             await sub.close()
 
-    def snapshot(self, topics: Topics, default_stale: float, broker: str, refused: list[str], dropped: int = 0) -> Snapshot:
+    def snapshot(self, topics: Topics, default_stale: float, broker: str, refused: list[str], dropped: int = 0,
+                 weather: Mapping[str, Any] | None = None) -> Snapshot:
         rows = topics.rows(default_stale)
         items = tuple(Item(f"topic/{r['topic']}", r["name"], Severity.parse(r["severity"]),
                            (f"{r['value']}{(' ' + r['unit']) if r['unit'] else ''}" if r["value"] else "")
@@ -381,10 +525,15 @@ class MqttTopicPlugin(Plugin):
         facts = {"topics": rows, "total": len(rows), "bad": bad, "broker": broker, "ignored": topics.ignored,
                  "refused": len(refused), "dropped": dropped,
                  "summary": f"{len(rows)} topic{'' if len(rows) == 1 else 's'}" + (f", {bad} not fine" if bad else "")}
+        if weather:
+            facts.update(weather)
+            if not rows:
+                facts["summary"] = "weather values"
         return Snapshot(items=items, facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        rules = self._rules(ctx)
+        topics, mapped = self._rules(ctx)
+        rules = topics + mapped
         sub = await self._open(ctx, rules)
         try:
             seen: set[str] = set()
@@ -493,7 +642,8 @@ def _pick(rows: Any, topic: str) -> list[Mapping[str, Any]]:
     return [r for r in rows if topic in (r["name"], r["topic"])]
 
 
-MqttTopicPlugin.widgets = {"list": ListWidget, "tile": TileWidget, "big": BigWidget}
+MqttTopicPlugin.widgets = {"list": ListWidget, "tile": TileWidget, "big": BigWidget,
+                           **wpro.widgets_for(MqttTopicPlugin.weather_fields)}   # #568 panels
 ListWidget.size_hints = SizeHints((40, 3), (80, 8), None, "both")
 TileWidget.size_hints = SizeHints((22, 3), (60, 8), None, "both")
 BigWidget.size_hints = SizeHints((20, 4), (30, 8), (60, 14), "both")

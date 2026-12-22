@@ -277,6 +277,15 @@ def test_widget_golden_frames():
     view = _facts_view()
     for name in ("list", "tile", "big"):
         check_golden(f"mqtt_topic_{name}", MqttTopicPlugin.widgets[name]({}), view)
+    from ttywall.core.state import Snapshot
+
+    # the weather panels from mapped topics (option ``weather``)
+    weather = view_of(Snapshot(facts={"temperature": 12.5, "dew_point": 8.0, "humidity": 70, "pressure": 1013.0,
+                                      "wind": 4.0, "wind_dir": 250, "temp_unit": "C", "pressure_unit": "hPa",
+                                      "wind_unit": "m/s", "observed_ts": int(NOW)}), now=NOW)
+    check_golden("mqtt_topic_station_plot", MqttTopicPlugin.widgets["station_plot"]({}), weather)
+    check_golden("mqtt_topic_metar_line", MqttTopicPlugin.widgets["metar_line"]({}), weather)
+    check_golden("mqtt_topic_wind_components", MqttTopicPlugin.widgets["wind_components"]({"axis": 90}), weather)
 
 
 def test_widgets_survive_tiny_empty_and_stale_views():
@@ -365,3 +374,15 @@ async def test_qos1_oversized_message_is_still_acknowledged(broker):
         assert broker.violations == []
     finally:
         await h.stop()
+
+
+async def test_weather_only_source_publishes_contract_facts(broker):
+    await broker.publish("station/out", '{"t": 12.5, "h": 70}', retain=True)
+    h = await started(broker, weather=["temperature station/out path=t unit=C", "humidity station/out path=h"])
+    try:
+        await h.until(lambda: h.snaps and h.last.facts.get("temperature") is not None)
+        snap = h.last
+    finally:
+        await h.stop()
+    assert snap.facts["temperature"] == 12.5 and snap.facts["temp_unit"] == "C" and snap.facts["humidity"] == 70
+    assert not snap.items and snap.facts["topics"] == []
