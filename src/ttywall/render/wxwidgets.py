@@ -204,7 +204,7 @@ class WxBox:
             word, col, tone = "Humid", WARM, "warn"
         else:
             word, col, tone = "Oppressive", HOT, "crit"
-        if rh >= 90 and tc >= 5:
+        if rh >= 90 and tone == "good":      # saturated but not warm: damp (humid, oppressive and hot keep their word)
             word, col, tone = "Damp", COLD, "cold"
         d.update(word=word, wcol=col, tone=tone)
 

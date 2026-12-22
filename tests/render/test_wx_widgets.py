@@ -424,6 +424,8 @@ def test_comfort_words_and_computed_dew_point():
     assert box.values(mk(temperature=2, humidity=60).view("wx"))["word"] == "Cold"
     assert box.values(mk(dew_point=22).view("wx"))["word"] == "Oppressive"
     assert box.values(mk(humidity=95).view("wx"))["word"] == "Damp"
+    assert box.values(mk(temperature=30, humidity=95, dew_point=None).view("wx"))["word"] == "Oppressive"   # not "Damp"
+    assert box.values(mk(temperature=35, humidity=95).view("wx"))["word"] == "Hot"
     d = box.values(mk(dew_point=None, temperature=20, humidity=50).view("wx"))
     assert abs(d["dew"] - 9.3) < 0.2                                       # Magnus
     d = box.values(mk(temperature=68, humidity=50, dew_point=None, temp_unit="F", feels_like=None).view("wx"))
