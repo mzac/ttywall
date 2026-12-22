@@ -670,7 +670,7 @@ Where to set them: Displays > Settings > Screen (the setting) or > Right now (at
 (select) and "Brightness" (number); the API commands `{"command": "night", "night": "red"}` and
 `{"command": "brightness", "brightness": 40}` (`null` drops the command); and `N` (Shift+n) on the display's keyboard in
 `navigate` or `operate` mode, which switches the red look. The latest command wins, as for every display command, and
-saving the setting drops the command.
+changing the setting drops the command.
 
 ```yaml
 displays:

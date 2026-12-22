@@ -1031,7 +1031,9 @@ brightness per display; built-in key `N` in navigate/operate (`core.keyboard.NIG
 mirror and `/view?display=` show it; graphics = `GfxPump.set_look`: the indexed palette goes through `night.palette`, true
 colour and layer tiles through `TrueColourEncoder.post` (`night.image`), then one key picture. A scene reads
 `PageScene.night` (every scene gets the attribute) to add a second cue where colour alone told series apart: the energy
-house line is dashed, a border that is not critical is dashed (`studioclock.dash_border`), text on a coloured fill is dark. Nothing changes in the wire protocol or the
+house line is dashed, a border that is not critical is dashed (`studioclock.dash_border`), text on a coloured fill is dark, the
+grey line map uses `worldmap.TONES_GREYLINE_RED`. The web form sends the two settings only when they were changed, so saving
+another setting keeps the command or schedule in force. Nothing changes in the wire protocol or the
 client.
 
 Side menu (#756; Displays, Pages, Alerts, Settings): `pages.SIDE_MENUS` lists `(group, page, section, label)` per top-bar entry and `templates/_sidenav.html` draws it on every page of the entry (also Walls, Schedules, Themes, History, About), inside `div.sidenav-layout`. A section of the current page is a tab (`[role=tablist]`, `[data-tabpanel]`, chosen by the URL hash, Up/Down/Left/Right/Home/End move, `config.js`); any other page is a plain link, the current one with `aria-current=page`. A group label is shown above its items (none are used yet). Counts: `[data-count=<page or section>]`, kept current by the script of the page that changes the list. From 900 px a sticky column (14.5rem); below, one scrolling row of tabs, or `select.sidenav-select` for more than four items (`app.js`; without script the row stays). All links are relative. `/displays` holds both the Displays and the Pages menu and shows the one of the hash; `/dashboards` and `/pages` still redirect to `displays#...` (a real `/pages` is #761).

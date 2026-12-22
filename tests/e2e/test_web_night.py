@@ -54,7 +54,16 @@ def test_night_look_controls(server, size):  # noqa: F811
                 with pg.expect_response(lambda r: "/command" in r.url) as resp:
                     pg.click("#now-night-set")
             assert resp.value.status == 200
+            _open_settings(pg, base, name, phone)              # the command holds when another setting is saved
+            pg.click("#asec-tab-screen")
+            assert "Now night look off" in pg.inner_text("#assign-look-info")
+            pg.locator("#assign-look-info").scroll_into_view_if_needed()
+            shot(pg, f"night-override-{tag}")
+            pg.fill("#assign-fps", "10")
+            save()
             _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screen")
+            assert pg.input_value("#assign-night") == "red" and "Now night look off" in pg.inner_text("#assign-look-info")
             pg.click("#asec-tab-now")
             pg.fill("#now-bright", "70")
             with pg.expect_event("load"):

@@ -3216,6 +3216,11 @@
         $('assign-mode').value = info.mode === 'graphics' ? 'graphics' : 'text';
         $('assign-night').value = info.night === 'red' ? 'red' : 'off';
         $('assign-bright').value = info.brightness && info.brightness !== 100 ? info.brightness : '';
+        ['assign-night', 'assign-bright'].forEach(function (k) { $(k).dataset.was = $(k).value; });
+        var lk = info.effective || {}, lookNow = [];
+        if (lk.night !== undefined && lk.night !== (info.night || 'off')) lookNow.push('night look ' + lk.night);
+        if (lk.brightness !== undefined && lk.brightness !== (info.brightness || 100)) lookNow.push('brightness ' + lk.brightness + ' %');
+        $('assign-look-info').textContent = visible(lookNow.length ? ' Now ' + lookNow.join(' and ') + ' by a command or a schedule; saving a change here replaces it.' : '');
         $('assign-messages').value = info.messages || 'banner';
         $('assign-bell').value = info.bell || 'off';
         var sv = info.screensaver || {};
@@ -3508,7 +3513,9 @@
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,
         jitter: $('assign-jitter').checked, header: hdrGet('assign'),
-        night: $('assign-night').value, brightness: $('assign-bright').value.trim() === '' ? null : Number($('assign-bright').value),
+        night: $('assign-night').value === $('assign-night').dataset.was ? undefined : $('assign-night').value,
+        brightness: $('assign-bright').value.trim() === $('assign-bright').dataset.was ? undefined
+          : $('assign-bright').value.trim() === '' ? null : Number($('assign-bright').value),
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
         keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e), e); });

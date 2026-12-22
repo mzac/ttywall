@@ -258,4 +258,13 @@ def test_radar_emergency_row_keeps_its_text_on_the_red_bar():
     img.putpalette(pal)
     row = img.convert("RGB").crop((1662, 121, 1910, 135))       # the pinned 7700 row at the top of the flight list
     reds = row.tobytes()[0::3]
-    assert sum(r > 100 for r in reds) > len(reds) // 2 and sum(r < 40 for r in reds) > 100
+    assert sum(r > 180 for r in reds) > len(reds) // 2 and sum(r < 40 for r in reds) > 100
+
+
+def test_the_grey_line_map_is_dark_enough_for_its_labels():
+    """The filter lifts mid tones: the day side of the map would be nearly as bright as the text on it."""
+    from ttywall.render.gfx.worldmap import TONES_GREYLINE_RED as tones
+
+    day, dusk, dark = ([night.colour(c, RED)[0] for c in side] for side in (tones.day, tones.twilight, tones.night))
+    assert day[1] < 90 and night.colour(wx.TXT, RED)[0] > 2 * day[1]
+    assert day[0] > dusk[0] > dark[0] and day[1] > dusk[1] > dark[1]

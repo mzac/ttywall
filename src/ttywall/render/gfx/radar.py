@@ -1714,8 +1714,8 @@ class RadarScene:
                 listed += 1
                 ac = tr.ac
                 _, e, n = hits[0]
-                if ac.emergency:                 # a red bar, white text
-                    d.rectangle((3, y - 1, W - 3, y + step - 2), fill=self.emc + 0)
+                if ac.emergency:                 # a red bar, white text; in the night look a bright bar, dark text (#799)
+                    d.rectangle((3, y - 1, W - 3, y + step - 2), fill=self.emc + (3 if self.night else 0))
                 elif tr.key == self.sel:         # the selected row: a dim bar in the accent, text in its top level
                     d.rectangle((3, y - 1, W - 3, y + step - 2), fill=sel_col + 0)
                 if ac.alt == ALT_GROUND:

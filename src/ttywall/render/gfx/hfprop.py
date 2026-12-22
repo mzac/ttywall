@@ -17,7 +17,7 @@ from PIL import Image
 from ttywall.render import hfpropmodel as SM
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
-from ttywall.render.gfx.worldmap import NIGHT_STEP, TONES_GREYLINE, WorldMap
+from ttywall.render.gfx.worldmap import NIGHT_STEP, TONES_GREYLINE, TONES_GREYLINE_RED, WorldMap
 from ttywall.render.transitmodel import clock_text, zone
 
 Q_COL = ((226, 98, 88), (236, 206, 70), (96, 214, 128))         # the fixed colours of poor, fair, good
@@ -340,13 +340,15 @@ def vhf_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> No
         c.text(x + 24, yy + pitch / 2, f"+{hidden} more", 15, wx.LABEL)
 
 
-def map_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model, when: int) -> None:
-    """``when``: the start of the five minute step the shading is for (epoch seconds)."""
+def map_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model, when: int,
+             night: bool = False) -> None:
+    """``when``: the start of the five minute step the shading is for (epoch seconds). ``night``: the red look (#799)."""
+    tones = TONES_GREYLINE_RED if night else TONES_GREYLINE
     utc = datetime.fromtimestamp(when, timezone.utc)
     P.card(c, x, y, w, h, "Grey line", f"computed from the clock · {utc:%H:%M} UTC · no station position")
     mx, my, mw, mh = x + 22, y + 48, w - 44, h - 62
     wm = WorldMap(c, mx, my, mw, mh, lat_top=76, lat_bot=-56)
-    wm.base(when, tones=TONES_GREYLINE)
+    wm.base(when, tones=tones)
     wm.sun_mark()
     sx, sy = wm.xy(*wm.sun)                          # type: ignore[misc]
     sx = min(max(sx, mx + 24), mx + mw - 24)
@@ -359,8 +361,8 @@ def map_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model, when:
         P.badge(c, sx - 30 if left else sx + 30, sy, m.x_level, words, 14, anchor="r" if left else "l")
     else:
         c.text(sx - 26 if left else sx + 26, sy + 5, words, 14, wx.TXT, anchor="rs" if left else "ls")
-    legend = (("day", TONES_GREYLINE.day, None), ("twilight = grey line", TONES_GREYLINE.twilight, 0),
-              ("night", TONES_GREYLINE.night, None))
+    legend = (("day", tones.day, None), ("twilight = grey line", tones.twilight, 0),
+              ("night", tones.night, None))
     lh = 34
     lw = 12 + sum(34 + c.tw(word, 14) + 18 for word, _, _ in legend)
     lx0, ly0 = mx + 10, my + mh - lh - 10
@@ -370,9 +372,9 @@ def map_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model, when:
         c.rect(xx, ly0 + 8, 28, 18, sea)
         c.rect(xx + 14, ly0 + 8, 14, 18, land)
         if lines is None:
-            c.rect(xx, ly0 + 8, 28, 18, None, r=1, outline=TONES_GREYLINE.coast, width=1)
+            c.rect(xx, ly0 + 8, 28, 18, None, r=1, outline=tones.coast, width=1)
         else:                                        # the two edges of the band, as on the map
-            for px, col in ((xx + 1, TONES_GREYLINE.lines[0]), (xx + 27, TONES_GREYLINE.lines[1])):  # type: ignore[index]
+            for px, col in ((xx + 1, tones.lines[0]), (xx + 27, tones.lines[1])):  # type: ignore[index]
                 c.line([(px, ly0 + 8), (px, ly0 + 26)], col, width=2.5, round_cap=False)
         xx += 34 + c.text(xx + 34, ly0 + 22, word, 14, wx.SOFT) + 18
 
@@ -463,8 +465,8 @@ class HfPropScene(P.PartsScene):
             card("xray", (x2, 124, cw, 240), (m.reason, m.xray, m.flux, m.x_level), xray_card),
             card("sfi", (xr, 380, cw, 240), (m.reason, m.sfi, m.ssn, m.a), sfi_card),
             card("wind", (x2, 380, cw, 240), (m.reason, m.wind, m.bz), wind_card),
-            ("map", (32, 636, 978, 404), (step, r, m.x_level if r else ""),
-             lambda c: map_card(c, 32, 636, 978, 404, m, step)),
+            ("map", (32, 636, 978, 404), (step, r, m.x_level if r else "", self.night),
+             lambda c: map_card(c, 32, 636, 978, 404, m, step, self.night)),
             card("field", (xr, 636, cw, 404), (m.reason, m.geomag, m.noise, m.muf, m.fof2, m.protons, m.electrons),
                  field_card),
             card("vhf", (x2, 636, cw, 404), (m.reason, m.vhf), vhf_card),

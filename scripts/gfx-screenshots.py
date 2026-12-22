@@ -121,6 +121,19 @@ def graph(out: Path) -> None:
     img.save(out / "internet-graph.png", optimize=True)
 
 
+def night_look(out: Path) -> None:
+    """night-red.png: the energy page as a display with ``night: red`` gets it (half size, synthetic data)."""
+    sys.path.insert(0, str(ROOT))
+    from tests.render.gfx import energy_data
+    from ttywall.render import gfx, night
+
+    sc = gfx.make_scene("energy", 1920, 1080, fmt="xrgb8888", source="solar1")
+    sc.night = True
+    sc.set_data(energy_data.view())
+    im = night.image(sc.render(energy_data.NOW), night.Look("red"))
+    im.resize((960, 540), Image.LANCZOS).save(out / "night-red.png", optimize=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(ROOT / "docs" / "images"))
@@ -130,7 +143,8 @@ def main() -> None:
     cameras(out)
     studio(out)
     graph(out)
-    print(f"wrote {out}/radar.png (+ radar-tracker.png, radar-phosphor.png), {out}/cameras.jpg and {out}/studio-clock.png and {out}/internet-graph.png")
+    night_look(out)
+    print(f"wrote {out}/radar.png (+ radar-tracker.png, radar-phosphor.png), {out}/cameras.jpg and {out}/studio-clock.png and {out}/internet-graph.png and {out}/night-red.png")
 
 
 if __name__ == "__main__":
