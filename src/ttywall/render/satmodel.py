@@ -59,7 +59,7 @@ class Track:
     period: int                     # seconds
     back: tuple[tuple[float, float], ...]   # (lat, lon), oldest first, ends now
     ahead: tuple[tuple[float, float], ...]  # starts now, one orbit
-    marks: tuple[int, ...]          # indexes into ``ahead``: every 15 minutes, for the direction arrows
+    marks: tuple[int, ...]          # indexes into ``ahead``: every 15 minutes (slow orbits: 6 per orbit), for the direction arrows
 
 
 @dataclass(frozen=True)
@@ -184,7 +184,7 @@ def _track(facts: Any, sat: Sat | None, now: float) -> Track | None:
 
     here = (sat.lat, sat.lon)
     ahead = [here] + take(cut, last)
-    every = max(1, round(900.0 / step))
+    every = max(1, round(max(900.0, period / 6.5) / step))      # a slow (navigation, geostationary) orbit: 6 or 7
     # anchored to the orbit, not to "now", so the arrows move with the points
     marks = tuple(i for i in range(1, len(ahead) - 1) if (cut + i - 1) % every == 0 and i * step >= 600)
     return Track(sat.norad, sat.name, int(period), tuple(take(first, cut) + [here]), tuple(ahead), marks)

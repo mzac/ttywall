@@ -151,6 +151,7 @@ def sky(c: wx.C, cx: float, cy: float, r: float, m: SM.Model, labels: bool = Tru
         return pts
 
     cur, nxt = m.cur, m.nxt
+    tilde = "~" if m.stale is not None else ""
     for p in m.passes:
         if p.live and p is not cur:
             draw_arc(p, ARC_OTHER, 2.2 * k)
@@ -223,7 +224,7 @@ def sky(c: wx.C, cx: float, cy: float, r: float, m: SM.Model, labels: bool = Tru
                         px -= math.sin(math.radians(az)) * w / 2
                         out.append((px - w / 2, py - 10 * k))
                 return out
-            small_label(f"{word} {when}", 16 * k, wx.SOFT, rim)
+            small_label(f"{word} {tilde}{when}", 16 * k, wx.SOFT, rim)
         if peak is not None and peak < len(cur_pts):
             px, py = cur_pts[peak]
             small_label(f"max {cur.max_el}°", 17 * k, wx.TXT, lambda w: around(px, py, w, 17 * k, 13 * k, True))
@@ -239,14 +240,14 @@ def sky(c: wx.C, cx: float, cy: float, r: float, m: SM.Model, labels: bool = Tru
                 px, py = next_pts[i]
                 out += [(px + 14 * k, py - 9 * k), (px - 14 * k - w, py - 9 * k)]
             return out
-        small_label(P.fit(c, f"next: {nxt.name} {nxt.rise}", 15 * k, r * 1.2), 15 * k, wx.LABEL, beside, strict=True)
+        small_label(P.fit(c, f"next: {nxt.name} {tilde}{nxt.rise}", 15 * k, r * 1.2), 15 * k, wx.LABEL, beside, strict=True)
     if not ups:
         big = "Nothing above the horizon"
         half = c.tw(big, 26 * k) / 2 + 14 * k
         c.rect(cx - half, cy - 52 * k, 2 * half, 82 * k, PLOT_BG, r=10 * k)
         c.text(cx, cy - 20 * k, big, 26 * k, wx.LABEL, anchor="ms")
         if nxt:
-            c.text(cx, cy + 16 * k, f"next rise {compass(nxt.rise_az)} at {nxt.rise}", 19 * k, wx.DIM, anchor="ms")
+            c.text(cx, cy + 16 * k, f"next rise {compass(nxt.rise_az)} at {tilde}{nxt.rise}", 19 * k, wx.DIM, anchor="ms")
 
 
 # ---------------------------------------------------------------- shared text
@@ -338,7 +339,7 @@ def sky_card(c: wx.C, m: SM.Model) -> None:
         if m.cur and s and s.az is not None:
             line = f"az {s.az}°   el {s.el}°   {s.range} km away"
         elif m.cur:
-            line = f"rose {compass(hero.rise_az)} at {hero.rise}   sets {compass(hero.set_az)}"
+            line = f"rose {compass(hero.rise_az)} at {tilde}{hero.rise}   sets {compass(hero.set_az)}"
         else:
             line = (f"rises {compass(hero.rise_az)} at {tilde}{hero.rise}   max {hero.max_el}°   "
                     f"sets {compass(hero.set_az)}")
@@ -521,7 +522,8 @@ def map_card(c: wx.C, m: SM.Model, y: int, h: int) -> None:
         legend.append(("path", f"{track.name}: path of the next orbit ({track.period / 60:.0f} min)"))
         for i in track.marks:
             a, b = wm.xy(*track.ahead[i]), wm.xy(*track.ahead[i + 1])
-            if 0 < math.hypot(b[0] - a[0], b[1] - a[1]) < mw / 4 and wm.inside(*track.ahead[i], 12):
+            # no arrows where the satellite hardly moves on the map (geostationary)
+            if 3 < math.hypot(b[0] - a[0], b[1] - a[1]) < mw / 4 and wm.inside(*track.ahead[i], 12):
                 P.arrow_head(c, b[0], b[1], math.degrees(math.atan2(b[0] - a[0], -(b[1] - a[1]))), 15, PATH)
     if hero:
         wm.track(footprint(hero.lat, hero.lon, hero.alt), wx.mix(PATH, wx.CARD, 0.25), 1.6, dash=(8, 6))
@@ -621,7 +623,7 @@ def _strip(m: SM.Model) -> str:
     for s in [s for s in m.sats if s.above][:3]:
         out += f"   {s.name} az {s.az:03d} el {s.el:02d} {s.range} km"
     if m.nxt:
-        out += f"   NEXT {m.nxt.name} {m.nxt.rise} max {m.nxt.max_el}"
+        out += f"   NEXT {m.nxt.name} {'~' if m.stale is not None else ''}{m.nxt.rise} max {m.nxt.max_el}"
     return out
 
 
@@ -708,13 +710,11 @@ class SatellitesScene(P.PageScene):
         oy = (h - max(1, round(wx.REF_H * s))) // 2
         ss = 3 if s <= 1.01 else 2
         out = Image.new("RGB", self.size, wx.BG)
-        sky_drawn = False
         for name, rect, key, draw in self.parts(model):
             x, y, rw, rh = rect
             x0, y0, x1, y1 = round(x * s), round(y * s), round((x + rw) * s), round((y + rh) * s)
             hit = self._parts.get(name)
             full = (key, bar)
-            sky_drawn = sky_drawn or name == "sky" and (hit is None or hit[0] != full)
             if hit is None or hit[0] != full:
                 try:
                     c = wx.C(scale=s * ss / wx.SS, origin=(x, y), size=(rw, rh), bg=wx.BG)

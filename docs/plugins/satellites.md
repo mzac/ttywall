@@ -117,7 +117,7 @@ Facts (for value widgets and rules): `tracked`, `above` (satellites above your h
 `rise`, `peak`, `set` as epoch seconds, `max_el`, `rise_az`, `peak_az`, `set_az`, `visible`, `arc`),
 `elements_age_days`, `elements_fetched`, `no_location`, `tracks` (per satellite, for the world map: the sub-satellite
 points `[lat, lon]` from 25 minutes back to one orbit ahead, with `t0`, `step` and `period` in seconds; the first 100
-satellites), `min_elevation`, `hours`, `max_passes`, `stale_days`, and after a failed refresh `refresh_error`,
+satellites and those of `passes`), `min_elevation`, `hours`, `max_passes`, `stale_days`, and after a failed refresh `refresh_error`,
 `refresh_tried`, `refresh_retry_s`.
 
 Not built yet: magnitudes and Space-Track.
@@ -152,7 +152,8 @@ a problem).
   visible pass. With element sets older than `stale_days` a banner says so and the times carry a `~`.
 - **Map**: where the satellites are, the next orbit of the one the page is about, the area that can see it now (a circle
   around the satellite, from its altitude) and day, twilight and night from the clock. **Your position is never drawn.**
-  The map and the orbit path use public data only (element sets and the time).
+  The map and the orbit path use public data only (element sets and the time). The sky plot and the pass times are as
+  seen from you, so they tell the area you are in ([location](#your-location-secret)): think of who can see the screen.
 
 A source that does not exist, is of another kind, or is not fresh says so: no positions or passes are shown then. A page
 without `boxes` shows the `sky`, `passes` and `tiles` widgets as its text version (text displays, the mirror, `/view`).

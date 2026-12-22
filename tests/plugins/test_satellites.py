@@ -426,3 +426,14 @@ async def test_ground_track_is_published_and_owes_nothing_to_the_observer(cs):
     lat, lon = orb.fix(s, row["t0"] + 3 * row["step"], None).lat, orb.fix(s, row["t0"] + 3 * row["step"], None).lon
     assert row["points"][3] == [round(lat, 1), round(lon, 1)]
     assert a.facts["hours"] == 24 and a.facts["min_elevation"] == 10 and a.facts["stale_days"] == 7
+
+
+async def test_the_satellites_of_listed_passes_have_a_track_beyond_the_limit(cs, monkeypatch):
+    """With more satellites than ``TRACK_MAX`` the map still has the path of the one it follows."""
+    import ttywall.plugins.satellites as mod
+
+    monkeypatch.setattr(mod, "TRACK_MAX", 0)
+    snap = await poll(cs)
+    assert snap.facts["passes"]
+    assert {t["norad"] for t in snap.facts["tracks"]} == {p["norad"] for p in snap.facts["passes"]}
+    assert (await poll(cs, secrets={})).facts["tracks"] == []

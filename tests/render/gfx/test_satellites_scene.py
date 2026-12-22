@@ -53,6 +53,25 @@ def test_nothing_current_is_shown_from_a_source_that_is_not_fresh(state, word, c
     assert "failed:" not in caplog.text and "part failed" not in caplog.text
 
 
+def test_stale_times_on_the_plot_and_strip_are_marked_as_estimates():
+    m = SM.model(view(quiet=True), view(quiet=True).now)
+    assert f"NEXT {m.nxt.name} ~{m.nxt.rise}" in S._strip(m)
+
+
+@pytest.mark.parametrize("motion", [1.0027, 2.005])
+def test_few_arrows_on_a_slow_orbit(motion):
+    from tests.plugins.fakes.celestrak import omm
+    from ttywall.plugins import _orbit as orb
+
+    q = orb.sat_from_omm(omm("EXAMPLE SLOW", 70001, 55.0, 30.0, 40.0, motion))
+    t0, step, pts = orb.ground_track(q, NOW, 600)
+    f = orb.fix(q, NOW, None)
+    v = view(n=1)
+    facts = dict(v.facts, passes=[], sats=[{"norad": 70001, "name": q.name, "lat": f.lat, "lon": f.lon, "alt": 20000}],
+                 tracks=[{"norad": 70001, "period": orb.period_s(q), "t0": t0, "step": step, "points": pts}])
+    assert 4 <= len(SM.model(replace(v, facts=facts), v.now).track.marks) <= 8
+
+
 def test_wrong_source_says_so():
     assert SM.model(None, NOW).state == "source not found"
     v = replace(view(), facts={"departures": 3})
