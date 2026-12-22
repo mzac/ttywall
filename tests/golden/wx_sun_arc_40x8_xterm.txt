@@ -1,7 +1,7 @@
 rise 02:00   set 15:00                  
 daylight 13 h 00 min  day               
 02:00 ------------@--------------- 15:00
-moon First quarter 50%                  
+moon First quarter 45%                  
                                         
                                         
                                         

@@ -13,13 +13,13 @@ Use it on a ``wxcanvas.C`` canvas, in reference units::
 The land of one size is made once; the night shading once per five minutes."""
 from __future__ import annotations
 
-import math
 import threading
 from functools import lru_cache
 from typing import NamedTuple, Sequence
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+from ttywall.core.astro import sun_altitude, sun_point
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.gfx.map import world
@@ -46,26 +46,6 @@ TONES_GREYLINE = Tones(((40, 60, 92), (84, 108, 144)), ((50, 40, 70), (86, 72, 1
 TWILIGHT_DEG = -6.0
 NIGHT_STEP = 300                    # seconds between two night shadings (the terminator moves 0.25 degree a minute)
 _lock = threading.Lock()            # several displays draw in their own threads: build the shared parts once
-
-
-def sun_point(when: float) -> tuple[float, float]:
-    """``(lat, lon)`` in degrees over which the sun stands at ``when`` (epoch seconds; good to about 0.1 degree)."""
-    n = when / 86400.0 + 2440587.5 - 2451545.0
-    mean = math.radians((280.460 + 0.9856474 * n) % 360)
-    g = math.radians((357.528 + 0.9856003 * n) % 360)
-    lam = mean + math.radians(1.915) * math.sin(g) + math.radians(0.020) * math.sin(2 * g)
-    eps = math.radians(23.439 - 0.0000004 * n)
-    dec = math.asin(math.sin(eps) * math.sin(lam))
-    ra = math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam))
-    gmst = math.radians((280.46061837 + 360.98564736629 * n) % 360)
-    return math.degrees(dec), (math.degrees(ra - gmst) + 180) % 360 - 180
-
-
-def sun_altitude(lat: float, lon: float, sun: tuple[float, float]) -> float:
-    """The sun's altitude (degrees) at a place, for the sub-solar point ``sun``."""
-    la, sl = math.radians(lat), math.radians(sun[0])
-    s = math.sin(la) * math.sin(sl) + math.cos(la) * math.cos(sl) * math.cos(math.radians(lon - sun[1]))
-    return math.degrees(math.asin(max(-1.0, min(1.0, s))))
 
 
 @lru_cache(maxsize=1)

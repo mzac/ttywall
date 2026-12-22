@@ -29,6 +29,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
+from ttywall.core.astro import sun_crossings
 from ttywall.core.wxkinds import WX_KINDS
 from ttywall.core.state import SourceState, SourceView, Store
 from ttywall.plugins import _weather as wx
@@ -572,34 +573,9 @@ def draw_trend(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -
 
 
 def sun_times(lat: float, lon: float, day: date, tz: str) -> tuple[float | None, float | None]:
-    """(sunrise, sunset) as epoch seconds on the civil ``day`` in ``tz`` at a place (the sunrise equation, about a
-    minute accurate); ``None`` for a polar day or night. Pure arithmetic."""
-    try:
-        zone = ZoneInfo(tz)
-    except Exception:  # noqa: BLE001
-        zone = ZoneInfo("UTC")
-    midnight = datetime(day.year, day.month, day.day, tzinfo=zone).timestamp()
-    n = day.toordinal() - date(2000, 1, 1).toordinal() + 1
-    for _ in range(3):
-        js = n - lon / 360.0
-        m = math.radians((357.5291 + 0.98560028 * js) % 360)
-        c = 1.9148 * math.sin(m) + 0.02 * math.sin(2 * m) + 0.0003 * math.sin(3 * m)
-        lam = math.radians((math.degrees(m) + c + 180 + 102.9372) % 360)
-        transit = 2451545.0 + js + 0.0053 * math.sin(m) - 0.0069 * math.sin(2 * lam)
-        t_epoch = (transit - 2440587.5) * 86400.0
-        if t_epoch < midnight:
-            n += 1
-        elif t_epoch >= midnight + 86400:
-            n -= 1
-        else:
-            break
-    sin_d = math.sin(lam) * math.sin(math.radians(23.4397))
-    cos_d = math.sqrt(1 - sin_d * sin_d)
-    cos_w = (math.sin(math.radians(-0.833)) - math.sin(math.radians(lat)) * sin_d) / (math.cos(math.radians(lat)) * cos_d)
-    if not -1 <= cos_w <= 1:
-        return None, None
-    w = math.degrees(math.acos(cos_w)) / 360.0
-    return (transit - w - 2440587.5) * 86400.0, (transit + w - 2440587.5) * 86400.0
+    """(sunrise, sunset) as epoch seconds on the civil ``day`` in ``tz`` at a place; ``None`` for a polar day or
+    night (``core.astro``)."""
+    return sun_crossings(lat, lon, day, tz)
 
 
 def parse_time(v: Any, day: date, tz: str) -> float | None:
