@@ -637,3 +637,58 @@ def test_custom_layout_place_button_boxes_make_room_live(base):
                 assert errors == [], errors
         finally:
             br.close()
+
+
+def test_smooth_video_checkbox(base):
+    """#283: the "smooth video" checkbox sets graphics.video, opens intervals down to 0.1 s, needs exactly one camera."""
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            for size in (DESKTOP, PHONE):
+                name = f"video{size['width']}"
+                pg = br.new_context(viewport=size).new_page()
+                errors = []
+                pg.on("pageerror", lambda e: errors.append(str(e)))
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", PW)
+                pg.keyboard.press("Enter")
+                pg.wait_for_url(lambda u: not u.endswith("/login"))
+                pg.goto(base + "displays#pages")
+                pg.click("#page-newcam")
+                pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+                pg.fill("#page-id", name)
+                page_iv = "[aria-label='seconds between pictures']"
+                pg.check("[aria-label='use camera Porch']")
+                pg.check("[aria-label='use camera Garage']")
+                pg.locator("#pe-camform li.cam-sel").nth(0).locator("summary").click()
+                cam_iv = "[aria-label='interval of Porch']"
+                assert pg.get_attribute(page_iv, "min") == "0.5" and pg.get_attribute(cam_iv, "min") == "0.5"
+                pg.check("[aria-label='smooth video']")
+                # the page's and the cameras' own interval fields follow; the open settings stay open
+                assert pg.get_attribute(page_iv, "min") == "0.1" and pg.get_attribute(page_iv, "step") == "0.1"
+                assert pg.get_attribute(cam_iv, "min") == "0.1" and pg.is_visible(cam_iv)
+                pg.fill(page_iv, "0.2")
+                # two cameras: refused in the editor, nothing saved
+                pg.click("#page-apply")
+                pg.wait_for_function("() => document.body.innerText.includes('smooth video needs exactly one camera')")
+                assert not pg.locator("#page-id:disabled").count()
+                shot(pg, f"camera-video-two-{size['width']}")
+                pg.click("[aria-label='remove Garage']")
+                pg.click("#page-apply")
+                pg.wait_for_selector("#page-id:disabled")
+                pg.click("#page-cancel")
+                pg.goto(base + "displays#pages")
+                pg.click(f"#pages tr[data-id='{name}'] button:has-text('Edit')")
+                pg.wait_for_selector("#pe-camform li.cam-sel")
+                assert pg.is_checked("[aria-label='smooth video']")
+                assert pg.input_value(page_iv) == "0.2" and pg.get_attribute(page_iv, "min") == "0.1"
+                pg.locator("[aria-label='smooth video']").scroll_into_view_if_needed()
+                shot(pg, f"camera-video-{size['width']}")
+                # unticking it puts the limits back (the server refuses 0.2 s without video)
+                pg.uncheck("[aria-label='smooth video']")
+                assert pg.get_attribute(page_iv, "min") == "0.5"
+                pg.click("#page-apply")
+                pg.wait_for_function("() => document.body.innerText.includes(\"needs 'video: true'\")")
+                assert errors == [], errors
+        finally:
+            br.close()

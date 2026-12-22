@@ -604,7 +604,10 @@
     dom.interval = el('input', { type: 'number', min: 0.5, max: 3600, step: 0.5, 'aria-label': 'seconds between pictures', placeholder: '2' });
     dom.captions = el('input', { type: 'checkbox', 'aria-label': 'captions' }); dom.captions.checked = true;
     dom.sharpen = el('input', { type: 'checkbox', 'aria-label': 'sharpen' });
-    [dom.fit, dom.interval, dom.captions, dom.sharpen].forEach(function (n) { n.addEventListener('input', changed); n.addEventListener('change', changed); });
+    dom.video = el('input', { type: 'checkbox', 'aria-label': 'smooth video' });
+    dom.video.addEventListener('change', function () { pageGfx.video = dom.video.checked; setIntervalLimits(); drawSelected(); });  // the cameras' own interval fields follow
+    function setIntervalLimits() { var v = dom.video.checked; dom.interval.min = v ? '0.1' : '0.5'; dom.interval.step = v ? '0.1' : '0.5'; }
+    [dom.fit, dom.interval, dom.captions, dom.sharpen, dom.video].forEach(function (n) { n.addEventListener('input', changed); n.addEventListener('change', changed); });
     dom.layout.addEventListener('change', function () { layoutChanged(); changed(); });
     dom.gc = el('input', { type: 'number', min: 1, max: GRID_MAX, step: 1, 'aria-label': 'camera grid columns', 'data-nodirty': true });
     dom.gr = el('input', { type: 'number', min: 1, max: GRID_MAX, step: 1, 'aria-label': 'camera grid rows', 'data-nodirty': true });
@@ -646,7 +649,8 @@
     root.appendChild(el('p', { 'class': 'dim pe-help', text: 'Pictures are fetched only while a display shows them, and are never sent to the browser: the preview draws labelled tiles. Use "Show on display" to check the framing on the real screen.' }));
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Page' }), el('p', { 'class': 'actions' }, [
       field('Layout', dom.layout), field('Fit', dom.fit), field('Interval (s)', dom.interval),
-      el('label', {}, [dom.captions, ' captions']), el('label', {}, [dom.sharpen, ' sharpen'])])]));
+      el('label', {}, [dom.captions, ' captions']), el('label', {}, [dom.sharpen, ' sharpen']),
+      el('label', { title: 'One camera only: allows an interval from 0.1 s (up to 10 pictures a second). Raise the display fps and bandwidth to use it.' }, [dom.video, ' smooth video'])])]));
     root.appendChild(dom.custom);
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Available cameras' }), el('p', {}, [fl]), dom.avail]));
     dom.legend = el('legend', { text: 'On this page, in order' });
@@ -689,9 +693,9 @@
         dom.fit.value = pageGfx.fit || 'fit';
         dom.interval.value = pageGfx.interval == null ? '' : pageGfx.interval;
         // #283: a page with video: true (YAML/import) may go down to 0.1 s
-        dom.interval.min = pageGfx.video ? '0.1' : '0.5'; dom.interval.step = pageGfx.video ? '0.1' : '0.5';
+        dom.video.checked = !!pageGfx.video; setIntervalLimits();
         dom.captions.checked = pageGfx.captions !== false; dom.sharpen.checked = !!pageGfx.sharpen;
-        [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen, dom.gc, dom.gr, dom.where, dom.half, fl].forEach(function (n) { n.disabled = locked && n !== fl; });
+        [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen, dom.video, dom.gc, dom.gr, dom.where, dom.half, fl].forEach(function (n) { n.disabled = locked && n !== fl; });
         histButtons();
         now = Date.now() / 1000; showCanvasUi(); drawAll();
         o.api('GET', 'cameras').then(function (d) { listed = d.cameras || []; now = d.now || now; loaded = true; drawAll(); },
@@ -709,6 +713,7 @@
       collect: function () {
         var g = JSON.parse(JSON.stringify(pageGfx)); g.scene = 'cameras';
         if (!sel.length) throw new Error('choose at least one camera for the camera page');
+        if (dom.video.checked && sel.length !== 1) throw new Error('smooth video needs exactly one camera on the page');
         g.cameras = sel.map(entryOf);
         g.layout = dom.layout.value;
         if (isCustom()) g.grid = grid.slice(); else delete g.grid;
@@ -718,6 +723,7 @@
         if (iv === '') delete g.interval; else g.interval = Number(iv);
         opt('captions', dom.captions.checked, true);
         opt('sharpen', dom.sharpen.checked, false);
+        if (dom.video.checked) g.video = true; else delete g.video;
         return g;
       },
     };

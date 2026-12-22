@@ -45,7 +45,7 @@ Camera side: `ffmpeg` already runs as one stream per camera with `fps=1/interval
 
 ## 3. Step 1 (built): `video: true` on a one-camera page
 
-* Page option `graphics.video: true` (YAML or import; the page editor keeps it as an unknown key but has no checkbox):
+* Page option `graphics.video: true` (YAML, import or the "smooth video" checkbox of the camera page editor):
   allows `interval` (page or entry) from **0.1 s** instead of 0.5 s, so 2 to 10 pictures a second. Validated at load
   and on every write (`core/camentry.py`): `video` needs exactly one camera, otherwise the page is refused; without
   `video` an interval below 0.5 is refused (it used to be refused by the schema).
