@@ -1745,3 +1745,30 @@ the `starlink.status` pixel box in `plugins/_starlink_box.py`): options `source`
 `docs/plugins/starlink.md`; a source without the facts `state` and `outages` is reported as not a starlink source. The
 history facts are parallel lists, one entry per poll (failed polls included), placed by `history_at`; a step of more
 than 2.5 `interval`s or a `null` breaks the line.
+
+## 31. Sun and moon (`core/astro.py`, #783)
+
+Standard library only, no I/O, pure functions. Times are epoch seconds, angles degrees, east longitude positive.
+Built-in plugins and the renderer import `ttywall.core.astro`; it is not part of `ttywall.plugin_api`. A caller never
+publishes the position it passes in: facts carry times only.
+
+| Function | Returns |
+|---|---|
+| `sun_times(lat, lon, day, tz)` | `SunTimes(first_light, sunrise, noon, sunset, last_light, day_length)` of the civil `day` in `tz`; first and last light are civil twilight (-6 degrees). Events a day does not have are `None`; `day_length` is 86400 in polar day, 0 in polar night, `None` when only one of sunrise and sunset happens |
+| `sun_crossings(lat, lon, day, tz, altitude=SUNRISE_ALT)` | `(up, down)` for any altitude (`CIVIL_ALT`, `NAUTICAL_ALT`, `ASTRONOMICAL_ALT`), `None` when not crossed |
+| `sun_point(t)`, `sun_altitude(lat, lon, point)` | the sub-solar `(lat, lon)`; the sun's altitude at a place |
+| `sun_minutes(lat, lon, t, tz)` | `(sunrise, sunset, now)` in minutes after local midnight, or `None` |
+| `moon_phase(t)` | `(lit, waxing, name)`; a principal name (`MOON_NAMES`) covers 22.5 degrees of elongation either side of its instant |
+| `moon_age(t)` | days since the last new moon |
+| `moon_events(t, n=4)` | the next `n` principal phases in time order, `(name from PHASE_EVENTS, epoch)` |
+| `spring_neap(t)` | `SpringNeap(state, to_springs, to_neaps)`: `springs`, `neaps` or `between`, and days to the next of each |
+| `moon_altitude(t, lat, lon)`, `moon_times(lat, lon, midnight)` | geocentric altitude; `(rise, set)` in the 24 h from `midnight`, `None` when not crossed |
+
+`spring_neap` is **phase only**: `springs` within 1.5 days of a new or full moon, `neaps` within 1.5 days of a quarter,
+and `to_springs`/`to_neaps` count to the moon's instants. The local "age of the tide" (the sea lags by one to two days)
+is not modelled; where a tide table is at hand, its range is the better answer.
+
+Accuracy against U.S. Naval Observatory values (`tests/core/test_astro.py`): phase instants within 10 minutes, lit
+fraction within 1 %, sunrise, sunset, solar noon, civil twilight, moonrise and moonset within 2 minutes (places up to
+80 degrees of latitude). On a day when the sun or moon only skims the horizon a time can be many minutes off, or an
+event appear or vanish. Not for navigation or safety decisions.

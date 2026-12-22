@@ -345,7 +345,8 @@ class WxBox:
     def _sun(self, d: dict, f: Mapping[str, Any], view: SourceView | None) -> None:
         from datetime import datetime, timedelta
 
-        from ttywall.render.gfx.weatherdata import moon_phase, moon_times, zone
+        from ttywall.core.astro import moon_phase, moon_times
+        from ttywall.render.gfx.weatherdata import zone
 
         d.update(rise=None, set=None, now=None, change=None)
         if view is None:

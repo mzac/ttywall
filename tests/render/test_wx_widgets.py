@@ -312,7 +312,7 @@ def test_wind_dir_history_buckets():
 
 
 def test_moon_times_from_facts_or_the_place():
-    from ttywall.render.gfx.weatherdata import moon_times
+    from ttywall.core.astro import moon_times
 
     box = WX.WxBox("sun_arc", {**OPT, "latitude": 52.0, "longitude": 4.0})
     d = box.values(mk().view("wx"))
