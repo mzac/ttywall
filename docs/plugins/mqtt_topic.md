@@ -83,6 +83,7 @@ condition_code station/outdoor path=sky
 - A value with a unit needs `unit=`: temperature `C` or `F`; wind `km/h`, `m/s`, `mph`, `kn`; pressure `hPa`, `mbar`,
   `inHg`; rain `mm`, `in`; distance `km`, `mi`. All lines of one kind must use the same unit. Nothing is converted
   except by your `scale` (a pressure in Pa: `scale=0.01 unit=hPa`).
+- Times (`observed_ts`, `sunrise_ts`, ...) are epoch seconds; for a topic in milliseconds use `scale=0.001`.
 - `condition_code` takes a contract code, a WMO weather code (a number) or a Home Assistant weather state.
 - A field is left blank until its topic has sent a value that fits, and again after `stale` / `stale_after` seconds
   without a message. With neither (the default) the last value stays, so set `stale` for a sensor that can die.
@@ -132,6 +133,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | `list` | One row per topic: name, value, state, age; worst first. Renders from 40x8 |
 | `tile` | KPI blocks, one per topic, with a trend line. Box option `topic: <name or topic>` shows one |
 | `big` | One value in big digits: box option `topic`, else the worst topic |
+| `station_plot`, `metar_line`, `wind_components` | With the `weather` option: the professional weather panels, see [docs/weather-pro.md](../weather-pro.md) |
 
 ## Request rate
 

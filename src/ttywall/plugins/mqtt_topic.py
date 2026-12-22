@@ -120,7 +120,8 @@ def _walk(doc: Any, path: list[str | int]) -> Any:
 _NOT_MAPPABLE = {"wind_dir_hist", "wind_dir_hist16", "wind_dir_bands", "lightning_band_edges", "lightning_bands",
                  "strikes", "hourly", "daily", "temp_high_time", "temp_low_time", "history_long_hours"}
 WEATHER_FIELDS = frozenset(n for n in wx.FIELDS if n not in _NOT_MAPPABLE and "_history" not in n)
-_TEXT_FIELDS = {"condition", "condition_code", "aqi_scale"}
+_TIME_FIELDS = {"observed_ts", "lightning_time", "sunrise_ts", "sunset_ts"}
+_MAX_EPOCH = 1e11    # seconds; above it a topic sends milliseconds (needs scale=0.001), which no clock can show
 _WEATHER_OPTIONS = ("path", "regex", "unit", "scale", "decimals", "stale")
 # unit fact -> accepted spelling (lower case, no degree sign) -> what the weather widgets read
 _UNITS = {"temp_unit": {"c": "C", "f": "F"},
@@ -137,7 +138,7 @@ def parse_weather(lines: Any) -> list[dict[str, Any]]:
     units: dict[str, str] = {}
     for n, line in enumerate((str(x) for x in (lines or []) if str(x).strip()), 1):
         where = f"option weather, line {n}"
-        head, _, rest = line.strip().partition(" ")
+        head, rest = (line.split(None, 1) + [""])[:2]
         if head not in WEATHER_FIELDS:
             raise ValueError(f"{where}: starts with a weather field name such as temperature, humidity or wind")
         if any(r["field"] == head for r in out):
@@ -214,6 +215,8 @@ class WeatherValues:
                 value = None
             else:
                 value = num * r.get("scale", 1.0)
+                if not math.isfinite(value) or (field in _TIME_FIELDS and not 0 < value < _MAX_EPOCH):
+                    continue
                 value = round(value, r["decimals"] if "decimals" in r else 4)
             if value is None:
                 continue

@@ -237,6 +237,18 @@ def test_mqtt_weather_mapping():
     assert h["condition_code"] == "partly_cloudy" and "observed_ts" not in h   # a retained value's age is unknown
 
 
+def test_mqtt_weather_unusable_numbers_stay_blank():
+    """Milliseconds as an epoch time or an overflowing scale would break the widgets: blank instead."""
+    from ttywall.plugins.mqtt_topic import WeatherValues, parse_weather
+
+    w = WeatherValues(parse_weather(["observed_ts s/t path=ts", "sunrise_ts\ts/t path=rise scale=0.001",
+                                     "humidity s/h scale=1e300"]), lambda: 1000.0)
+    w.message("s/t", b'{"ts": 1760000000000, "rise": 1760000000000}', True)
+    w.message("s/h", b"1e300", True)
+    f = w.facts(0)
+    assert f == {"sunrise_ts": 1760000000.0}
+
+
 @pytest.mark.parametrize("lines", [
     ["temperature s/t"], ["temperature s/t unit=K"], ["nonsense s/t"], ["hourly s/t"], ["temperature_history s/t"],
     ["temperature s/+ unit=C"], ["temperature s/t unit=C warn=3"], ["humidity s/t", "humidity s/u"],
