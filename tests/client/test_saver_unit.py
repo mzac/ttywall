@@ -287,3 +287,13 @@ def test_wireframe_shows_only_finished_lines(tt, tmp_path):
         now[0] += 0.033
         saver.frame()
         assert writes and max(writes.values()) == 1
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_the_red_palette_draws_only_red(tt, tmp_path, style):
+    """#799: the client draws with nothing but the 16 colours it was sent, so the night look holds for its savers."""
+    from ttywall.render.themes import BUILTIN
+
+    _, fb, path, _ = run(tt, tmp_path, style, colours=list(BUILTIN["red"].palette), crit=1, other=1)
+    seen = {int.from_bytes(p, "little") for row in pixels(fb, path) for p in row}
+    assert max(seen) > 0 and not any(v & 0x07FF for v in seen)          # rgb565: no green, no blue

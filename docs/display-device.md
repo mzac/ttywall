@@ -690,6 +690,7 @@ schedules:
   palette changed. Series that a page tells apart by colour get a second cue (the house line of the energy chart is dashed),
   and the radar does not colour by altitude while the look is on. On graphics pages the alert border is solid for a
   critical problem and dashed for anything less, since both are the same red.
+- **Screensavers** follow both settings, also those the client draws itself: it uses only the colours the server sends.
 - **Not covered**: the client's own screens (disconnected, pairing), the console before the client starts, and a device
   running kmscon (no palette escape, so text keeps its colours; graphics pages are not available there either).
 - **It is not the backlight.** An LCD leaks light at any colour, black included. For real dark adaptation, a red film over
