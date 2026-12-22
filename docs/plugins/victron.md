@@ -10,9 +10,9 @@ The client cannot build any other request, so it cannot switch a relay or change
 
 ## The account to create
 
-No account: Modbus TCP has no users. Turn on **Modbus TCP** at the GX device (Settings > Services; where your firmware offers a read-only mode, choose
-it). Modbus TCP has no login and no encryption: anyone on that network can reach it, so keep the GX device on your own
-network.
+No account: Modbus TCP has no users. Turn on **Modbus TCP** at the GX device (Settings > Services; where your firmware
+offers a read-only mode, choose it). It has no login and no encryption: anyone on that network can reach it, so keep
+the GX device on your own network.
 
 ```yaml
 sources:
@@ -35,6 +35,7 @@ The registers are those of `com.victronenergy.system` (unit id 100) in Victron's
 
 - A system without a battery reads 0 V, and then no battery values are shown.
 - The GX device reads 0 for many values it does not have: a system without solar shows `SOLAR 0W`.
+  A battery whose monitor gives no state of charge reads 0 % and is a problem: set both battery levels to 0 there.
 - The 16-bit grid registers are used (all firmware versions have them): a phase beyond 32.7 kW is not shown right.
 - There are no daily energy counters in this register set, so `today` stays empty.
 

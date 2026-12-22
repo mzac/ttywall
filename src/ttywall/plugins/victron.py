@@ -23,7 +23,13 @@ TIMEOUT_S = 10.0
 
 
 def u16(v: int) -> float | None:
+    """Unsigned register; 0xFFFF = no value."""
     return None if v == 0xFFFF else float(v)
+
+
+def power(v: int) -> float | None:
+    """Unsigned power register. A few negative watts (an inverter at night) wrap around to about 65 kW: they are 0."""
+    return 0.0 if 0xFF00 <= v < 0xFFFF else u16(v)
 
 
 def s16(v: int) -> float | None:
@@ -109,8 +115,8 @@ class VictronPlugin(Plugin):
         return self._build(ctx, {AC[0] + i: v for i, v in enumerate(ac)} | {DC[0] + i: v for i, v in enumerate(dc)})
 
     def _build(self, ctx: Context, reg: Mapping[int, int]) -> Snapshot:
-        pv = total([u16(reg[a]) for a in (*range(808, 817), 850)])
-        load = total([u16(reg[a]) for a in range(817, 820)])
+        pv = total([power(reg[a]) for a in (*range(808, 817), 850)])
+        load = total([power(reg[a]) for a in range(817, 820)])
         grid = total([s16(reg[a]) for a in range(820, 823)])
         battery = soc = None
         if u16(reg[840]):   # a system without a battery reads 0 V, and 0 % must not pass as an empty battery

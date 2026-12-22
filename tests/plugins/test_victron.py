@@ -121,6 +121,12 @@ async def test_missing_values(gx):
         await poll(gx)
 
 
+async def test_small_negative_power_does_not_wrap_around(gx):
+    gx.regs.update({808: 0x10000 - 3, 811: 0, 812: 0, 850: 0, 818: 0x10000 - 12})
+    f = (await poll(gx)).facts
+    assert f["pv_w"] == 0.0 and f["load_w"] == 900.0
+
+
 async def test_failures_and_recovery(gx, monkeypatch):
     gx.exception = 2
     with pytest.raises(ValueError, match="exception 2"):

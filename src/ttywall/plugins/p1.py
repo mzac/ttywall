@@ -78,7 +78,7 @@ class P1Plugin(Plugin):
     category = "home"
     summary = "Grid import and export from a smart meter's P1 port, over a serial-to-network bridge."
     keywords = ("dsmr", "smart meter", "slimme meter", "ser2net", "grid", "electricity", "power")
-    default_interval = 10.0
+    default_interval = 15.0   # plus the wait for a telegram (up to 20 s on DSMR 4): must stay below 3 intervals
     secrets: dict[str, str] = {}
     config_schema = {
         "type": "object",

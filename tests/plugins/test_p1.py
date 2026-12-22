@@ -49,6 +49,11 @@ def test_checksum_reference_value():
     assert p1.crc16(b"123456789") == 0xBB3D  # CRC-16/ARC check value
 
 
+def test_slow_meter_does_not_turn_stale():
+    # a DSMR 4 telegram comes every 10 s and the first may be cut: a poll takes up to 20 s; stale after 3 intervals
+    assert P1Plugin.default_interval + 20 < 3 * P1Plugin.default_interval
+
+
 async def test_healthy_and_nothing_sent(meter):
     snap = await poll(P1Plugin(), meter)
     f = snap.facts
