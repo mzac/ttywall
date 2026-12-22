@@ -100,6 +100,18 @@ def clean(x: Any, limit: int = 100) -> str:
     return " ".join("".join(ch if ch.isprintable() else " " for ch in str(x or "")[:4 * limit]).split())[:limit]
 
 
+def pass_time(when: datetime, hour_format: str) -> str:
+    """Time of day of a pass, which can be half a day away: with 12 hours it says AM or PM (#782)."""
+    text = clock_text(when, hour_format)
+    return f"{text} {'AM' if when.hour < 12 else 'PM'}" if hour_format == "12h" else text
+
+
+def source_format(view: Any) -> str | None:
+    """The source's option ``time_format``: ``24h`` or ``12h``, None when it leaves that to the page and the server."""
+    v = view.facts.get("time_format") if view is not None else None
+    return v if v in ("24h", "12h") else None
+
+
 def _num(x: Any, default: float | None = None) -> float | None:
     try:
         v = float(x)
@@ -149,7 +161,7 @@ def _pass(r: Any, now: float, tz: Any, hour_format: str) -> Pass | None:
     if rise is None or setting is None or peak is None or setting <= now:
         return None
     try:
-        texts = [clock_text(datetime.fromtimestamp(t, tz), hour_format) for t in (rise, peak, setting)]
+        texts = [pass_time(datetime.fromtimestamp(t, tz), hour_format) for t in (rise, peak, setting)]
     except (OverflowError, OSError, ValueError):
         return None
     arc = tuple((_int(a[0]) % 360, max(0, min(90, _int(a[1])))) for a in r.get("arc") or ()

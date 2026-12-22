@@ -27,7 +27,7 @@ from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, Column, LocationError,
                                      ProblemsWidget, Tile, draw_table, draw_tiles, fmt_age, notice, parse_position,
                                      read_capped, zone)
-from ttywall.plugins._satellites_pixels import PixelSky
+from ttywall.plugins._satellites_pixels import PixelSky, pass_time
 
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 MAX_BYTES = 12_000_000
@@ -59,9 +59,9 @@ def _hms(t: float, now: float) -> str:
     return f"{int(d // 3600)}h{int(d % 3600 // 60):02d}m"
 
 
-def _clock(t: float, tz: str = "UTC") -> str:
-    """Local time of day in the dashboard's zone."""
-    return datetime.fromtimestamp(t, zone(tz)).strftime("%H:%M")
+def _clock(t: float, tz: str = "UTC", twelve: bool = False) -> str:
+    """Local time of day in the dashboard's zone; ``twelve``: 12 hours with AM or PM."""
+    return pass_time(datetime.fromtimestamp(t, zone(tz)), "12h" if twelve else "24h")
 
 
 class SatellitesPlugin(Plugin):
@@ -101,23 +101,26 @@ class SatellitesPlugin(Plugin):
                            "x-ttywall": {"order": 7}},
             "per_satellite": {"type": "integer", "minimum": 1, "maximum": 10, "default": 3, "title": "Passes per satellite",
                               "x-ttywall": {"order": 8}},
+            "time_format": {"enum": ["inherit", "24h", "12h"], "default": "inherit", "title": "Time format",
+                            "description": "Pass times: 24h, or 12h with AM/PM. inherit: the page's own setting or the server's "
+                                           "(text boxes: 24h)", "x-ttywall": {"order": 9}},
             "alert_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "title": "Announce a pass this many minutes ahead",
                               "description": "Unset: passes are facts only and never an item with a severity",
-                              "x-ttywall": {"order": 9, "unit": "min"}},
+                              "x-ttywall": {"order": 10, "unit": "min"}},
             "alert_visible_only": {"type": "boolean", "default": True, "title": "Only visible passes",
-                                   "description": "Dark sky and a sunlit satellite", "x-ttywall": {"order": 10}},
+                                   "description": "Dark sky and a sunlit satellite", "x-ttywall": {"order": 11}},
             "alert_severity": {"enum": ["info", "warn"], "default": "info", "title": "Severity of an announced pass",
-                               "x-ttywall": {"order": 11}},
+                               "x-ttywall": {"order": 12}},
             "refresh_hours": {"type": "number", "minimum": MIN_REFRESH_H, "maximum": 168, "default": 12,
-                              "title": "Fetch element sets every", "x-ttywall": {"order": 12, "unit": "hours", "advanced": True}},
+                              "title": "Fetch element sets every", "x-ttywall": {"order": 13, "unit": "hours", "advanced": True}},
             "stale_days": {"type": "number", "minimum": 1, "maximum": 60, "default": 7, "title": "Element sets are stale after",
                            "description": "Older sets give a warning (the predictions drift)",
-                           "x-ttywall": {"order": 13, "unit": "days", "advanced": True}},
+                           "x-ttywall": {"order": 14, "unit": "days", "advanced": True}},
             "max_objects": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100, "title": "Most satellites tracked",
                             "description": "A group with more (after 'track') is refused rather than cut",
-                            "x-ttywall": {"order": 14, "advanced": True}},
+                            "x-ttywall": {"order": 15, "advanced": True}},
             "celestrak_url": {"type": "string", "format": "uri", "default": "https://celestrak.org", "title": "CelesTrak URL",
-                              "description": "Change only for a mirror or a test server", "x-ttywall": {"order": 15, "advanced": True}},
+                              "description": "Change only for a mirror or a test server", "x-ttywall": {"order": 16, "advanced": True}},
         },
     }
 
@@ -295,6 +298,8 @@ class SatellitesPlugin(Plugin):
         facts["sats"] = sats_fact
         facts["min_elevation"] = min_el
         facts["hours"] = hours
+        if cfg.get("time_format") in ("24h", "12h"):
+            facts["time_format"] = cfg["time_format"]        # how pages and boxes write the pass times (#782)
         facts["max_passes"] = int(cfg.get("max_passes") or 12)
         facts["stale_days"] = float(cfg.get("stale_days") or 7)
         facts["above"] = sum(1 for r in sats_fact if r.get("above"))
@@ -455,11 +460,12 @@ class PassesWidget:
             notice(canvas, view, "no passes in the look-ahead window")
             return
         rows = []
+        twelve = f.get("time_format") == "12h"
         for p in passes[: self.max] if self.max else passes:
             live = p["rise"] <= view.now < p["set"]
             fg = C_GREEN if live else (C_CYAN if p.get("visible") else C_WHITE)
             rows.append((Cell(p["name"], fg, live),
-                         Cell(_clock(p["rise"], view.tz), fg, live),
+                         Cell(_clock(p["rise"], view.tz, twelve), fg, live),
                          Cell("NOW" if live else _hms(p["rise"], view.now), C_YELLOW if live else C_GREY, live),
                          Cell(f"{p['max_el']}\u00b0", fg),
                          Cell(f"{max(1, round((p['set'] - p['rise']) / 60))}m", C_GREY),
@@ -524,7 +530,8 @@ class SkyWidget(PixelSky):
         "labels": {"type": "boolean", "default": True, "title": "Name the satellites"},
         "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
                    "description": "auto: drawn in pixels on graphics displays that support it; off: always text"},
-        "hour_format": {"enum": ["24h", "12h"], "default": "24h", "title": "Hours (picture)"}}}
+        "hour_format": {"enum": ["24h", "12h"], "title": "Hours (picture)",
+                        "description": "Empty: the time format of the source, else 24h"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.labels = bool((options or {}).get("labels", True))

@@ -70,7 +70,8 @@ def test_wifi_password_is_write_only_in_the_editor(base, size, name):  # noqa: F
             pg.wait_for_function("() => document.querySelector('#pe-qr-state').textContent.startsWith('stored')")
             assert pg.input_value("#pe-qr-pw") == "" and pw not in pg.inner_text("#page-form")
             assert "password_secret" in pg.locator("#page-boxes input[aria-label='box options as JSON']").last.input_value()
-            pg.click("#page-form button[type=submit]")
+            with pg.expect_navigation():  # the row may be there already: wait for the reload after the save
+                pg.click("#page-form button[type=submit]")
             pg.wait_for_selector(f"#pages tbody tr:has-text('wifi-{name}')")
             body = pg.evaluate("() => fetch('api/v1/pages').then(r => r.text())")
             assert pw not in body and "password_secret" in body
@@ -89,7 +90,8 @@ def test_wifi_password_is_write_only_in_the_editor(base, size, name):  # noqa: F
             pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('\\u2588')"
                                  " || document.querySelector('#preview').textContent.includes('\\u2580')")
             shot(pg, "qr-wifi-password-" + name)
-            pg.click("#page-form button[type=submit]")
+            with pg.expect_navigation():  # the row may be there already: wait for the reload after the save
+                pg.click("#page-form button[type=submit]")
             pg.wait_for_selector(f"#pages tbody tr:has-text('wifi-{name}')")
             body = pg.evaluate("(id) => fetch('api/v1/pages').then(r => r.text())", f"wifi-{name}")
             assert pw not in body, "password leaked"

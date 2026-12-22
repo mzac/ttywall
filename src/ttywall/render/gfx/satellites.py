@@ -428,8 +428,10 @@ def passes_card(c: wx.C, m: SM.Model, hours: int, h: int) -> None:
             _no_data(c, x + w / 2, (top + y + h) / 2 + 20, "info", "No passes ahead",
                      f"none with a peak of {m.min_el}° or more in the next {m.hours} h", w - 60, 24)
         return
-    nx, lx, lw = x + 22, x + 214, 312
-    cols = {"rise": lx + lw + 108, "in": lx + lw + 222, "max": lx + lw + 304, "path": lx + lw + 330,
+    ampm = 46 if any(p.rise.endswith("M") for p in m.passes) else 0       # "11:12 PM": the lane gives up some width
+    nx, lx, lw = x + 22, x + 214, 312 - ampm
+    r0 = lx + lw + ampm
+    cols = {"rise": r0 + 108, "in": r0 + 222, "max": r0 + 304, "path": r0 + 330,
             "vis": x + w - 22}
     hy = top + 24
     c.caps(nx, hy, "satellite", 12, wx.DIM)

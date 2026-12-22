@@ -447,3 +447,13 @@ def test_parse_observer_grid_square():
         with pytest.raises(LocationError) as e:
             parse_observer(bad)
         assert bad not in str(e.value)
+
+
+def test_pass_times_with_am_and_pm():
+    from datetime import datetime
+
+    from ttywall.render.satmodel import pass_time
+
+    at = [datetime(2026, 1, 1, h, 5) for h in (0, 1, 12, 23)]
+    assert [pass_time(t, "12h") for t in at] == ["12:05 AM", "1:05 AM", "12:05 PM", "11:05 PM"]
+    assert [pass_time(t, "24h") for t in at] == ["00:05", "01:05", "12:05", "23:05"]
