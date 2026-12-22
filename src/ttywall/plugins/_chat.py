@@ -1,4 +1,4 @@
-"""Shared part of the chat feed plugins (``slack``, ``mattermost``; issue #136): the options, the privacy
+"""Shared part of the chat feed plugins (``slack``, ``mattermost``, ``matrix``, ``discord``; issue #136): the options, the privacy
 rules, the message model, items/facts and the ``feed`` and ``channels`` widgets.
 
 Read-only: a subclass only fetches (HTTP ``GET``) and returns messages; nothing is ever posted. Message text is
@@ -45,15 +45,15 @@ class Msg:
     hay: str = ""  # lower case, what the mention words are matched against (memory only); "" = text
 
 
-def parse_channels(lines: Any) -> list[ChannelLine]:
+def parse_channels(lines: Any, id_pattern: re.Pattern[str] = CHANNEL_ID) -> list[ChannelLine]:
     """``ID | title=general show=counts`` per line (the options part is optional)."""
     out: list[ChannelLine] = []
     for n, line in enumerate(lines or [], 1):
         where = f"channels line {n}"
         cid, _, opts = str(line).partition("|")
         cid = cid.strip()
-        if not CHANNEL_ID.match(cid):
-            raise ValueError(f"{where}: expected a channel id (letters, digits, - and _), then optional options")
+        if not id_pattern.fullmatch(cid):
+            raise ValueError(f"{where}: expected a channel id (see the plugin's documentation), then optional options")
         if any(c.id == cid for c in out):
             raise ValueError(f"{where}: channel listed twice")
         o = parse_options(opts, LINE_OPTIONS, where)
@@ -90,14 +90,16 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:24] or "channel"
 
 
-def common_schema(first_order: int = 2) -> dict[str, Any]:
+def common_schema(first_order: int = 2, id_regex: str = r"[A-Za-z0-9_-]{1,40}",
+                  id_name: str = "channel id") -> dict[str, Any]:
+    """``id_regex``: what a service's channel id looks like (no anchors); ``id_name``: what the form calls it."""
     o = first_order
     return {
         "channels": {"type": "array", "minItems": 1, "maxItems": MAX_CHANNELS,
-                     "items": {"type": "string", "pattern": r"^\s*[A-Za-z0-9_-]{1,40}\s*(\|.*)?$"},
+                     "items": {"type": "string", "pattern": rf"^\s*{id_regex}\s*(\|.*)?$"},
                      "title": "Channels",
-                     "description": "Only these are read (nothing else, no direct messages). One per line: channel "
-                                    "id, optionally | title=name show=text/counts (counts: no message text is kept)",
+                     "description": "Only these are read (nothing else, no direct messages). One per line: "
+                                    f"{id_name}, optionally | title=name show=text/counts (counts: no message text is kept)",
                      "x-ttywall": {"order": o}},
         "show": {"enum": list(SHOW), "default": "text", "title": "What to show",
                  "description": "text: messages on the wall (anyone in the room can read them); counts: only "
@@ -131,6 +133,7 @@ class ChatPlugin(Plugin):
     api = 1
     category = "ticketing"
     default_interval = 60.0
+    channel_id = CHANNEL_ID  # what a configured channel id must look like
 
     def __init__(self) -> None:
         self.now = time.time
@@ -151,7 +154,7 @@ class ChatPlugin(Plugin):
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
         try:
-            parse_channels(options.get("channels"))
+            parse_channels(options.get("channels"), cls.channel_id)
         except ValueError as e:
             return ["channels"], str(e)
         for f in ("max_age", "mention_for"):
@@ -167,7 +170,7 @@ class ChatPlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
-        lines = parse_channels(cfg.get("channels"))
+        lines = parse_channels(cfg.get("channels"), self.channel_id)
         if not lines:
             raise ValueError("no channels configured")
         mode = cfg.get("show") or "text"

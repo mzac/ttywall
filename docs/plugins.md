@@ -125,6 +125,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `discord` | [Discord](plugins/discord.md) | Recent messages and mentions of chosen Discord channels (read-only bot). |
 | `freshservice` | [Freshservice / Freshdesk](plugins/freshservice.md) | Open Freshservice or Freshdesk tickets by filter query, read-only. |
 | `gitea` | [Gitea / Forgejo](plugins/gitea.md) | Open issues, pull requests and Actions runs from Gitea or Forgejo (self-hosted, Codeberg). |
 | `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
@@ -132,6 +133,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `jira` | [Jira](plugins/jira.md) | Open Jira and Jira Service Management issues by JQL, with SLA (Cloud and Data Center). |
 | `jsm_ops` | [JSM Operations alerts](plugins/jsm_ops.md) | Open alerts of Jira Service Management Operations (the successor of Opsgenie), read-only. |
 | `linear` | [Linear](plugins/linear.md) | Open issues from Linear, with priority and SLA. |
+| `matrix` | [Matrix](plugins/matrix.md) | Recent messages and mentions of chosen Matrix rooms (read-only account, unencrypted rooms). |
 | `mattermost` | [Mattermost](plugins/mattermost.md) | Recent posts and mentions of chosen Mattermost channels (read-only account). |
 | `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
 | `redmine` | [Redmine](plugins/redmine.md) | Open Redmine issues by filter, read-only. |
