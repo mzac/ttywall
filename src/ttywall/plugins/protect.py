@@ -1,12 +1,14 @@
 """protect plugin: cameras of a UniFi Protect console through its Integration API (docs/plugins/protect.md).
 
 Read-only by construction: every request goes through ``_get``, which can only issue GET and only for the paths in
-``ALLOWED`` (meta/info, the lists of cameras, sensors, lights, locks, chimes and NVRs, one snapshot, one rtsps-stream lookup). The same API has PATCH, PTZ and a POST that creates
+``ALLOWED`` (meta/info, the lists of cameras, sensors, lights, locks, chimes and NVRs, one snapshot, one rtsps-stream lookup) and, for the option `events`, one WebSocket (`WS_ALLOWED`) that is only read: nothing is ever sent on it. The same API has PATCH, PTZ and a POST that creates
 streams; none of them is reachable from here. Checked against Ubiquiti's published OpenAPI document (UniFi Protect
 API 7.2.105); parts that are not in it are marked VERIFY."""
 from __future__ import annotations
 
 import asyncio
+import json
+import math
 import re
 import time
 from typing import Any, Callable
@@ -24,6 +26,15 @@ ALLOWED = (re.compile(r"/v1/meta/info"), re.compile(r"/v1/cameras"), re.compile(
            re.compile(r"/v1/nvrs"), re.compile(r"/v1/locks"), re.compile(r"/v1/chimes"),
            re.compile(rf"/v1/cameras/{_ID}/snapshot"),
            re.compile(rf"/v1/cameras/{_ID}/rtsps-stream"))
+WS_ALLOWED = re.compile(r"/v1/subscribe/events")     # the one WebSocket: read only, nothing is ever sent on it
+EVENT_KEEP = 200            # events kept in memory (never stored); the widget and items show fewer
+EVENT_KINDS = ["ring", "smart", "motion", "sensor"]
+# VERIFY: event type names of the published document (ring, cameraMotion, cameraSmartDetectZone, sensor*)
+EVENT_LABEL = {"ring": "doorbell ring", "cameraMotion": "motion", "sensorMotion": "motion", "lightMotion": "motion",
+               "cameraSmartDetectZone": "detection", "cameraSmartDetectLine": "line crossed",
+               "cameraSmartDetectLoiterZone": "loitering", "sensorWaterLeak": "leak", "sensorTamper": "tamper",
+               "sensorBatteryLow": "battery low", "sensorAlarm": "alarm", "sensorOpened": "opened",
+               "sensorClosed": "closed", "sensorExtremeValues": "extreme value"}
 OFFLINE = {"DISCONNECTED"}
 # A console answers some snapshot requests that arrive together with 500 "Unexpected error" (seen when a camera page
 # starts all its cameras at once); one request at a time per console, and one retry of a 5xx after a short pause.
@@ -51,7 +62,10 @@ def _text(v: Any, n: int = 60) -> str:
 def _when(v: Any) -> float | None:
     """A time from the console as epoch seconds: epoch milliseconds or an ISO 8601 string. VERIFY the format."""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return float(v) / 1000.0 if v > 1e11 else float(v)
+        try:
+            return float(v) / 1000.0 if v > 1e11 else float(v)
+        except OverflowError:
+            return None
     if isinstance(v, str) and v:
         from datetime import datetime, timezone
         try:
@@ -120,6 +134,19 @@ class ProtectPlugin(Plugin):
             "motion_info_minutes": {"type": "integer", "minimum": 0, "maximum": 1440, "default": 0, "title": "Recent motion (minutes)",
                                     "description": "A camera with motion in the last minutes shows as info (when the console reports the time; 0: off)",
                                     "x-ttywall": {"order": 14, "group": "Problems", "advanced": True}},
+            "events": {"type": "boolean", "default": False, "title": "Events",
+                       "description": "Keep a list of recent doorbell rings and detections (reads the console's event WebSocket, read only; VERIFY)",
+                       "x-ttywall": {"order": 16, "group": "Events"}},
+            "event_kinds": {"type": "array", "items": {"type": "string", "enum": EVENT_KINDS}, "uniqueItems": True, "default": ["ring", "smart"],
+                            "title": "Event kinds",
+                            "description": "ring: doorbell; smart: person, vehicle, animal, package; motion; sensor: door, leak, tamper",
+                            "x-ttywall": {"order": 17, "group": "Events"}},
+            "events_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "default": 60, "title": "Event age (minutes)",
+                               "description": "An event is shown for this long",
+                               "x-ttywall": {"order": 18, "group": "Events"}},
+            "events_max": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20, "title": "Events shown",
+                           "description": "At most this many events as items",
+                           "x-ttywall": {"order": 19, "group": "Events", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity overrides",
                          "properties": {
                              "camera_offline": {"enum": SEV_CHOICES, "default": "warn", "title": "Camera offline"},
@@ -130,7 +157,8 @@ class ProtectPlugin(Plugin):
                              "not_recording": {"enum": SEV_CHOICES, "default": "info", "title": "Camera connected but not recording"},
                              "update_available": {"enum": SEV_CHOICES, "default": "info", "title": "Camera firmware update available"},
                              "disk_failed": {"enum": SEV_CHOICES, "default": "crit", "title": "NVR disk failed"},
-                             "lock_jammed": {"enum": SEV_CHOICES, "default": "warn", "title": "Lock jammed"}},
+                             "lock_jammed": {"enum": SEV_CHOICES, "default": "warn", "title": "Lock jammed"},
+                             "event": {"enum": SEV_CHOICES, "default": "info", "title": "Events (rings, detections)"}},
                          "x-ttywall": {"order": 15, "group": "Problems", "advanced": True}},
         },
     }
@@ -140,6 +168,9 @@ class ProtectPlugin(Plugin):
         self._stream_urls: list[str] = []
         self._down_since: dict[str, float] = {}   # key -> when first seen offline (grace period)
         self._snap_lock = asyncio.Lock()     # one snapshot request at a time to this console
+        self._events: dict[str, dict[str, Any]] = {}    # id -> {type, kind, device, at, smart}; memory only
+        self._names: dict[str, str] = {}      # device id -> name, for the events
+        self._wake = asyncio.Event()
 
     # -- requests: GET only, four paths --
 
@@ -398,31 +429,159 @@ class ProtectPlugin(Plugin):
                                                  if isinstance(n.get("storageInfo"), dict) else None))
         return []
 
+    # -- events: a read-only WebSocket (nothing is sent) --
+
+    @staticmethod
+    def _event_kind(etype: str) -> str | None:
+        if etype == "ring":
+            return "ring"
+        if etype.endswith("Motion"):
+            return "motion"
+        if "SmartDetect" in etype:
+            return "smart"
+        if etype.startswith("sensor"):
+            return "sensor"
+        return None
+
+    def _on_event(self, ctx: Context, msg: Any) -> None:
+        """One message of the events stream: {"type": "add"|"update", "item": {...}}. Untrusted input."""
+        item = msg.get("item") if isinstance(msg, dict) else None
+        if not isinstance(item, dict) or item.get("modelKey", "event") != "event":
+            return
+        eid = str(item.get("id", ""))
+        if not re.fullmatch(_ID, eid):
+            return
+        old = self._events.get(eid) or {}       # an update may carry only the changed fields (VERIFY): merge
+        etype = _text(item.get("type"), 40) or old.get("type") or ""
+        kind = self._event_kind(etype)
+        if kind is None or kind not in (ctx.config.get("event_kinds") or ["ring", "smart"]):
+            return
+        device = str(item.get("device") or old.get("device") or "")
+        if not re.fullmatch(_ID, device):
+            return
+        at, now = _when(item.get("start")), self._now()
+        if at is None or not math.isfinite(at) or at > now + 60:     # missing, NaN or in the future: kept, else now
+            at = old.get("at", now)
+        smart = [t for t in (_text(x, 20) for x in (item.get("smartDetectTypes") or []) if isinstance(x, str)) if t][:4] \
+            if isinstance(item.get("smartDetectTypes"), list) else old.get("smart", [])
+        self._events[eid] = {"type": etype, "kind": kind, "device": device, "at": at, "smart": smart}
+        while len(self._events) > EVENT_KEEP:
+            del self._events[min(self._events, key=lambda k: self._events[k]["at"])]
+        self._wake.set()
+
+    async def _read_events(self, ctx: Context) -> None:
+        path = "/v1/subscribe/events"
+        if not WS_ALLOWED.fullmatch(path):
+            raise ValueError("path is not allowed")
+        key = ctx.secret("api_key", required=True)
+        url = str(ctx.config["url"]).rstrip("/") + BASE + path
+        try:
+            ws = await ctx.http().ws_connect(url, headers={"X-API-KEY": key or ""}, heartbeat=30, max_msg_size=262144)
+        except Exception as e:  # noqa: BLE001
+            if getattr(e, "status", None) in (401, 403):
+                raise AuthError("Protect rejected the API key") from None
+            raise ConnectionError(f"Protect event stream unreachable ({type(e).__name__})") from None
+        async with ws:
+            async for m in ws:
+                if m.type.name == "TEXT":
+                    try:
+                        self._on_event(ctx, json.loads(m.data))
+                    except (ValueError, RecursionError, OverflowError, TypeError):    # untrusted input: skip the message
+                        continue
+            raise ConnectionError("the Protect event stream closed")
+
+    def _event_items(self, ctx: Context, facts: dict[str, Any]) -> list[Item]:
+        window = float(ctx.config.get("events_minutes") or 60) * 60
+        now = self._now()
+        for k in [k for k, e in self._events.items() if now - e["at"] > window]:
+            del self._events[k]
+        sev = self._sev(ctx, "event", "info")
+        want = ctx.config.get("event_kinds") or ["ring", "smart"]
+        rows = sorted((e for e in self._events.items() if e[1]["kind"] in want), key=lambda kv: -kv[1]["at"])
+        rows = [r for r in rows if r[1]["device"] in self._names or not ctx.config.get("cameras")]
+        rows = rows[: int(ctx.config.get("events_max") or 20)]
+        facts["events"] = len(rows)
+        items: list[Item] = []
+        for eid, e in rows:
+            cam = self._names.get(e["device"], e["device"])
+            label = ", ".join(e["smart"]) if e["smart"] else EVENT_LABEL.get(e["type"], _text(e["type"], 24).lower() or "event")
+            if e["kind"] == "smart" and e["smart"]:
+                label = "detected " + label
+            facts[f"event/{eid}/type"] = e["type"][:40]
+            facts[f"event/{eid}/camera"] = cam
+            facts[f"event/{eid}/at"] = e["at"]
+            facts[f"event/{eid}/label"] = label
+            items.append(Item(f"event/{eid}", cam, sev, label, e["at"] if sev >= Severity.WARN else None))
+        return items
+
     async def run(self, ctx: Context) -> None:
+        reader = asyncio.create_task(self._read_events(ctx)) if ctx.config.get("events", False) else None
+        try:
+            await self._loop(ctx, reader)
+        finally:
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+
+    async def _poll(self, ctx: Context) -> tuple[list[Item], dict[str, Any]]:
+        """One read of the lists (GET only)."""
+        cams = await self._cameras(ctx)
+        names = {str(c["id"]): _text(c.get("name")) or str(c["id"]) for c in cams}
+        facts: dict[str, Any] = {}
+        items = self._camera_items(ctx, cams, facts)
+        if ctx.config.get("nvr", True):
+            items += await self._nvr_facts(ctx, facts)
+        if ctx.config.get("sensors", True):
+            rows = await self._optional(ctx, "/v1/sensors")
+            if rows is not None:
+                names.update({str(r["id"]): _text(r.get("name")) or str(r["id"]) for r in rows if isinstance(r, dict) and "id" in r})
+                items += self._sensor_items(ctx, rows, facts)   # "Only these cameras" selects cameras, not sensors
+        if ctx.config.get("lights", False):
+            rows = await self._optional(ctx, "/v1/lights")
+            if rows is not None:
+                names.update({str(r["id"]): _text(r.get("name")) or str(r["id"]) for r in rows if isinstance(r, dict) and "id" in r})
+                items += self._light_items(ctx, rows, facts)
+        for opt, path, fn in (("locks", "/v1/locks", self._lock_items), ("chimes", "/v1/chimes", self._chime_items)):
+            if ctx.config.get(opt, False):
+                rows = await self._optional(ctx, path)
+                if rows is not None:
+                    items += fn(ctx, rows, facts)
+        self._names = names
+        seen = {i.key for i in items}
+        for gone_key in [k for k in self._down_since if k not in seen]:   # removed devices start their grace anew
+            del self._down_since[gone_key]
+        return items, facts
+
+    async def _loop(self, ctx: Context, reader: asyncio.Task | None) -> None:
+        if reader is not None:
+            reader.add_done_callback(lambda _t: self._wake.set())    # a dead stream is noticed at once
+        base: tuple[list[Item], dict[str, Any]] = ([], {})
+        next_poll = 0.0
         while True:
-            cams = await self._cameras(ctx)
-            facts: dict[str, Any] = {}
-            items = self._camera_items(ctx, cams, facts)
-            if ctx.config.get("nvr", True):
-                items += await self._nvr_facts(ctx, facts)
-            if ctx.config.get("sensors", True):
-                rows = await self._optional(ctx, "/v1/sensors")
-                if rows is not None:
-                    items += self._sensor_items(ctx, rows, facts)   # "Only these cameras" selects cameras, not sensors
-            if ctx.config.get("lights", False):
-                rows = await self._optional(ctx, "/v1/lights")
-                if rows is not None:
-                    items += self._light_items(ctx, rows, facts)
-            for opt, path, fn in (("locks", "/v1/locks", self._lock_items), ("chimes", "/v1/chimes", self._chime_items)):
-                if ctx.config.get(opt, False):
-                    rows = await self._optional(ctx, path)
-                    if rows is not None:
-                        items += fn(ctx, rows, facts)
-            seen = {i.key for i in items}
-            for gone_key in [k for k in self._down_since if k not in seen]:   # removed devices start their grace anew
-                del self._down_since[gone_key]
+            if reader is not None and reader.done():
+                reader.result()                      # raises: the runtime restarts the source with back-off
+                raise ConnectionError("the Protect event stream ended")
+            if time.monotonic() >= next_poll:
+                base = await self._poll(ctx)
+                next_poll = time.monotonic() + ctx.interval
+            items, facts = list(base[0]), dict(base[1])
+            if reader is not None:
+                items += self._event_items(ctx, facts)
             ctx.publish(Snapshot(items=tuple(items), facts=facts))
-            await asyncio.sleep(ctx.interval)
+            if reader is None:
+                await asyncio.sleep(ctx.interval)
+                continue
+            # a new event publishes at once without reading the lists again (they keep their interval);
+            # events that come together are published together (at most one publish a second for events)
+            self._wake.clear()
+            if reader.done():                # it ended while the lists were read: its wake-up was just cleared
+                continue
+            try:                             # at least once a minute, so old events leave on time
+                await asyncio.wait_for(self._wake.wait(), min(60.0, max(0.0, next_poll - time.monotonic())))
+            except asyncio.TimeoutError:
+                continue
+            if not reader.done():
+                await asyncio.sleep(1.0)
 
     async def test(self, ctx: Context) -> str:
         info = await self._json(ctx, "/v1/meta/info")
@@ -549,6 +708,26 @@ class SensorsWidget:
         draw_table(canvas, (Column("SEV", 4, 10), Column("SENSOR", 8, 9), Column("STATE", 10, 5)), rows)
 
 
+class EventsWidget:
+    """Recent events (doorbell rings, detections), newest first: time, camera, what. Options: ``max``."""
+
+    def __init__(self, options: Any = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        its = [i for i in view.items if i.key.startswith("event/")]
+        its.sort(key=lambda i: -(view.facts.get(f"{i.key}/at") or 0))
+        if self.max:
+            its = its[: self.max]
+        if not its:
+            notice(canvas, view, "no recent events" if view.items or "events" in view.facts else "no data")
+            return
+        rows = [(Cell(fmt_age(max(0.0, view.now - float(view.facts.get(f"{i.key}/at") or view.now))), C_GREY),
+                 Cell(i.title, C_WHITE), Cell(i.detail, SEV_FG.get(i.severity, C_GREY))) for i in its]
+        draw_table(canvas, (Column("AGO", 4, 10), Column("CAMERA", 8, 9), Column("EVENT", 10, 5)), rows)
+
+
 class CamerasWidget:
     """Cameras as a table (state, recording, firmware), worst first. Options: ``max``."""
 
@@ -567,7 +746,8 @@ class CamerasWidget:
         draw_table(canvas, (Column("SEV", 4, 10), Column("CAMERA", 8, 9), Column("STATE", 10, 5)), rows)
 
 
-ProtectPlugin.widgets = {"camera": CameraWidget, "cameras": CamerasWidget, "nvr": NvrWidget, "sensors": SensorsWidget}
+ProtectPlugin.widgets = {"camera": CameraWidget, "cameras": CamerasWidget, "events": EventsWidget, "nvr": NvrWidget, "sensors": SensorsWidget}
 CamerasWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")
 NvrWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 SensorsWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")
+EventsWidget.size_hints = SizeHints((32, 6), (60, 16), None, "both")

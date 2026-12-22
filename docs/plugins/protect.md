@@ -69,6 +69,11 @@ verification off.
 | `severity.update_available` | `ok` / `info` / `warn` / `crit` | `"info"` | **Camera firmware update available.** |
 | `severity.disk_failed` | `ok` / `info` / `warn` / `crit` | `"crit"` | **NVR disk failed.** |
 | `severity.lock_jammed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **Lock jammed.** |
+| `severity.event` | `ok` / `info` / `warn` / `crit` | `"info"` | **Events (rings, detections).** |
+| `events` | boolean | `false` | **Events.** Keep a list of recent doorbell rings and detections (reads the console's event WebSocket, read only; VERIFY) |
+| `event_kinds` | list of text | `["ring", "smart"]` | **Event kinds.** ring: doorbell; smart: person, vehicle, animal, package; motion; sensor: door, leak, tamper |
+| `events_minutes` | integer | `60` | **Event age (minutes).** An event is shown for this long |
+| `events_max` | integer | `20` | **Events shown.** At most this many events as items *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -115,10 +120,19 @@ Locks, chimes, doorbell message, recent motion (#52, all VERIFY, GET only): opti
 `lock/<id>/{name,status,locked}`. Option `chimes` reads `GET .../v1/chimes`: item `chime/<id>` (offline only). The
 message a doorbell shows now (the camera's `lcdMessage`) is the fact `camera/<id>/doorbell_message`; the NVR's default
 message (`doorbellSettings`) is `nvr/doorbell_default_message` (and `nvr/doorbell_custom_messages`, a count). `motion_info_minutes` (default 0 = off) shows a
-camera with `lastMotion` inside that window as info ("motion 2 min ago"). The events list (doorbell rings, detections)
-is only in the console's WebSocket and is not read.
+camera with `lastMotion` inside that window as info ("motion 2 min ago").
 
-Widgets: `cameras` (table of cameras, worst first; option `max`), `nvr` (meters and counts of cameras and sensors that need attention) and `sensors` (sensors and lights, worst
+Events (#52, option `events`, default off, VERIFY): the doorbell rings and detections are only in the console's WebSocket
+(`/proxy/protect/integration/v1/subscribe/events`, header `X-API-KEY`). The plugin opens that one socket, only reads
+from it and never sends a message (a test checks this); the events are kept in memory (never stored) for
+`events_minutes` (default 60), at most `events_max` (default 20) of them are items `event/<id>` (camera name, what:
+"doorbell ring", "detected person", "motion") with `severity.event` (default info), and facts
+`event/<id>/{type,camera,at,label}` and `events` (count). `event_kinds` selects `ring`, `smart` (person, vehicle, animal,
+package), `motion` (camera, sensor and light motion) and `sensor` (default ring and smart). A new event publishes within about a second without reading the lists again (they keep the source's `interval`), an update that carries only the changed fields is merged into the event it names, and old events leave within a minute; a closed socket
+restarts the source with back-off and a rejected key is "auth failed". Camera events of cameras left out by `cameras`
+are dropped. The `events` widget shows them newest first (age, camera, what; option `max`).
+
+Widgets: `events` (recent rings and detections), `cameras` (table of cameras, worst first; option `max`), `nvr` (meters and counts of cameras and sensors that need attention) and `sensors` (sensors and lights, worst
 first; option `max`).
 
 **What the published API does not offer:** recording mode or state, last motion, firmware and update
@@ -128,5 +142,5 @@ for 7.2.105 (the `nvrs` list has only the id, name and doorbell settings). The p
 `cpuTemperature`, `storageUsedPercent`, `storageUsedBytes`/`storageTotalBytes`, `retentionDays`, `disks`, `uptime` on
 the NVR into facts, the `nvr` meters and the health items above **if a console reports them: VERIFY**; otherwise they
 are simply absent. Events (doorbell rings, person/vehicle detections) are only in the
-WebSocket stream of the API, not in a `GET`, so there is no `events` widget. The live sensor leak and tamper flags
-(`isLeakDetected`, `isTampered`) are VERIFY as well. Doorbell, chimes and locks are not read.
+WebSocket stream of the API, not in a `GET`: see option `events`. The live sensor leak and tamper flags
+(`isLeakDetected`, `isTampered`) are VERIFY as well.

@@ -3,6 +3,7 @@ snapshot, rtsps-stream, meta/info. Anything but GET on an allowed path is a viol
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 
 from aiohttp import web
@@ -14,6 +15,7 @@ ALLOWED = [re.compile(p) for p in (r"/proxy/protect/integration/v1/meta/info", r
                                    r"/proxy/protect/integration/v1/sensors", r"/proxy/protect/integration/v1/lights",
                                    r"/proxy/protect/integration/v1/nvrs", r"/proxy/protect/integration/v1/locks",
                                    r"/proxy/protect/integration/v1/chimes",
+                                   r"/proxy/protect/integration/v1/subscribe/events",
                                    r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/snapshot",
                                    r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9_-]+/rtsps-stream")]
 
@@ -37,6 +39,9 @@ class FakeProtect(FakeBase):
                       {"id": "loc0002", "name": "Shed", "state": "CONNECTED", "lockStatus": "JAMMED_WHILE_CLOSING"}]
         self.chimes = [{"id": "chi0001", "name": "Hall chime", "state": "CONNECTED"},
                        {"id": "chi0002", "name": "Upstairs chime", "state": "DISCONNECTED"}]
+        self.ws: list[web.WebSocketResponse] = []
+        self.ws_received: list[str] = []      # anything a client sent on the event socket (must stay empty)
+        self.ws_connects = 0
         self.missing: set[str] = set()     # list paths answered with 404 (an older console)
         self.streams: dict[str, dict] = {}
         self.picture = jpeg(card(320, 180, "P"))
@@ -47,10 +52,29 @@ class FakeProtect(FakeBase):
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and any(p.fullmatch(path) for p in ALLOWED)
 
+    async def push(self, msg: object) -> None:
+        for w in list(self.ws):
+            await w.send_str(msg if isinstance(msg, str) else json.dumps(msg))
+
+    async def drop_ws(self) -> None:
+        for w in list(self.ws):
+            await w.close()
+
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if request.headers.get("X-API-KEY") != self.key:
             return web.json_response({"error": "unauthorized", "name": "UNAUTHORIZED"}, status=401)
         p = request.path.removeprefix("/proxy/protect/integration")
+        if p == "/v1/subscribe/events":
+            w = web.WebSocketResponse()
+            await w.prepare(request)
+            self.ws.append(w)
+            self.ws_connects += 1
+            try:
+                async for m in w:
+                    self.ws_received.append(str(m.data))
+            finally:
+                self.ws.remove(w)
+            return w
         if p == "/v1/meta/info":
             return web.json_response({"applicationVersion": "7.2.105"})
         if p == "/v1/cameras":
