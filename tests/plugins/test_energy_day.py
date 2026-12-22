@@ -74,6 +74,8 @@ def test_bounded_two_days_clock_set_back_and_bad_state():
     assert points(out)[-1][0] <= clock.t
     ctx.saved = json.dumps({"v": 1, "rows": [["x"], [1, 2], None], "since": "never"})
     assert not DayRecorder(clock).attach(ctx, Snapshot(items=[], facts={}), "energy").series
+    ctx.saved = json.dumps({"v": 1, "rows": 5})
+    assert not DayRecorder(clock).attach(ctx, Snapshot(items=[], facts={}), "energy").series
 
 
 def test_outage_since_survives_a_restart():

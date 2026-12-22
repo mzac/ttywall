@@ -41,7 +41,8 @@ class DayRecorder:
         self._rows = {}
         if not isinstance(saved, dict) or saved.get("v") != 1:
             return
-        for r in saved.get("rows") or ():
+        rows = saved.get("rows")
+        for r in rows if isinstance(rows, list) else ():
             if isinstance(r, list) and len(r) == 1 + len(KEYS) and isinstance(r[0], int):
                 self._rows[r[0]] = [_num(v) for v in r[1:]]
         self._since = _num(saved.get("since"))

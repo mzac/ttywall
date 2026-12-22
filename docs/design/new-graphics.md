@@ -1,7 +1,8 @@
 # New graphics pages: design notes
 
 Status: mockups approved 2026-12-22. **Built: Transit** (#742: `render/gfx/transit.py`, with the shared parts in
-`render/gfx/pagekit.py`); Satellites, Energy, HF propagation and Starlink are not built (#743-#746). Five sources that
+`render/gfx/pagekit.py`) **and Energy** (#743: `render/gfx/energy.py`, day history in `plugins/_energy_day.py`; without
+the optional motion); Satellites, HF propagation and Starlink are not built (#744-#746). Five sources that
 had only text widgets get a full-page graphics design (1920x1080), a box version (960x540, a widget on a mixed page)
 and one abnormal state each. All data in the pictures is synthetic. The mockup scripts the notes name (`*.py`,
 `kit.py`) are not in the repository; the pictures and these notes are the reference.
