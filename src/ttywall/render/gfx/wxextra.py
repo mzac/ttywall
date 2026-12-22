@@ -506,3 +506,124 @@ def today_tile(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
         a.text(16, 246, f"sunrise {_hm(d['rise'])}", 26, SC.SUN, "ls")
         a.text(464, 246, f"sunset {_hm(d['set'])}", 26, SC.SUN, "rs")
     return a.done()
+
+
+# ---- set 4 (#565): comfort chart, air quality and pollen ---------------------------------------------------------------
+
+COMFORT_T = (-10.0, 40.0)      # the chart's temperature axis (Celsius, the labels follow the source's unit)
+COMFORT_ZONE = ((18.0, 26.0), (30.0, 60.0))      # temperature and humidity of the comfortable box
+DEW_LINES = ((10.0, "10"), (16.0, "16"), (21.0, "21"))    # dew point curves (Celsius)
+AQ_COLS = ((96, 214, 128), (232, 208, 72), (255, 154, 60), (255, 84, 72), (186, 84, 200), (150, 40, 80))
+POLLEN_COL = (232, 208, 72)
+
+
+def dew_rh(dew_c: float, t_c: float) -> float:
+    """Relative humidity (percent) at air temperature ``t_c`` for the dew point ``dew_c`` (Magnus formula)."""
+    f = lambda t: math.exp(17.62 * t / (243.12 + t))
+    return 100.0 * f(dew_c) / f(t_c)
+
+
+def comfort_chart(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
+    """Temperature against humidity with the comfortable box, dew point curves and a dot for now. ``d``: ``temp`` and
+    ``rh`` (None = no value), ``fahr``, ``unit``, ``dew``, ``word``, ``wcol`` (a tuple), ``feels``."""
+    a = Art(w, h, pal.bg, (480, 260))
+    x0, x1, y0, y1 = 46.0, 330.0, 12.0, 206.0
+    t0, t1 = COMFORT_T
+    fahr = bool(d.get("fahr"))
+
+    def px(c: float) -> float:
+        return x0 + (x1 - x0) * (min(t1, max(t0, c)) - t0) / (t1 - t0)
+
+    def py(rh: float) -> float:
+        return y1 - (y1 - y0) * min(100.0, max(0.0, rh)) / 100.0
+
+    a.rect(x0, y0, x1 - x0, y1 - y0, pal.face, outline=pal.track, width=2)
+    (zt0, zt1), (zh0, zh1) = COMFORT_ZONE
+    a.rect(px(zt0), py(zh1), px(zt1) - px(zt0), py(zh0) - py(zh1), mix((96, 214, 128), pal.bg, 0.78), r=4)
+    for rh in (25, 50, 75):
+        a.line([(x0, py(rh)), (x1, py(rh))], pal.track, 1.5, cap=False)
+        a.text(x0 - 6, py(rh) + 7, str(rh), 20, pal.dim, "rs")
+    for c in (0, 10, 20, 30):
+        lab = f"{c * 9 / 5 + 32:.0f}" if fahr else str(c)
+        a.line([(px(c), y1), (px(c), y1 + 6)], pal.dim, 2, cap=False)
+        a.text(px(c), y1 + 24, lab, 20, pal.dim, "ms")
+    for dc, lab in DEW_LINES:
+        pts = [(px(c), py(dew_rh(dc, c))) for c in [dc + i * 0.5 for i in range(0, int((t1 - dc) * 2) + 1)] if dew_rh(dc, c) <= 100.0]
+        if len(pts) > 1:
+            a.line(pts, mix(pal.dim, pal.bg, 0.3), 1.5, cap=False)
+            a.text(pts[-1][0] - 4, max(y0 + 16, pts[-1][1] - 4), lab, 18, pal.dim, "rs")
+    t, rh = d.get("temp"), d.get("rh")
+    col = tuple(d.get("wcol") or pal.fg) if t is not None and rh is not None else pal.dim
+    if t is not None and rh is not None:
+        c = (t - 32) * 5 / 9 if fahr else t
+        a.line([(px(c), y0), (px(c), y1)], mix(col, pal.bg, 0.55), 1.5, cap=False)
+        a.line([(x0, py(rh)), (x1, py(rh))], mix(col, pal.bg, 0.55), 1.5, cap=False)
+        a.circle(px(c), py(rh), 9, fill=col, outline=pal.bg, width=3)
+    else:
+        a.text((x0 + x1) / 2, (y0 + y1) / 2 + 10, "no data", 30, pal.dim, "ms")
+    a.text(x0, 252, f"°{d.get('unit') or 'C'} across, % humidity up", 20, pal.label, "ls")
+    word = str(d.get("word") or "---")
+    a.text(348, 52, word, a.fit(word, 36, 124, True), col if d.get("word") else pal.dim, "ls", True)
+    tt = "---" if t is None else f"{t:.0f}°"
+    a.text(348, 112, tt, a.fit(tt, 56, 124, True), pal.fg if t is not None else pal.dim, "ls", True)
+    a.text(348, 146, "---" if rh is None else f"{rh:.0f} %", 32, pal.fg if rh is not None else pal.dim, "ls", True)
+    if d.get("dew") is not None:
+        a.text(344, 184, f"dew {d['dew']:.0f}°", 24, pal.label, "ls")
+    if d.get("feels") is not None:
+        a.text(344, 216, f"feels {d['feels']:.0f}°", 24, pal.label, "ls")
+    return a.done()
+
+
+def aq_colour(level: int) -> RGB:
+    return AQ_COLS[max(0, min(len(AQ_COLS) - 1, level))]
+
+
+def air_quality(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
+    """The air quality index on a banded bar with its word, the pollutants (``pm2_5``, ``pm10``, ``ozone``, ``no2``,
+    ``so2``) as small bars against their guideline and, when the source has them, the three pollen groups. ``d``:
+    ``aqi``, ``level`` (0-5), ``word``, ``scale`` (``us``/``eu``), ``edges`` (upper edge of each band, last = scale end),
+    ``gases`` (list of ``(label, value, limit)``), ``pollen`` (list of ``(label, grains, level 0-4)``)."""
+    a = Art(w, h, pal.bg, (480, 260))
+    aqi = d.get("aqi")
+    col = aq_colour(int(d.get("level") or 0)) if aqi is not None else pal.dim
+    a.text(16, 40, "AIR QUALITY", 22, pal.label, "ls", True)
+    a.text(464, 40, str(d.get("scale") or "").upper() + " AQI" if aqi is not None else "", 22, pal.label, "rs")
+    big = "---" if aqi is None else f"{aqi:.0f}"
+    a.text(16, 104, big, 64, col, "ls", True)
+    word = str(d.get("word") or "")
+    a.text(464, 100, word, a.fit(word or "-", 36, 280, True), col, "rs", True)
+    edges = list(d.get("edges") or ())
+    bx0, bx1, by0, by1 = 16.0, 464.0, 118.0, 138.0
+    if edges:
+        top = edges[-1]
+        lo = 0.0
+        for i, e in enumerate(edges):
+            x_a, x_b = bx0 + (bx1 - bx0) * lo / top, bx0 + (bx1 - bx0) * e / top
+            a.rect(x_a + 1, by0, x_b - x_a - 2, by1 - by0, aq_colour(i) if aqi is not None and i == int(d.get("level") or 0) else mix(aq_colour(i), pal.bg, 0.7), r=4)
+            lo = e
+        if aqi is not None:
+            mx = bx0 + (bx1 - bx0) * min(1.0, max(0.0, aqi) / top)
+            a.poly([(mx, by1 + 3), (mx - 8, by1 + 18), (mx + 8, by1 + 18)], pal.fg)
+    gases = list(d.get("gases") or ())
+    pollen = list(d.get("pollen") or ())
+    rows = gases[:5]
+    y = 176.0
+    if rows:
+        cw = 448.0 / len(rows)
+        for i, (lab, val, lim) in enumerate(rows):
+            x = 16 + i * cw
+            frac = 0.0 if val is None or not lim else min(1.0, val / (lim * 2))
+            over = val is not None and lim and val > lim
+            a.text(x, y, lab, 20, pal.label, "ls")
+            a.rect(x, y + 8, cw - 12, 10, pal.track, r=4)
+            if val is not None and frac > 0:
+                a.rect(x, y + 8, max(4.0, (cw - 12) * frac), 10, AQ_COLS[3] if over else AQ_COLS[0], r=4)
+            a.text(x, y + 42, "---" if val is None else num_text(val, 0 if val >= 10 else 1), 24, pal.fg if val is not None else pal.dim, "ls", True)
+    if pollen:
+        cw = 448.0 / len(pollen)
+        for i, (lab, val, lev) in enumerate(pollen):
+            x = 16 + i * cw
+            a.text(x, 254, lab, 20, pal.label, "ls")
+            for k in range(4):
+                a.circle(x + 90 + k * 20, 248, 6, fill=mix(POLLEN_COL, AQ_COLS[3], k / 3.0) if val is not None and k < lev else pal.track)
+    return a.done()

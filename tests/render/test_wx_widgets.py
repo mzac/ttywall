@@ -29,6 +29,8 @@ FACTS = {"wind": 14.2, "wind_gust": 19.1, "wind_lull": 9.0, "wind_dir": 225.0, "
          "history_hours": 6, "lightning_count": 14, "lightning_3h": 31, "lightning_dist": 8, "lightning_age": 3,
          "lightning_bands": [1, 6, 14, 8, 2], "lightning_band_edges": [5, 10, 20, 40], "dist_unit": "km",
          "sunrise_ts": int(T0) - 6 * 3600, "sunset_ts": int(T0) + 7 * 3600, "day_length_change": 2,
+         "aqi": 34, "aqi_scale": "eu", "pm2_5": 9.4, "pm10": 18.2, "ozone": 71, "no2": 12.5, "so2": 3.1,
+         "pollen_tree": 16, "pollen_grass": 55,
          "illuminance": 48000, "cloud_cover": 40, "visibility": 12, "condition_code": "rain", "condition": "Rain",
          "daily": [{"date": f"2026-12-{21 + i}", "high": 24 - i, "low": 13 - i, "pop": [10, 40, 80, 60, 20][i],
                     "code": [0, 2, 61, 95, 3][i]} for i in range(5)]}
@@ -73,7 +75,8 @@ KEEP = {"wind_compass": ("14", "SW"), "thermometer": ("21.4",), "wind_sock": ("1
         "humidity": ("58", "dew"), "rain_gauge": ("12.4", "HEAVY"), "uv_meter": ("UV 7", "HIGH"), "anemometer": ("Bft 3", "Gentle"),
         "wind_rose": ("SE", "samples"), "wind_trace": ("SW", "now"), "lightning": ("14 strikes", "last 8 km"),
         "sun_arc": ("rise", "set"), "forecast_strip": ("Mon", "24/13"),
-        "light_gauge": ("Daylight", "lux"), "sky_strip": ("Scattered", "visibility"), "precip": ("Rain", "mm/h"), "today": ("Today", "high 27")}
+        "light_gauge": ("Daylight", "lux"), "sky_strip": ("Scattered", "visibility"), "precip": ("Rain", "mm/h"), "today": ("Today", "high 27"),
+        "comfort": ("Comfortable", "dew 12"), "air_quality": ("AQI 34", "PM2.5")}
 
 
 @pytest.mark.parametrize("kind", WX_KINDS)
@@ -408,3 +411,59 @@ def test_today_values_and_pictures():
     for kind in ("light_gauge", "sky_strip", "precip", "today"):
         for store in (mk(), Store(clock=FakeClock(T0))):
             assert WX.WxBox(kind, OPT).render_pixels(store.view("wx"), ENV, 480, 260, 0).size == (480, 260)
+
+
+# ---- set 4 (#565) -----------------------------------------------------------------------------------------------
+
+
+def test_comfort_words_and_computed_dew_point():
+    box = WX.WxBox("comfort", OPT)
+    d = box.values(mk().view("wx"))
+    assert (d["word"], d["tone"], d["dew"]) == ("Comfortable", "good", 12.0)
+    assert box.values(mk(temperature=35).view("wx"))["word"] == "Hot"
+    assert box.values(mk(temperature=2, humidity=60).view("wx"))["word"] == "Cold"
+    assert box.values(mk(dew_point=22).view("wx"))["word"] == "Oppressive"
+    assert box.values(mk(humidity=95).view("wx"))["word"] == "Damp"
+    assert box.values(mk(temperature=30, humidity=95, dew_point=None).view("wx"))["word"] == "Oppressive"   # not "Damp"
+    assert box.values(mk(temperature=35, humidity=95).view("wx"))["word"] == "Hot"
+    d = box.values(mk(dew_point=None, temperature=20, humidity=50).view("wx"))
+    assert abs(d["dew"] - 9.3) < 0.2                                       # Magnus
+    d = box.values(mk(temperature=68, humidity=50, dew_point=None, temp_unit="F", feels_like=None).view("wx"))
+    assert d["fahr"] and abs(d["dew"] - 48.7) < 0.5 and d["word"] == "Comfortable"
+    assert box.values(mk(humidity=None).view("wx"))["word"] == ""
+
+
+def test_air_quality_levels_scales_and_pollen():
+    box = WX.WxBox("air_quality", OPT)
+    d = box.values(mk().view("wx"))
+    assert (d["aqi"], d["scale"], d["level"], d["word"]) == (34.0, "eu", 1, "Fair")
+    assert [g[0] for g in d["gases"]] == ["PM2.5", "PM10", "O3", "NO2", "SO2"]
+    assert d["pollen"] == (("tree", 16.0, 2), ("grass", 55.0, 3))
+    d = box.values(mk(aqi=161, aqi_scale="us").view("wx"))
+    assert (d["scale"], d["level"], d["word"]) == ("us", 3, "Unhealthy")
+    d = box.values(mk(aqi=None, pm2_5=None, pm10=None, ozone=None, no2=None, so2=None, pollen_tree=None, pollen_grass=None).view("wx"))
+    assert d["aqi"] is None and d["gases"] == () and d["pollen"] == ()
+    assert "---" in text("air_quality", mk(aqi=None, pm2_5=None, pm10=None, ozone=None, no2=None, so2=None, pollen_tree=None, pollen_grass=None), 40, 6)[1]
+    for kind in ("comfort", "air_quality"):
+        for store in (mk(), Store(clock=FakeClock(T0))):
+            assert WX.WxBox(kind, OPT).render_pixels(store.view("wx"), ENV, 480, 260, 0).size == (480, 260)
+
+
+def test_rose_span_from_the_history_lists():
+    dirs = [270.0] * 36 + [90.0] * 36                                      # 72 points = 12 h (10 minute buckets)
+    over = dict(wind_dir_history_long=dirs, wind_history_long=[10.0] * 72, history_long_hours=12.0, wind_unit="km/h", wind_dir_history=None)
+    d = WX.WxBox("wind_rose", {**OPT, "span": "6h"}).values(mk(**over).view("wx"))
+    assert d["n"] == 36 and d["dom"] == "E" and d["window"] == "last 6 h" and d["banded"]
+    d = WX.WxBox("wind_rose", {**OPT, "span": "1h"}).values(mk(**over).view("wx"))
+    assert d["n"] == 6 and d["window"] == "last 1 h"
+    d = WX.WxBox("wind_rose", {**OPT, "span": "24h"}).values(mk(**over).view("wx"))      # only 12 h kept: says so
+    assert d["n"] == 72 and d["window"] == "last 12.0 h (of 24 h)" and d["share"] == 50
+    d = WX.WxBox("wind_rose", {**OPT, "span": "1h"}).values(mk(wind_dir_history_long=None).view("wx"))   # the short list (6 h, 30 points)
+    assert d["n"] == 5 and d["window"] == "last 1 h"
+    d = WX.WxBox("wind_rose", {**OPT, "span": "6h"}).values(mk(wind_dir_history=None, wind_dir_history_long=None).view("wx"))
+    assert d["petals"] == () and d["window"] == ""
+    d = WX.WxBox("wind_rose", {**OPT, "span": "6h"}).values(mk(**{**over, "wind_history_long": None}).view("wx"))
+    assert not d["banded"] and d["n"] == 36
+    assert WX.WxBox("wind_rose", {**OPT, "span": "6h"}).render_pixels(mk(**over).view("wx"), ENV, 600, 600, 0).size == (600, 600)
+    assert check_pages(_page("wind_rose", {"span": "6h"}).pages, {}, ()) == []
+    assert check_pages(_page("wind_rose", {"span": "2h"}).pages, {}, ())

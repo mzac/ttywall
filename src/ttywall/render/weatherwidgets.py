@@ -138,13 +138,16 @@ WX_SCHEMAS: dict[str, dict[str, Any]] = {
                                   "description": "today's rain at the top of the tube (default: 5, 10, 25 ... by the amount)"}),
     "uv_meter": _wx_schema(),
     "anemometer": _wx_schema(),
-    "wind_rose": _wx_schema(),
+    "wind_rose": _wx_schema(span={"enum": ["10m", "1h", "6h", "24h"], "default": "10m", "title": "Time span",
+                                  "description": "10m: the sample counts of the last 10 minutes. 1h, 6h, 24h: from the direction history"}),
     "wind_trace": _wx_schema(),
     "lightning": _wx_schema(),
     "sun_arc": _wx_schema(**{"latitude": SUN_SCHEMA["properties"]["latitude"], "longitude": SUN_SCHEMA["properties"]["longitude"]}),
     "light_gauge": _wx_schema(),
     "sky_strip": _wx_schema(),
     "precip": _wx_schema(),
+    "comfort": _wx_schema(),
+    "air_quality": _wx_schema(),
     "today": _wx_schema(**{"latitude": SUN_SCHEMA["properties"]["latitude"], "longitude": SUN_SCHEMA["properties"]["longitude"]}),
     "forecast_strip": _wx_schema(**{k: v for k, v in FORECAST_SCHEMA["properties"].items() if k in ("mode", "count", "step")}),
 }
@@ -154,7 +157,8 @@ TITLES = {"wind": "WIND", "trend": "TREND", "suntimes": "SUN", "forecast": "FORE
           "wind_compass": "WIND", "thermometer": "TEMPERATURE", "wind_sock": "WINDSOCK", "barometer": "PRESSURE",
           "humidity": "HUMIDITY", "rain_gauge": "RAIN", "uv_meter": "UV", "anemometer": "ANEMOMETER",
           "wind_rose": "WIND ROSE", "wind_trace": "WIND DIRECTION", "lightning": "LIGHTNING", "sun_arc": "SUN",
-          "forecast_strip": "FORECAST", "light_gauge": "LIGHT", "sky_strip": "SKY", "precip": "PRECIPITATION", "today": "TODAY"}
+          "forecast_strip": "FORECAST", "light_gauge": "LIGHT", "sky_strip": "SKY", "precip": "PRECIPITATION", "today": "TODAY",
+          "comfort": "COMFORT", "air_quality": "AIR QUALITY"}
 
 
 def shown_sources(widget: str, options: Mapping[str, Any] | None) -> set[str]:

@@ -62,7 +62,7 @@ The box border follows the problems of the sources read, like a `value` box.
 
 ## Pixel weather widgets (graphics displays)
 
-Seventeen widgets (eight, plus five of set 2 and four of set 3 below) that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
+Nineteen widgets (eight, plus five of set 2, four of set 3 and two of set 4 below) that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
 and text on text displays, the web mirror and `/view`. They read the [weather data contract](weather-contract.md), so
 any weather source works (`weatherflow`, `weather`, a Home Assistant weather entity); the box says which with
 `source`. Values stay in the source's units: wind labels use its `wind_unit`, the windsock's "fully out at 15 kt" and
@@ -83,7 +83,7 @@ Set 2 (#565) shares the look of the weather scene (the scene's icons, moon and r
 
 | Widget | Picture | Text version | Pixel size (best) |
 |---|---|---|---|
-| `wind_rose` | 16 petals (8 when the source only has `wind_dir_hist`) as long as their share of the last 10 minutes' samples, stacked by speed band in the Beaufort colours (`wind_dir_bands`; one colour without bands), share rings, the dominant direction in the middle, an arrow on the rim at the wind now | `SE 31% of 71 samples`, a row of bars per petal, N/E/S/W | 40x20 cells |
+| `wind_rose` | 16 petals (8 when the source only has `wind_dir_hist`) as long as their share of the last 10 minutes' samples, stacked by speed band in the Beaufort colours (`wind_dir_bands`; one colour without bands), share rings, the dominant direction in the middle, an arrow on the rim at the wind now. Option `span`: `10m` (default), `1h`, `6h` or `24h`; the longer spans count the points of the direction history (`wind_dir_history_long`, 48 h, else `wind_dir_history`; the speed list of the same time gives the bands). A source whose history is shorter shows what it has and says `last 12.0 h (of 24 h)` | `SE 31% of 71 samples`, a row of bars per petal, N/E/S/W | 40x20 cells |
 | `wind_trace` | direction dots over time (north at both ends of the axis) in the Beaufort colour of the speed, the speed as bars under it; reads `wind_dir_history` (the contract's direction list) and `wind_history` | head line, cardinal letters per step, a speed sparkline | 64x18 |
 | `lightning` | distance rings (the source's band edges, else 5/10/20/40 km or 3/6/12/25 mi), each zone shaded by its strikes in the last 3 h, the newest strike's zone outlined in a colour that follows its distance (no bearing is known, so nothing is placed on a side), the count in the last hour, last distance and age | `* 14 strikes/1 h, last 8 km 3 min ago` and a bar per zone | 36x22 |
 | `sun_arc` | horizon, the day's path with the sun disc at its time (dim on the horizon at night), sunrise, sunset, day length and change against yesterday, daylight left, the moon with its phase | the `suntimes` text plus the moon | 50x16 |
@@ -97,6 +97,16 @@ Set 3 (#565) adds four more:
 | `sky_strip` | cloud cover as eight segments (oktas) with its word (Clear, Few clouds, Scattered, Broken, Overcast) and visibility on a log bar with its word (Fog, Poor, Moderate, Good, Excellent), the value in the source's `dist_unit` | the same words and bars | 40x14 |
 | `precip` | the kind of precipitation (rain, drizzle, snow, sleet, hail, rain and hail: the observed `precip_type` fact, such as the Tempest's, else `condition_code`; rain when only the rate or `raining` says so) as a cloud with its particles, the rate with its band; when dry, the next rain of the `hourly` forecast (chance 50 % or more). Rain that starts while the source is shown (a rate above 0 or the Tempest's rain-start event after a dry look) flashes the border and says `RAIN STARTING` for 8 s (two frames a second; off with `motion: off`); a source that is already wet when first shown does not flash | `Rain  9.8 mm/h Heavy`, the next rain | 40x14 |
 | `today` | today at a glance: condition icon, temperature now, high and low (the facts, else the first `daily` entry), chance and amount of rain, sunrise and sunset (facts, else the options `latitude`/`longitude` like `sun_arc`) | four lines | 40x14 |
+
+Set 4 (#565) adds two more and the wind rose's `span` (above):
+
+| Widget | Picture | Text version | Pixel size (best) |
+|---|---|---|---|
+| `comfort` | temperature against humidity: the comfortable box (18-26 degrees C, 30-60 % humidity), dew point curves (10, 16, 21 degrees C) and a dot for now, with the word (Cold, Dry, Comfortable, Fine, Humid, Oppressive, Damp, Hot), temperature, humidity, dew point and feels like. The dew point is worked out when the source has none. The axis follows the source's temperature unit | `Comfortable  21°C 58%`, dew and feels like, a humidity bar | 40x14 |
+| `air_quality` | the air quality index (`aqi`, scale `aqi_scale`: `eu` or `us`) with its word on a banded bar, the particles and gases (`pm2_5`, `pm10`, `ozone`, `no2`, `so2`, ug/m3, bars against the WHO 2021 guideline values 15, 45, 100, 25, 40) and, when the source has them, the three pollen groups (`pollen_tree`, `pollen_grass`, `pollen_weed`, grains/m3) as four dots each (lit from 1, 10, 50 and 200 grains/m3, a generic scale) | `AQI 34 Fair`, the gases, the pollen dots | 40x14 |
+
+`air_quality` needs a source that fills the air facts: the `weather` source with `air_quality: true` (Open-Meteo's air quality
+service; pollen only in Europe). A weather page keeps no Problems box: put these boxes on it like the others.
 
 `sun_arc` takes its times from `sunrise_ts`/`sunset_ts` (or `sunrise`/`sunset`) facts, else from the options `latitude` and
 `longitude`. The moon's rise and set times under the phase come from `moonrise_ts`/`moonset_ts` facts, else are worked out

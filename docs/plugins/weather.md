@@ -23,7 +23,7 @@ sources:
 
 Where you live is private, so the place is a write-only secret like a password: encrypted in the settings store,
 never shown back in the web interface, and not in exports or unencrypted backups. ttywall sends it, rounded to four
-decimals, only to Open-Meteo and (with `alerts: nws`) to NWS, which need it to answer. It is not put in facts, items,
+decimals, only to Open-Meteo (the forecast and, with `air_quality: true`, the air quality service) and (with `alerts: nws`) to NWS, which need it to answer. It is not put in facts, items,
 the screen, logs or error texts: without `name` the place shows as "Weather", never as coordinates. An invalid value
 fails the source with a message that does not quote it. Nothing else is sent but the units, the time zone and the
 number of hours and days.
@@ -39,7 +39,9 @@ number of hours and days.
 | `timezone` | string | `"auto"` | **Time zone.** IANA name such as Europe/Paris, or auto (the place's own zone) |
 | `days` | integer | `7` | **Forecast days.** |
 | `hours` | integer | `24` | **Forecast hours.** |
+| `air_quality` | boolean | `false` | **Air quality and pollen.** Also ask the Open-Meteo air quality service (one more request per poll, the same place) for the air quality index, particles and gases and, in Europe, pollen |
 | `alerts` | `none` / `nws` | `"none"` | **Weather alerts.** nws: active alerts of the US National Weather Service for the place (United States only). Each becomes an item (a problem from warn up) |
+| `aqi_scale` | `eu` / `us` | `"eu"` | **Air quality index.** eu: the European index (0-100 and above). us: the US AQI (0-500) |
 | `alert_severity` | group |  | **NWS severity mapping.** What each NWS severity means here; ok hides that alert *Advanced.* |
 | `alert_severity.extreme` | `ok` / `info` / `warn` / `crit` | `"crit"` | **extreme.** |
 | `alert_severity.severe` | `ok` / `info` / `warn` / `crit` | `"warn"` | **severe.** |
@@ -47,6 +49,7 @@ number of hours and days.
 | `alert_severity.minor` | `ok` / `info` / `warn` / `crit` | `"info"` | **minor.** |
 | `url` | string (uri) | `"https://api.open-meteo.com"` | **Open-Meteo URL.** Only for your own Open-Meteo server *Advanced.* |
 | `nws_url` | string (uri) | `"https://api.weather.gov"` | **NWS URL.** *Advanced.* |
+| `air_url` | string (uri) | `"https://air-quality-api.open-meteo.com"` | **Air quality URL.** Only for your own Open-Meteo server *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -75,6 +78,12 @@ For a weather threshold (frost, heat, wind) use a `rules:` entry or a `value` wi
 `wind_unit`, `rain_unit`, `place`, `observed` (local time of the reading), `alerts` (count, with `alerts: nws`),
 and `hourly` / `daily` (lists for the widgets). The `strip` text is such as `21C Partly cloudy`.
 There are no `latitude`/`longitude` facts: the place stays private.
+
+With `air_quality: true` one more request per poll asks `air-quality-api.open-meteo.com` for the same place and adds
+`aqi` and `aqi_scale` (`eu`, the default, or `us`, option `aqi_scale`), `pm2_5`, `pm10`, `ozone`, `no2`, `so2` (ug/m3) and the
+pollen sums `pollen_tree` (alder, birch, olive), `pollen_grass`, `pollen_weed` (mugwort, ragweed) in grains/m3. Pollen is
+only modelled for Europe; elsewhere those facts are left out. If the air quality service fails the weather stays fresh and
+the fact `air_error` says why. The `air_quality` widget shows them.
 
 ## Widgets
 

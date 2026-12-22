@@ -202,3 +202,24 @@ async def test_location_missing_or_bad_fails_without_quoting_it(wx):
             await poll(wx, location=bad)
         assert "12.5" not in str(e.value) and "95" not in str(e.value)
     assert wx.requests == []
+
+
+async def test_air_quality_is_off_by_default_and_reads_pollen(wx):
+    snap = await poll(wx, air_url=wx.url)
+    assert "aqi" not in snap.facts and not wx.air_queries
+    snap = await poll(wx, air_url=wx.url, air_quality=True)
+    f = snap.facts
+    assert (f["aqi"], f["aqi_scale"], f["pm2_5"], f["pm10"], f["ozone"], f["no2"], f["so2"]) == (34.0, "eu", 9.4, 18.2, 71.0, 12.5, 3.1)
+    assert (f["pollen_tree"], f["pollen_grass"]) == (16.0, 55.0) and "pollen_weed" not in f
+    assert wx.air_queries[0]["current"].startswith("european_aqi,") and set(wx.air_queries[0]) == {"latitude", "longitude", "current"}
+    us = await poll(wx, air_url=wx.url, air_quality=True, aqi_scale="us")
+    assert (us.facts["aqi"], us.facts["aqi_scale"]) == (61.0, "us")
+
+
+async def test_air_quality_failure_keeps_the_weather(wx):
+    wx.air_status = 503
+    snap = await poll(wx, air_url=wx.url, air_quality=True)
+    assert snap.facts["temperature"] == 21.4 and "503" in snap.facts["air_error"] and "aqi" not in snap.facts
+    wx.air_status, wx.air_current = None, {"european_aqi": "x"}
+    snap = await poll(wx, air_url=wx.url, air_quality=True)
+    assert "aqi" not in snap.facts and snap.facts["temperature"] == 21.4

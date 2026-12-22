@@ -498,7 +498,9 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                      ("light_gauge", "Light gauge (daylight, solar radiation)"),
                                      ("sky_strip", "Sky strip (cloud cover, visibility)"),
                                      ("precip", "Precipitation (type, rate, rain starting)"),
-                                     ("today", "Today at a glance (high/low, rain, sun)"))),
+                                     ("today", "Today at a glance (high/low, rain, sun)"),
+                                     ("comfort", "Comfort chart (temperature against humidity, dew point)"),
+                                     ("air_quality", "Air quality and pollen"))),
                                  {"widget": "qr", "source": None, "title": "QR code (Wi-Fi, link, text, contact)",
                                   **PL.size_chars("qr")}]
     for entry in out:  # the core widgets' option schemas (#72); a source widget's own comes from its class below
