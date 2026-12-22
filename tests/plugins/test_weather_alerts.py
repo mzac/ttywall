@@ -73,6 +73,11 @@ async def test_canada_french_update_replacement_and_paging(wx, monkeypatch):
     assert alerts(await poll(wx, alerts="canada"))[0].key == key  # same alert, same key: an ack survives an update
     wx.ca = [ca_alert(1, status="changed_from"), ca_alert(2)]
     assert [i.title for i in alerts(await poll(wx, alerts="canada"))] == ["Synthetic warning 2"]
+    wx.ca = [ca_alert(1, status="changed_from"), ca_alert(2, published="2026-12-17T08:00:00.000Z")]
+    assert len(alerts(await poll(wx, alerts="canada"))) == 2  # an older, unrelated alert hides nothing
+    for pair in (("issued", "ended"), ("ended", "issued")):  # upgraded: both messages carry the same time
+        wx.ca = [ca_alert(1, status=s) for s in pair]
+        assert len(alerts(await poll(wx, alerts="canada"))) == 1
     wx.ca = [ca_alert(1, status="changed_from")]
     assert len(alerts(await poll(wx, alerts="canada"))) == 1
 
@@ -111,6 +116,39 @@ async def test_meteoalarm_area_colours_updates_and_expiry(wx):
     assert alerts(await poll(wx, {"alert_area": "XX001"}, **cfg)) == []
 
 
+async def test_meteoalarm_key_survives_an_update_that_moves_the_onset(wx):
+    cfg, area = {"alerts": "meteoalarm", "alert_country": "austria"}, {"alert_area": "XX001"}
+    wx.atom = [atom_entry(1)]
+    (a,) = alerts(await poll(wx, area, **cfg))
+    later = dict(sent="2026-12-17T13:00:00+00:00", onset="2026-12-17T13:00:00+00:00")
+    wx.atom = [atom_entry(1), atom_entry(1, message_type="Update", **later),
+               atom_entry(1, sent="2026-12-17T13:30:00+00:00", expires="2026-12-17T13:45:00+00:00")]  # over already
+    (b,) = alerts(await poll(wx, area, **cfg))
+    assert b.key == a.key and "issued 17 Dec 13:00" in b.detail
+    wx.atom = [atom_entry(1), atom_entry(1, onset="2026-12-18T06:00:00+00:00")]  # in force, and a second period
+    both = alerts(await poll(wx, area, **cfg))
+    assert len(both) == 2 and sum("from 18 Dec 06:00 UTC" in i.detail for i in both) == 1
+    wx.atom = [atom_entry(1), atom_entry(1, message_type="Cancel", **later)]
+    assert alerts(await poll(wx, area, **cfg)) == []
+
+
+async def test_one_missed_answer_keeps_the_alerts_for_a_while(wx):
+    clock = [NOW]
+    h = harness(wx, alerts="canada")
+    h.plugin._now = lambda: clock[0]
+    try:
+        wx.ca = [ca_alert(1)]
+        assert len(alerts(await h.plugin.poll(h.ctx))) == 1
+        wx.ca_status = 503
+        clock[0] += 300
+        snap = await h.plugin.poll(h.ctx)
+        assert len(alerts(snap)) == 1 and snap.items[-1].key == "alerts" and "503" in snap.facts["alerts_error"]
+        clock[0] += 300
+        assert alerts(await h.plugin.poll(h.ctx)) == []
+    finally:
+        await h.sessions.close()
+
+
 async def test_failures_keep_the_weather_and_flag_alerts(wx, monkeypatch):
     ma = {"alerts": "meteoalarm", "alert_country": "austria"}
     area = {"alert_area": "XX001"}
@@ -128,7 +166,7 @@ async def test_failures_keep_the_weather_and_flag_alerts(wx, monkeypatch):
     for raw in ("not xml", "<html/>", '<!DOCTYPE x [<!ENTITY a "b">]><feed/>'):
         wx.atom_raw = raw
         assert "unexpected" in await error(area, **ma)
-    for raw in ("{}", "nope", '{"features": 3}'):
+    for raw in ("{}", "nope", '{"features": 3}', "[" * 200_000):
         wx.ca_raw = raw
         assert "unexpected" in await error(None, alerts="canada")
     monkeypatch.setattr(wa, "METEOALARM_MAX_BYTES", 10)
@@ -161,6 +199,8 @@ async def test_alerts_are_reread_between_weather_polls(wx, monkeypatch):
 async def test_widget_shows_the_attribution(wx):
     wx.ca = [ca_alert(1)]
     view = view_of(await poll(wx, alerts="canada"))
+    for w, hgt in ((30, 6), (40, 8), (160, 45), (240, 67)):
+        render(WeatherPlugin.widgets["current"]({}), view, w, hgt, LINUX_BLOCKS)
     out = str(render(WeatherPlugin.widgets["current"]({}), view, 100, 20, LINUX_BLOCKS))
     assert "1 weather alert" in out and "Environment and Climate Change Canada" in out
 

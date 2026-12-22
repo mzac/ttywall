@@ -60,6 +60,7 @@ def ca_alert(n: int, *, kind: str = "warning", colour: str | None = None, status
 def atom_entry(n: int, *, colour: str = "Yellow", area: str = "Node1 Valley", code: str = "XX001",
                severity: str = "Moderate", message_type: str = "Alert", status: str = "Actual",
                sent: str = "2026-12-17T12:00:00+00:00", expires: str = "2026-12-18T12:00:00+00:00",
+               onset: str = "2026-12-17T12:00:00+00:00",
                event: str | None = None, title: str | None = None) -> str:
     """One entry of a MeteoAlarm Atom feed for an invented area."""
     event = event or f"synthetic event {n}"
@@ -68,7 +69,7 @@ def atom_entry(n: int, *, colour: str = "Yellow", area: str = "Node1 Valley", co
 <cap:geocode><valueName>NUTS3</valueName><value>ZZ{code[-3:]}</value></cap:geocode>
 <link title="{area}" href="https://example.com?geocode=EMMA_ID:{code}" hreflang="en"/>
 <cap:areaDesc>{area}</cap:areaDesc><cap:event>{event}</cap:event><cap:sent>{sent}</cap:sent>
-<cap:expires>{expires}</cap:expires><cap:onset>2026-12-17T12:00:00+00:00</cap:onset>
+<cap:expires>{expires}</cap:expires><cap:onset>{onset}</cap:onset>
 <cap:severity>{severity}</cap:severity><cap:message_type>{message_type}</cap:message_type>
 <cap:status>{status}</cap:status><title>{title}</title></entry>"""
 

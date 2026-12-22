@@ -16,6 +16,7 @@ behind, publish their delay disclaimer).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -126,6 +127,14 @@ def _item(key: str, name: str, level: str, message: str, since: float | None, so
                 labels={"kind": "alert", "source": source})
 
 
+def _canada_page(raw: bytes, lat: float, lon: float) -> tuple[int, list[Any]]:
+    """How many alerts a page lists, and those whose area contains the place."""
+    got = json.loads(raw)["features"]
+    if not isinstance(got, list):
+        raise ValueError("list expected")
+    return len(got), [f for f in got if contains(f.get("geometry"), lat, lon)]
+
+
 async def canada(ctx: Context, lat: float, lon: float, sev: Mapping[str, str], lang: str, now: float,
                  agent: str) -> list[Item]:
     base = str(ctx.config.get("canada_url") or DEFAULT_CANADA_URL).rstrip("/")
@@ -134,32 +143,37 @@ async def canada(ctx: Context, lat: float, lon: float, sev: Mapping[str, str], l
         raw = await _read(ctx, "Environment Canada", f"{base}/collections/weather-alerts/items",
                           {"f": "json", "limit": str(CANADA_PAGE), "offset": str(page * CANADA_PAGE)},
                           "application/geo+json", agent, CANADA_MAX_BYTES)
-        body = json.loads(raw)
-        got = body["features"]
-        if not isinstance(got, list):
-            raise ValueError("list expected")
-        here = [f for f in got if contains(f.get("geometry"), lat, lon)]
+        listed, here = await asyncio.to_thread(_canada_page, raw, lat, lon)  # megabytes: not on the event loop
         features += here
-        if len(got) < CANADA_PAGE:
+        if listed < CANADA_PAGE:
             break
     else:
         raise ConnectionError("Environment Canada lists more alerts than can be read")
     suffix = "fr" if lang == "fr" else "en"
+
+    def status(p: Mapping[str, Any]) -> str:
+        return str(p.get("status_en") or "").lower()
+
+    def published(p: Mapping[str, Any]) -> float:
+        return when(p.get("publication_datetime")) or 0.0
+
+    def rank(p: Mapping[str, Any]) -> tuple[float, bool]:
+        return published(p), status(p) not in ("ended", "changed_from")  # one moment: the alert that goes on wins
+
     latest: dict[str, Mapping[str, Any]] = {}
     for f in features:
         p = f["properties"]
         code = str(p["alert_code"])
         key = f"{code}/{p.get('feature_id')}"
-        if key not in latest or (when(p.get("publication_datetime")) or 0) >= (when(latest[key].get("publication_datetime")) or 0):
+        if key not in latest or rank(p) >= rank(latest[key]):
             latest[key] = p
-    active = {k: p for k, p in latest.items() if str(p.get("status_en") or "").lower() != "ended"
-              and (when(p.get("expiration_datetime")) or now + 1) > now}
-    # "changed_from" is an alert that was replaced: hidden when the replacement is here, kept when nothing else is
-    replaced = {k for k, p in active.items() if str(p.get("status_en") or "").lower() == "changed_from"}
-    if len(replaced) < len(active):
-        active = {k: p for k, p in active.items() if k not in replaced}
+    active = [p for p in latest.values() if status(p) != "ended" and (when(p.get("expiration_datetime")) or now + 1) > now]
+    # "changed_from" is an alert that was replaced: hidden when what replaced it is here (another alert, published no
+    # earlier), kept otherwise, so that an older unrelated alert never hides a warning
+    newest = max((published(p) for p in active if status(p) != "changed_from"), default=-1.0)
+    active = [p for p in active if status(p) != "changed_from" or published(p) > newest]
     out: dict[str, Item] = {}
-    for key, p in active.items():
+    for p in active:
         colour = str(p.get("risk_colour_en") or "").lower()
         severity = _CANADA_COLOURS.get(colour) or _CANADA_TYPES.get(str(p.get("alert_type") or "").lower(), "minor")
         level = sev.get(severity, "info")
@@ -186,10 +200,16 @@ async def meteoalarm(ctx: Context, country: str, areas: set[str], sev: Mapping[s
                       agent, METEOALARM_MAX_BYTES)
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\0" in raw:
         raise ValueError("plain XML expected")  # no entity tricks, and nothing that would hide them
+    return await asyncio.to_thread(_meteoalarm_items, raw, country, areas, sev, now)  # megabytes: not on the event loop
+
+
+def _meteoalarm_items(raw: bytes, country: str, areas: set[str], sev: Mapping[str, str], now: float) -> list[Item]:
     root = ET.fromstring(raw)
     if root.tag != f"{_ATOM}feed":
         raise ValueError("Atom feed expected")
-    # the newest message of (area, event, onset) wins: an update replaces, a cancellation removes
+    # The newest message of (area, event, period) wins: an update replaces, a cancellation removes. The period is the
+    # onset of a warning still to come and empty once it is in force: some services set the onset of every update to
+    # the time they send it, and the key (so an acknowledgement) must survive that.
     latest: dict[tuple[str, str, str], tuple[float, ET.Element, str]] = {}
     for e in root.iter(f"{_ATOM}entry"):
         ids = {(v.text or "").strip() for g in e.findall(f"{_CAP}geocode") for v in g if v.tag.endswith("value")}
@@ -201,7 +221,11 @@ async def meteoalarm(ctx: Context, country: str, areas: set[str], sev: Mapping[s
             continue
         if (e.findtext(f"{_CAP}status") or "").strip() != "Actual":
             continue  # tests and exercises
-        key = (area, text(e.findtext(f"{_CAP}event"), 60), (e.findtext(f"{_CAP}onset") or "").strip())
+        expires = when((e.findtext(f"{_CAP}expires") or "").strip())
+        if expires is not None and expires <= now and (e.findtext(f"{_CAP}message_type") or "").strip() != "Cancel":
+            continue
+        onset = (e.findtext(f"{_CAP}onset") or "").strip()
+        key = (area, text(e.findtext(f"{_CAP}event"), 60), onset if (when(onset) or 0.0) > now else "")
         sent = when(e.findtext(f"{_CAP}sent")) or 0.0
         if key not in latest or sent >= latest[key][0]:
             latest[key] = (sent, e, area)
@@ -210,9 +234,6 @@ async def meteoalarm(ctx: Context, country: str, areas: set[str], sev: Mapping[s
     for (area, event, onset), (sent, e, _) in latest.items():
         if (e.findtext(f"{_CAP}message_type") or "").strip() == "Cancel":
             continue
-        expires = when(e.findtext(f"{_CAP}expires"))
-        if expires is not None and expires <= now:
-            continue
         title = text(e.findtext(f"{_ATOM}title"), 110) or event
         first = title.split(" ", 1)[0].lower()
         severity = _COLOURS[first] if first in _COLOURS else (e.findtext(f"{_CAP}severity") or "").strip().lower()
@@ -220,7 +241,7 @@ async def meteoalarm(ctx: Context, country: str, areas: set[str], sev: Mapping[s
         if level == "ok":
             continue
         starts = when(onset)   # two periods of one warning read the same without it
-        later = f" from {datetime.fromtimestamp(starts, timezone.utc):%d %b %H:%M} UTC" if starts and starts > now else ""
+        later = f" from {datetime.fromtimestamp(starts, timezone.utc):%d %b %H:%M} UTC" if starts else ""
         msg = f"{title}{later} - {service}, meteoalarm.org{_issued(sent or None)}"
         item = _item(f"meteoalarm/{country}/{area}/{event}/{onset}", event or title, level, msg, sent or None,
                      "meteoalarm")

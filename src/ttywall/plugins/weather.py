@@ -36,6 +36,7 @@ ALERT_DEFAULTS = {"extreme": "crit", "severe": "warn", "moderate": "info", "mino
 MAX_ALERTS = 20
 LOCAL_ALERTS = ("canada", "meteoalarm")   # matched here, and re-read at least this often:
 ALERT_EVERY = 300.0   # MeteoAlarm's terms: never more than 10 minutes behind, 5 on average
+ALERT_KEEP = 600.0    # so alerts of an earlier answer are never shown longer than that
 TEMP_UNITS = {"metric": "C", "imperial": "F"}
 WIND_UNITS = {"kmh": "km/h", "ms": "m/s", "mph": "mph", "kn": "kn"}
 DEFAULT_WIND = {"metric": "kmh", "imperial": "mph"}
@@ -158,6 +159,12 @@ class WeatherPlugin(Plugin):
                                       "area. MeteoAlarm: time delays between this display and www.meteoalarm.org are "
                                       "possible",
                        "x-ttywall": {"order": 9}},
+            "alert_country": {"enum": list(wa.METEOALARM_COUNTRIES), "title": "MeteoAlarm country",
+                              "description": "With alerts: meteoalarm. Only the country is in the request",
+                              "x-ttywall": {"order": 10}},
+            "alert_language": {"enum": ["en", "fr"], "default": "en", "title": "Alert language (Canada)",
+                               "description": "Language of Environment Canada alerts. MeteoAlarm is English",
+                               "x-ttywall": {"order": 10}},
             "alert_severity": {"type": "object", "additionalProperties": False, "title": "Alert severity mapping",
                                "description": "What each alert severity means here; ok hides that alert. MeteoAlarm "
                                               "yellow is moderate, orange severe, red extreme; Canada yellow, orange and "
@@ -166,12 +173,6 @@ class WeatherPlugin(Plugin):
                                "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k}
                                               for k, d in ALERT_DEFAULTS.items()},
                                "x-ttywall": {"order": 10, "advanced": True}},
-            "alert_country": {"enum": list(wa.METEOALARM_COUNTRIES), "title": "MeteoAlarm country",
-                              "description": "With alerts: meteoalarm. Only the country is in the request",
-                              "x-ttywall": {"order": 9}},
-            "alert_language": {"enum": ["en", "fr"], "default": "en", "title": "Alert language (Canada)",
-                               "description": "Language of Environment Canada alerts. MeteoAlarm is English",
-                               "x-ttywall": {"order": 9}},
             "air_quality": {"type": "boolean", "default": False, "title": "Air quality and pollen",
                             "description": "Also ask the Open-Meteo air quality service (one more request per poll, the same "
                                            "place) for the air quality index, particles and gases and, in Europe, pollen",
@@ -207,6 +208,7 @@ class WeatherPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        self._last_alerts: tuple[float, list[Item]] = (float("-inf"), [])   # Canada, MeteoAlarm: the last good answer
 
     async def _get(self, ctx: Context, what: str, url: str, params: Mapping[str, str], accept: str) -> Any:
         with private_url(what):  # the query is the place
@@ -298,7 +300,16 @@ class WeatherPlugin(Plugin):
         return Snapshot(items=tuple(items), facts=facts)
 
     async def _local_alerts(self, ctx: Context, provider: str, lat: float, lon: float) -> tuple[list[Item], str]:
-        """Environment Canada or MeteoAlarm alerts; a failure is text, like ``_nws``."""
+        """Environment Canada or MeteoAlarm alerts; a failure is text, like ``_nws``. One missed answer does not take
+        the alerts (and their acknowledgements) away: the last ones stay, for at most ``ALERT_KEEP``."""
+        out, error = await self._read_local(ctx, provider, lat, lon)
+        if not error:
+            self._last_alerts = (self._now(), out)
+        elif self._now() - self._last_alerts[0] < ALERT_KEEP:
+            out = self._last_alerts[1]
+        return out, error
+
+    async def _read_local(self, ctx: Context, provider: str, lat: float, lon: float) -> tuple[list[Item], str]:
         sev = {**ALERT_DEFAULTS, **(ctx.config.get("alert_severity") or {})}
         what = "Environment Canada" if provider == "canada" else "MeteoAlarm"
         try:
@@ -315,7 +326,7 @@ class WeatherPlugin(Plugin):
             return [], str(e)
         except (aiohttp.ClientError, TimeoutError):
             return [], f"{what} could not be reached"
-        except (KeyError, TypeError, AttributeError, ValueError, SyntaxError):
+        except (KeyError, TypeError, AttributeError, ValueError, SyntaxError, RecursionError):
             return [], f"{what} answered something unexpected"
         return sorted(out, key=lambda i: (-int(i.severity), i.key))[:MAX_ALERTS], ""
 
@@ -494,10 +505,10 @@ class CurrentWidget:
         if n:
             worst = max((i.severity for i in view.items if i.labels.get("kind") == "alert"), default=Severity.INFO)
             lines.append([(f"{n} weather alert{'s' if n != 1 else ''}", C_RED if worst >= Severity.CRIT else C_YELLOW, True)])
-        if n and f.get("alerts_source"):
-            lines.append([(str(f["alerts_source"]), C_DIM, False)])
         if f.get("alerts_error"):
             lines.append([("alerts unavailable", C_GREY, False)])
+        if n and f.get("alerts_source"):
+            lines.append([(str(f["alerts_source"]), C_DIM, False)])
         stale = view.status.state.value != "fresh" and view.age is not None
         if stale:
             lines.append([(f"data {int(view.age // 60)}m old", C_GREY, False)])

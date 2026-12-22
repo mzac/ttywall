@@ -67,9 +67,12 @@ day, up to a few MB for a large European country; more in a storm. The limit is 
 shows "alerts unavailable". MeteoAlarm asks for at most 10 minutes of delay, so keep it so.
 
 **Updates, cancellations, expiry.** Only actual alerts, not tests or exercises. A newer message of the same alert
-replaces the older one and keeps its key (an acknowledgement stays until the severity rises). An ended or cancelled
+replaces the older one and keeps its key (an acknowledgement stays until the severity rises; a MeteoAlarm warning
+acknowledged before it begins is a new item once it is in force). An ended or cancelled
 alert and one past its expiry time are removed; so is one the provider stops listing. An alert Environment Canada
-marks as replaced is kept only when its replacement is not listed. At most 20, the most severe first.
+marks as replaced is kept only when no other alert published at the same time or later is listed for the place. When
+one read fails, the alerts of the last good one stay for up to 10 minutes, next to the "alerts" item that says what
+failed. At most 20, the most severe first.
 
 **Severity** (`alert_severity`, the same setting for all three; `ok` hides that level): MeteoAlarm yellow is
 `moderate`, orange `severe`, red `extreme`, green is no warning; Environment Canada's yellow, orange and red risk
@@ -104,10 +107,10 @@ Do not rely on a wall display for your safety.
 | `days` | integer | `7` | **Forecast days.** |
 | `hours` | integer | `24` | **Forecast hours.** |
 | `air_quality` | boolean | `false` | **Air quality and pollen.** Also ask the Open-Meteo air quality service (one more request per poll, the same place) for the air quality index, particles and gases and, in Europe, pollen |
-| `alert_country` | `andorra` / `austria` / `belgium` / `bosnia-herzegovina` / `bulgaria` / `croatia` / `cyprus` / `czechia` / `denmark` / `estonia` / `finland` / `france` / `germany` / `greece` / `hungary` / `iceland` / `ireland` / `israel` / `italy` / `latvia` / `lithuania` / `luxembourg` / `malta` / `moldova` / `montenegro` / `netherlands` / `norway` / `poland` / `portugal` / `republic-of-north-macedonia` / `romania` / `serbia` / `slovakia` / `slovenia` / `spain` / `sweden` / `switzerland` / `ukraine` / `united-kingdom` |  | **MeteoAlarm country.** With alerts: meteoalarm. Only the country is in the request |
-| `alert_language` | `en` / `fr` | `"en"` | **Alert language (Canada).** Language of Environment Canada alerts. MeteoAlarm is English |
 | `alerts` | `none` / `nws` / `canada` / `meteoalarm` | `"none"` | **Weather alerts.** Official alerts for the place, each one an item (a problem from warn up). nws: US National Weather Service. canada: Environment Canada (matched here, the place is not sent). meteoalarm: Europe; also set the country and the secret warning area. MeteoAlarm: time delays between this display and www.meteoalarm.org are possible |
 | `aqi_scale` | `eu` / `us` | `"eu"` | **Air quality index.** eu: the European index (0-100 and above). us: the US AQI (0-500) |
+| `alert_country` | `andorra` / `austria` / `belgium` / `bosnia-herzegovina` / `bulgaria` / `croatia` / `cyprus` / `czechia` / `denmark` / `estonia` / `finland` / `france` / `germany` / `greece` / `hungary` / `iceland` / `ireland` / `israel` / `italy` / `latvia` / `lithuania` / `luxembourg` / `malta` / `moldova` / `montenegro` / `netherlands` / `norway` / `poland` / `portugal` / `republic-of-north-macedonia` / `romania` / `serbia` / `slovakia` / `slovenia` / `spain` / `sweden` / `switzerland` / `ukraine` / `united-kingdom` |  | **MeteoAlarm country.** With alerts: meteoalarm. Only the country is in the request |
+| `alert_language` | `en` / `fr` | `"en"` | **Alert language (Canada).** Language of Environment Canada alerts. MeteoAlarm is English |
 | `alert_severity` | group |  | **Alert severity mapping.** What each alert severity means here; ok hides that alert. MeteoAlarm yellow is moderate, orange severe, red extreme; Canada yellow, orange and red the same, else warning severe, watch and advisory moderate, statement minor *Advanced.* |
 | `alert_severity.extreme` | `ok` / `info` / `warn` / `crit` | `"crit"` | **extreme.** |
 | `alert_severity.severe` | `ok` / `info` / `warn` / `crit` | `"warn"` | **severe.** |
