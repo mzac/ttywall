@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import time
 
 import pytest
 
@@ -19,8 +20,10 @@ def png_of(d):
     return Image.open(io.BytesIO(base64.b64decode(d["png"].split(",", 1)[1]))).convert("RGB")
 
 
-async def test_clock_picture_has_the_colours_asked_for(wenv):  # noqa: F811
+async def test_clock_picture_has_the_colours_asked_for(wenv, monkeypatch):  # noqa: F811
     e = wenv
+    at = time.time() // 60 * 60 + 30.5      # mid-minute: just after a new minute the seconds ring has no fully lit dot
+    monkeypatch.setattr(time, "time", lambda: at)
     st, d = await call(e, "post", "pages/clock-preview", {"graphics": {"scene": "clock", "colour": "blue", "seconds_ring": "#ff0000",
                                                                          "glow": False}, "width": 480})
     assert st == 200 and (d["width"], d["height"]) == (480, 270)
