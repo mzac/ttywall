@@ -19,8 +19,6 @@ ALLOWED = frozenset({"/api/issues"})  # the closed allow-list: nothing else is e
 
 # priority names of the default YouTrack field; a site's own names go into priority_map
 DEFAULT_PRIORITY_MAP = {"show-stopper": "p1", "critical": "p1", "major": "p2", "normal": "p3", "minor": "p4"}
-_VALUE = r"(?:\{[^}]*\}|[^\s,{}]+)"
-PROJECT_RE = re.compile(rf"\bproject:\s*({_VALUE}(?:\s*,\s*{_VALUE})*)", re.I)
 UNRESOLVED_RE = re.compile(r"#\s*unresolved\b", re.I)
 FIELD_RE = r"^[^\x00-\x1f]{1,60}$"
 
@@ -30,9 +28,7 @@ def check_query(query: str, where: str = "query") -> None:
     if len(query) > 500 or not query.isprintable():
         raise ValueError(f"{where}: the query is too long or has control characters")
     if not UNRESOLVED_RE.search(query):
-        raise ValueError(f"{where}: the query must contain #Unresolved, so that resolved issues are never listed")
-    if any(not m.group(1).isascii() for m in PROJECT_RE.finditer(query)):
-        raise ValueError(f"{where}: project: takes a project's ASCII name or ID")
+        raise ValueError(f"{where}: the query must contain #Unresolved, so that only open issues are read")
 
 
 class YouTrackPlugin(Plugin):
@@ -172,8 +168,8 @@ class YouTrackPlugin(Plugin):
     def _params(self, ctx: Context, q: T.Queue, show: str, top: int) -> list[tuple[str, str]]:
         """Only what the queue needs: the summary is asked for only when titles are shown."""
         if q.count_only:
-            return [("query", q.query), ("fields", "idReadable"), ("$top", str(top))]
-        fields = "idReadable,created,project(shortName),customFields(name,value(name))"
+            return [("query", q.query), ("fields", "idReadable,resolved"), ("$top", str(top))]
+        fields = "idReadable,created,resolved,project(shortName),customFields(name,value(name))"
         if show == "titles":
             fields += ",summary"
         wanted = [str(ctx.config.get(f"{k}_field") or d)
@@ -188,12 +184,13 @@ class YouTrackPlugin(Plugin):
             return T.QueueResult(q, error=self._refused(status))
         if not isinstance(body, list) or any(not isinstance(x, dict) for x in body):
             raise ValueError("unexpected answer from YouTrack (issues)")
+        body = [x for x in body if not x.get("resolved")]  # an "or" in the query can let resolved issues through
         if q.count_only:
             return T.QueueResult(q, total=len(body))
         states = ctx.config.get("in_progress_states") or ["In Progress"]
         progress = frozenset(str(x).strip().lower() for x in states if str(x).strip())
         tickets = [self._ticket(x, ctx, show, o, pmap, progress) for x in body]
-        return T.QueueResult(q, T.worst_first(tickets, now, o, q.max), len(body))
+        return T.QueueResult(q, T.worst_first(tickets, now, o), len(body))
 
     # ---- the poll -------------------------------------------------------------------------------------------
 

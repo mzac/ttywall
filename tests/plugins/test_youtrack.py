@@ -57,13 +57,11 @@ def test_schema_and_check_config():
     ok = {"id": "y", "type": "youtrack", "url": "https://youtrack.example.com", "queues": QUEUES}
     validate_options(YouTrackPlugin, ok)
     for bad in ({**ok, "queues": []}, {**ok, "queues": ["a | | project: NET"]},
-                {**ok, "queues": ["a | | project: {Nétwork} #Unresolved"]},
-                {**ok, "queues": ["a | | project: NET, Ünet #Unresolved"]},
                 {**ok, "queues": ["a | kind=pr | #Unresolved"]}, {**ok, "priority_map": ["x = p9"]},
                 {**ok, "unassigned_after": "soon"}, {**ok, "bogus": 1}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(YouTrackPlugin, bad)
-    check_query("project: {Network team}, APP #Unresolved Priority: Critical")
+    check_query("project: {Nétwork team}, APP #Unresolved Priority: Critical")
     with pytest.raises(ValueError, match="#Unresolved") as e:
         YouTrackPlugin._parse_queues(["a | | SECRET-QUERY"])
     assert "SECRET-QUERY" not in str(e.value)
@@ -97,6 +95,22 @@ async def test_max_lists_the_worst_and_counts_all(yt):
     snap = await poll(yt, queues=["a | max=1 | #Unresolved"])
     assert [i.key for i in snap.items] == ["ticket/NET-1", "queue/a"]
     assert snap.facts["a_open"] == 4 and snap.facts["a_more"] == 3
+
+
+async def test_issues_beyond_max_still_count(yt):
+    """An old unassigned issue below more severe ones is not listed, but ``oldest=`` and the counts see it."""
+    yt.items = [issue(f"NET-{n}", "x", NOW - 60, "Critical", assignee="Dev One") for n in (1, 2)]
+    yt.items.append(issue("NET-3", "x", NOW - 5 * 86400))
+    snap = await poll(yt, queues=["a | max=1 oldest=2d | #Unresolved"])
+    k = by_key(snap)
+    assert set(k) == {"ticket/NET-1", "queue/a"} and k["queue/a"].severity is Severity.WARN
+    assert snap.facts["a_p1"] == 2 and snap.facts["a_unassigned"] == 1 and snap.facts["a_truncated"] == 1
+
+
+async def test_resolved_issues_are_dropped(yt):
+    yt.items[0]["resolved"] = int(NOW * 1000)
+    snap = await poll(yt, queues=["a | | #Unresolved or project: NET", "b | count_only=yes | #Unresolved"])
+    assert "ticket/NET-1" not in by_key(snap) and snap.facts["b_open"] == 3
 
 
 async def test_bad_query_fails_only_that_queue(yt):

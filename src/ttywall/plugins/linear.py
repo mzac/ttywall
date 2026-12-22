@@ -37,7 +37,7 @@ ALLOWED_DOCUMENTS = frozenset({COUNT_DOCUMENT, *(document(t, a) for t in (False,
 
 STATE_TYPES = ("triage", "backlog", "unstarted", "started")  # completed and canceled issues are never asked for
 TEAM_RE = re.compile(r"^[A-Za-z0-9]{1,10}$", re.ASCII)
-NAME_RE = re.compile(r"^[ -~]{1,80}$")  # printable ASCII
+NAME_MAX = 80
 TERM_RE = re.compile(r"^([a-z]+)(<=|=)(.*)$", re.S)
 
 
@@ -73,8 +73,8 @@ def parse_filter(query: str, where: str = "query") -> dict[str, Any]:
                 raise ValueError(f"{where}: priority takes 1 (urgent) to 4 (low)")
             out["priority"] = {"lte": int(value), "gte": 1} if op == "<=" else {"eq": int(value)}
         elif key in ("label", "project"):
-            if not all(NAME_RE.match(v) for v in values):
-                raise ValueError(f"{where}: {key}= takes ASCII names, separated by commas")
+            if not all(v.strip() and len(v) <= NAME_MAX and v.isprintable() for v in values):
+                raise ValueError(f"{where}: {key}= takes names, separated by commas")
             names = {"name": {"in": values}}
             out["labels" if key == "label" else "project"] = {"some": names} if key == "label" else names
         elif key == "assignee":
@@ -180,7 +180,8 @@ class LinearPlugin(Plugin):
         except ValueError:
             answer = None
         errors = answer.get("errors") if isinstance(answer, dict) else None
-        codes = [str((e.get("extensions") or {}).get("code") or "") for e in errors or [] if isinstance(e, dict)]
+        extensions = [e.get("extensions") for e in (errors if isinstance(errors, list) else []) if isinstance(e, dict)]
+        codes = [str(x.get("code") or "") for x in extensions if isinstance(x, dict)]
         if status == 429 or "RATELIMITED" in codes:  # Linear sends it with HTTP 400
             wait = float(retry) if retry and retry.isdigit() else 60.0
             self._not_before = now + min(3600.0, max(5.0, wait))
@@ -231,7 +232,7 @@ class LinearPlugin(Plugin):
         if q.count_only:
             return T.QueueResult(q, total=len(nodes))
         tickets = [self._ticket(x, show, o, warn_before, now) for x in nodes]
-        return T.QueueResult(q, T.worst_first(tickets, now, o, q.max), len(nodes))
+        return T.QueueResult(q, T.worst_first(tickets, now, o), len(nodes))
 
     # ---- the poll -------------------------------------------------------------------------------------------
 

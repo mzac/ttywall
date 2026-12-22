@@ -63,7 +63,7 @@ def test_schema_and_check_config():
     jsonschema.Draft202012Validator.check_schema(L.LinearPlugin.config_schema)
     ok = {"id": "l", "type": "linear", "queues": QUEUES}
     validate_options(L.LinearPlugin, ok)
-    for bad in ({**ok, "queues": []}, {**ok, "queues": ["a | | team=NÉT"]}, {**ok, "queues": ["a | | project=Ünet"]},
+    for bad in ({**ok, "queues": []}, {**ok, "queues": ["a | | team=NÉT"]}, {**ok, "queues": ["a | | project=NET,"]},
                 {**ok, "queues": ["a | | label=\"x"]}, {**ok, "queues": ["a | | state=completed"]},
                 {**ok, "queues": ["a | | priority=0"]}, {**ok, "queues": ["a | | team<=2"]},
                 {**ok, "queues": ["a | | team=A team=B"]}, {**ok, "queues": ["a | | bogus=1"]},
@@ -78,10 +78,10 @@ def test_schema_and_check_config():
 
 def test_filter():
     assert L.parse_filter('team=net,app priority<=2 state=started label="needs triage",prod assignee=none '
-                          'project="Core network"') == {
+                          'project="Core nétwork"') == {
         "state": {"type": {"in": ["started"]}}, "team": {"key": {"in": ["NET", "APP"]}},
         "priority": {"lte": 2, "gte": 1}, "labels": {"some": {"name": {"in": ["needs triage", "prod"]}}},
-        "assignee": {"null": True}, "project": {"name": {"in": ["Core network"]}}}
+        "assignee": {"null": True}, "project": {"name": {"in": ["Core nétwork"]}}}
     assert L.parse_filter("priority=1")["state"]["type"]["in"] == list(L.STATE_TYPES)
 
 
@@ -144,6 +144,10 @@ async def test_refused_query_and_failures(ln):
     finally:
         await h.sessions.close()
     ln.error = None
+    for raw in ('{"errors": "no"}', '{"errors": [{"extensions": ["x"]}]}', '{"errors": [1]}'):
+        ln.raw = raw
+        assert (await poll(ln)).items[0].severity is Severity.UNKNOWN
+    ln.raw = None
     with pytest.raises(AuthError) as e:
         await poll(ln, secrets={"api_key": "lin_api_WRONGWRONG"})
     assert "WRONGWRONG" not in str(e.value)

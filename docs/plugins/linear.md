@@ -57,7 +57,7 @@ One line per queue: `name | options | filters`. The filters are terms separated 
 | `project="Core network"` | projects by name |
 | `assignee=none` or `assignee=any` | unassigned or assigned issues |
 
-Names must be ASCII. Completed and canceled issues are never asked for. An empty filter is not possible: give at least
+Completed and canceled issues are never asked for. An empty filter is not possible: give at least
 one term.
 
 ```

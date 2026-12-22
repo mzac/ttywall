@@ -45,8 +45,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 ## Queues
 
 One line per queue: `name | options | query`. The query is a YouTrack search query, sent as it is. It **must contain
-`#Unresolved`**, so that resolved issues are never listed, and a `project:` value must be ASCII. Put parentheses around
-an `or`, so that `#Unresolved` applies to all of it.
+`#Unresolved`**, so that only open issues are read. Put parentheses around an `or`, so that `#Unresolved` applies to all of
+it; a resolved issue the server answers anyway is dropped.
 
 ```
 net  | title=Network warn=20 oldest=2d | project: NET #Unresolved

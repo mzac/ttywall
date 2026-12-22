@@ -76,8 +76,8 @@ class Options:
 
 @dataclass
 class QueueResult:
-    """One queue's answer: ``total`` open tickets of which ``tickets`` (at most ``max``) were listed. ``error`` set:
-    the source rejected the query."""
+    """One queue's answer: ``total`` open tickets of which ``tickets`` were read, in the order to list them: all count,
+    the first ``max`` become items. ``error`` set: the source rejected the query."""
 
     queue: Queue
     tickets: list[Ticket] = field(default_factory=list)
@@ -188,9 +188,9 @@ def options_of(config: Mapping[str, Any]) -> Options:
                    severity={**SEVERITY_DEFAULTS, **(config.get("severity") or {})})
 
 
-def worst_first(tickets: Sequence[Ticket], now: float, o: Options, limit: int) -> list[Ticket]:
-    """The ``limit`` most severe (then oldest) tickets, for a source that cannot sort that way itself."""
-    return sorted(tickets, key=lambda t: (-int(ticket_severity(t, now, o)), t.priority or "p9", t.opened, t.id))[:limit]
+def worst_first(tickets: Sequence[Ticket], now: float, o: Options) -> list[Ticket]:
+    """Most severe (then oldest) first, for a source that cannot sort that way itself."""
+    return sorted(tickets, key=lambda t: (-int(ticket_severity(t, now, o)), t.priority or "p9", t.opened, t.id))
 
 
 def snapshot_parts(results: Sequence[QueueResult], now: float, o: Options,
@@ -257,10 +257,11 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
     oldest_age = max((now - t.opened for t in pool if t.opened), default=0.0)
     worst = Severity.OK
     items: list[Item] = []
-    for t in tickets:
+    listed = min(len(tickets), q.max)
+    for n, t in enumerate(tickets):
         s = ticket_severity(t, now, o)
         worst = max(worst, s)
-        if show == "counts" or q.count_only:
+        if n >= listed or show == "counts" or q.count_only:
             continue
         key = f"{t.kind}/{t.id}"
         if key in taken:
@@ -300,14 +301,14 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
         bits.append(f"{len(unassigned)} {'unacknowledged' if unassigned[0].kind == 'alert' else 'unassigned'}")
     items.append(Item(f"queue/{name}", title, qs, ", ".join(bits)[:80],
                       labels={"kind": "queue", "queue": name, "open": str(res.total)}))
-    facts: dict[str, Any] = {f"{name}_open": res.total, f"{name}_truncated": 1 if res.total > len(tickets) else 0}
+    facts: dict[str, Any] = {f"{name}_open": res.total, f"{name}_truncated": 1 if res.total > listed else 0}
     if not q.count_only:
         for p in PRIORITIES:
             facts[f"{name}_{p}"] = counts[p]
         facts[f"{name}_unassigned"] = len(unassigned)
         facts[f"{name}_oldest_age"] = int(oldest_age)
         if show != "counts":
-            facts[f"{name}_more"] = max(0, res.total - len(tickets))  # found by the search, not listed
+            facts[f"{name}_more"] = max(0, res.total - listed)  # found by the search, not listed
     return items, facts
 
 

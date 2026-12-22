@@ -14,7 +14,7 @@ TOKEN = "perm:SYNTHETICYOUTRACKTOKEN0001"
 def issue(tid: str, title: str, created: float, priority: str = "Normal", state: str = "Open",
           assignee: str | None = None) -> dict[str, Any]:
     return {"idReadable": tid, "summary": title, "created": int(created * 1000), "description": "SECRET-BODY-TEXT",
-            "project": {"shortName": tid.split("-")[0]},
+            "resolved": None, "project": {"shortName": tid.split("-")[0]},
             "customFields": [
                 {"name": "Priority", "value": {"name": priority}},
                 {"name": "State", "value": {"name": state}},
