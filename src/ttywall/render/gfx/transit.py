@@ -270,7 +270,8 @@ def route_chips(c: wx.C, x: float, y: float, chips: list[tuple[str, float]], siz
 def alerts_band(c: wx.C, x: float, y: float, w: float, h: float, board: TM.Board) -> None:
     alerts = board.alerts
     level = P.worst(a.level for a in alerts)
-    P.card(c, x, y, w, h, "Service alerts", "your stops and routes · worst first",
+    P.card(c, x, y, w, h, "Service alerts",
+           "your stops and routes · worst first" + (f" · +{len(alerts) - 2} more" if len(alerts) > 2 else ""),
            level="unknown" if board.state else level if level in ("warn", "crit") else "ok")
     if board.state or not alerts:
         lv = "unknown" if board.state else "ok"
@@ -297,8 +298,6 @@ def alerts_band(c: wx.C, x: float, y: float, w: float, h: float, board: TM.Board
         xx += hw + 18
         if a.detail and end - xx > 120:
             c.text(xx, cy + 9, P.fit(c, a.detail, 20, end - xx), 20, wx.LABEL)
-    if len(alerts) > 2:
-        c.caps(x + w - 20, y + h - 9, f"+{len(alerts) - 2} more", 12, wx.DIM, anchor="r")
 
 
 def _strip(board: TM.Board) -> str:
@@ -352,13 +351,16 @@ class TransitScene(P.PageScene):
         board, clock, weekday, date = model
         shown = board.stops[:MAX_CARDS]
         n = len(board.stops)
-        parts = [f"{n} stop{'s' if n != 1 else ''}", f"{board.departures} departures"]
+        parts = [f"{n} stop{'s' if n != 1 else ''}"]
+        if not board.state:
+            parts.append(f"{board.departures} departure{'s' if board.departures != 1 else ''}")
         if board.feed_age is not None and not board.state:
             parts.append(f"feed {board.feed_age} s old")
         if not board.state:
             parts.append("names from the static GTFS" if board.static_names else "ids only (no static GTFS)")
         P.header(c, self.title or "Departures", clock, weekday, date, live=not board.state,
-                 live_word=board.state or "", info="  ·  ".join(parts), strip=_strip(board), alarms=_alarms(board))
+                 live_word=board.state or "", info="  ·  ".join(parts), strip=_strip(board), alarms=_alarms(board),
+                 quiet="alarms unknown" if board.state else "no alarms")
         top, bot = 124, 1040
         ch = bot - top - ALERT_H - 16
         cols, rows = _grid(len(shown))
@@ -374,7 +376,9 @@ class TransitScene(P.PageScene):
         level = P.worst([d.level for s in board.stops for d in s.rows] + [a.level for a in board.alerts])
         word = "UNKNOWN" if board.state else "OK" if level == "info" else level.upper()
         text = (f"TRANSIT {word}  ·  predicted times from the agency's GTFS-realtime TripUpdates  ·  the board is what "
-                f"the agency predicts, not the timetable  ·  {board.cancelled} cancelled  ·  {board.n_alerts} alerts")
+                f"the agency predicts, not the timetable")
+        if not board.state:
+            text += f"  ·  {board.cancelled} cancelled  ·  {board.n_alerts} alerts"
         if n > MAX_CARDS:
             text = f"+{n - MAX_CARDS} more stops not shown  ·  " + text
         P.footer(c, text)
@@ -392,6 +396,7 @@ def box_picture(board: TM.Board, w: int, h: int, max_rows: int | None = None) ->
     deps = [d for s in board.stops for d in s.rows]
     if multi:
         deps.sort(key=lambda d: (d.mins is None, d.mins or 0))
+    running = next((d.mins for d in deps if not d.cancelled and d.mins is not None), None)
     if max_rows:
         deps = deps[:max_rows]
     first = deps[0] if deps else None
@@ -404,8 +409,7 @@ def box_picture(board: TM.Board, w: int, h: int, max_rows: int | None = None) ->
         if board.feed_age is not None and not board.state and rw >= 560:
             used += c.caps(rw - 24, 38, f"feed {board.feed_age} s old", 13, wx.DIM, anchor="r", bold=False) + 20
         if canc:
-            nxt = next((d.mins for d in deps if not d.cancelled and d.mins is not None), None)
-            text = "no running departure" if nxt is None else f"next in {nxt} min"
+            text = "no running departure" if running is None else f"next in {running} min"
             lv = "info" if first.level == "ok" else first.level  # type: ignore[union-attr]
             used += P.badge(c, rw - used, 31, lv, text, 13, anchor="r", solid=False) + 20
         title = "Transit" if multi or not board.stops else f"Transit · {board.stops[0].name}"

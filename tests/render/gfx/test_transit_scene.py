@@ -105,3 +105,33 @@ def test_kit_levels():
         P.sev_glyph(c, 30 + i * 60, 30, 40, level)
         assert P.badge(c, 10, 70, level, level, 14) == P.badge(c, 10, 70, level, level, 14, solid=False) > 0
     assert P.fit(c, "a long text from a source " * 100, 20, 100).endswith("…") and P.fit(c, "abc", 20, 1) == ""
+
+
+def test_text_of_the_feed_is_untrusted(caplog):
+    s = scene(view([("a\nb", "Mill\nLane", [("4\n\x1b[2J", "North\r\nfield\x00", 3, 0)])],
+                   [("warn", "no\nservice", "4\n5,6", "head\nline", "detail\nline")]))
+    s.render(NOW)
+    assert "failed" not in caplog.text
+    b = TM.board(s._view, NOW)
+    d = b.stops[0].rows[0]
+    assert (b.stops[0].name, d.route, d.dest) == ("Mill Lane", "4 [2J", "North field") and b.alerts[0].head == "head line"
+
+
+def test_wrong_source_or_stop_is_not_a_quiet_board():
+    assert TM.board(view(), NOW, stops=("nope",)).state == "none of these stops in the source"
+    assert TM.board(view([]), NOW).state == "source has no stops"
+    assert TM.board(view(feed_age=0), NOW).feed_age is None
+
+
+def test_model_is_read_once_a_second():
+    s = scene(view())
+    calls = []
+    read = s.model
+    s.model = lambda v, t: calls.append(t) or read(v, t)
+    for i in range(10):
+        s.render(NOW + i / 20)
+    assert len(calls) == 1
+    s.set_data(view())
+    s.render(NOW + 0.6)
+    s.render(NOW + 1)
+    assert len(calls) == 3

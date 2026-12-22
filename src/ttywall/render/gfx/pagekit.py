@@ -217,6 +217,8 @@ class PageScene:
         self._hints: tuple = ((), "", "")
         self._base: Image.Image | None = None
         self._base_key: Any = None
+        self._model: Any = None
+        self._model_key: Any = None
         self._out: Image.Image | None = None
         self._out_key: Any = None
 
@@ -234,6 +236,7 @@ class PageScene:
     def set_data(self, view: Any) -> None:
         """The ``SourceView`` of the page's source (None: there is no such source)."""
         self._view = view
+        self._model_key = None
 
     def set_alert(self, crit: int, warn: int, muted: bool = False, *, flash: bool = True, unknown: int = 0) -> None:
         self.alert = (int(crit), int(warn), bool(muted), int(unknown))
@@ -281,7 +284,9 @@ class PageScene:
                 self._out = img
             return self._out
         bar = self._bar_height() if any(self._hints) else 0
-        model = self.model(self._view, t)
+        if self._model_key != int(t):       # nothing on these pages is finer than a second; the pump asks 15 times a second
+            self._model, self._model_key = self.model(self._view, t), int(t)
+        model = self._model
         key = (model, bar)
         if self._base is None or key != self._base_key:
             self._base, self._base_key = self._draw_base(model, bar), key

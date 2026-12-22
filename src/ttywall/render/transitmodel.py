@@ -75,6 +75,11 @@ def clock_text(when: datetime, hour_format: str) -> str:
     return f"{when.hour:02d}:{when.minute:02d}"
 
 
+def _text(x: Any, limit: int = 140) -> str:
+    """Text from the feed on one line, printable characters only: ids are published as the agency sends them."""
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in str(x or "")[:4 * limit]).split())[:limit]
+
+
 def _int(x: Any) -> int | None:
     try:
         return int(float(x))
@@ -112,8 +117,8 @@ def _dep(it: Any, now: float, tz: Any, hour_format: str) -> Dep | None:
             t = None
         else:
             mins = max(0, int((t - now) // 60))
-    return Dep(stop=lb.get("stop", ""), stop_name=lb.get("stop_name", ""), route=lb.get("route", ""),
-               dest=lb.get("dest", ""), mins=mins, time=when, scheduled=sched,
+    return Dep(stop=lb.get("stop", ""), stop_name=_text(lb.get("stop_name")), route=_text(lb.get("route"), 40),
+               dest=_text(lb.get("dest")), mins=mins, time=when, scheduled=sched,
                delay=None if delay_s is None else int(round(delay_s / 60)), cancelled=cancelled,
                late=bool(lb.get("late")) and not cancelled, level=it.severity.label)
 
@@ -135,6 +140,8 @@ def board(view: Any, now: float, *, tz: str = "UTC", hour_format: str = "24h",
     if stops:
         by_id = dict(configured)
         configured = [(s, by_id[s]) for s in stops if s in by_id]
+    if not state and not configured:       # another kind of source, or stop ids it does not have: not "no departures"
+        state = "none of these stops in the source" if stops else "source has no stops"
     zi = zone(tz)
     out = []
     for sid, name in configured:
@@ -143,21 +150,23 @@ def board(view: Any, now: float, *, tz: str = "UTC", hour_format: str = "24h",
             found = sorted((i for i in deps if i.labels.get("stop") == sid),
                            key=lambda i: (not i.labels.get("time"), _int(i.labels.get("time")) or 0))
             rows = [d for d in (_dep(i, now, zi, hour_format) for i in found) if d is not None]
-        out.append(Stop(sid, name, tuple(rows)))
+        out.append(Stop(_text(sid, 60), _text(name), tuple(rows)))
     alerts = []
     if not state:
         for it in items:
             kind = it.labels.get("kind")
-            routes = tuple(r for r in str(it.labels.get("routes") or it.labels.get("route") or "").split(",") if r)
+            names = str(it.labels.get("routes") or it.labels.get("route") or "").split(",")
+            routes = tuple(r for r in (_text(n, 40) for n in names) if r)
             if kind == "alert":
-                alerts.append(Alert(it.severity.label, it.labels.get("effect", "") or "service alert", routes, it.title,
-                                    "" if it.detail == it.title else it.detail))
+                alerts.append(Alert(it.severity.label, _text(it.labels.get("effect")) or "service alert", routes, _text(it.title),
+                                    "" if it.detail == it.title else _text(it.detail)))
             elif kind == "cancellation":
-                alerts.append(Alert(it.severity.label, "cancelled", routes, it.title, it.detail))
+                alerts.append(Alert(it.severity.label, "cancelled", routes, _text(it.title), _text(it.detail)))
     order = {"crit": 0, "unknown": 1, "warn": 2, "info": 3, "ok": 4}
     alerts.sort(key=lambda a: (order.get(a.level, 5), a.head))
+    age = _int(facts.get("feed_age")) or 0         # 0: the feed has no timestamp; below 0: its clock is ahead
     return Board(state=state, stops=tuple(out), alerts=tuple(alerts), cancelled=_int(facts.get("cancelled")) or 0,
-                 n_alerts=_int(facts.get("alerts")) or 0, feed_age=_int(facts.get("feed_age")),
+                 n_alerts=_int(facts.get("alerts")) or 0, feed_age=age if age > 0 else None,
                  static_names=bool(facts.get("static_names")), look_ahead=_int(facts.get("look_ahead_minutes")) or 60)
 
 

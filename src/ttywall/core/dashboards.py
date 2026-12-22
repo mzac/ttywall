@@ -14,6 +14,7 @@ from typing import Any, Mapping
 
 from ttywall.core.keyboard import KeyBinding, parse_bindings
 from ttywall.core.severity import Severity
+from ttywall.core.pagescenes import PAGE_SCENES
 from ttywall.core.wxkinds import WX_KINDS
 
 
@@ -200,6 +201,10 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
     out = []
     for name in pages:
         raw = config.pages.get(name) or {}
+        g = raw.get("graphics")
+        if isinstance(g, Mapping) and g.get("scene") in PAGE_SCENES and str(g.get("source", "")).strip() in sources:
+            out.append(name)                             # a source page (#742) is a box of its source
+            continue
         for b in raw.get("boxes") or []:
             w = str(b.get("widget", ""))
             if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources) \

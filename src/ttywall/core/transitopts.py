@@ -25,7 +25,7 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
     tz = g.get("tz") or default_tz
     if not isinstance(tz, str) or len(tz) > 64:
         raise ValueError(f"{where}.tz: an IANA time zone name such as Europe/Berlin")
-    return {"source": src.strip(), "title": title.strip(), "stops": tuple(dict.fromkeys(s.strip() for s in stops)),
+    return {"source": src.strip(), "title": " ".join(title.split()), "stops": tuple(dict.fromkeys(s.strip() for s in stops)),
             "tz": tz, "hour_format": hf, "alerts": bool(g.get("alerts", True))}
 
 

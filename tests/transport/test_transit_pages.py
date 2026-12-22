@@ -85,3 +85,12 @@ def test_board_box_is_a_picture_on_graphics_displays():
     assert BoardWidget({"pixels": False}).pixel_state(store.view("bus"), env, NOW) is None
     store.pages = cfg(boxes=[{"widget": "bus.board", "at": [0, 0, 12, 12]}]).pages
     assert render_page(store, "tr", 120, 34, LINUX_BLOCKS, 0, info(page_name="tr"), pixels=PixelEnv()).pixel_marks
+
+
+def test_page_holds_the_rotation_while_its_source_has_a_crit():
+    from ttywall.core.dashboards import holding_pages
+
+    store = Store(clock=FakeClock(NOW))
+    publish(store)
+    assert holding_pages(store, cfg(), ["text", "tr"]) == ["tr"]
+    assert holding_pages(store, cfg({"source": "other"}), ["text", "tr"]) == []

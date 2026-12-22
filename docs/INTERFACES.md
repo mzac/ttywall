@@ -1704,3 +1704,6 @@ Scene `transit` (`core/transitopts.py`, `render/gfx/transit.py`, model `render/t
 `transit.board` pixel box in `plugins/_transit_board.py`): options `source`, `title`, `stops`, `tz`, `hour_format`,
 `alerts`. It reads the source's items and the facts `stops` (`[{id, name}]`), `look_ahead_minutes`, `feed_age`,
 `static_names`, `cancelled`, `alerts`; the departure label `late` (`delay_warn_minutes`).
+
+`PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
+its source, so hold-on-problem works without `boxes`.
