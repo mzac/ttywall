@@ -218,6 +218,23 @@ def test_hour_angle_from_pointing(ha, dec):
     assert p.hour_angle(90, ra + 2, dec, alt, az) is None  # a new target starts over
 
 
+def test_hour_angle_survives_a_nudge():
+    """Moved half a degree east with the hand controller: the hour angle went back, the target did not change sides."""
+    p = Pointing()
+    out = []
+    for t, ha, ra in ((0, -3.0, 5.0), (10, -3.0 + 10 / 3600, 5.0), (20, -3.03 + 20 / 3600, 5.03),
+                      (30, -3.03 + 30 / 3600, 5.03)):
+        out.append(p.hour_angle(t, ra, 10.0, *pointing(ha, 10.0)))
+    assert out[0] is None and out[1:] == pytest.approx([-3.0, -3.03, -3.03], abs=0.02)
+
+
+async def test_many_devices_of_one_type(alpaca, run):
+    for n in range(1, 5):
+        alpaca.devices[("focuser", n)] = {"connected": True, "position": 100 + n}
+    text = render(ObservatoryPlugin.widgets["equipment"]({}), view_of(await run(alpaca).poll()), 60, 20, LINUX)
+    assert all(str(100 + n) in text for n in range(1, 5))
+
+
 async def test_meridian(alpaca, run):
     r = run(alpaca, flip_minutes=30)
     mount = alpaca.devices[("telescope", 0)]
@@ -346,6 +363,8 @@ async def test_alpaca_down_with_phd2_up(alpaca, phd, run):
     snap = await r.poll()
     assert "mount.state" not in snap.facts and snap.facts["guide.state"] == "guiding"
     assert by_key(snap)["adapter/alpaca"].severity is Severity.UNKNOWN
+    for name in ("status", "equipment", "conditions"):
+        assert "not reachable" in render(ObservatoryPlugin.widgets[name]({}), view_of(snap), 40, 8, LINUX)
     alpaca.status = 200
     assert (await r.poll()).facts["mount.state"] == "tracking"
 

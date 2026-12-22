@@ -56,10 +56,9 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 <!-- END GENERATED:options -->
 
 Give an Alpaca URL, a PHD2 host, or both. `devices` limits and orders what is shown and can name each device; empty
-means all the server lists (`/management/v1/configureddevices`, at most 16). The names you give are shown by `equipment`. A second device of a type gets the
-prefix `camera2`, `focuser2` and so on; only the first telescope and the first observing-conditions device are read
-into `mount.*` and `conditions.*`. If the Alpaca server refuses the user name or password, the
-whole source is `auth_failed`, guiding included, until that is corrected (repeating a refused login could lock it).
+means all the server lists (`/management/v1/configureddevices`, at most 16). The names you give are shown by `equipment`. A second device of a type
+gets the prefix `camera2`, `focuser2` and so on; only the first telescope and the first observing-conditions device
+are read into `mount.*` and `conditions.*`. If the Alpaca server refuses the user name or password, the whole source is `auth_failed`, guiding included, until that is corrected (repeating a refused login could lock it).
 
 ```yaml
 plugins:
@@ -121,7 +120,7 @@ adapters and are absent.
 
 RMS is the standard deviation of PHD2's raw RA and Dec distances over `rms_window` seconds, without the frames of a
 dither and its settling. Without `pixel_scale` they are in pixels: PHD2 would have to be asked for the scale, and
-ttywall asks it nothing. History and counts start when ttywall connects.
+ttywall asks it nothing. "Lost" counts the guide frames without a star, so one long loss counts several. History and counts start when ttywall connects.
 
 ## Request rate
 

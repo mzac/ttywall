@@ -84,11 +84,13 @@ class Pointing:
         while self.track and t - self.track[0][0] > MERIDIAN_MAX_S:
             self.track.popleft()
         self.track.append((t, s, ra, dec))
-        t0, s0, _, _ = self.track[0]
-        if t - t0 < MERIDIAN_MIN_S or abs(s - s0) < 1e-7:
+        t0, s0, ra0, _ = self.track[0]
+        # How far the hour angle went since then: the time that passed, less a nudge in right ascension.
+        moved = (t - t0) / (3600 * SIDEREAL) - ((ra - ra0 + 12) % 24 - 12)
+        if t - t0 < MERIDIAN_MIN_S or abs(moved) < MERIDIAN_MIN_S / 3600 or abs(s - s0) < 1e-7:
             return None
         angle = math.degrees(math.asin(s))
-        if s < s0:
+        if (s < s0) == (moved > 0):
             angle = 180.0 - angle if angle >= 0 else -180.0 - angle
         return angle / 15.0
 
@@ -603,6 +605,10 @@ def _rows(canvas: Canvas, y: int, lines: list[tuple[str, int]]) -> None:
             canvas.text_ellipsis(0, y + i, s, canvas.w, fg)
 
 
+def no_data(f: Mapping[str, Any], text: str) -> str:
+    return "Alpaca server not reachable" if f.get("adapters.alpaca") == "down" else text
+
+
 class StatusWidget:
     """Mount state in big letters, target coordinates, altitude and azimuth, pier side, time to the meridian."""
 
@@ -613,7 +619,7 @@ class StatusWidget:
         f = view.facts
         state = f.get("mount.state")
         if not state:
-            notice(canvas, view, "mount not connected" if f.get("mount.connected") is False else "no mount data")
+            notice(canvas, view, "mount not connected" if f.get("mount.connected") is False else no_data(f, "no mount data"))
             return
         fg = STATE_FG.get(state, C_WHITE)
         lines: list[tuple[str, int]] = []
@@ -704,7 +710,7 @@ def equipment_rows(f: Mapping[str, Any]) -> list[tuple[str, str, int]]:
         rows.append(("safety", "SAFE" if safe else "UNSAFE" if safe is False else "unknown",
                      C_GREEN if safe else C_RED if safe is False else C_GREY))
     for base in ("camera", "focuser", "filter", "rotator", "dome", "cover"):
-        for p in (base, f"{base}2", f"{base}3"):
+        for p in (base, *(f"{base}{i}" for i in range(2, MAX_DEVICES + 1))):
             if f"{p}.connected" not in f:
                 continue
             plain = "roof" if p == "dome" else p
@@ -761,7 +767,7 @@ class EquipmentWidget:
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         rows = equipment_rows(view.facts)
         if not rows:
-            notice(canvas, view, "no equipment data")
+            notice(canvas, view, no_data(view.facts, "no equipment data"))
             return
         _table(canvas, rows)
 
@@ -784,7 +790,7 @@ class ConditionsWidget:
         rows = [(label, fmt.format(view.facts[f"conditions.{key}"]), C_WHITE)
                 for key, label, fmt in CONDITION_TEXT if f"conditions.{key}" in view.facts]
         if not rows:
-            notice(canvas, view, "no conditions data")
+            notice(canvas, view, no_data(view.facts, "no conditions data"))
             return
         _table(canvas, rows)
 
