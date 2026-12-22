@@ -1719,13 +1719,13 @@ Scene `transit` (`core/transitopts.py`, `render/gfx/transit.py`, model `render/t
 `static_names`, `cancelled`, `alerts`; the departure label `late` (`delay_warn_minutes`).
 
 Scene `energy` (#743: `core/energyopts.py`, `render/gfx/energy.py`, model `render/energymodel.py`, also used by the
-`energy.flow` pixel box of the `energy`, `enphase`, `fronius`, `p1`, `shelly_em` and `victron` sources in `plugins/_energy_box.py`):
+`energy.flow` pixel box of the `energy`, `enphase`, `fronius`, `p1`, `shelly_em`, `solaredge` and `victron` sources in `plugins/_energy_box.py`):
 options `source`, `title`, `tz`, `hour_format`, `px_per_kw` (`auto`: fitted to the installation), `alerts`. It reads
 the facts `<key>_kw`, `battery_pct`, `grid_ok`, `*_today_kwh`, the two shares, the items `grid`, `battery` and `data`,
 and the day history those sources keep (`plugins/_energy_day.py`): series `day.pv`, `day.load`, `day.grid`,
 `day.battery` (W) and `day.outage` (1 = grid down), one point per 5-minute epoch bucket (mean), 50 hours, saved in the
 plugin state (at most once a minute and on a new bucket; a source's own saved values go in its `extra` key, used by
-`p1` for the day's start of the meter totals); facts `source_type` and `outage_since` (epoch). Local
+`p1` and `solaredge` for the day's start of the lifetime totals); facts `source_type` and `outage_since` (epoch). Local
 midnight, the time zone and clock changes are applied when the picture is drawn.
 
 Scene `observatory` (#802: `core/obsopts.py`, `render/gfx/observatory.py`, model `render/obsmodel.py`, sky

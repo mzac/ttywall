@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from typing import Any
 
 from ttywall.plugin_api import Context, Plugin, Snapshot
 import ttywall.plugins._energy_direct as E
@@ -19,7 +18,6 @@ from ttywall.plugins._energy_day import DayRecorder
 TELEGRAM = re.compile(rb"/[^!]*!([0-9A-Fa-f]{4})?\r?\n")
 MAX_BYTES = 32768
 TIMEOUT_S = 25.0    # a DSMR 4 meter sends every 10 s, and the first telegram after connecting is usually cut
-MIDNIGHT_GAP_S = 900.0  # the last reading of the day before may be this old to start today's counting from it
 
 
 def crc16(data: bytes) -> int:
@@ -140,26 +138,9 @@ class P1Plugin(Plugin):
         if used is None and returned is None:
             raise ValueError("the telegram has no power values (1.7.0, 2.7.0)")
         grid = ((used or 0.0) - (returned or 0.0)) * 1000.0
-        today = self._today(meter_day(telegram) or time.strftime("%y%m%d", time.localtime(self._clock())),
+        today = E.day_share(self._day, self._clock(), meter_day(telegram) or time.strftime("%y%m%d", time.localtime(self._clock())),
                             {"import_today": energy_total(telegram, 1), "export_today": energy_total(telegram, 2)})
         return E.build({"pv": None, "load": None, "grid": grid, "battery": None}, self._keeper, today=today)
-
-    def _today(self, day: str, totals: dict[str, float | None]) -> dict[str, float | None]:
-        """Today's share of the meter's totals. It is only known when the last reading of the day before is: started
-        in the middle of a day, nothing is shown until the next midnight."""
-        now = self._clock()
-        saved: dict[str, Any] = self._day.extra
-        base = saved.get("base") if isinstance(saved.get("base"), dict) else {}
-        if saved.get("day") != day:
-            last, at = saved.get("last"), saved.get("at")
-            fresh = isinstance(last, dict) and isinstance(at, (int, float)) and 0 <= now - at <= MIDNIGHT_GAP_S
-            base = dict(last) if fresh else {}
-        self._day.extra = {"day": day, "base": base, "last": totals, "at": now}
-        out: dict[str, float | None] = {}
-        for key, total in totals.items():
-            start = E.num(base.get(key))
-            out[key] = total - start if total is not None and start is not None and total >= start else None
-        return out
 
     async def test(self, ctx: Context) -> str:  # type: ignore[override]
         snap = await self.poll(ctx)

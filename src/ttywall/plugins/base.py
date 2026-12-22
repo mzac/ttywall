@@ -121,6 +121,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "shelly_em": "ttywall.plugins.shelly_em:ShellyEmPlugin",
     "slack": "ttywall.plugins.slack:SlackPlugin",
     "snmp": "ttywall.plugins.snmp:SnmpPlugin",
+    "solaredge": "ttywall.plugins.solaredge:SolarEdgePlugin",
     "speedtest": "ttywall.plugins.speedtest:SpeedtestPlugin",
     "starlink": "ttywall.plugins.starlink:StarlinkPlugin",
     "statuspage": "ttywall.plugins.statuspage:StatuspagePlugin",
