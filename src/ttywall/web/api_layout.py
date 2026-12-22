@@ -949,6 +949,7 @@ async def screensaver_preview(request: web.Request) -> web.Response:
 
     t = ctx.store.clock()
     saver.clock_text = W.format_hhmm(t, cfg.timezone, cfg.time_format)
+    saver.date_text = W.format_date(t, cfg.timezone)
     saver.draw(grid, 1)
     savers.status_row(grid, 0, 0, f"{W.format_hhmm(t, cfg.timezone, cfg.time_format)}  all clear since {W.format_hhmm(t, cfg.timezone, cfg.time_format)}")
     grid = T.recolour(grid, theme.remap())

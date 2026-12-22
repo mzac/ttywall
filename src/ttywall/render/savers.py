@@ -1,4 +1,4 @@
-"""Text-mode screensavers (#89): digital rain and a starfield.
+"""Text-mode screensavers (#89).
 
 A saver is cells in a ``Grid`` like any page: the server draws it, the per-viewer differ sends the change, the
 client cannot tell it from a dashboard. Rules every saver keeps:
@@ -37,6 +37,7 @@ class Saver:
     density = 1.0
     label = ""
     clock_text = ""  # the time of day, set by the caller before ``draw`` (only ``clock`` shows it); empty: a demo time from the ticks
+    date_text = ""  # the date, set the same way (only ``clock`` shows it); empty: no date
 
     def __init__(self, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1, density: float = 1.0, label: str = "") -> None:
         self.cols, self.rows, self.glyphs = max(1, cols), max(1, rows), glyphs
@@ -738,8 +739,8 @@ class Aquarium(Saver):
 
 
 class Clock(Saver):
-    """The time in big digits, jumping to a new place every so often. The cheapest saver and a good quiet-night one;
-    it shows the time itself."""
+    """The time in big digits with the date under them, jumping to a new place every so often. The cheapest saver and a
+    good quiet-night one; it shows the time itself."""
 
     name = "clock"
     fills = False
@@ -759,23 +760,204 @@ class Clock(Saver):
         text = "".join(c for c in self.clock_text if c in "0123456789:") or "%02d:%02d" % (12 + self.tick // 600, self.tick // 10 % 60)
         ampm = next((m for m in ("AM", "PM") if m in self.clock_text.upper()), "")  # 12 h format: the suffix in small text
         sw = len(ampm) + 1 if ampm else 0
+        date = "".join(c for c in self.date_text if c.isprintable() and ord(c) < 127).strip()
         k, st = fit_best(text, self.cols * 3 // 4 - sw, self.rows * 2 // 3, self.glyphs, 3)
         col = ACCENTS[self.colour % len(ACCENTS)]
         if not k:
             small = f"{text} {ampm}".strip()
+            if date and len(small) + 2 + len(date) <= self.cols:
+                small += "  " + date
             x, y = int(self.pos[0] * max(0, self.cols - len(small))), int(self.pos[1] * max(0, self.rows - 1))
             grid.set_run(x, top + y, small, col, 0, True)
             return
         w, h = big_size(text, self.glyphs, k, st)
-        x, y = int(self.pos[0] * max(0, self.cols - w - sw)), int(self.pos[1] * max(0, self.rows - h))
+        date = date if len(date) <= self.cols else ""
+        below = min(2, max(0, self.rows - h)) if date else 0  # rows for the date: a blank one and the text, or the text alone
+        span = max(w + sw, len(date) if below else 0)
+        x, y = int(self.pos[0] * max(0, self.cols - span)), int(self.pos[1] * max(0, self.rows - h - below))
+        x += (span - w - sw) // 2  # a date wider than the digits: the digits sit centred over it
+        if below:
+            left = x + (w + sw - len(date)) // 2
+            grid.set_run(max(0, min(self.cols - len(date), left)), top + y + h + below - 1, date, col, 0, False)
         big_number(Canvas(grid, x, top + y, w, h, self.glyphs), 0, 0, text, col, k, style=st)
         if ampm:
             grid.set_run(x + w + 1, top + y + h - 1, ampm, col, 0, True)
 
 
+class Fireworks(Saver):
+    """Rockets climb and burst into sparks that fall and fade: bright, then plain, then a dim dot. No red (red means a
+    problem)."""
+
+    name = "fireworks"
+    fills = False
+
+    def start(self) -> None:
+        self.rockets: list[list] = []  # x, y, burst height, colour
+        self.sparks: list[list] = []  # x, y, vx, vy, age, life, colour
+        self.max_rockets = max(1, int(min(6, 2 + self.cols * self.rows // 3000) * self.density))
+        self._launch()
+
+    def _launch(self) -> None:
+        r = self.rng
+        x = r.uniform(self.cols * 0.1, self.cols * 0.9)
+        burst = r.uniform(self.rows * 0.15, self.rows * 0.55)
+        self.rockets.append([x, float(self.rows - 1), burst, r.choice(ACCENTS)])
+
+    def _burst(self, x: float, y: float, colour: int) -> None:
+        r = self.rng
+        reach = max(0.25, min(1.1, self.rows / 40))  # rows per tick at the start
+        n = max(8, int(min(48, 8 + self.rows) * self.density))
+        for i in range(n):
+            a = 6.2832 * i / n + r.uniform(-0.15, 0.15)
+            v = reach * r.uniform(0.45, 1.0)
+            self.sparks.append([x, y, math.cos(a) * v * 2, math.sin(a) * v, 0, r.randint(10, 20), colour])
+
+    def step(self) -> None:
+        super().step()
+        climb = max(0.3, min(1.2, self.rows / 45))
+        flying = []
+        for o in self.rockets:
+            o[1] -= climb
+            if o[1] <= o[2]:
+                self._burst(o[0], o[1], o[3])
+            else:
+                flying.append(o)
+        self.rockets = flying
+        for s in self.sparks:
+            s[0] += s[2]
+            s[1] += s[3]
+            s[2] *= 0.9
+            s[3] = s[3] * 0.9 + 0.04  # drag, then gravity wins
+            s[4] += 1
+        self.sparks = [s for s in self.sparks if s[4] < s[5] and s[1] < self.rows]
+        if len(self.rockets) < self.max_rockets and (not (self.rockets or self.sparks) or self.rng.random() < 0.08 * self.density):
+            self._launch()
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        dot = "." if self.ascii else "\u00b7"
+        for x, y, vx, _vy, age, life, col in self.sparks:
+            ix, iy = math.floor(x), math.floor(y)
+            if not (0 <= ix < self.cols and 0 <= iy < self.rows):
+                continue
+            if age * 3 < life:
+                grid.set(ix, top + iy, "*", col, 0, True)
+            elif age * 3 < life * 2:
+                grid.set(ix, top + iy, "+", col, 0, False)
+            else:
+                grid.set(ix, top + iy, dot, DIM, 0, False)
+        for x, y, _burst, col in self.rockets:
+            ix, iy = int(x), int(y)
+            if 0 <= iy < self.rows:
+                grid.set(ix, top + iy, "^", HEAD, 0, True)
+            if 0 <= iy + 1 < self.rows:
+                grid.set(ix, top + iy + 1, "|", col, 0, False)
+
+
+class Snow(Saver):
+    """Snow falls with a gentle sway, piles up on the bottom, and when the drift is deep it melts away again."""
+
+    name = "snow"
+    fills = False
+
+    def start(self) -> None:
+        self.want = max(4, int(min(160, self.cols * self.rows // 45) * self.density))
+        self.flakes = [self._new(True) for _ in range(self.want)]
+        self.pile = [0.0] * self.cols  # depth in rows, per column
+        self.deep = max(2.0, self.rows / 5)
+        self.melting = False
+
+    def _new(self, anywhere: bool = False) -> list[float]:
+        r = self.rng
+        near = r.randrange(3)  # 0 far (small, slow), 2 near
+        return [r.uniform(0, self.cols), r.uniform(0, self.rows - 1) if anywhere else 0.0,
+                0.12 + 0.1 * near + r.uniform(0, 0.05), near, r.uniform(0, 6.28)]
+
+    def step(self) -> None:
+        super().step()
+        pile, cols = self.pile, self.cols
+        for i, f in enumerate(self.flakes):
+            f[0] = (f[0] + math.sin(self.tick * 0.08 + f[4]) * 0.18) % cols
+            f[1] += f[2]
+            x = min(cols - 1, int(f[0]))
+            if f[1] >= self.rows - 1 - pile[x]:
+                if not self.melting:
+                    x = min((x, max(0, x - 1), min(cols - 1, x + 1)), key=lambda c: pile[c])  # slides to the lowest side
+                    pile[x] += 0.5
+                    if pile[x] >= self.deep:
+                        self.melting = True
+                self.flakes[i] = self._new()
+        if self.melting and self.tick % 3 == 0:
+            self.pile = [max(0.0, h - 0.25) for h in self.pile]
+            self.melting = any(self.pile)
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        glyph = ("." if self.ascii else "\u00b7", "+", "*")
+        for x, y, _sp, near, _ph in self.flakes:
+            grid.set(min(self.cols - 1, int(x)), top + min(self.rows - 1, int(y)), glyph[int(near)],
+                     DIM if near == 0 else HEAD, 0, near == 2)
+        shades = self.glyphs.shades
+        for x, h in enumerate(self.pile):
+            full = int(h)
+            for j in range(min(full, self.rows)):
+                grid.set(x, top + self.rows - 1 - j, shades[-1], HEAD, 0, False)
+            if h > full and full < self.rows:
+                grid.set(x, top + self.rows - 1 - full, shades[2] if h - full >= 0.5 else shades[1], HEAD, 0, False)
+
+
+class Boids(Saver):
+    """A flock: each bird keeps its distance, matches its neighbours' heading and drifts to their middle (Reynolds'
+    three rules). Drawn as an arrow head pointing where it flies; the screen wraps around."""
+
+    name = "boids"
+    fills = False
+    SEE, NEAR = 14.0, 3.5  # neighbourhood and personal space, in columns (a row counts as two)
+
+    def start(self) -> None:
+        r = self.rng
+        n = max(5, int(min(60, self.cols * self.rows // 220) * self.density))
+        # x, y (in columns: a row is two), vx, vy, colour
+        self.birds = [[r.uniform(0, self.cols), r.uniform(0, self.rows * 2), r.uniform(-0.6, 0.6), r.uniform(-0.6, 0.6),
+                       (6, 3, 7)[i % 3]] for i in range(n)]
+
+    def step(self) -> None:
+        super().step()
+        r, w, h = self.rng, float(self.cols), float(self.rows * 2)
+        see2, near2 = self.SEE ** 2, self.NEAR ** 2
+        new = []
+        for i, (x, y, vx, vy, col) in enumerate(self.birds):
+            n, cx, cy, ax, ay, sx, sy = 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            for j, o in enumerate(self.birds):
+                if i == j:
+                    continue
+                dx = (o[0] - x + w / 2) % w - w / 2
+                dy = (o[1] - y + h / 2) % h - h / 2
+                d2 = dx * dx + dy * dy
+                if d2 < see2:
+                    n += 1
+                    cx, cy, ax, ay = cx + dx, cy + dy, ax + o[2], ay + o[3]
+                    if d2 < near2:
+                        sx, sy = sx - dx, sy - dy
+            if n:
+                vx += cx / n * 0.004 + (ax / n - vx) * 0.06 + sx * 0.03
+                vy += cy / n * 0.004 + (ay / n - vy) * 0.06 + sy * 0.03
+            vx += r.uniform(-0.03, 0.03)
+            vy += r.uniform(-0.03, 0.03)
+            speed = math.hypot(vx, vy) or 0.001
+            k = max(0.35, min(0.8, speed)) / speed
+            vx, vy = vx * k, vy * k
+            new.append([(x + vx) % w, (y + vy) % h, vx, vy, col])
+        self.birds = new
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        for x, y, vx, vy, col in self.birds:
+            ch = (">" if vx > 0 else "<") if abs(vx) >= abs(vy) else ("v" if vy > 0 else "^")
+            grid.set(min(self.cols - 1, int(x)), top + min(self.rows - 1, int(y / 2)), ch, col, 0, True)
+
+
 REGISTRY: dict[str, Callable[..., Saver]] = {
     "rain": Rain, "starfield": Starfield, "wireframe": Wireframe, "flyby": Flyby, "bounce": Bounce,
     "life": Life, "pipes": Pipes, "fire": Fire, "plasma": Plasma, "maze": Maze, "aquarium": Aquarium, "clock": Clock,
+    "fireworks": Fireworks, "snow": Snow, "boids": Boids,
 }
 
 

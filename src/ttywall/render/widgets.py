@@ -473,6 +473,13 @@ def format_hhmm(epoch: float, timezone: str, time_format: str = "24h") -> str:
     return dt.strftime("%H:%M")
 
 
+def format_date(epoch: float, timezone: str) -> str:
+    """The date as the header shows it: ``Tue 2026-12-22``."""
+    from datetime import datetime
+
+    return datetime.fromtimestamp(epoch, _tz(timezone)).strftime("%a %Y-%m-%d")
+
+
 def _ok_count(store: Store) -> int:
     return sum(1 for sid in store.source_ids() for it in store.view(sid).items if it.severity <= Severity.INFO)
 

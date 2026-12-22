@@ -181,6 +181,51 @@ def test_clock_keeps_am_pm_of_the_12h_format(size):
         s.step()
 
 
+@pytest.mark.parametrize("size", [(40, 8), (80, 23), (160, 44), (240, 66)])
+def test_clock_shows_the_date_under_the_time_inside_the_grid(size):
+    cols, rows = size
+    s = savers.make("clock", cols, rows, LINUX_GLYPHS, seed=1)
+    s.clock_text, s.date_text = "10:45 PM", "Tue 2026-12-22"
+    for _ in range(12):  # a dozen places
+        g = Grid(cols, rows)
+        s.draw(g)
+        lines = g.text_lines()
+        at = [i for i, line in enumerate(lines) if "Tue 2026-12-22" in line]
+        assert len(at) == 1 and any(line.strip() for line in lines[: at[0]])
+        assert "PM" in "".join(lines)
+        for _ in range(savers.Clock.DRIFT):
+            s.step()
+
+
+def test_snow_piles_up_and_melts_away():
+    s = savers.make("snow", 40, 8, LINUX_GLYPHS, seed=1)
+    deepest, melted = 0.0, False
+    for _ in range(3000):
+        s.step()
+        assert max(s.pile) <= s.deep + 0.5
+        deepest = max(deepest, max(s.pile))
+        melted = melted or (deepest >= s.deep and not any(s.pile))
+    assert deepest >= s.deep and melted
+
+
+def test_boids_flock_together():
+    s = savers.make("boids", 80, 23, LINUX_GLYPHS, seed=1)
+
+    def agreement():  # share of birds whose arrow head is the most common one
+        g = Grid(80, 23)
+        s.draw(g)
+        heads = [chr(c) for c in g.cp if chr(c) in "<>^v"]
+        return max(heads.count(h) for h in "<>^v") / len(heads)
+
+    before = agreement()
+    seen = []
+    for t in range(1500):
+        s.step()
+        if t > 500 and t % 50 == 0:
+            seen.append(agreement())
+    assert sum(seen) / len(seen) > before
+
+
 def test_maze_is_solved_then_restarts():
     s = savers.make("maze", 41, 15, LINUX_GLYPHS, seed=2)
     for _ in range(400):
@@ -198,7 +243,8 @@ def test_maze_is_solved_then_restarts():
 # console; the ceilings leave about 30 % over the measurement so a change that makes a saver hungrier fails here.
 # The display's byte cap (max_kbytes, default 32) skips frames above it: tests/transport/test_screensaver.py.
 KBPS_CEILING = {"rain": 29, "starfield": 35, "wireframe": 24, "flyby": 4, "bounce": 1, "life": 43, "pipes": 1.5,
-                "fire": 44, "plasma": 40, "maze": 1.5, "aquarium": 4.5, "clock": 0.6}
+                "fire": 44, "plasma": 40, "maze": 1.5, "aquarium": 4.5, "clock": 0.6,
+                "fireworks": 5, "snow": 7.5, "boids": 4}
 
 
 def _kbps(name, glyphs, fps=5):
@@ -206,6 +252,7 @@ def _kbps(name, glyphs, fps=5):
     from ttywall.render.term import LINUX
 
     s = savers.make(name, 240, 66, glyphs, seed=1)
+    s.clock_text, s.date_text = ("21:45", "Tue 2026-12-22") if name == "clock" else ("", "")
     prev, total, n = None, 0, 400
     for t in range(n):
         s.step()
@@ -226,10 +273,12 @@ def test_bandwidth_is_pinned(name):
 
 
 def test_density_hint_thins_the_busy_savers():
-    for name in ("rain", "starfield", "flyby"):
+    for name in ("rain", "starfield", "flyby", "fireworks", "snow", "boids"):
         full = savers.make(name, 120, 40, LINUX_GLYPHS, seed=1)
         thin = savers.make(name, 120, 40, LINUX_GLYPHS, seed=1, density=0.3)
-        n = lambda s: sum(s.active) if name == "rain" else len(s.stars) if name == "starfield" else s.want()
+        attr = {"rain": "active", "starfield": "stars", "snow": "flakes", "boids": "birds"}.get(name)
+        n = lambda s: (s.max_rockets if name == "fireworks" else s.want() if name == "flyby"
+                       else sum(getattr(s, attr)) if name == "rain" else len(getattr(s, attr)))
         assert n(thin) < n(full), name
     assert savers.density_for(32) == 1.0 and savers.density_for(8) == 0.25 and savers.density_for(1) == 0.2
 

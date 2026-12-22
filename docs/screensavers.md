@@ -21,10 +21,13 @@ differ. The display client draws it like a page. One small wire addition (docs/w
 | `plasma` | **Heavy.** Slow sine fields summed into shade and colour bands (blue, cyan, magenta); fills the screen, only band edges change per frame. |
 | `maze` | A maze is carved with a recursive backtracker, then solved with a visible path, then wiped and a new one started. Light. |
 | `aquarium` | Small ASCII fish in several sizes and colours swim both ways, bubbles rise, seaweed sways, now and then a larger visitor crosses. Light. |
-| `clock` | The time in big digits (with a small AM/PM in the 12 h format), moving to a new place every 150 ticks (30 s at 5 fps; set `fps: 1` for the calmest, cheapest version). The best quiet-night choice; under 1 kB/s. |
+| `clock` | The time in big digits (with a small AM/PM in the 12 h format), with the date under them (`Tue 2026-12-22`, the server's time zone, as in the header), moving to a new place every 150 ticks (30 s at 5 fps; set `fps: 1` for the calmest, cheapest version). The best quiet-night choice; under 1 kB/s. |
+| `fireworks` | Rockets climb and burst into sparks that fall and fade (`*`, `+`, then a dim dot); never red, red means a problem. Light. |
+| `snow` | Snow falls with a gentle sway and piles up on the bottom; when the drift is deep (a fifth of the screen) it melts away and starts again. Light. |
+| `boids` | A flock of arrow heads (`< > ^ v`) that keep their distance, match headings and stick together; the screen wraps around. Light. |
 | `random` | One of the above, picked each time a saver starts (not the heavy ones unless `allow_heavy`). |
 
-Both use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
+All use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
 `life` is played on half-block pixels (twice the rows) on profiles whose font has them (`xterm`, patched console font); on the stock console one cell is one pixel.
 `life`, `fire`, `plasma` and `rain` change the most cells (a `life` generation every 3 ticks; the byte cap thins them). A saver needs a display of at least 40x9 characters (one row is the status line).
 
@@ -36,7 +39,7 @@ Per display, in the display's settings (Screen > Screensaver), in the YAML file,
 displays:
   desk-1:
     screensaver:
-      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | random
+      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | random
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128
@@ -101,8 +104,8 @@ capped (1-10, default 5, never above the 10 renders per second of the render loo
 frame is a difference against what the display really has. For a display on a slow or metered link set `fps: 1` and a low
 budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames_total`, `_bytes_total`, `_fallbacks_total`.
 
-The byte budget is also a hint to the saver (`density`): below the default 32 kB/s `rain`, `starfield` and `flyby` thin
-themselves (fewer streams, stars and objects, down to a fifth) instead of only dropping frames. A new budget starts the
+The byte budget is also a hint to the saver (`density`): below the default 32 kB/s `rain`, `starfield`, `flyby`, `fireworks`, `snow` and `boids` thin
+themselves (fewer streams, stars, objects, rockets and sparks, flakes and birds, down to a fifth) instead of only dropping frames. A new budget starts the
 saver again with the new density; the preview on the Displays page uses the display's budget too.
 
 ## Heavy savers and measured cost
@@ -112,11 +115,11 @@ and need the most bandwidth and, on the device, the most console redraw work. `r
 `allow_heavy` is set (Screen > Screensaver, "allow the heavy ones"); naming one as the style always runs it.
 Measured with the differ at 240x67, 5 fps, stock linux console (`tests/render/test_savers.py::test_bandwidth_is_pinned`
 pins a ceiling per saver, about 30 % over these): clock 0.3 kB/s, maze 0.5, bounce 0.5, pipes 0.7, flyby 2.9, aquarium
-3.2, wireframe 17, rain 22, life 25-33, plasma 31, fire 34, starfield 27 (thinned from 64 kB/s). The default cap of
+3.2, fireworks 3.9, snow 5.8, boids 3.1, wireframe 17, rain 22, life 25-33, plasma 31, fire 34, starfield 27 (thinned from 64 kB/s). The default cap of
 32 kB/s skips frames above it; `fps: 1` and a low `max_kbytes` suit a slow link.
 
 ## Not built yet
 
-The other savers of the proposal (`fireworks`, `snow`, `boids` and so on), savers in
+The other savers of the proposal (`polylines`, `ant`, `sort`), savers in
 graphics mode (a display in graphics mode shows its pictures, no saver), extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.
