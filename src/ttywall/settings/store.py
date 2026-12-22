@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ttywall.config import Config, ConfigError, get_secret, validate_dict
 from ttywall.settings.refs import SourceInUse, source_refs
+from ttywall.settings.rename import move_row, move_secrets
 from ttywall.settings.db import Database
 from ttywall.settings.process import ProcessSettings
 from ttywall.settings.secrets import MasterKeyError, NeedsReentry, SecretBox
@@ -90,6 +91,7 @@ class ImportReport:
     overridden: list[str] = field(default_factory=list)  # a ui object the file took over (file wins)
     skipped: list[str] = field(default_factory=list)  # (non-file import) locked objects left alone
     diff: str = ""  # dry run: unified diff of the exported configuration, before -> after
+    renamed: list[tuple[str, str, str]] = field(default_factory=list)  # revert: (kind, name now, name restored)
 
     @property
     def changed(self) -> bool:
@@ -398,16 +400,7 @@ class SettingsStore:
             self.db.execute("UPDATE pages SET id=?, updated=? WHERE id=?", (new, time.time(), old))
             if wall_ids:
                 self._put_section("walls", _norm(wall_doc), "ui")
-            for sname, _ in self.secret_names("pages", old):  # the owner is part of what a value is encrypted with
-                try:
-                    val = self.get_secret("pages", old, sname)
-                except NeedsReentry:
-                    val = None  # could not be read anyway: it has to be entered again
-                self.db.execute("DELETE FROM secrets WHERE kind='pages' AND owner=? AND name=?", (old, sname))
-                if val:
-                    nonce, ct = self.box.encrypt("pages", new, sname, val)
-                    self.db.execute("INSERT INTO secrets (kind, owner, name, nonce, ciphertext, key_id, updated) "
-                                    "VALUES ('pages',?,?,?,?,?,?)", (new, sname, nonce, ct, self.box.key_id, time.time()))
+            move_secrets(self, "pages", old, new)
             for kind, o, d in changed:
                 self.db.execute(f"UPDATE {self._table(kind)} SET json=?, updated=? WHERE id=?",
                                 (_dumps(_norm(d)), time.time(), o.id))
@@ -515,7 +508,20 @@ class SettingsStore:
         if snap is None:
             raise KeyError(revision)
         return self.import_document(snap, replace=True, actor=actor, dry_run=dry_run,
-                                    summary=f"revert to revision {revision}")
+                                    summary=f"revert to revision {revision}", renames=self._renames_since(revision))
+
+    def _renames_since(self, revision: int) -> list[tuple[str, str, str]]:
+        """(kind, name now, name then) of the objects renamed after ``revision``: a revert renames them back, so that
+        their secrets and position come with them."""
+        now: dict[tuple[str, str], str] = {}  # (kind, name before the renames) -> name now
+        rows = self.db.query("SELECT summary FROM history WHERE revision > ? ORDER BY revision", (revision,))
+        for r in rows:
+            m = re.fullmatch(r"rename (\w+)/(\S+) to (\S+)", r["summary"])
+            if m and m[1] in OBJECT_KINDS:
+                kind, old, new = m[1], m[2], m[3]
+                first = next((o for (k, o), n in now.items() if k == kind and n == old), old)
+                now[(kind, first)] = new
+        return [(kind, cur, then) for (kind, then), cur in now.items() if cur != then]
 
     # ---- secrets -------------------------------------------------------------------
 
@@ -729,7 +735,8 @@ class SettingsStore:
         return rep
 
     def import_document(self, data: Mapping[str, Any], *, replace: bool = False, actor: str = "system",
-                        dry_run: bool = False, summary: str = "import") -> ImportReport:
+                        dry_run: bool = False, summary: str = "import",
+                        renames: Sequence[tuple[str, str, str]] = ()) -> ImportReport:
         """``ttywall config import``: load a YAML document as ``ui`` objects. Objects
         the file manages are left alone (reported in ``skipped``). ``replace``
         also deletes ``ui`` objects the document does not declare. ``dry_run`` applies the document inside a
@@ -739,14 +746,21 @@ class SettingsStore:
         sections, objects = self._declared(data)
         rep = ImportReport()
         try:
-            return self._import_document(rep, sections, objects, replace, actor, dry_run, summary)
+            return self._import_document(rep, sections, objects, replace, actor, dry_run, summary, renames)
         except _DryRun:
             return rep
 
     def _import_document(self, rep: ImportReport, sections: dict, objects: dict, replace: bool, actor: str,
-                         dry_run: bool, summary: str) -> ImportReport:
+                         dry_run: bool, summary: str, renames: Sequence[tuple[str, str, str]]) -> ImportReport:
         with self.db.transaction():
             before = self._export(False) if dry_run else None
+            for kind, name, then in renames:
+                declared = {oid for oid, _ in objects[kind]}
+                cur = self.get_object(kind, name)
+                if cur and not cur.locked and then in declared and name not in declared \
+                        and self.get_object(kind, then) is None:
+                    move_row(self, kind, name, then)
+                    rep.renamed.append((kind, name, then))
             for s, doc in sections.items():
                 cur = self.get_section(s)
                 if cur and cur[1] == "file":
@@ -802,8 +816,9 @@ class SettingsStore:
                 rep.diff = "\n".join(difflib.unified_diff(dump(before), dump(self._export(False)), "current",
                                                           "after import", lineterm="", n=2))
                 raise _DryRun
-            rev = self._committed(summary + ": " + (", ".join(rep.added + rep.updated + rep.removed) or "no change"),
-                                  actor) if rep.changed else None
+            back = [f"{k}/{name} -> {then}" for k, name, then in rep.renamed]
+            rev = self._committed(summary + ": " + (", ".join(rep.added + rep.updated + rep.removed + back) or "no change"),
+                                  actor) if rep.changed or back else None
         if rev is not None:
             self._notify(rev)
         return rep

@@ -473,6 +473,19 @@ class TimerEngine:
         if self._defs.pop(source, None) is not None:
             self._touch(persist=False)
 
+    def rename_source(self, old: str, new: str) -> None:
+        """A renamed ``timer`` source (#230): its definitions, quick timers and what is running move along."""
+        def key(k: str) -> str:
+            head, sep, tail = k.partition("/")
+            return f"{new}{sep}{tail}" if head == old else k
+
+        if old in self._defs:
+            self._defs[new] = {i: replace(d, source=new) for i, d in self._defs.pop(old).items()}
+        self._quick = {key(k): replace(d, source=new) if d.source == old else d for k, d in self._quick.items()}
+        self._state = {key(k): v for k, v in self._state.items()}
+        self._touch(persist=True)
+        self.flush()
+
     def sources(self) -> list[str]:
         return sorted(self._defs)
 

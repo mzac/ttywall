@@ -519,6 +519,13 @@ class WebhookHub:
         for p in self._pending.values():
             self._schedule(max(0.0, p.due - now))
 
+    def rename_dashboard(self, old: str, new: str) -> None:
+        """A pending ``for:`` return to a renamed dashboard (#230)."""
+        for (_d, prop), p in self._pending.items():
+            if prop == "dashboard" and p.prev == old:
+                p.prev = new
+        self._persist()
+
     def _schedule(self, delay: float) -> None:
         try:
             asyncio.get_running_loop().call_later(delay + 0.05, self.tick)

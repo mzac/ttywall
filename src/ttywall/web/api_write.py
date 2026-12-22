@@ -26,6 +26,7 @@ from ttywall.core import yamlload
 from aiohttp import web
 
 from ttywall.config import ConfigError
+from ttywall.core.renamestate import move_runtime
 from ttywall.settings.refs import SourceInUse, source_refs
 from ttywall.settings.store import SECTIONS, LockedError
 from ttywall.web.api_config import source_docs
@@ -1396,6 +1397,8 @@ async def history_revert(request: web.Request) -> web.Response:
             raise ApiError(404, "not_found", "no such revision (old revisions are trimmed)") from None
         raise _fail(e) from None
     if not dry:
+        for kind, name, then in rep.renamed:  # acks, history ... go back with the names (#230)
+            move_runtime(kind, name, then, store=ctx.store, webhooks=ctx.webhooks)
         _audit(ctx, request, "config_revert", str(rev))
         await _changed(ctx)
     return web.json_response({"dry_run": dry, "revision": rev, "added": rep.added, "updated": rep.updated,

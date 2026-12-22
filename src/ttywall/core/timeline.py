@@ -81,6 +81,12 @@ class Timeline:
         self._src.pop(sid, None)
         self._cache.clear()
 
+    def rename(self, old: str, new: str) -> None:
+        s = self._src.pop(old, None)
+        if s is not None:
+            self._src[new] = s
+        self._cache.clear()
+
     def has(self, sid: str) -> bool:
         return sid in self._src
 
@@ -266,6 +272,11 @@ class Annotations:
             self._n.remove(x)
         if fut:
             self.add(now, UNMUTE)
+
+    def rename_source(self, old: str, new: str) -> None:
+        for e in self._n:
+            if e[2] == old:
+                e[2] = new[:100]
 
     def between(self, start: float, end: float) -> list[tuple[float, str, str]]:
         return [(float(t), k, s) for t, k, s in self._n if start <= t <= end]
