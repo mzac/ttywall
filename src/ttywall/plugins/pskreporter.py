@@ -55,7 +55,8 @@ def band_of(hz: float) -> str:
 
 def base_call(call: str) -> str:
     """The callsign without prefix or suffix parts: ``VE0/N0CALL/P`` -> ``N0CALL``."""
-    return max(call.upper().split("/"), key=len)
+    parts = call.upper().split("/")  # a suffix such as MOBILE can be longer than the call, but has no digit
+    return max(parts, key=lambda p: (any(c.isdigit() for c in p) and any(c.isalpha() for c in p), len(p)))
 
 
 def parse_callsign(text: str) -> str:
@@ -179,7 +180,7 @@ def snapshot_of(spots: list[dict[str, Any]], window_minutes: int) -> Snapshot:
             words.append(f"{s['snr']:g} dB")
         if s["km"] is not None:
             words.append(f"{s['km']} km at {s['deg']} deg")
-        items.append(Item(f"spot/{s['direction']}/{s['band']}/{s['call'].replace('/', '-')}", s["call"], Severity.OK,
+        items.append(Item(f"spot/{s['direction']}/{s['band']}/{s['call'].replace('/', '_')}", s["call"], Severity.OK,
                           ", ".join(words),
                           labels={"kind": "spot", "direction": s["direction"], "call": s["call"], "band": s["band"],
                                   "mode": s["mode"], "snr": "" if s["snr"] is None else f"{s['snr']:g}",
@@ -331,9 +332,13 @@ def _distance(km: str, units: str) -> str:
     return f"{round(int(km) * MILES)} mi" if units == "mi" else f"{km} km"
 
 
-def _credit(canvas: Canvas, used: int) -> None:
-    if canvas.h >= used + 2:
-        canvas.text_ellipsis(0, canvas.h - 1, CREDIT, canvas.w, C_DIM)
+def _table(canvas: Canvas, columns: tuple[Column, ...], rows: list[Any]) -> None:
+    """The table with the credit on the last row, which a full table does not push out (from 6 rows on)."""
+    if canvas.h < 6:
+        draw_table(canvas, columns, rows)
+        return
+    draw_table(canvas.sub(0, 0, canvas.w, canvas.h - 1), columns, rows)
+    canvas.text_ellipsis(0, canvas.h - 1, CREDIT, canvas.w, C_DIM)
 
 
 UNITS_OPTION = {"enum": ["km", "mi"], "default": "km", "title": "Distance unit"}
@@ -377,8 +382,7 @@ class SpotsWidget:
                          Cell(d.get("band", ""), C_YELLOW), d.get("mode") or "-", d.get("snr") or "-",
                          _distance(d.get("km", ""), self.units), d.get("deg") or "-",
                          Cell(fmt_age(view.now - int(d.get("at", "0"))), C_GREY)))
-        used = draw_table(canvas, SPOT_COLUMNS, rows)
-        _credit(canvas, used)
+        _table(canvas, SPOT_COLUMNS, rows)
 
 
 BAND_COLUMNS = (Column("BAND", 5, 9), Column("HEAR YOU", 8, 8, "r"), Column("YOU HEAR", 8, 7, "r"),
@@ -402,8 +406,7 @@ class BandsWidget:
         bands.sort(key=lambda i: BAND_ORDER.get(i.title, len(BANDS)))
         rows = [(Cell(i.title, C_YELLOW), Cell(i.labels.get(BY, "0"), C_GREEN, True), Cell(i.labels.get(RX, "0"), C_CYAN),
                  _distance(i.labels.get("km", ""), self.units)) for i in bands]
-        used = draw_table(canvas, BAND_COLUMNS, rows)
-        _credit(canvas, used)
+        _table(canvas, BAND_COLUMNS, rows)
 
 
 PskReporterPlugin.widgets = {"spots": SpotsWidget, "bands": BandsWidget}

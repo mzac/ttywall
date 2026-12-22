@@ -79,7 +79,7 @@ async def test_request_is_one_get_with_the_project_as_contact(hq):
 async def test_both_directions_bands_distances_and_nothing_is_a_problem(hq):
     snap = await poll(hq)
     items = {i.key: i for i in snap.items}
-    assert set(items) == {"band/40m", "band/20m", "spot/heard_by/20m/X1TEST", "spot/heard_by/40m/X2TEST-P",
+    assert set(items) == {"band/40m", "band/20m", "spot/heard_by/20m/X1TEST", "spot/heard_by/40m/X2TEST_P",
                           "spot/heard_by/20m/X3TEST", "spot/heard/20m/X4TEST"}
     assert all(i.severity is Severity.OK for i in snap.items)
     f = snap.facts
@@ -223,3 +223,19 @@ async def test_widgets(hq):
     empty = view_of(P.snapshot_of([], 60))
     for name in ("spots", "bands"):
         assert "no reports" in render(PskReporterPlugin.widgets[name]({}), empty, 40, 8, LINUX)
+
+
+def test_a_long_suffix_is_not_the_callsign():
+    assert P.base_call("N0CALL/MOBILE") == P.base_call("VE0/N0CALL/P") == "N0CALL"
+    reports = P.parse_reports(document(report("X1TEST/MOBILE", "X2TEST", ago=5, hz=14_074_000)).encode())
+    assert P.spots_of(reports, "N0CALL/MOBILE", None, T0, 3600) == []
+
+
+def test_a_full_table_keeps_the_credit_and_keys_are_unique():
+    calls = [c for n in range(100, 130) for c in (f"X{n}T/P", f"X{n}T-P")]
+    reports = P.parse_reports(document(*(report(ME, c, ago=5, hz=14_074_000) for c in calls)).encode())
+    snap = P.snapshot_of(P.spots_of(reports, ME, None, T0, 3600), 60)
+    assert len({i.key for i in snap.items}) == len(snap.items) == len(calls) + 1
+    for w, h in ((40, 8), (160, 45), (240, 67)):
+        text = render(PskReporterPlugin.widgets["spots"]({}), view_of(snap), w, h, LINUX)
+        assert "PSK Reporter" in text and (h > 60 or " more" in text)
