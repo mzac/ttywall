@@ -5,7 +5,7 @@ updates) and ``Alert`` (active periods, informed entities, effect, severity, hea
 skipped. The input is untrusted: every length is checked against the buffer, nesting is bounded by the schema we walk
 (never recursive on the data), and any malformed byte raises ``ValueError``.
 
-Field numbers are those of gtfs-realtime.proto (https://gtfs.org/realtime/proto/).
+Field numbers are those of the GTFS-realtime reference, gtfs-realtime.proto.
 """
 
 from __future__ import annotations
