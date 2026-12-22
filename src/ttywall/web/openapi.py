@@ -57,7 +57,7 @@ SUMMARIES: dict[str, str] = {
     "POST /pages/{id}/pending-secrets/move": "A page not saved yet was renamed (to): its pending qr passwords follow",
     "DELETE /pages/{id}": "Delete a page",
     "POST /pages/delete": "Delete several unused pages as one change (ids; pages in use or managed by the file are skipped)",
-    "POST /pages/preview": "Server-rendered preview of a page document",
+    "POST /pages/preview": "Server-rendered preview of a page document: text, or the picture a graphics display shows",
     "POST /screensaver/preview": "A screensaver (a saver style) drawn at a size or a display's size, in a theme",
     "POST /pages/clock-preview": "Studio clock picture for the page editor",
     "POST /pages/template-preview": "Filled text of a template box from the live state, with the mistakes of each placeholder",

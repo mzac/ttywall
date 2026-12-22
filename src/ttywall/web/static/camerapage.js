@@ -646,7 +646,7 @@
     root.textContent = '';
     root.appendChild(el('h3', { text: 'Cameras' }));
     root.appendChild(el('p', { 'class': 'actions' }, [dom.undo, ' ', dom.redo]));
-    root.appendChild(el('p', { 'class': 'dim pe-help', text: 'Pictures are fetched only while a display shows them, and are never sent to the browser: the preview draws labelled tiles. Use "Show on display" to check the framing on the real screen.' }));
+    root.appendChild(el('p', { 'class': 'dim pe-help', text: 'Pictures are fetched only while a display shows them. The preview draws labelled tiles; only the Graphics preview with "Live camera pictures" ticked shows real ones (nothing is stored). "Show on display" checks the framing on the real screen.' }));
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Page' }), el('p', { 'class': 'actions' }, [
       field('Layout', dom.layout), field('Fit', dom.fit), field('Interval (s)', dom.interval),
       el('label', {}, [dom.captions, ' captions']), el('label', {}, [dom.sharpen, ' sharpen']),

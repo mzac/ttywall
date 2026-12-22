@@ -667,6 +667,19 @@ monitor: `vcgencmd display_power` does not work with KMS, and HDMI-CEC does not 
 
 Displays > Settings has a menu on the left (tabs on a phone) with the sections Content, Screen, Alerts and messages, Keyboard and Right now. One Save covers all sections except Right now (those act at once). A dot in the menu marks unsaved changes, a red mark an error. The last section is remembered, and `/displays#display=<id>&section=keyboard` opens a display straight at a section (`content`, `screen`, `alerts`, `keyboard`, `now`).
 
+## Page preview as a graphics display shows it
+
+The page editor (Displays > Pages > Edit) has **Preview: Text | Graphics**. Text is the default: the cells a text display
+shows. Graphics is the picture a graphics display shows, drawn by the server with the code the display gets: the pixel
+boxes (clock, camera, graphs) over the console font, or the page's scene (radar, cameras, studio clock, weather,
+departure board, energy, Starlink, satellites, HF propagation). A page or box that cannot be drawn in pixels shows as
+text, as on the display. Choose the screen under **Screen**: a display that reported a framebuffer (its own size, cell
+size and font) or 1920x1080, 1280x720 or 800x480 with the 8x16 font. Choosing a graphics display under **Size** switches
+to Graphics. Boxes are dragged and resized on the picture as on the text preview. The picture is still (no animation,
+no alert flashing over time) and is redrawn after a change or with **Refresh preview**. Camera pictures are placeholders
+unless **Live camera pictures** is ticked (administrators only, never stored). Characters of a console font the server
+does not have are approximated (see below). A radar map may appear only on a later refresh, once it has been fetched.
+
 ## Console font preview
 
 Display settings > Console font shows a sample dashboard on the cell grid of the selected font (1:1 or 2:1), the grid each

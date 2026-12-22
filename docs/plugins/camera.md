@@ -78,8 +78,8 @@ plugins:
 - `monitor: true` fetches one picture of every camera each `interval` (default 60 s) even when no display shows it and
   makes an item `camera/<name>`: warn (`severity.no_picture`) after 3 minutes without a picture. Off by default.
 - **Test** (web interface, admin) fetches one picture of up to four cameras and reports **sizes only**
-  (`Driveway: 1920x1080 JPEG 412 kB in 0.3 s`). The picture itself is never sent to the browser: this is deliberate (no
-  session, token or proxy can leak a picture that is never served).
+  (`Driveway: 1920x1080 JPEG 412 kB in 0.3 s`). Test sends no picture to the browser. The one place the web interface
+  can show camera pictures is the page editor's Graphics preview, when asked for (below).
 
 ## A camera page
 
@@ -184,7 +184,10 @@ Displays > Pages > **New camera page** (or Kind: camera page on a page) shows a 
   grid), boxes outside it are brought in, or the change is refused with a message. Save writes `layout: custom`,
   `grid` and an `at` per camera, the cameras in reading order; choosing a preset again drops `grid` and `at`. The
   server's preview draws labelled placeholders at the places, numbered as the display picks them.
-- The preview draws labelled tiles in the right layout, no pictures: the web interface never shows camera pictures.
+- The preview draws labelled tiles in the right layout, no pictures. **Preview: Graphics** shows the picture a graphics
+  display shows, with placeholders for the cameras; tick **Live camera pictures** to see the real ones. Only a signed-in
+  administrator gets them (an API token never does); they come from the same in-memory fetch a display uses, are sent
+  with `Cache-Control: no-store` and are not written anywhere.
   **Show on display (30 s)** on a camera sends the camera command to the chosen display, so the framing is checked on
   the real screen.
 - A page managed by the configuration file is read only (Show on display still works).

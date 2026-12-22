@@ -290,7 +290,10 @@
 <form id="page-form" class="pe" novalidate>
 <div class="pe-main">
 <div class="pe-view">
-<p class="actions pe-bar"><label>Size <select id="prev-size" aria-label="preview size" data-nodirty data-view></select></label>
+<p class="actions pe-bar"><label title="Text: what a text display shows. Graphics: the picture a graphics display shows, drawn by the server">Preview <select id="prev-mode" aria-label="preview mode" data-nodirty data-view><option value="text">Text</option><option value="graphics">Graphics</option></select></label>
+<label id="prev-size-l">Size <select id="prev-size" aria-label="preview size" data-nodirty data-view></select></label>
+<label id="prev-screen-l" hidden>Screen <select id="prev-screen" aria-label="preview screen" data-nodirty data-view></select></label>
+<label id="prev-live-l" hidden title="Off: cameras are drawn as placeholders. On: pictures from the cameras now; they are fetched while you look and never stored"><input type="checkbox" id="prev-live" data-nodirty data-view> Live camera pictures</label>
 <label>Theme <select id="prev-theme" aria-label="preview theme" data-nodirty data-view></select></label>
 <button type="button" id="prev-go" data-view>Refresh preview</button></p>
 <p class="dim pe-info" id="prev-info"></p>

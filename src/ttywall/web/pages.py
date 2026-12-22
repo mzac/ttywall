@@ -336,7 +336,16 @@ async def pages_page(request: web.Request) -> web.Response:
 def _layout_displays(ctx) -> list[dict[str, Any]]:
     cfg = ctx.config_getter()
     live = {d["id"]: d for d in display_docs(ctx)}
-    return [{"id": d, "name": live.get(d, {}).get("name", d), "size": live.get(d, {}).get("size")} for d in cfg.displays]
+    def screen(d: str) -> list[int] | None:  # the framebuffer a graphics preview can be drawn for (#243)
+        v = ctx.registry.get(d) if ctx.registry is not None else None
+        row = ctx.displays.get(d)
+        gfx = getattr(v, "gfx", None) or (row.hello.get("gfx") if row is not None else None)
+        if not isinstance(gfx, dict):
+            return None
+        return [gfx["h"], gfx["w"]] if gfx.get("rotate") in (1, 3) else [gfx["w"], gfx["h"]]
+
+    return [{"id": d, "name": live.get(d, {}).get("name", d), "size": live.get(d, {}).get("size"), "screen": screen(d),
+             "mode": cfg.displays[d].mode} for d in cfg.displays]
 
 
 @require("admin")
