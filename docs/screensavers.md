@@ -3,8 +3,9 @@
 A display can show an animation instead of its dashboard while nothing needs attention (issue #89). It is **off by
 default**; nothing changes until you turn it on for a display.
 
-The server draws it: a saver is cells in the same grid as a page, sent as ordinary `D` frames through the per-viewer
-differ. The display client draws it like a page. One small wire addition (docs/wire.md 4.3a): while a saver shows, a client with the `keys` capability is asked to report every key press, so any key ends it, not only the keys of the display's key set; an older client or server keeps the old behaviour.
+By default the server draws it: a saver is cells in the same grid as a page, sent as ordinary `D` frames through the per-viewer
+differ, and the display client draws it like a page. On a display in [graphics mode](display-device.md) seven styles are
+[drawn in pixels by the client itself](#drawn-in-pixels) instead. One small wire addition (docs/wire.md 4.3a): while a saver shows, a client with the `keys` capability is asked to report every key press, so any key ends it, not only the keys of the display's key set; an older client or server keeps the old behaviour.
 
 ## Savers
 
@@ -31,6 +32,32 @@ All use only the 16 console colours, so the theme of the display (green, amber, 
 `life` is played on half-block pixels (twice the rows) on profiles whose font has them (`xterm`, patched console font); on the stock console one cell is one pixel.
 `life`, `fire`, `plasma` and `rain` change the most cells (a `life` generation every 3 ticks; the byte cap thins them). A saver needs a display of at least 40x9 characters (one row is the status line).
 
+## Drawn in pixels
+
+On a display whose mode is `graphics`, with a client that can do it, these styles are animated **on the display**, on
+its framebuffer: `rain` (fading tails), `starfield` (stars with streaks), `wireframe` (icosahedron, cube and
+octahedron with depth shading), `bounce`, `clock`, `fireworks` and `snow` (with a drift that piles up). All other
+styles, and every display in text mode or with an older client, show the text saver.
+
+![Six screensavers drawn in pixels](images/screensavers-pixels.png)
+
+- The server still decides when a saver starts and ends; it sends only the style, a seed, the speed, the time, the
+  number of open problems and the theme's colours ([wire.md 2.5a](wire.md)). No picture goes over the network and no
+  server CPU is used while it runs.
+- 30 frames per second (`pixel_fps`, 5-60; YAML or API, no field in the web form). The client lowers the rate by itself
+  when its frames take too long. `fps` and `max_kbytes` concern text savers only.
+- The status line (time, and "all clear since" or the number of open problems) stays on screen and swaps between top and
+  bottom every 10 minutes.
+- The text mirror and the Preview button show the text version.
+- A new style needs a client update; the Displays page shows when one is due.
+- `boids`, `life`, `pipes`, `maze`, `aquarium`, `flyby`, `fire` and `plasma` are text only so far (full-screen fire and
+  plasma are too much for Python at full resolution).
+
+Time to draw one frame at 1920x1080 on a desktop PC (x86_64, not a display device), and the CPU share of one core at
+30 frames per second: starfield 4.3 ms (13 %), wireframe 3.8 ms (12 %), snow 0.6 ms (2 %), rain 0.5 ms (2 %), bounce,
+clock and fireworks under 0.2 ms (under 1 %). A Raspberry Pi is several times slower (an early test on a Pi 4 needed
+10-15 ms for the two heavy ones). Not yet measured with this code on real hardware.
+
 ## Settings
 
 Per display, in the display's settings (Screen > Screensaver), in the YAML file, or by `PUT /api/v1/displays/{id}/assignment`:
@@ -48,6 +75,8 @@ displays:
       resume_after: 0    # minutes of quiet after an interruption before it may start again; 0 = same as "after"
       with_problems: false # true: open problems do not keep it away; only a new or worse one ends it
       allow_heavy: false # savers marked heavy (fire, plasma) may be picked by "random"/the playlist; a style named directly always runs
+      speed: normal      # slow | normal | fast, text and pixel savers
+      pixel_fps: 30      # 5-60 frames per second of a saver the display draws in pixels
       playlist: []       # style random picks from these (default: all savers)
       every: 0           # minutes; with random the saver changes this often while showing (0 = once per start)
 ```
@@ -102,7 +131,7 @@ The time stays on screen (the owner's requirement for displays, docs/architectur
 "all clear since HH:MM", or how many problems are open. It swaps between the top and the bottom row every 10 minutes and shifts sideways a little, so it
 does not burn in. It cannot be turned off.
 
-A display in graphics mode shows a saver as text too: the picture stops, and comes back when the saver ends.
+On a display in graphics mode the page's picture stops while a saver runs, text or pixels, and comes back when it ends.
 
 ## Cost
 
@@ -128,6 +157,6 @@ pins a ceiling per saver, about 30 % over these): clock 0.3 kB/s, maze 0.5, boun
 
 ## Not built yet
 
-The other savers of the proposal (`polylines`, `ant`, `sort`), savers in
-graphics mode (a display in graphics mode shows its pictures, no saver), extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
+The other savers of the proposal (`polylines`, `ant`, `sort`), pixel versions of the other styles (aquarium,
+plasma, fire and the rest), a pixel preview in the web interface, extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
 in its key set). Not run on real hardware: the load on the device's console is not measured.

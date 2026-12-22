@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import dataclasses
 
+import pytest
+
 from tests.transport.test_viewers import mk
 from ttywall.config import build_config
 from ttywall.core import screensaver as ss
@@ -408,3 +410,120 @@ def test_a_graphics_display_shows_it_and_the_picture_comes_back(clock):
     assert r.reg.end_saver(r.v)
     r.reg.render_pass()
     assert r.v.saver is None and r.v.gfx_pump is not None and len(r.pumps) == 2
+
+
+# ---- savers the client draws itself (#793) ----------------------------------------------------------------------
+
+
+def pixel_setup(keys, clock, style="starfield", pixel=True, mode="graphics", **kw):
+    store, cfg, reg = mk(keys, clock)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], mode=mode, screensaver=ss.ScreensaverConfig(style=style, after=1.0, **kw))
+    out: list = []
+    ctl: list = []
+    v = Viewer("d1", 60, 12, LINUX, "", out.append, ctl.append, framed=True,
+               gfx={"w": 640, "h": 400, "fmt": "rgb565", "enc": ["idx8z"], "scale": [1]},
+               pixel_savers=frozenset(ss.PIXEL_SAVERS) if pixel else frozenset())
+    reg.add(v)
+    reg.render_pass()
+    return store, cfg, reg, v, out, ctl
+
+
+def orders(ctl):
+    return [m["saver"] for m in ctl if "saver" in m]
+
+
+def test_a_capable_client_is_told_and_gets_no_frames(keys, clock):
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, speed="fast", pixel_fps=20)
+    run(reg, clock, 70)
+    [m] = orders(ctl)
+    assert (m["style"], m["speed"], m["fps"], m["clock"], m["crit"], m["other"], m["tz"]) == ("starfield", "fast", 20, "24h", 0, 0, 0)
+    assert len(m["colours"]) == 16 and all(len(c) == 6 for c in m["colours"]) and m["t"] > 0 and m["since"] > 0
+    assert reg.saver_state("d1")["showing"] is True
+    assert v.last_grid is not None          # the text mirror shows the text version
+    n = len(out)
+    run(reg, clock, 120)
+    assert len(out) == n and len(orders(ctl)) == 1      # nothing changed: nothing sent
+
+
+def test_open_count_updates_and_a_problem_ends_it(keys, clock):
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, with_problems=True)
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN), Item("b", "b", Severity.CRIT)]))
+    reg.render_pass()
+    run(reg, clock, 70)
+    assert [(m["crit"], m["other"]) for m in orders(ctl)] == [(1, 1)]
+    store.publish("src", Snapshot(items=[Item("b", "b", Severity.CRIT)]))
+    reg.render_pass()
+    assert [(m["crit"], m["other"]) for m in orders(ctl)][1:] == [(1, 0)]
+    assert orders(ctl)[1]["seed"] == orders(ctl)[0]["seed"]            # the same saver goes on
+    n = len(out)
+    store.publish("src", Snapshot(items=[Item("b", "b", Severity.CRIT), Item("c", "c", Severity.WARN)]))
+    reg.render_pass()
+    assert orders(ctl)[-1] is None and v.saver is None
+    assert out[n].endswith(b"\x1b[2J") and len(out) == n + 2            # cleared, then the dashboard
+
+
+def test_old_client_or_text_mode_or_style_gets_the_text_saver(keys, clock):
+    for kw in ({"pixel": False}, {"mode": "text"}, {"style": "maze"}):
+        store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, **kw)
+        run(reg, clock, 70)
+        assert v.saver is not None and v.saver_pixels is None and not orders(ctl), kw
+        n = len(out)
+        run(reg, clock, 5)
+        assert len(out) > n, kw
+
+
+def test_mode_change_screen_off_and_a_client_that_cannot(keys, clock):
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock)
+    run(reg, clock, 70)
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], mode="text")
+    reg.render_pass()
+    assert orders(ctl)[-1] is None and v.saver is not None and v.saver_pixels is None
+    cfg.displays["d1"] = dataclasses.replace(cfg.displays["d1"], mode="graphics")
+    clock.advance(1)
+    reg.render_pass()
+    assert orders(ctl)[-1]["style"] == "starfield"
+    reg.set_status(v, {"screen": "off"})
+    v.screen_on = False
+    reg.render_pass()
+    assert orders(ctl)[-1] is None and v.saver is None
+    v.screen_on = True
+    run(reg, clock, 70)
+    assert v.saver_pixels
+    reg.set_status(v, {"saver_error": "framebuffer: gone"})
+    clock.advance(1)
+    reg.render_pass()
+    assert orders(ctl)[-1] is None and v.saver is not None and v.saver_pixels is None
+
+
+def test_random_moves_between_pixel_and_text_savers(keys, clock):
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style="random", every=1.0, playlist=("snow", "maze"))
+    seen = []
+    for _ in range(400):
+        clock.advance(1)
+        reg.render_pass()
+        if v.saver is not None:
+            seen.append((v.saver.name, v.saver_pixels is not None))
+    assert set(seen) == {("snow", True), ("maze", False)}
+    assert None in orders(ctl)
+
+
+def test_speed_of_the_text_saver(keys, clock):
+    ticks = {}
+    for speed in ("slow", "normal", "fast"):
+        store, reg, v, out = setup(keys, clock, speed=speed, fps=1)
+        run(reg, clock, 62)
+        a = v.saver.tick
+        run(reg, clock, 40)
+        ticks[speed] = v.saver.tick - a
+    assert ticks == {"slow": 20, "normal": 40, "fast": 80}
+
+
+def test_settings_of_speed_and_pixel_fps(keys, clock):
+    import jsonschema
+
+    jsonschema.validate({"style": "rain", "speed": "slow", "pixel_fps": 60}, ss.SCHEMA)
+    for bad in ({"speed": "warp"}, {"pixel_fps": 61}, {"pixel_fps": 4}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad, ss.SCHEMA)
+    assert ss.parse({}).speed == "normal" and ss.parse({}).pixel_fps == 30
+    assert set(ss.PIXEL_SAVERS) <= set(ss.SAVERS) and set(ss.SPEEDS) == {"slow", "normal", "fast"}

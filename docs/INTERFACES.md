@@ -1637,6 +1637,15 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked` (same topic pattern, #556); API: assignment field `screensaver` (object or null), display command
   `screensaver`, display document fields `screensaver` and `effective.screensaver` (`style`, `showing`, `reason`:
   `off|not_connected|failed|problem|waiting`).
+- Pixel savers (#793, wire 2.5a): `PIXEL_SAVERS`, `SPEEDS`, `ScreensaverConfig.speed` (a text saver takes 0.5/1/2 steps a
+  frame) and `.pixel_fps`. `Viewer.pixel_savers` (hello `savers`, only with caps `gfx` and `saver`), `Viewer.saver_pixels`
+  (None = a text saver or none; else what the client was last told). `ViewerRegistry._draws_pixels` (style offered, `gfx`,
+  effective mode graphics), `_saver_tell` (sends on change; renders the text frame once a second into `last_grid` for the
+  mirror, never sent), `_saver_pixels_off` (clear + `C {"saver": null}`; from `_saver_end`, also on screen off and joining a
+  wall). An `S` with `saver_error` empties `pixel_savers` for the connection.
+- Client (`client/ttywall-tty`): `parse_saver`, `SaverCanvas` (rectangles and prepared bitmaps, rotation), one
+  `PixelSaver` class per style (`shapes(dt)`), `LocalSaver` (animation + status line), `Client.saver_start/_loop/_stop`;
+  `Graphics.busy` keeps `G off` from leaving graphics mode. Goldens: `tests/golden/client_savers/`.
 
 ## 26. Box appearance (#92)
 

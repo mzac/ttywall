@@ -157,6 +157,8 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 
 `keys`: the client reads key presses from its terminal (section 4; built, M14).
 
+`saver` (with `gfx`): the client can animate screensavers itself (2.7); `savers` lists the styles it can draw.
+
 ### 2.5 `C` payloads
 
 The set is closed. A client ignores (and logs) a `C` frame with a key it does not know.
@@ -172,6 +174,7 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 | `{"pin": "sha256:<64 hex>"}` | 2 | Adds an accepted certificate pin (at most 2 extra; a pin used successfully replaces the others). Ignored when trust is `system`. The server sends it for a staged certificate (`POST /api/v1/tls/next`) to every connected display and again to each display that connects while it is staged. After the switch, the first successful connection that presented an extra pin makes it the pin and drops the rest. |
 | `{"keys": {"send": [...]}}` | 2 | Section 4: the key names to send from now on; an empty list switches keys off. |
 | `{"vt_lock": true}` | 2 | #272: refuse (`true`) or allow (`false`) switching away from the console (section 4.4), applied at once. Sent at attach and on every change of the display's effective setting, only to a client listing `vtlock` in `caps` (an older client would only log the unknown key). A `lock_vt` in `client.conf` wins; the client then reports `vt_lock_local: true` in `S`. `S` carries `vt_lock` (bool): what is in force. |
+| `{"saver": {...}}` / `{"saver": null}` | 2 | Starts, updates or ends a screensaver the client draws itself (2.7). Only sent to a client listing `saver`. |
 | `{"bell": {"count": 3}}` | 2 | Rings the console bell: writes BEL (`0x07`) to the tty `count` times (an integer 1 to 5, default 1, 0.3 s apart; the Linux console turns BEL into a beep). The client rings at most once per 2 s whatever it is sent and ignores `{"bell": true}`. The server decides when (see below); the client has no timers of its own and nothing to stop: an acknowledge or a mute just stops the server sending. |
 
 **Bell (#135).** Display setting `bell` (`displays.<id>.bell`): `off` (default), `once` (one ring, `count` 3, when a problem
@@ -192,6 +195,49 @@ display attached never rings. Pattern (#543): `displays.<id>.bell_pattern: {coun
 replaces the `count` 3, the 60 s and the 10 rings above per display (missing parts keep those defaults); messages and
 timers ring with the same `count`. Not built: a buzzer on a GPIO pin (configured on the device, needs hardware).
 
+### 2.5a Screensavers drawn by the client (#793)
+
+The one exception to "the display writes what it receives" (docs/architecture.md D27). The server decides **when** a
+saver runs and ends (problems, messages, keys, schedules, `with_problems`); the client only animates it. It is used when
+the client's hello lists the capability `saver`, its `savers` holds the style, and the display's effective mode is
+`graphics`. In every other case (an older client, text mode, another style) the saver is sent as ordinary `D` frames.
+
+```json
+{"saver": {"style": "starfield", "seed": 1766400000, "speed": "normal", "fps": 30, "t": 1766400000.0, "tz": 3600,
+           "clock": "24h", "since": 1766396400, "crit": 0, "other": 0, "colours": ["000000", "...", "eeeeec"]}}
+{"saver": null}
+```
+
+| Key | Meaning | Limits, checked by both sides |
+|---|---|---|
+| `style` | what to draw | one of `rain`, `starfield`, `wireframe`, `bounce`, `clock`, `fireworks`, `snow` (and in the client's `savers`) |
+| `seed` | random seed | integer, 0 to 2^53 |
+| `speed` | how fast things move | `slow`, `normal`, `fast` (0.5, 1, 2) |
+| `fps` | frames per second at most | 1-60 on the client; the server sends 5-60, default 30 |
+| `t` | the server's time now, seconds since the epoch | 0 to 1e11; the client counts on from it, its own clock is not used |
+| `tz` | the server time zone's offset, seconds | -86400 to 86400 |
+| `clock` | time format | `24h`, `12h` |
+| `since` | all clear since (0: not known) | 0 to 1e11 |
+| `crit`, `other` | open, unacknowledged problems | 0 to 100000 |
+| `colours` | the display's theme, the 16 console colours as they look | exactly 16 `rrggbb` |
+
+Rules:
+
+1. The whole object is sent when the saver starts and again whenever something but `t` changes (a count, the colours, the
+   offset). The same `style`, `seed` and `colours` keep the animation running.
+2. The client draws into the framebuffer with its VT in `KD_GRAPHICS`. On a graphics or pixel-box page the server sends
+   `C {"saver"}` first and `G {"on": false}` after it: while a saver runs, `G off` does not leave graphics mode. A
+   `G {"on": true}` ends the saver.
+3. To end it the server sends `D` (clear screen), `C {"saver": null}` and the page. The client fills the framebuffer
+   black and returns to `KD_TEXT`, where the kernel repaints the console.
+4. The client also drops it by itself on screen off, a new connection, disconnect (10 s without a frame, then
+   DISCONNECTED) and exit; it pauses it while another VT shows, during identify and a font change. The server sends it
+   again when it starts a saver anew.
+5. A value outside the table, or a framebuffer that fails, ends the saver: the client sends `S` with `saver_error`, and
+   the server sends text savers on that connection from then on.
+6. Frames are drawn one at a time with a sleep between them, never more than half of the time spent drawing: a slow
+   device gets fewer frames, and `H`, `C` and keys are served between two frames.
+
 ### 2.6 `S` payload
 
 All keys optional except `screen`; unknown keys are ignored.
@@ -205,6 +251,7 @@ All keys optional except `screen`; unknown keys are ignored.
 | `temp_c` | float | 1, 2 | Device temperature in degrees Celsius, when the device reports one. |
 | `throttled` | int | 1, 2 | Raspberry Pi only: raw bits of `vcgencmd get_throttled` (bit 0 = under-voltage now, bit 16 = under-voltage since boot). |
 | `gfx` | bool | 2 | `true` while the client is showing pixels (its VT is in graphics mode). |
+| `saver_error` | string | 2 | Why the last `C {"saver"}` could not be drawn (2.5a), at most 100 printable characters. |
 | `cpu_pct` | float | 2 | CPU busy share in percent since the previous `S` frame (`/proc/stat`); absent in the first frame. |
 | `load1` | float | 2 | One-minute load average (`/proc/loadavg`). |
 | `mem_pct` | float | 2 | Memory in use in percent, without caches: `1 - MemAvailable/MemTotal` (`/proc/meminfo`). |

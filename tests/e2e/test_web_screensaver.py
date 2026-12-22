@@ -29,8 +29,14 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-screen")
             assert pg.input_value("#assign-ss-style") == "off"  # off by default
+            pg.select_option("#assign-ss-style", "starfield")
+            assert "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")  # #793
             pg.select_option("#assign-ss-style", "pipes")
+            assert "always drawn as text" in pg.inner_text("#assign-ss-pixels")
+            pg.select_option("#assign-ss-speed", "slow")
             pg.fill("#assign-ss-after", "3")
+            pg.locator("#assign-ss-pixels").scroll_into_view_if_needed()
+            shot(pg, f"screensaver-speed-{tag}")
             pg.fill("#assign-ss-resume", "20")  # #556 options
             pg.uncheck("#assign-ss-int-key")
             pg.check("#assign-ss-acked")
@@ -56,6 +62,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-screen")
             assert pg.input_value("#assign-ss-style") == "pipes" and pg.input_value("#assign-ss-after") == "3"
+            assert pg.input_value("#assign-ss-speed") == "slow" and "always drawn as text" in pg.inner_text("#assign-ss-pixels")
             assert pg.input_value("#assign-ss-resume") == "20" and not pg.is_checked("#assign-ss-int-key")
             assert pg.is_checked("#assign-ss-int-problem") and pg.is_checked("#assign-ss-acked") and pg.is_checked("#assign-ss-with")
             assert pg.is_checked(".assign-ss-pl[value=rain]") and not pg.is_checked(".assign-ss-pl[value=starfield]")

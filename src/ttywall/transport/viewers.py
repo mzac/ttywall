@@ -15,6 +15,7 @@ import asyncio
 import logging
 import os
 import time
+from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
@@ -138,6 +139,12 @@ class Viewer:
     # display has had nothing to attend to (None = something does), the next frame time, bytes sent lately, and a
     # saver that raised (off for the rest of the session)
     saver: Any = None
+    # pixel savers (#793): the styles this client can draw itself; while it draws one, what it was last told
+    # (None = the saver, if any, is sent as text) and the steps a slow or fast text saver still owes
+    pixel_savers: frozenset = frozenset()
+    saver_pixels: dict | None = None
+    saver_seed: int = 0
+    ss_owed: float = 0.0
     ss_req: str = ""
     ss_size: tuple = (0, 0)
     ss_since: float | None = None
@@ -491,6 +498,10 @@ class ViewerRegistry:
 
     def set_status(self, v: Viewer, status: dict) -> None:
         v.status = dict(status)
+        if status.get("saver_error") and v.pixel_savers:  # it cannot draw: text savers for this connection (#793)
+            log.warning("display %s: screensaver: %s", v.display_id, status["saver_error"])
+            v.pixel_savers = frozenset()
+            self._wake.set()
         if isinstance(status.get("font"), str):
             v.font = status["font"]
         g = status.get("glyphs")
@@ -898,6 +909,8 @@ class ViewerRegistry:
                 except Exception:
                     log.exception("keyboard timers of %s failed", v.display_id)
             if not v.screen_on and v.framed:
+                if v.saver_pixels is not None:  # the client dropped its saver when it blanked (#793)
+                    self._saver_end(v)
                 continue  # the client blanks its own screen; nothing to draw
             if now < v.font_wait_until:
                 continue  # a console font is being loaded (sync_font)
@@ -916,6 +929,8 @@ class ViewerRegistry:
                 msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
                 wall = W_.wall_of(self.config.walls, v.display_id) if self.config.walls else None
                 if wall is not None:  # #134: this display shows its slice of the wall's page (text)
+                    if v.saver_pixels is not None:
+                        self._saver_end(v)
                     self._wall_send(v, wall, now, phase, theme, cache, bodies)
                     continue
                 showing = self._screensaver(v, now, msgs, dstate, theme)
@@ -1195,6 +1210,7 @@ class ViewerRegistry:
         return out
 
     def _saver_end(self, v: Viewer) -> None:
+        self._saver_pixels_off(v)
         v.ss_resume = v.ss_resume or v.saver is not None
         v.saver = None
         v.last_grid, v.last_key = None, None  # the dashboard is painted in full
@@ -1243,6 +1259,8 @@ class ViewerRegistry:
             if (v.saver is not None and style == "random" and cfg.every > 0
                     and now - v.ss_started >= cfg.every * 60.0):
                 v.saver = None  # the playlist moves on
+            if v.saver is not None and (v.saver_pixels is not None) != self._draws_pixels(v, v.saver.name):
+                v.saver = None  # the display's mode changed: from pixels to text or back
             density = savers.density_for(cfg.max_kbytes, ss.DEFAULT_KBYTES)
             if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows) or v.saver.density != density):
                 v.saver = None  # another style, size or byte budget: a new saver for it
@@ -1251,35 +1269,30 @@ class ViewerRegistry:
                                frozenset(n for n, c in savers.REGISTRY.items() if c.heavy))
                 v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now),
                                       density=density, label=v.display_id.removeprefix("viewer:"))
+                pixels = self._draws_pixels(v, name)
+                if not pixels:
+                    self._saver_pixels_off(v)
+                v.saver_pixels, v.saver_seed, v.ss_owed = ({} if pixels else None), int(now), 0.0
                 v.ss_req, v.ss_size, v.ss_next, v.ss_sent = style, (v.cols, v.rows), now, []
                 v.ss_resume, v.ss_started = False, now
                 v.last_grid = None
-                if v.gfx_pump is not None or self._is_layer(v):  # a graphics display (#792): the picture ends, text shows
+                if not pixels and (v.gfx_pump is not None or self._is_layer(v)):  # a graphics display (#792): the picture ends, text shows
                     self._gfx_stop(v)
                 self._m_ss_on.set(1, display=v.display_id)
+            if v.saver_pixels is not None:
+                self._saver_tell(v, now, cfg, theme)
+                return True
             if now < v.ss_next and v.last_grid is not None:
                 return True
             v.ss_next = now + 1.0 / max(ss.MIN_FPS, min(ss.MAX_FPS, cfg.fps))
-            v.saver.step()
+            v.ss_owed += ss.SPEEDS.get(cfg.speed, 1.0)
+            while v.ss_owed >= 1.0:
+                v.saver.step()
+                v.ss_owed -= 1.0
             v.ss_sent = [e for e in v.ss_sent if now - e[0] < 5.0]
             if v.last_grid is not None and sum(e[1] for e in v.ss_sent) / 5.0 > cfg.max_kbytes * 1000.0:
                 return True  # over the byte budget: this frame is skipped, the next one diffs against what is shown
-            slot = int(now // 600)  # the clock row swaps between the top and the bottom every 10 minutes
-            at_top = slot % 2 == 0
-            grid = Grid(v.cols, v.rows)
-            clock = W.format_hhmm(now, self.config.timezone, self.config.time_format)
-            v.saver.clock_text = clock
-            v.saver.date_text = W.format_date(now, self.config.timezone)
-            v.saver.draw(grid, 1 if at_top else 0)
-            crit = sum(1 for p in self.store.problems() if not p.acked and p.severity == Severity.CRIT)
-            others = sum(1 for p in self.store.problems() if not p.acked) - crit
-            if crit or others:  # never "all clear" while something is open
-                note = ", ".join(t for t, n in ((f"{crit} critical", crit), (f"{others} other" if crit else
-                                 f"{others} problem{'s' if others != 1 else ''}", others)) if n) + " open"
-            else:
-                note = f"all clear since {W.format_hhmm(v.ss_since or now, self.config.timezone, self.config.time_format)}"
-            savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  {note}", alert=bool(crit or others))
-            grid = themes.recolour(grid, theme.remap())
+            grid = self._saver_grid(v, now, theme)
             if now >= v.next_full:
                 v.last_grid, v.next_full = None, now + FULL_REPAINT_EVERY
             if v.last_grid is None:
@@ -1298,6 +1311,71 @@ class ViewerRegistry:
             self._m_ss_fallbacks.inc(display=v.display_id)
             self._saver_end(v)
             return False
+
+    def _open_counts(self) -> tuple[int, int]:
+        """(critical, other) open problems nobody acknowledged."""
+        open_ = [p for p in self.store.problems() if not p.acked]
+        crit = sum(1 for p in open_ if p.severity == Severity.CRIT)
+        return crit, len(open_) - crit
+
+    def _saver_grid(self, v: Viewer, now: float, theme: themes.Theme) -> Grid:
+        """One frame of the text saver: the animation and the status line."""
+        slot = int(now // 600)  # the clock row swaps between the top and the bottom every 10 minutes
+        at_top = slot % 2 == 0
+        grid = Grid(v.cols, v.rows)
+        clock = W.format_hhmm(now, self.config.timezone, self.config.time_format)
+        v.saver.clock_text = clock
+        v.saver.date_text = W.format_date(now, self.config.timezone)
+        v.saver.draw(grid, 1 if at_top else 0)
+        crit, others = self._open_counts()
+        if crit or others:  # never "all clear" while something is open
+            note = ", ".join(t for t, n in ((f"{crit} critical", crit), (f"{others} other" if crit else
+                             f"{others} problem{'s' if others != 1 else ''}", others)) if n) + " open"
+        else:
+            note = f"all clear since {W.format_hhmm(v.ss_since or now, self.config.timezone, self.config.time_format)}"
+        savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  {note}", alert=bool(crit or others))
+        return themes.recolour(grid, theme.remap())
+
+    # ---- savers the client draws itself (#793, docs/wire.md 2.7) ---------------------------------------------
+
+    def _draws_pixels(self, v: Viewer, name: str) -> bool:
+        """This display is in graphics mode and its client can draw this saver."""
+        return (name in v.pixel_savers and v.gfx is not None and v.send_control is not None
+                and dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) == "graphics")
+
+    def _saver_tell(self, v: Viewer, now: float, cfg: ss.ScreensaverConfig, theme: themes.Theme) -> None:
+        """``C {"saver"}`` when the client's saver starts and whenever something in it changes (the number of open
+        problems, the colours, the time zone offset); nothing otherwise, the client animates on its own."""
+        from zoneinfo import ZoneInfo
+
+        remap = theme.remap()
+        offset = datetime.fromtimestamp(now, ZoneInfo(self.config.timezone)).utcoffset()
+        crit, others = self._open_counts()
+        msg = {"style": v.saver.name, "seed": v.saver_seed, "speed": cfg.speed,
+               "fps": max(ss.MIN_PIXEL_FPS, min(ss.MAX_PIXEL_FPS, cfg.pixel_fps)),
+               "clock": "12h" if self.config.time_format == "12h" else "24h",
+               "tz": int(offset.total_seconds()) if offset else 0, "since": int(v.ss_since or 0),
+               "crit": min(crit, ss.MAX_OPEN), "other": min(others, ss.MAX_OPEN),
+               "colours": [theme.palette[remap[i]].lstrip("#").lower() for i in range(16)]}
+        if msg != v.saver_pixels:
+            v.send_control({"saver": {**msg, "t": round(now, 3)}})
+            v.saver_pixels = msg
+            if v.gfx_pump is not None or self._is_layer(v):  # after the saver: the client keeps the screen
+                self._gfx_stop(v)
+        v.ss_next = now + 1.0
+        if v.last_grid is None or now - v.mirror_at >= 1.0:  # the text mirror shows the text version (never sent)
+            v.saver.step()
+            v.last_grid, v.mirror_at, v.last_key = self._saver_grid(v, now, theme), now, None
+
+    def _saver_pixels_off(self, v: Viewer) -> None:
+        """End the client's own saver: the text console is cleared first so that no old page shows, then the page is
+        painted by the pass that ended it."""
+        if v.saver_pixels is None:
+            return
+        v.saver_pixels = None
+        v.send(b"\x1b[0m\x1b[2J")
+        v.send_control({"saver": None})
+        v.last_grid, v.last_key = None, None
 
     def saver_due(self, now: float) -> float | None:
         """Seconds until the next saver frame of any viewer (None when no saver shows)."""

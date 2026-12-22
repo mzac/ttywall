@@ -26,8 +26,10 @@ import fcntl
 import gzip
 import hashlib
 import json
+import math
 import mmap
 import os
+import random
 import re
 import signal
 import socket
@@ -2388,6 +2390,7 @@ class Graphics:
         self.guard: Guard | None = None
         self.layer: Layer | None = None   # pixel boxes over the text console (G with "layer"); the VT stays in KD_TEXT
         self.ignoring = False  # a layer G that did not fit this client (font race): its P frames are acked and dropped
+        self.busy = False      # a screensaver drawn here owns the screen (#793): G off leaves the VT alone
         self.resync = False    # set when a G was ignored: the client sends S and R
         self.cell_fn: Callable[[], "tuple[int, int] | None"] | None = None   # replaces the KDFONTOP query in tests
         self.rotate_path = FBCON_ROTATE
@@ -2487,7 +2490,8 @@ class Graphics:
         if not isinstance(g, dict):
             raise WireError("bad G frame")
         if g.get("on") is not True:
-            self.leave()
+            if not self.busy:
+                self.leave()
             self.on, self.layer, self.ignoring = False, None, False
             return
         if g.get("layer") is not None:
@@ -2661,6 +2665,679 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
     return g, ""
 
 
+# ---------------------------------------------------------------- screensavers drawn here (#793, docs/wire.md 2.7)
+# The server says when a saver runs, which one and with what (C {"saver": {...}}); the client only animates it on the
+# framebuffer. All drawing is filled rectangles and prepared bitmaps written straight into the mapping: what moved is
+# erased, nothing else is touched. Time, not frames, drives the movement.
+SAVER_STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow")
+SAVER_SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
+SAVER_MAX_FPS = 60
+SAVER_MAX_OPEN = 100000
+SAVER_BUSY = 0.5        # at most this share of the time is spent drawing: a slow device gets fewer frames
+SAVER_MAX_STEP = 1.0    # seconds: a longer pause does not make everything jump
+_HEX_RE = re.compile(r"^[0-9a-fA-F]{6}$")
+# our own 5x7 glyphs for the savers (7 rows, the low 5 bits of each byte), so no font file is needed
+_SAVER_FONT = {
+    "0": "0E11131519110E", "1": "040C040404040E", "2": "0E11010204081F", "3": "1F02040201110E", "4": "02060A121F0202",
+    "5": "1F101E0101110E", "6": "0608101E11110E", "7": "1F010204080808", "8": "0E11110E11110E", "9": "0E11110F01020C",
+    "A": "0E11111F111111", "B": "1E11111E11111E", "C": "0E11101010110E", "D": "1C12111111121C", "E": "1F10101E10101F",
+    "F": "1F10101E101010", "G": "0E11101711110F", "H": "1111111F111111", "I": "0E04040404040E", "J": "0702020202120C",
+    "K": "11121418141211", "L": "1010101010101F", "M": "111B1515111111", "N": "11111915131111", "O": "0E11111111110E",
+    "P": "1E11111E101010", "Q": "0E11111115120D", "R": "1E11111E141211", "S": "0F10100E01011E", "T": "1F040404040404",
+    "U": "1111111111110E", "V": "11111111110A04", "W": "1111111515150A", "X": "11110A040A1111", "Y": "1111110A040404",
+    "Z": "1F01020408101F", " ": "00000000000000", ":": "000C0C000C0C00", ",": "000000000C0408", "-": "0000001F000000",
+    "+": "0004041F040400", "*": "0004150E150400", "=": "00001F001F0000", "<": "02040810080402", ">": "08040201020408",
+    "%": "18190204081303", "#": "0A0A1F0A1F0A0A", "$": "040F140E051E04", "&": "0C12140815120D", "!": "04040404040004",
+    "?": "0E110102040004",
+}
+_DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+
+
+def parse_saver(d: Any) -> dict[str, Any]:
+    """The object of ``C {"saver": ...}``, every value checked and limited. ValueError: not usable."""
+    def num(k: str, lo: float, hi: float, default: Any = None) -> float:
+        v = d.get(k, default)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+            raise ValueError(f"saver: {k} is not a number")
+        return max(lo, min(hi, v))
+
+    if not isinstance(d, dict):
+        raise ValueError("saver: not an object")
+    style, speed, clock, colours = d.get("style"), d.get("speed"), d.get("clock"), d.get("colours")
+    if not isinstance(style, str) or style not in SAVER_STYLES:
+        raise ValueError("saver: unknown style")
+    if not isinstance(speed, str) or speed not in SAVER_SPEEDS:
+        raise ValueError("saver: unknown speed")
+    if clock not in ("24h", "12h"):
+        raise ValueError("saver: unknown clock format")
+    if not (isinstance(colours, list) and len(colours) == 16
+            and all(isinstance(c, str) and _HEX_RE.match(c) for c in colours)):
+        raise ValueError("saver: colours must be 16 rrggbb values")
+    return {"style": style, "speed": speed, "clock": clock,
+            "colours": tuple((int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)) for c in colours),
+            "seed": int(num("seed", 0, 2 ** 53)), "fps": int(num("fps", 1, SAVER_MAX_FPS, 30)),
+            "t": float(num("t", 0, 1e11)), "tz": int(num("tz", -86400, 86400, 0)),
+            "since": float(num("since", 0, 1e11, 0)), "crit": int(num("crit", 0, SAVER_MAX_OPEN, 0)),
+            "other": int(num("other", 0, SAVER_MAX_OPEN, 0))}
+
+
+def _mix(a: tuple, b: tuple, k: float) -> tuple[int, int, int]:
+    return tuple(int(x + (y - x) * k) for x, y in zip(a, b))  # type: ignore[return-value]
+
+
+def _text_bits(text: str, s: int) -> tuple[int, int, bytes]:
+    """``text`` in the 5x7 glyphs at scale ``s``, one column between two: (width, height, a byte 0/1 per pixel)."""
+    on, off = b"\x01" * s, b"\x00" * s
+    glyphs = [bytes.fromhex(_SAVER_FONT.get(ch, _SAVER_FONT[" "])) for ch in text.upper()]
+    rows = []
+    for r in range(7):
+        line = off.join(b"".join(on if g[r] >> (4 - i) & 1 else off for i in range(5)) for g in glyphs)
+        rows += [line] * s
+    return len(rows[0]), len(rows), b"".join(rows)
+
+
+def _line(out: list, x0: int, y0: int, x1: int, y1: int, t: int, pix: bytes) -> None:
+    """A line of thickness ``t`` as rectangles: one run per row (flat lines) or per column (steep ones)."""
+    steep = abs(y1 - y0) > abs(x1 - x0)
+    if steep:
+        x0, y0, x1, y1 = y0, x0, y1, x1
+    if x0 > x1:
+        x0, y0, x1, y1 = x1, y1, x0, y0
+    n, length, up = abs(y1 - y0) + 1, x1 - x0 + 1, 1 if y1 >= y0 else -1
+    for i in range(n):
+        a, b = x0 + length * i // n, x0 + length * (i + 1) // n
+        out.append((y0 + up * i, a, t, b - a, pix) if steep else (a, y0 + up * i, b - a, t, pix))
+
+
+class SaverCanvas:
+    """The framebuffer as the savers see it: upright ``w`` x ``h`` (a rotated console is turned here), filled
+    rectangles and prepared bitmaps."""
+
+    def __init__(self, fb: Fb, rotate: int = 0) -> None:
+        self.fb, self.rot = fb, rotate
+        self.w, self.h = (fb.h, fb.w) if rotate in (1, 3) else (fb.w, fb.h)
+        self.black = self.colour((0, 0, 0))
+
+    def colour(self, rgb: tuple) -> bytes:
+        ro, rl, go, gl, bo, bl = self.fb.rgb
+        v = ((rgb[0] >> (8 - rl)) << ro) | ((rgb[1] >> (8 - gl)) << go) | ((rgb[2] >> (8 - bl)) << bo)
+        return v.to_bytes(self.fb.Bpp, sys.byteorder)
+
+    def _turn(self, x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
+        if self.rot == 1:
+            return self.h - y - h, x, h, w
+        if self.rot == 2:
+            return self.w - x - w, self.h - y - h, w, h
+        if self.rot == 3:
+            return y, self.w - x - w, h, w
+        return x, y, w, h
+
+    def fill(self, x: int, y: int, w: int, h: int, pix: bytes) -> None:
+        if x < 0:
+            w, x = w + x, 0
+        if y < 0:
+            h, y = h + y, 0
+        w, h = min(w, self.w - x), min(h, self.h - y)
+        if w <= 0 or h <= 0:
+            return
+        if self.rot:
+            x, y, w, h = self._turn(x, y, w, h)
+        fb = self.fb
+        mm, stride, row = fb.mm, fb.stride, pix * w
+        n = len(row)
+        base = (y + fb.yoff) * stride + (x + fb.xoff) * fb.Bpp
+        for _ in range(h):
+            mm[base:base + n] = row
+            base += stride
+
+    def block(self, w: int, h: int, bits: bytes, colours: list[bytes]) -> tuple[int, int, list[bytes]]:
+        """A bitmap of colour numbers, converted (and turned) once: (width, height, the framebuffer rows)."""
+        if self.rot == 1:
+            turned = b"".join(bits[i::w][::-1] for i in range(w))
+        elif self.rot == 2:
+            turned = bits[::-1]
+        elif self.rot == 3:
+            turned = b"".join(bits[w - 1 - i::w] for i in range(w))
+        else:
+            turned = bits
+        B = self.fb.Bpp
+        px = bytearray(len(turned) * B)
+        for k in range(B):
+            px[k::B] = turned.translate(bytes(c[k] for c in colours).ljust(256, b"\0"))
+        n = (h if self.rot in (1, 3) else w) * B
+        return w, h, [bytes(px[i:i + n]) for i in range(0, len(px), n)]
+
+    def put(self, block: tuple[int, int, list[bytes]], x: int, y: int) -> None:
+        """A prepared bitmap at (x, y); one that does not fit is not drawn."""
+        w, h, rows = block
+        if x < 0 or y < 0 or x + w > self.w or y + h > self.h:
+            return
+        if self.rot:
+            x, y, _, _ = self._turn(x, y, w, h)
+        fb = self.fb
+        mm, stride = fb.mm, fb.stride
+        base = (y + fb.yoff) * stride + (x + fb.xoff) * fb.Bpp
+        for row in rows:
+            mm[base:base + len(row)] = row
+            base += stride
+
+
+class Sprite:
+    """One opaque bitmap that moves: only the strips it left are erased, so it does not flicker."""
+
+    rect: "tuple[int, int, int, int] | None" = None
+
+    def show(self, cv: SaverCanvas, block: tuple[int, int, list[bytes]], x: int, y: int) -> None:
+        w, h = block[0], block[1]
+        if self.rect is not None:
+            ox, oy, ow, oh = self.rect
+            top, bottom = max(oy, y), min(oy + oh, y + h)
+            if top >= bottom or ox + ow <= x or x + w <= ox:
+                cv.fill(ox, oy, ow, oh, cv.black)
+            else:
+                cv.fill(ox, oy, ow, top - oy, cv.black)
+                cv.fill(ox, bottom, ow, oy + oh - bottom, cv.black)
+                cv.fill(ox, top, x - ox, bottom - top, cv.black)
+                cv.fill(x + w, top, ox + ow - x - w, bottom - top, cv.black)
+        cv.put(block, x, y)
+        self.rect = (x, y, w, h)
+
+
+class PixelSaver:
+    """One animation in the rows ``top`` to ``bottom`` of the screen. ``shapes`` gives the rectangles of the state
+    ``dt`` seconds later; ``draw`` erases those that went away and paints the rest."""
+
+    def __init__(self, cv: SaverCanvas, p: dict[str, Any], top: int, bottom: int) -> None:
+        self.cv, self.top, self.bottom = cv, top, max(bottom, top + 8)
+        self.w, self.h = cv.w, self.bottom - top
+        self.u = max(1, min(cv.w, cv.h) // 360)     # the unit: 3 pixels on a full HD screen
+        self.rng = random.Random(p["seed"])
+        self.p = p
+        self.old: list = []
+        self.start()
+
+    def rgb(self, slot: int) -> tuple:
+        return self.p["colours"][slot]
+
+    def start(self) -> None:
+        pass
+
+    def invalidate(self) -> None:
+        """The screen was cleared: nothing of ours is on it."""
+        self.old = []
+
+    def shapes(self, dt: float) -> list:
+        return []
+
+    def clip(self, rects: list) -> list:
+        """(x, y, w, h, pix) with y counted from ``top``: cut to the area, in screen rows."""
+        out, h_, w_, top = [], self.h, self.w, self.top
+        for x, y, w, h, pix in rects:
+            if x < 0 or y < 0 or x + w > w_ or y + h > h_:
+                w, x = (w + x, 0) if x < 0 else (w, x)
+                h, y = (h + y, 0) if y < 0 else (h, y)
+                w, h = min(w, w_ - x), min(h, h_ - y)
+                if w <= 0 or h <= 0:
+                    continue
+            out.append((x, y + top, w, h, pix))
+        return out
+
+    def draw(self, dt: float) -> None:
+        new = self.clip(self.shapes(dt))
+        fill, black = self.cv.fill, self.cv.black
+        keep = {r[:4] for r in new}
+        for r in self.old:
+            if r[:4] not in keep:
+                fill(r[0], r[1], r[2], r[3], black)
+        for r in new:
+            fill(*r)
+        self.old = new
+
+
+class StarfieldSaver(PixelSaver):
+    def start(self) -> None:
+        white, dim = self.rgb(15), self.rgb(8)
+        self.shades = [self.cv.colour(_mix(dim, white, i / 5)) for i in range(6)]
+        n = max(20, min(500, self.w * self.h // 4000))
+        self.stars = [self._new(True) for _ in range(n)]
+
+    def _new(self, anywhere: bool = False) -> list[float]:
+        r = self.rng.random
+        return [r() * 2 - 1, r() * 2 - 1, 0.08 + r() * 0.92 if anywhere else 1.0]
+
+    def shapes(self, dt: float) -> list:
+        out: list = []
+        cx, cy, u = self.w / 2, self.h / 2, self.u
+        for i, s in enumerate(self.stars):
+            x, y, z = s
+            z -= dt * (0.12 + (1 - z) * 0.18)
+            px, py = int(cx + x / z * cx / 2) if z > 0.05 else -1, int(cy + y / z * cy / 2) if z > 0.05 else -1
+            if not (0 <= px < self.w and 0 <= py < self.h):     # gone: a new one, far away
+                self.stars[i] = s = self._new()
+                x, y, z = s
+                px, py = int(cx + x / z * cx / 2), int(cy + y / z * cy / 2)
+            s[2] = z
+            near = 1 - z
+            pix = self.shades[min(5, int(near * 6))]
+            tail = z + 0.02 + near * 0.02     # the streak: where the star was a moment ago
+            qx, qy = int(cx + x / tail * cx / 2), int(cy + y / tail * cy / 2)
+            t = 1 + int(near * (u - 0.01))
+            if abs(px - qx) + abs(py - qy) > t:
+                _line(out, qx, qy, px, py, t, pix)
+            out.append((px, py, t + 1 if near > 0.7 else t, t + 1 if near > 0.7 else t, pix))
+        return out
+
+
+def _solids() -> list[tuple[list, list]]:
+    """Cube, octahedron and icosahedron as (vertices on the unit sphere, edges)."""
+    g = (1 + 5 ** 0.5) / 2
+    cube = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    octa = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+    ico = [v for a in (-1, 1) for b in (-g, g) for v in ((0, a, b), (a, b, 0), (b, 0, a))]
+    out = []
+    for verts in (ico, cube, octa):
+        d = [[sum((p - q) ** 2 for p, q in zip(a, b)) for b in verts] for a in verts]
+        short = min(x for row in d for x in row if x > 0)
+        edges = [(i, j) for i in range(len(verts)) for j in range(i + 1, len(verts)) if d[i][j] < short * 1.01]
+        norm = sum(c * c for c in verts[0]) ** 0.5
+        out.append(([tuple(c / norm for c in v) for v in verts], edges))
+    return out
+
+
+class WireframeSaver(PixelSaver):
+    EVERY = 20.0    # seconds a solid stays
+
+    def start(self) -> None:
+        self.t = self.rng.random() * 6.0
+        self.age, self.n = 0.0, self.rng.randrange(3)
+        self.solids = _solids()
+        self.shades = [[self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.3 + 0.14 * i)) for i in range(6)]
+                       for c in (14, 10, 13, 11, 12)]
+
+    def shapes(self, dt: float) -> list:
+        self.t += dt
+        self.age += dt
+        if self.age >= self.EVERY:
+            self.age, self.n = 0.0, self.n + 1
+        verts, edges = self.solids[self.n % 3]
+        a, b = self.t * 0.53, self.t * 0.37
+        ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+        size = min(self.w, self.h) * 0.40
+        cx = self.w / 2 + math.sin(self.t * 0.11) * max(0.0, self.w / 2 - size * 1.4)
+        pts = []
+        for x, y, z in verts:
+            x, z = x * ca + z * sa, z * ca - x * sa
+            y, z = y * cb - z * sb, z * cb + y * sb
+            k = size * 3 / (3 + z)
+            pts.append((int(cx + x * k), int(self.h / 2 + y * k), z))
+        out: list = []
+        shades = self.shades[self.n % len(self.shades)]
+        for i, j in sorted(edges, key=lambda e: -(pts[e[0]][2] + pts[e[1]][2])):
+            p, q = pts[i], pts[j]
+            near = max(0, min(5, int((1 - (p[2] + q[2]) / 2) * 3)))
+            _line(out, p[0], p[1], q[0], q[1], self.u if near > 2 else max(1, self.u - 1), shades[near])
+        return out
+
+
+class RainSaver(PixelSaver):
+    """Streams of glyphs in a grid of cells; only the cells that changed are written."""
+
+    CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-*=<>:%#$&!?"
+
+    def start(self) -> None:
+        self.s = max(1, (2 * self.u + 2) // 3)
+        self.cw, self.ch = 6 * self.s, 9 * self.s
+        self.cols, self.rows = self.w // self.cw, max(1, self.h // self.ch)
+        green = self.rgb(10)
+        levels = [self.rgb(15), green, self.rgb(2), _mix((0, 0, 0), self.rgb(2), 0.65),
+                  _mix((0, 0, 0), self.rgb(2), 0.35)]
+        self.colours = [[self.cv.black, self.cv.colour(c)] for c in levels]
+        self.cache: dict = {}
+        self.blank = self.cv.block(self.cw, self.ch, bytes(self.cw * self.ch), [self.cv.black])
+        r = self.rng
+        self.head = [r.random() * 2 * self.rows - self.rows for _ in range(self.cols)]
+        self.speed = [8 + r.random() * 20 for _ in range(self.cols)]
+        self.length = [self._length() for _ in range(self.cols)]
+        self.chars = [[r.choice(self.CHARS) for _ in range(self.rows)] for _ in range(self.cols)]
+        self.invalidate()
+
+    def _length(self) -> int:
+        return self.rng.randint(max(3, self.rows // 5), max(4, self.rows * 2 // 3))
+
+    def invalidate(self) -> None:
+        self.shown: list[dict] = [{} for _ in range(self.cols)]
+        self.at: list[Any] = [None] * self.cols
+
+    def _glyph(self, ch: str, level: int) -> tuple:
+        block = self.cache.get((ch, level))
+        if block is None:
+            w, _h, bits = _text_bits(ch, self.s)
+            pad = bytes(self.cw - w)
+            full = b"".join(bits[i:i + w] + pad for i in range(0, len(bits), w)).ljust(self.cw * self.ch, b"\0")
+            block = self.cache[(ch, level)] = self.cv.block(self.cw, self.ch, full, self.colours[level])
+        return block
+
+    def draw(self, dt: float) -> None:
+        r, rows, put = self.rng, self.rows, self.cv.put
+        x0 = (self.w - self.cols * self.cw) // 2
+        for x in range(self.cols):
+            h = self.head[x] + self.speed[x] * dt
+            if int(h) - self.length[x] > rows:
+                h = -r.random() * rows
+                self.speed[x], self.length[x] = 8 + r.random() * 20, self._length()
+            self.head[x] = h
+            top = math.floor(h)
+            if top == self.at[x]:
+                continue
+            if self.at[x] is not None:
+                self.chars[x][r.randrange(rows)] = r.choice(self.CHARS)
+            self.at[x] = top
+            n, chars = self.length[x], self.chars[x]
+            want = {}
+            for y in range(max(0, top - n + 1), min(rows, top + 1)):
+                d = top - y
+                want[y] = (chars[y], 0 if d == 0 else 1 + min(3, d * 4 // n))
+            shown = self.shown[x]
+            px = x0 + x * self.cw
+            for y in shown:
+                if y not in want:
+                    put(self.blank, px, self.top + y * self.ch)
+            for y, cell in want.items():
+                if shown.get(y) != cell:
+                    put(self._glyph(*cell), px, self.top + y * self.ch)
+            self.shown[x] = want
+
+
+class _Mover(PixelSaver):
+    """One bitmap drifting across the area and bouncing off its edges."""
+
+    PACE = 1.0      # units of movement per second
+
+    def start(self) -> None:
+        r = self.rng
+        self.x, self.y = r.random(), r.random()     # share of the free way
+        a = 0.5 + r.random() * 0.6
+        self.dx, self.dy = (1 if r.random() < 0.5 else -1) * math.cos(a), (1 if r.random() < 0.5 else -1) * math.sin(a)
+        self.colour = 0
+        self.sprite = Sprite()
+        self.built: Any = None
+        self.key: Any = None
+
+    def invalidate(self) -> None:
+        self.sprite = Sprite()
+
+    def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
+        raise NotImplementedError
+
+    def draw(self, dt: float) -> None:
+        key, make = self.bitmap()
+        if key != self.key:
+            self.key, self.built = key, make()
+        w, h = self.built[0], self.built[1]
+        free = [max(0, self.w - w), max(0, self.h - h)]
+        for i, (pos, d) in enumerate((("x", "dx"), ("y", "dy"))):
+            if not free[i]:
+                setattr(self, pos, 0.0)
+                continue
+            v = getattr(self, pos) + getattr(self, d) * self.PACE * self.u * dt / free[i]
+            if not 0 <= v <= 1:
+                v = -v if v < 0 else 2 - v
+                setattr(self, d, -getattr(self, d))
+                self.colour += 1
+            setattr(self, pos, max(0.0, min(1.0, v)))
+        self.sprite.show(self.cv, self.built, int(self.x * free[0]), self.top + int(self.y * free[1]))
+
+
+_SAVER_ACCENTS = (10, 11, 14, 13, 12, 15)     # no red: red means a problem
+
+
+class BounceSaver(_Mover):
+    PACE = 45.0
+
+    def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
+        slot = _SAVER_ACCENTS[self.colour % len(_SAVER_ACCENTS)]
+
+        def make() -> tuple:
+            s = max(1, min(self.w // 64, self.h // 18))
+            tw, th, bits = _text_bits("ttywall", s)
+            w, h, edge, gap = tw + 6 * s, th + 6 * s, s, 3 * s
+            rim = b"\x01" * w
+            side = b"\x01" * edge + bytes(gap - edge)
+            rows = [rim] * edge + [side + bytes(w - 2 * gap) + side[::-1]] * (gap - edge)
+            rows += [side + bits[i:i + tw] + side[::-1] for i in range(0, len(bits), tw)]
+            rows += [side + bytes(w - 2 * gap) + side[::-1]] * (gap - edge) + [rim] * edge
+            return self.cv.block(w, h, b"".join(rows), [self.cv.black, self.cv.colour(self.rgb(slot))])
+        return slot, make
+
+
+def saver_local_time(p: dict[str, Any], epoch: float) -> tuple[str, str]:
+    """(clock, date) of ``epoch`` in the server's time zone."""
+    g = time.gmtime(max(0.0, epoch + p["tz"]))
+    clock = (f"{g.tm_hour % 12 or 12}:{g.tm_min:02d} {'AM' if g.tm_hour < 12 else 'PM'}" if p["clock"] == "12h"
+             else f"{g.tm_hour:02d}:{g.tm_min:02d}")
+    return clock, f"{_DAYS[g.tm_wday]} {g.tm_year:04d}-{g.tm_mon:02d}-{g.tm_mday:02d}"
+
+
+class ClockSaver(_Mover):
+    PACE = 4.0
+    epoch = 0.0     # set before every frame
+
+    def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
+        clock, date = saver_local_time(self.p, self.epoch)
+        slot = _SAVER_ACCENTS[self.colour % len(_SAVER_ACCENTS)]
+
+        def make() -> tuple:
+            s = max(1, min(self.w * 3 // 4 // (len(clock) * 6), self.h // 2 // 7))
+            d = max(1, s // 4)
+            tw, th, big = _text_bits(clock, s)
+            dw, dh, small = _text_bits(date, d)
+            w = max(tw, dw)
+            rows = []
+            for bw, bits in ((tw, big), (0, bytes(w * 2 * d)), (dw, small)):
+                if not bw:
+                    rows += [bits]
+                    continue
+                left = (w - bw) // 2
+                rows += [bytes(left) + bits[i:i + bw] + bytes(w - bw - left) for i in range(0, len(bits), bw)]
+            return self.cv.block(w, th + 2 * d + dh, b"".join(rows), [self.cv.black, self.cv.colour(self.rgb(slot))])
+        return (clock, date, slot), make
+
+
+class FireworksSaver(PixelSaver):
+    def start(self) -> None:
+        self.rockets: list[list] = []   # x, y, burst height, colour
+        self.sparks: list[list] = []    # x, y, vx, vy, age, life, colour
+        self.shades = [[self.cv.colour(self.rgb(c)), self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.65)),
+                        self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.3))] for c in _SAVER_ACCENTS]
+        self.white = self.cv.colour(self.rgb(15))
+        self._launch()
+
+    def _launch(self) -> None:
+        r = self.rng
+        self.rockets.append([self.w * (0.1 + 0.8 * r.random()), float(self.h), self.h * (0.12 + 0.4 * r.random()),
+                             r.randrange(len(_SAVER_ACCENTS))])
+
+    def shapes(self, dt: float) -> list:
+        r, u, h = self.rng, self.u, self.h
+        flying = []
+        for o in self.rockets:
+            o[1] -= h * 0.6 * dt
+            if o[1] > o[2]:
+                flying.append(o)
+                continue
+            n = 90 if len(self.sparks) < 400 else 24
+            for i in range(n):
+                a, v = 6.2832 * i / n + r.random() * 0.3, h * (0.12 + 0.25 * r.random())
+                self.sparks.append([o[0], o[1], math.cos(a) * v, math.sin(a) * v, 0.0, 1.2 + r.random(), o[3]])
+        self.rockets = flying
+        drag = 0.3 ** dt
+        for s in self.sparks:
+            s[0] += s[2] * dt
+            s[1] += s[3] * dt
+            s[2] *= drag
+            s[3] = s[3] * drag + h * 0.12 * dt
+            s[4] += dt
+        self.sparks = [s for s in self.sparks if s[4] < s[5] and s[1] < h]
+        if dt and len(self.rockets) < 4 and (not (self.rockets or self.sparks) or r.random() < dt):
+            self._launch()
+        out = []
+        for x, y, _vx, _vy, age, life, c in self.sparks:
+            k = min(2, int(age * 3 / life))
+            size = u + 2 if k == 0 else u + 1 if k == 1 else u
+            out.append((int(x), int(y), size, size, self.shades[c][k]))
+        for x, y, _burst, c in self.rockets:
+            out.append((int(x), int(y), u, u * 2, self.white))
+            out.append((int(x), int(y) + u * 2, u, u * 4, self.shades[c][1]))
+        return out
+
+
+class SnowSaver(PixelSaver):
+    """Flakes fall and pile up; a deep drift melts away. The pile stays on screen and only grows or shrinks."""
+
+    def start(self) -> None:
+        self.bin = 4 * self.u
+        self.pile = [0] * ((self.w + self.bin - 1) // self.bin)
+        self.deep, self.melting, self.melt = max(4, self.h // 6), False, 0.0
+        white = self.rgb(15)
+        self.shades = [self.cv.colour(_mix((0, 0, 0), white, k)) for k in (0.45, 0.7, 1.0)]
+        self.flakes = [self._new(True) for _ in range(max(10, min(350, self.w * self.h // 5000)))]
+        self.changed: list[tuple[int, int, int]] = []     # pile columns to paint: bin, old height, new height
+
+    def _new(self, anywhere: bool = False) -> list[float]:
+        r = self.rng.random
+        near = int(r() * 3)
+        return [r() * self.w, r() * self.h if anywhere else 0.0, (10 + 10 * near + r() * 6) * self.u, near, r() * 6.28]
+
+    def invalidate(self) -> None:
+        super().invalidate()
+        self.changed = [(i, 0, d) for i, d in enumerate(self.pile) if d]
+
+    def shapes(self, dt: float) -> list:
+        u, pile, b, w, h = self.u, self.pile, self.bin, self.w, self.h
+        out = []
+        for i, f in enumerate(self.flakes):
+            f[4] += dt * 1.5
+            f[0] = (f[0] + math.sin(f[4]) * 8 * u * dt) % w
+            f[1] += f[2] * dt
+            x, y, size = int(f[0]), int(f[1]), u * (int(f[3]) + 2) // 2
+            a, z = x // b, min(len(pile) - 1, (x + size - 1) // b)
+            if y + size >= h - max(pile[a], pile[z]):
+                if not self.melting:
+                    low = min((a, max(0, a - 1), min(len(pile) - 1, a + 1)), key=pile.__getitem__)
+                    self.changed.append((low, pile[low], pile[low] + u))
+                    pile[low] += u
+                    self.melting = pile[low] >= self.deep
+                self.flakes[i] = f = self._new()
+                x, y, size = int(f[0]), 0, u * (int(f[3]) + 2) // 2
+            out.append((x, y, size, size, self.shades[int(f[3])]))
+        if self.melting:
+            self.melt += dt * 6 * u
+            step, self.melt = int(self.melt), self.melt - int(self.melt)
+            if step:
+                for i, d in enumerate(pile):
+                    if d:
+                        pile[i] = max(0, d - step)
+                        self.changed.append((i, d, pile[i]))
+                self.melting = any(pile)
+        return out
+
+    def draw(self, dt: float) -> None:
+        new = self.clip(self.shapes(dt))
+        fill, black, b, floor = self.cv.fill, self.cv.black, self.bin, self.bottom
+        pile, white = self.pile, self.shades[2]
+        keep = {r[:4] for r in new}
+        for x, y, w, h, _ in self.old:
+            if (x, y, w, h) in keep:
+                continue
+            fill(x, y, w, h, black)
+            for i in range(x // b, min(len(pile), (x + w - 1) // b + 1)):    # the drift rose over it meanwhile
+                top = max(y, floor - pile[i])
+                fill(max(x, i * b), top, min(x + w, i * b + b) - max(x, i * b), y + h - top, white)
+        for i, was, now in self.changed:
+            if now > was:
+                fill(i * b, floor - now, b, now - was, white)
+            else:
+                fill(i * b, floor - was, b, was - now, black)
+        self.changed = []
+        for r in new:
+            fill(*r)
+        self.old = new
+
+
+_SAVERS: dict[str, type] = {"starfield": StarfieldSaver, "wireframe": WireframeSaver, "rain": RainSaver,
+                            "bounce": BounceSaver, "clock": ClockSaver, "fireworks": FireworksSaver, "snow": SnowSaver}
+
+
+class LocalSaver:
+    """A running saver: the animation between two bands, and in one of the bands the status line (the time and the
+    open problems), which changes band every ten minutes so that nothing burns in."""
+
+    def __init__(self, cv: SaverCanvas, p: dict[str, Any], clock: Callable[[], float] = time.monotonic) -> None:
+        self.cv, self._clock = cv, clock
+        self.scale = max(1, min(cv.w, cv.h) // 360)
+        self.band = 10 * self.scale
+        self.p: dict[str, Any] = {}
+        self.fresh = True
+        self.last: "float | None" = None
+        self.update(p)
+
+    def update(self, p: dict[str, Any]) -> None:
+        """New counts, clock or colours; another style, seed or speed starts the animation again."""
+        same = self.p and all(self.p[k] == p[k] for k in ("style", "seed", "colours"))
+        self.p, self.at = p, self._clock()
+        if same:
+            self.saver.p = p
+        else:
+            self.saver = _SAVERS[p["style"]](self.cv, p, self.band, self.cv.h - self.band)
+            self.fresh = True
+        self.line_key: Any = None
+
+    def invalidate(self) -> None:
+        """Draw everything again on a cleared screen (the console was on it meanwhile)."""
+        self.fresh = True
+
+    def status_text(self, epoch: float) -> str:
+        p = self.p
+        clock = saver_local_time(p, epoch)[0]
+        crit, other = p["crit"], p["other"]
+        if crit or other:
+            parts = [f"{crit} CRITICAL"] if crit else []
+            if other:
+                parts.append(f"{other} OTHER" if crit else f"{other} PROBLEM{'S' if other != 1 else ''}")
+            return f"{clock}  {', '.join(parts)} OPEN"
+        since = f" SINCE {saver_local_time(p, p['since'])[0]}" if p["since"] else ""
+        return f"{clock}  ALL CLEAR{since}"
+
+    def frame(self) -> None:
+        now = self._clock()
+        dt = 0.0 if self.last is None else min(SAVER_MAX_STEP, max(0.0, now - self.last))
+        self.last = now
+        epoch = self.p["t"] + now - self.at
+        cv = self.cv
+        if self.fresh:
+            cv.fb.clear()
+            self.saver.invalidate()
+            self.line, self.line_key, self.fresh = Sprite(), None, False
+        if isinstance(self.saver, ClockSaver):
+            self.saver.epoch = epoch
+        self.saver.draw(dt * SAVER_SPEEDS[self.p["speed"]])
+        slot = int(epoch // 600)
+        key = (self.status_text(epoch), slot)
+        if key != self.line_key:
+            s = self.scale
+            step = 6 * s
+            text = key[0][:max(1, (cv.w - 8 * step) // step)]     # room for the sideways shift
+            w, h, bits = _text_bits(text, s)
+            colour = self.rgb_of(9 if self.p["crit"] else 11 if self.p["other"] else 7)
+            x = (slot * 3) % 8 * step
+            y = (self.band - h) // 2 if slot % 2 == 0 else cv.h - self.band + (self.band - h) // 2
+            self.line.show(cv, cv.block(w, h, bits, [cv.black, colour]), x, y)
+            self.line_key = key
+
+    def rgb_of(self, slot: int) -> bytes:
+        return self.cv.colour(self.p["colours"][slot])
+
+
 # ---------------------------------------------------------------- the client
 
 
@@ -2726,6 +3403,9 @@ class Client:
         self._esc_timer: asyncio.TimerHandle | None = None
         self.vt_lock: Vt | None = None
         self.server_vt_lock = False  # the display setting from the server (#272); lock_vt in client.conf wins
+        self.saver: LocalSaver | None = None  # a screensaver drawn here (#793)
+        self._saver_task: asyncio.Task[None] | None = None
+        self._saver_error = ""  # why the last one could not be drawn: the server then draws it as text
 
     # -- trust
     def trust(self) -> Trust:
@@ -2765,8 +3445,9 @@ class Client:
             if rot:
                 h["rotate"] = rot     # fbcon rotate: cols x rows are those of the rotated console (#147)
             if self.gfx is not None:
-                h["caps"].append("gfx")
+                h["caps"] += ["gfx", "saver"]
                 h["gfx"] = self.gfx.hello(self.cols, self.rows)
+                h["savers"] = list(SAVER_STYLES)
             elif self.gfx_error:
                 h["gfx_error"] = self.gfx_error
         elif self.creds.api_key:
@@ -2794,6 +3475,8 @@ class Client:
             cell = self.gfx.layer_cell(self.cols, self.rows)   # changes with the console font (docs/wire.md 5.5)
             if cell is not None:
                 st["cell"] = list(cell)
+        if self._saver_error:
+            st["saver_error"] = self._saver_error
         if self.creds.key_id:
             st["key_id"] = self.creds.key_id
         st["pins"] = list(self.creds.extra_pins)  # announced certificates stored: the server shows "confirmed" (#251)
@@ -2900,7 +3583,7 @@ class Client:
             return
         if not isinstance(msg, dict):
             return
-        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell", "vt_lock"}
+        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell", "vt_lock", "saver"}
         for k in msg:
             if k not in known:
                 sys.stderr.write(f"ignoring unknown control {str(k)[:20]!r}\n")
@@ -2922,10 +3605,22 @@ class Client:
             if self.name != self.creds.name and self.creds.api_key:
                 self.creds.name = self.name
                 self._save()
+        if "saver" in msg:
+            if msg["saver"] is None:
+                self.saver_stop()
+            else:
+                self.saver_start(msg["saver"])
         if isinstance(msg.get("font"), dict):
             # the kernel refuses a font change outside text mode: leave graphics first, ask for it back afterwards
-            was = self.leave_graphics()
-            await self.apply_font(msg["font"].get("file"))
+            hold = self.gfx if self.saver is not None else None
+            if hold is not None:
+                hold.hold = True     # the saver must not take the console back while setfont runs
+            try:
+                was = self.leave_graphics()
+                await self.apply_font(msg["font"].get("file"))
+            finally:
+                if hold is not None:
+                    hold.hold = False
             if was:
                 await self._send(encode_frame("R"))
         if isinstance(msg.get("keys"), dict):
@@ -3109,6 +3804,7 @@ class Client:
             return
         self.screen_on = on
         if not on:
+            self.saver_stop()  # the server sends it again if it still wants one
             self.leave_graphics()  # text mode first, then the panel goes dark; the server stops drawing
         method = self.tty.set_screen(on)
         if method:
@@ -3146,6 +3842,9 @@ class Client:
         """Text mode again (idempotent). True when pixels were on screen."""
         if self.gfx is None:
             return False
+        if self.saver is not None and self.gfx.vt.gfx:
+            self.gfx.fb.clear()    # no pixels stay in the margins the text console does not repaint
+            self.saver.invalidate()
         was = self.gfx.leave()
         if was:
             self._status_now.set()
@@ -3153,6 +3852,7 @@ class Client:
 
     def close_graphics(self) -> None:
         if self.gfx is not None:
+            self.saver_stop()
             shared = self.vt_lock is not None and self.vt_lock is self.gfx.vt
             self.gfx.close()
             self.gfx = None
@@ -3164,10 +3864,100 @@ class Client:
                 except Exception as e:  # noqa: BLE001 - no loop (atexit) or no VT: switching stays allowed
                     sys.stderr.write(f"VT lock not available: {e}\n")
 
+    # -- screensavers drawn here (#793)
+    def saver_start(self, params: Any) -> None:
+        gfx = self.gfx
+        if gfx is None:
+            return
+        try:
+            p = parse_saver(params)
+            if not self.screen_on:
+                return
+            gfx.on, gfx.layer, gfx.ignoring, gfx.r_pending = False, None, False, False
+            gfx.busy = True
+            if self.saver is None:
+                self.saver = LocalSaver(SaverCanvas(gfx.fb, console_rotation(gfx.rotate_path)), p)
+            else:
+                self.saver.update(p)
+        except (ValueError, OSError) as e:
+            self._saver_failed(e)
+            return
+        self._saver_error = ""
+        if self._saver_task is None or self._saver_task.done():
+            self._saver_task = asyncio.ensure_future(self._saver_loop())
+
+    def saver_frame(self) -> None:
+        """One frame, if the screen is ours to draw on; else the console is given back until it is again."""
+        gfx, saver = self.gfx, self.saver
+        if gfx is None or saver is None:
+            return
+        if not self.screen_on or gfx.hold or not gfx.vt.is_active():
+            if gfx.vt.gfx:
+                self.leave_graphics()
+            return
+        if not gfx.vt.gfx:
+            gfx.fb.clear()
+            gfx.vt.enter()
+            saver.invalidate()
+            self._status_now.set()
+        saver.frame()
+
+    async def _saver_loop(self) -> None:
+        """Frames at the asked rate, fewer when drawing them takes too long. Each frame is short and the loop sleeps
+        between two, so frames from the server, keys and the watchdog are served meanwhile."""
+        cost = 0.0
+        while self.saver is not None:
+            t0 = time.perf_counter()
+            try:
+                self.saver_frame()
+            except Exception as e:  # noqa: BLE001 - a saver must never take the client down
+                self._saver_failed(e)
+                return
+            spent = time.perf_counter() - t0
+            cost = spent if not cost else cost * 0.7 + spent * 0.3
+            if self.saver is None:
+                return
+            interval = max(1.0 / self.saver.p["fps"], cost / SAVER_BUSY)
+            await asyncio.sleep(max(interval - spent, spent, 0.005))
+
+    def _saver_failed(self, e: Exception) -> None:
+        self._saver_error = _printable(str(e) or type(e).__name__)[:100]
+        sys.stderr.write(f"screensaver: {self._saver_error}\n")
+        self.saver_stop()
+        self._status_now.set()
+
+    def saver_stop(self) -> None:
+        """End a saver drawn here: a black screen, then text mode, where the kernel repaints the console."""
+        saver, self.saver = self.saver, None
+        task, self._saver_task = self._saver_task, None
+        if task is not None and not task.done():
+            try:
+                if task is not asyncio.current_task():
+                    task.cancel()
+            except RuntimeError:     # no running loop (atexit)
+                pass
+        gfx = self.gfx
+        if saver is None or gfx is None:
+            return
+        gfx.busy = False
+        if gfx.vt.gfx:
+            try:
+                gfx.fb.clear()
+            except (ValueError, OSError):
+                pass
+            gfx.vt.restore()
+        self._status_now.set()
+
     async def _on_graphics(self, ftype: bytes, payload: bytes) -> None:
         gfx = self.gfx
         if gfx is None:
             raise WireError("graphics frame without the gfx capability")
+        if self.saver is not None and ftype == b"G":
+            try:
+                if json.loads(payload).get("on") is True:
+                    self.saver_stop()      # a picture replaces the saver
+            except (ValueError, AttributeError):
+                pass                       # on_g says what is wrong with it
         was = gfx.drawing
         try:
             if ftype == b"G":
@@ -3293,6 +4083,7 @@ class Client:
                 if wd.expired():  # defensive: a flood of unusable frames
                     break
         finally:
+            self.saver_stop()
             self.leave_graphics()  # before anything of ours is drawn: DISCONNECTED etc. are text
             status_task.cancel()
             reader.cancel()

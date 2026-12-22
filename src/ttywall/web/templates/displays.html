@@ -116,7 +116,9 @@
 <label>Start after (minutes without a problem or a key) <input id="assign-ss-after" type="number" min="0" max="1440" step="1" placeholder="10"></label>
 <label>Frames per second (at most) <input id="assign-ss-fps" type="number" min="1" max="10" step="1" placeholder="5"></label>
 <label>Bandwidth cap (kB/s) <input id="assign-ss-kb" type="number" min="4" max="128" step="1" placeholder="32"></label>
+<label>Speed <select id="assign-ss-speed" aria-label="screensaver speed"><option value="slow">slow</option><option value="">normal</option><option value="fast">fast</option></select></label>
 </div>
+<span class="field-help" id="assign-ss-pixels"></span>
 <div class="grid2">
 <label>Quiet time after an interruption (minutes; 0 = same as start after) <input id="assign-ss-resume" type="number" min="0" max="1440" step="1" placeholder="0"></label>
 <label>Random: change every (minutes; 0 = once per start) <input id="assign-ss-every" type="number" min="0" max="1440" step="1" placeholder="0"></label>

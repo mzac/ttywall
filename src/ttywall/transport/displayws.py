@@ -18,6 +18,7 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
+from ttywall.core.screensaver import PIXEL_SAVERS
 from ttywall.core import clientver
 from ttywall.core.dashboards import FONT_NAME
 from ttywall.render.term import profile_for_term
@@ -354,6 +355,10 @@ class DisplaySession:
             self.hello["gfx"]["layer"] = bool(self.gfx.get("layer"))
             if self.gfx.get("rotate"):
                 self.hello["gfx"]["rotate"] = self.gfx["rotate"]
+        pixel_savers: frozenset[str] = frozenset()
+        offered = hello.get("savers")
+        if self.gfx is not None and "saver" in self.caps and isinstance(offered, list):  # #793
+            pixel_savers = frozenset(n for n in offered[:32] if isinstance(n, str) and n in PIXEL_SAVERS)
         if self.caps:
             self.hello["caps"] = list(self.caps)
         ctx = self.ctx
@@ -377,7 +382,8 @@ class DisplaySession:
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
                    font_requested=requested, gfx=self.gfx, gfx_start=self.start_graphics,
                    gfx_stop=self.stop_graphics, label=self.row.name, web_url=self.web_url,
-                   client=str(self.hello.get("client", ""))[:40], client_hello=dict(self.hello))
+                   client=str(self.hello.get("client", ""))[:40], client_hello=dict(self.hello),
+                   pixel_savers=pixel_savers)
         if not ctx.registry.add(v):
             log.warning("display %s: refused, too many viewers", self.row.id)
             self.close(CLOSE_OVERLOAD, "too many viewers")
@@ -713,6 +719,9 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
             st["net"] = net
     if "cell" in st and _clean_cell(st["cell"]) is None:
         del st["cell"]
+    if "saver_error" in st:
+        se = st["saver_error"]
+        st["saver_error"] = "".join(ch for ch in se if ch.isprintable())[:100] if isinstance(se, str) else "error"
     if "font_error" in st:
         fe = st["font_error"]
         st["font_error"] = "".join(ch for ch in fe if ch.isprintable())[:100] if isinstance(fe, str) else "error"
