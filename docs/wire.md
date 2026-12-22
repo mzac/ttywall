@@ -387,7 +387,8 @@ Not part of the stream, but part of what the client does with a keyboard: with t
 server) the client takes its console in `VT_PROCESS` mode and answers every request to switch away with
 "refused" (`VT_RELDISP` 0), so Alt-F2, Ctrl-Alt-Fn and `chvt` leave the dashboard where it is; with graphics on, the
 same mode serves the picture's own switching rule (the lock refuses before it would go back to text). With every
-heartbeat (`H`) the client restarts console output (`tcflow(TCOON)`), so Scroll Lock cannot freeze the picture. The
+heartbeat (`H`), and when a console write has waited a second, the client restarts console output (`tcflow`: `TCOOFF`,
+then `TCOON`, which alone does not end a stop made by a key), so Scroll Lock cannot freeze the picture. The
 installer closes SysRq, Ctrl-Alt-Del (also the seven-press burst) and the power, suspend and reboot keys
 (`--keep-console-keys` leaves them). With the lock off (the default) Ctrl-Alt-F2 gives a login prompt as on any Linux
 console and Ctrl-Alt-F1 returns to the dashboard: this is the way to a terminal at the device when the network is down.

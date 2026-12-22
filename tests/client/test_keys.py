@@ -9,11 +9,12 @@ import os
 import random
 import subprocess
 import sys
+import termios
 import time
 
 import pytest
 
-from tests.client.harness import drain, pty_pair, start_server, stop_server, until
+from tests.client.harness import close_pty, drain, pty_pair, start_server, stop_server, until
 from tests.client.test_e2e import Screen, stop
 
 # every escape sequence a console or terminal emulator might produce for keys we do not name, and some we do
@@ -348,11 +349,34 @@ def test_flow_on_calls_tcflow_on_the_owned_tty(tt, monkeypatch):
     try:
         t = tt.Tty(path, "black")
         t.flow_on()
-        assert calls == [(t.fd, tt.termios.TCOON)]
+        assert calls == [(t.fd, tt.termios.TCOOFF), (t.fd, tt.termios.TCOON)]
         t.close()
     finally:
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)
+
+
+@pytest.mark.parametrize("how", ["tcooff", "key"])
+async def test_a_write_to_stopped_output_restarts_it(tt, monkeypatch, how):
+    """#748: a write that waits on stopped output holds up the session loop, so it restarts the output itself.
+    A stop by a key (Ctrl-S here, Scroll Lock on a console) is not undone by TCOON alone."""
+    monkeypatch.setattr(tt, "FLOW_RETRY", 0.05)
+    master, slave, path = pty_pair()
+    try:
+        t = tt.Tty(path, "black")
+        if how == "tcooff":
+            termios.tcflow(t.fd, termios.TCOOFF)
+        else:
+            attr = termios.tcgetattr(t.fd)
+            attr[0] |= termios.IXON
+            termios.tcsetattr(t.fd, termios.TCSANOW, attr)
+            os.write(master, b"\x13")
+            await asyncio.sleep(0.1)
+        with pytest.raises(BlockingIOError):
+            os.write(t.fd, b"x")  # really stopped
+        await asyncio.wait_for(t.write(b"x" * 100_000), 10)  # more than the pty takes while stopped
+        t.close()
+    finally:
+        close_pty(master, slave)
 
 
 async def test_terminal_window_q_and_ctrl_c_quit_and_are_never_sent(tt, tmp_path):
@@ -510,22 +534,11 @@ async def srv(tmp_path, monkeypatch):
     await stop_server(s)
 
 
-async def keep_draining(screen):
-    while True:
-        screen.buf = b""
-        drain(screen.master)
-        await asyncio.sleep(0.05)
-
-
 @pytest.fixture
 async def term(tmp_path):
     master, slave, path = pty_pair(40, 120)
-    screen = Screen(master)
-    pump = asyncio.ensure_future(keep_draining(screen))  # a full pty buffer would block the client's writes
-    yield screen, master, path, str(tmp_path / "state")
-    pump.cancel()
-    os.close(master)
-    os.close(slave)
+    yield Screen(master), master, path, str(tmp_path / "state")
+    close_pty(master, slave)
 
 
 def record_k(client):
@@ -666,7 +679,6 @@ async def test_view_keys_work_q_quits_and_the_terminal_is_restored(srv, tmp_path
     assert before[3] & termios.ECHO and before[3] & termios.ICANON
     proc = subprocess.Popen([sys.executable, client, "--view", "--server", srv.url, "--pin", pin, "--state-dir", state],
                             stdin=slave, stdout=slave, stderr=subprocess.PIPE)
-    pump = asyncio.ensure_future(keep_draining(Screen(master)))
     watcher = asyncio.ensure_future(watch_page(srv, "view-1"))
     try:
         await until(lambda: _PAGE.get("view-1") == "one" and not termios.tcgetattr(slave)[3] & termios.ICANON, 20,
@@ -682,12 +694,10 @@ async def test_view_keys_work_q_quits_and_the_terminal_is_restored(srv, tmp_path
         assert termios.tcgetattr(slave) == before  # the terminal is as it was
     finally:
         watcher.cancel()
-        pump.cancel()
         if proc.poll() is None:
             proc.kill()
         proc.stderr.close()
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)
 
 
 async def test_view_ctrl_c_also_restores_the_terminal_and_no_keys_is_passive(srv, tmp_path, tt):
@@ -705,7 +715,6 @@ async def test_view_ctrl_c_also_restores_the_terminal_and_no_keys_is_passive(srv
         proc = subprocess.Popen([sys.executable, client, "--view", "--server", srv.url, "--pin", pin,
                                  "--state-dir", state, *flags], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL,
                                  preexec_fn=lambda: (os.setsid(), __import__("fcntl").ioctl(0, termios.TIOCSCTTY, 0)))
-        pump = asyncio.ensure_future(keep_draining(Screen(master)))
         try:
             await asyncio.sleep(2.0)
             if quits_on_q:
@@ -720,11 +729,9 @@ async def test_view_ctrl_c_also_restores_the_terminal_and_no_keys_is_passive(srv
             await asyncio.get_running_loop().run_in_executor(None, lambda: proc.wait(10))
             assert termios.tcgetattr(slave) == before
         finally:
-            pump.cancel()
             if proc.poll() is None:
                 proc.kill()
-            os.close(master)
-            os.close(slave)
+            close_pty(master, slave)
 
 
 async def test_old_client_without_the_keys_capability_is_never_asked(srv, term, tt):
@@ -777,7 +784,6 @@ async def test_view_terminal_is_restored_on_a_signal(srv, tmp_path, tt, sig):
     before = termios.tcgetattr(slave)
     proc = subprocess.Popen([sys.executable, client, "--view", "--server", srv.url, "--pin", pin, "--state-dir", state],
                             stdin=slave, stdout=slave, stderr=subprocess.DEVNULL)
-    pump = asyncio.ensure_future(keep_draining(Screen(master)))
     try:
         await until(lambda: not termios.tcgetattr(slave)[3] & termios.ECHO, 20, "terminal in key mode")
         await asyncio.sleep(0.5)
@@ -785,11 +791,9 @@ async def test_view_terminal_is_restored_on_a_signal(srv, tmp_path, tt, sig):
         await asyncio.get_running_loop().run_in_executor(None, lambda: proc.wait(10))
         assert termios.tcgetattr(slave) == before
     finally:
-        pump.cancel()
         if proc.poll() is None:
             proc.kill()
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)
 
 
 async def test_server_vt_lock_applies_live_and_conf_wins(tt, tmp_path, monkeypatch):

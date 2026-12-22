@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.client.harness import drain, pty_pair, start_server, stop_server, until
+from tests.client.harness import close_pty, drain, pty_pair, start_server, stop_server, until
 from tests.render.termmodel import TermModel
 from ttywall.render.layout import box_rects, parse_page
 
@@ -196,8 +196,7 @@ async def test_font_change_from_the_web_interface_reflows_within_3_seconds(srv_u
         assert doc["font"] == "Uni2-Terminus16"
     finally:
         await stop(client, task)
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)
 
 
 async def test_font_the_device_does_not_have_is_never_requested(srv_ui, tt, tmp_path, monkeypatch):
@@ -214,8 +213,7 @@ async def test_font_the_device_does_not_have_is_never_requested(srv_ui, tt, tmp_
         assert not getattr(client, "_font_error", "")
     finally:
         await stop(client, task)
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)
 
 
 async def test_theme_change_repaints_with_the_new_palette_on_linux_and_xterm(srv, tt, tmp_path):
@@ -297,8 +295,7 @@ async def test_restart_inside_a_window_restores_the_scheduled_state_when_no_comm
         assert next(x for x in d["displays"] if x["display"] == "wall-a")["properties"]["screen"]["set_by"].startswith("web")
     finally:
         await stop(client, task)
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)
         await stop_server(s1)
     # restart: no command was given after the boundary except the one that turned it on: it stays on
     s2 = await start_server(tmp_path, monkeypatch, sched_config(now))
@@ -325,8 +322,7 @@ async def test_restart_with_no_command_since_the_start_is_dark_after_reconnect(t
         await s1.api("POST", "displays/wall-a/command", {"command": "screen", "on": True})  # a command
     finally:
         await stop(client, task)
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)
         await stop_server(s1)
     # that command is older than the schedule's start (made two hours old in the kept runtime state), and the
     # server was down while the window opened: at start it works out the last boundary, which is the later one
@@ -410,5 +406,4 @@ async def test_a_reconnecting_client_gets_its_font_before_the_first_paint_and_re
     finally:
         scr.pump()
         await stop(c3, t3)
-        os.close(master)
-        os.close(slave)
+        close_pty(master, slave)

@@ -48,6 +48,7 @@ VERSION = "1.0.0"
 PROTO = 2
 BELL_MIN_GAP = 2.0  # seconds: the client never rings more often than this (#135)
 MAX_MESSAGE = 1 << 20
+FLOW_RETRY = 1.0  # seconds a console write waits before the client restarts stopped output (#748)
 FRAME_TYPES = b"JDHCSRGPAK"
 FRAME_TIMEOUT = 10.0
 GFX_DEFAULT_FPS = 20.0
@@ -1833,9 +1834,11 @@ class Tty:
             return b""
 
     def flow_on(self) -> None:
-        """Scroll Lock stops console output; restart it (called with every heartbeat)."""
+        """Scroll Lock stops console output; restart it (called with every heartbeat and by a write that waits).
+        Linux lets TCOON end only a stop made with TCOOFF, not one made by a key: take the stop over first (#748)."""
         if self.owned and self.in_fd is not None:
             try:
+                termios.tcflow(self.fd, termios.TCOOFF)
                 termios.tcflow(self.fd, termios.TCOON)
             except (termios.error, OSError):
                 pass
@@ -1871,9 +1874,12 @@ class Tty:
                     fut: asyncio.Future[None] = loop.create_future()
                     loop.add_writer(self.fd, lambda: fut.done() or fut.set_result(None))
                     try:
-                        await fut
+                        await asyncio.wait([fut], timeout=FLOW_RETRY)
                     finally:
                         loop.remove_writer(self.fd)
+                    if not fut.done():
+                        # stopped output holds up the session loop, so the flow_on() of its heartbeats never runs
+                        self.flow_on()
 
     def drain_input(self) -> None:
         if not self.owned:

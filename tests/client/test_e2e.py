@@ -10,7 +10,7 @@ import ssl
 
 import pytest
 
-from tests.client.harness import drain, pty_pair, start_server, stop_server, until
+from tests.client.harness import close_pty, drain, pty_pair, start_server, stop_server, until
 
 
 
@@ -47,8 +47,7 @@ async def srv(tmp_path, monkeypatch):
 def term(tmp_path):
     master, slave, path = pty_pair()
     yield Screen(master), path, str(tmp_path / "state")
-    os.close(master)
-    os.close(slave)
+    close_pty(master, slave)
 
 
 async def stop(client, task):
@@ -103,6 +102,28 @@ async def test_pairing_code_on_console_and_deny(srv, term, tt):
         await stop(client, task)
 
 
+async def test_pairing_survives_failed_handshakes_without_anyone_looking_at_the_console(srv, term, tt, monkeypatch):
+    """#748: the first TLS handshakes fail, the client draws DISCONNECTED for each and nothing here reads the
+    screen. The fifteen screens are more than a pty holds, so this hangs unless the harness reads it all the time."""
+    screen, tty, state = term
+    real, calls = tt.open_conn, []
+
+    async def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) <= 15:
+            raise ssl.SSLError("RECORD_LAYER_FAILURE")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(tt, "open_conn", flaky)
+    client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin(), retry=0.05)
+    try:
+        await until(lambda: client.connected, 15, "connected")
+        assert len(calls) > 15
+        assert len(screen.pump()) > 20000
+    finally:
+        await stop(client, task)
+
+
 async def test_revoke_shows_key_revoked_within_2s_and_returns_to_pairing(srv, term, tt):
     screen, tty, state = term
     client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin())
@@ -132,14 +153,13 @@ async def test_cli_revoke_also_ends_the_stream(srv, term, tt):
     screen, tty, state = term
     client, task = await srv.pair("desk-1", tty, tt, state, pin=await srv.pin())
     try:
-        # keep reading the pty: a full pty buffer would block the client's tty writes (big clock digits are many bytes)
-        await until(lambda: screen.pump() is not None and client.connected, 15, "connected")
+        await until(lambda: client.connected, 15, "connected")
         from ttywall.settings import cli as c
 
         import io
 
         assert c.main(["--data-dir", str(srv.data), "display", "revoke", "desk-1"], io.StringIO()) == 0
-        await until(lambda: screen.pump() is not None and not client.connected, 6, "disconnected after a CLI revoke")
+        await until(lambda: not client.connected, 6, "disconnected after a CLI revoke")
     finally:
         await stop(client, task)
 
