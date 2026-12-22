@@ -7,6 +7,7 @@ The dish needs no account. The protobuf messages are read by the small reader in
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any, Callable, Mapping
 
@@ -14,10 +15,13 @@ from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severit
 import ttywall.plugins._grpcweb as pb
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_RED, C_WHITE, C_YELLOW, V_SPARK, ProblemsWidget,
                                      Tile, draw_tiles, fmt_age, notice, read_capped, spark)
+from ttywall.plugins._starlink_box import PixelStatus
 
 PATH = "/SpaceX.API.Device.Device/Handle"
 MAX_BODY = 1024 * 1024
-RING = 120  # samples kept for the sparklines (memory only)
+RING = 120  # samples kept at least (memory only); more for a short interval, so they span the last hour
+RING_MAX = 720
+HISTORY = (("down", "down_mbps"), ("up", "up_mbps"), ("latency", "latency_ms"), ("loss", "loss_pct"))
 OUTAGE_KEEP = 24 * 3600.0
 OUTAGE_MAX = 200
 BUCKETS = 24
@@ -86,7 +90,8 @@ class StarlinkPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
-        self._ring: dict[str, list[float]] = {"down": [], "up": [], "latency": []}
+        # one entry per poll in every series (None: no value), and when it was: one time axis for all of them
+        self._ring: dict[str, list[float | None]] = {k: [] for k in ("at", "down", "up", "latency", "loss")}
         self._outages: list[dict[str, Any]] | None = None  # loaded from the saved state on the first poll
         self._unread: set[str] = set()  # fields present with an unexpected wire type in the last answer
 
@@ -129,7 +134,11 @@ class StarlinkPlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
-        st = await self._status(ctx)
+        try:
+            st = await self._status(ctx)
+        except Exception:
+            self._sample(ctx, self._now(), {})  # a poll without an answer is a gap, not a shorter hour
+            raise
         try:
             return self._build(ctx, sev, st)
         except (KeyError, TypeError, ValueError, OverflowError) as e:
@@ -184,12 +193,14 @@ class StarlinkPlugin(Plugin):
             facts["obstructed_now"] = bool(rd(pb.boolean, obs, OBS_CURRENT, "obstruction_stats.currently_obstructed"))
         active = [n for f, n in ALERTS.items() if rd(pb.boolean, alerts, f, f"alerts.{n}")]
         facts["alerts"] = active
-        for key, v in (("down", facts.get("down_mbps")), ("up", facts.get("up_mbps")),
-                       ("latency", facts.get("latency_ms"))):
-            if v is not None:
-                self._ring[key] = (self._ring[key] + [v])[-RING:]
-        facts.update(history_down=list(self._ring["down"]), history_up=list(self._ring["up"]),
-                     history_latency=list(self._ring["latency"]))
+        self._sample(ctx, now, facts)
+        facts.update({f"history_{k}": list(v) for k, v in self._ring.items()})
+        facts["interval"] = float(ctx.interval)
+        # what the graphics page needs to draw the limits and the current outage
+        facts["obstruction_warn"] = float(ctx.config.get("obstruction_warn", 5))
+        facts["loss_warn"] = float(ctx.config.get("loss_warn", 5))
+        facts["latency_warn"] = float(ctx.config.get("latency_warn") or 0)
+        facts["cause"] = ""
 
         items: list[Item] = []
         if state == "connected":
@@ -197,6 +208,9 @@ class StarlinkPlugin(Plugin):
         else:
             why = OUTAGE_CAUSES.get(cause_n or 0, "")
             why = "" if why == state else why
+            facts["cause"] = why
+            if outage and cause_n:
+                facts["outage_now"] = round((rd(pb.u64, outage, OUT_DURATION, "outage.duration_ns") or 0) / 1e9, 1)
             s = sev["booting"] if state == "booting" else sev["disconnected"]
             items.append(Item("link", "link", Severity.parse(s), f"{state}" + (f": {why}" if why else ""),
                               since=now, labels={"kind": "link"}))
@@ -230,6 +244,12 @@ class StarlinkPlugin(Plugin):
         facts["strip"] = (f"{facts['down_mbps']:.0f}/{facts.get('up_mbps') or 0:.0f} Mbit/s"
                           if state == "connected" and "down_mbps" in facts else state)
         return Snapshot(items=tuple(items), facts=facts)
+
+    def _sample(self, ctx: Context, now: float, facts: Mapping[str, Any]) -> None:
+        keep = min(RING_MAX, max(RING, math.ceil(3600.0 / max(1.0, float(ctx.interval)))))
+        for key, fact in (("at", ""), *HISTORY):
+            v = round(now, 1) if key == "at" else facts.get(fact)
+            self._ring[key] = (self._ring[key] + [v])[-keep:]
 
     def _record_outage(self, ctx: Context, outage: dict[int, list[Any]] | None, cause_n: int | None,
                        now: float) -> list[dict[str, Any]]:
@@ -286,11 +306,16 @@ def _item_fg(view: SourceView, key: str) -> int:
     return C_RED if sev is Severity.CRIT else C_YELLOW if sev is Severity.WARN else C_WHITE
 
 
-class StatusWidget:
-    """KPI tiles (state, down, up, latency, loss, obstruction) and, when there is room, sparklines."""
+class StatusWidget(PixelStatus):
+    """KPI tiles (state, down, up, latency, loss, obstruction) and, when there is room, sparklines. ``pixels``: on a
+    graphics display whose client shows pixel boxes it is a picture (``plugins/_starlink_box.py``)."""
+
+    options_schema: dict[str, Any] = {"type": "object", "properties": {
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
-        pass
+        self.init_pixels(options or {})
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         f = view.facts
@@ -320,7 +345,7 @@ class StatusWidget:
                                                   ("up", "history_up", C_GREEN, "Mb/s"),
                                                   ("ping", "history_latency", C_YELLOW, "ms"))):
             y = rows + 1 + n
-            vals = f.get(key) or []
+            vals = [v for v in f.get(key) or [] if v is not None]
             if y >= canvas.h or not vals:
                 continue
             canvas.text_ellipsis(0, y, name, 5, C_DIM)

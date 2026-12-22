@@ -11,11 +11,12 @@ import pytest
 from tests.plugins.fakes.starlink import FakeStarlink, status
 from tests.plugins.harness import Harness, check_golden, render, view_of
 from tests.plugins.s2_helpers import Clock, scheduled, wait_state
-from ttywall.core.state import SourceState
+from ttywall.core.state import Snapshot, SourceState
 from ttywall.plugin_api import Severity
 from ttywall.plugins import _grpcweb as pb
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.starlink import StarlinkPlugin
+from ttywall.render.term import LINUX
 
 NOW = 1_797_544_800.0
 
@@ -285,8 +286,6 @@ async def test_widget_golden_frames(dish):
 
 
 async def test_widgets_survive_tiny_empty_and_stale_views(dish):
-    from ttywall.core.state import Snapshot
-    from ttywall.render.term import LINUX
 
     snap = await poll(dish)
     dish.message = status(state=2, outage=(5, 1, 99999.0), obstruction=None)
@@ -296,3 +295,26 @@ async def test_widgets_survive_tiny_empty_and_stale_views(dish):
         for w in StarlinkPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67), (80, 24), (12, 3)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_history_shares_one_time_axis(dish):
+    r = Run(dish, latency_warn=100)
+    try:
+        await r.poll()
+        r.t += 30
+        dish.status_override = 502  # no answer: a gap in every series
+        with pytest.raises(ConnectionError):
+            await r.poll()
+        dish.status_override = None
+        r.t += 30
+        dish.message = status(state=2, outage=(6, 1000, 42.0), latency=float("nan"))
+        f = (await r.poll()).facts
+    finally:
+        await r.close()
+    assert f["history_at"] == [NOW, NOW + 30, NOW + 60]
+    assert f["history_down"] == [180.0, None, 180.0] and f["history_latency"] == [31.0, None, None]
+    assert f["history_loss"] == [0.2, None, 0.2]
+    assert (f["cause"], f["outage_now"], f["interval"]) == ("obstructed", 42.0, 1.0)
+    assert (f["obstruction_warn"], f["loss_warn"], f["latency_warn"]) == (5.0, 5.0, 100.0)
+    for size in ((80, 24), (40, 8)):  # the sparklines leave the gaps out
+        render(StarlinkPlugin.widgets["status"]({}), view_of(Snapshot(facts=f), now=NOW + 60), *size, LINUX)

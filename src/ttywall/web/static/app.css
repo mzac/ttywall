@@ -472,6 +472,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=clock] .pe-boxonly { display:none; }
 #page-form[data-kind=transit] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }
+#page-form[data-kind=starlink] .pe-boxonly { display:none; }
 #pe-clockform h4 { margin:.5rem 0 .2rem; font-size:.9rem; color:var(--cyan); }
 .clk-colours { display:grid; grid-template-columns:repeat(auto-fill, minmax(13rem, 1fr)); gap:.3rem .8rem; }
 .clk-part { display:flex; align-items:center; gap:.4rem; min-height:2rem; }
