@@ -322,7 +322,7 @@ def sky_card(c: wx.C, m: SM.Model) -> None:
             _no_data(c, x + w / 2, y + h / 2, "unknown", "No current positions", _sentence(m.state), w - 60)
         else:
             _no_data(c, x + w / 2, y + h / 2, "info", "No passes and no sky plot",
-                     "Set the location secret of the source (it is never drawn or published).", w - 60)
+                     "Set the location secret of the source (it is never published).", w - 60)
         return
     P.card(c, x, y, w, h)
     hero = m.cur or m.nxt
@@ -499,21 +499,41 @@ def footprint(lat: float, lon: float, alt: float, n: int = 90) -> list[tuple[flo
     return out
 
 
-def map_card(c: wx.C, m: SM.Model, y: int, h: int) -> None:
+def _home_boxes(c: wx.C, px: float, py: float) -> list[Box]:
+    """What the labels of the satellites keep clear of: the observer's mark and its "You"."""
+    return [(px - 14, py - 14, px + 14, py + 14), (px + 15, py - 12, px + 21 + c.tw("You", 17), py + 11)]
+
+
+def _home_mark(c: wx.C, px: float, py: float) -> None:
+    """A green diamond in a ring with "You": unlike the round satellites."""
+    r = 7
+    c.circle(px, py, r + 6, outline=wx.GOOD, width=2)
+    c.poly([(px, py - r), (px + r, py), (px, py + r), (px - r, py)], wx.GOOD)
+    c.halo_text(px + r + 11, py + 6, "You", 17, wx.GOOD, MAP_HALO)
+
+
+def map_card(c: wx.C, m: SM.Model, y: int, h: int, home: tuple[float, float] | None = None) -> None:
+    """``home``: the observer, only on a page with ``show_position`` (#775)."""
     x, w = 828, 1060
     P.card(c, x, y, w, h, "Where they are",
-           f"day and night at {m.utc_text} UTC  ·  your position is never drawn")
+           f"day and night at {m.utc_text} UTC" + ("" if home else "  ·  your position is not shown"))
     mx, my, mw, mh = x + 16, y + 48, w - 32, h - 48 - 16
     span = mh / mw * 360.0
     top = min(90.0, span / 2 + 8)
-    wm = WorldMap(c, mx, my, mw, mh, lat_top=top, lat_bot=top - span)
+    # with the observer on it, the map has their longitude in the middle: passes near them are never cut at the edge
+    wm = WorldMap(c, mx, my, mw, mh, lon0=round(home[1]) if home else 0.0, lat_top=top, lat_bot=top - span)
     wm.base(m.utc)
     sun = wm.sun_mark()
     taken: list[Box] = []          # text, markers, the sun and the legend: never covered
     if sun:
         taken.append((sun[0] - 22, sun[1] - 22, sun[0] + 22, sun[1] + 22))
+    here = home if home and wm.inside(*home, 10) else None
+    if here:
+        taken += _home_boxes(c, *wm.xy(*here))
     hero = m.sat(m.hero)
     if m.state:
+        if here:
+            _home_mark(c, *wm.xy(*here))
         _map_note(c, mx, my, mw, mh, f"No current positions: {m.state}")
         return
     track = m.track
@@ -531,6 +551,8 @@ def map_card(c: wx.C, m: SM.Model, y: int, h: int) -> None:
         wm.track(footprint(hero.lat, hero.lon, hero.alt), wx.mix(PATH, wx.CARD, 0.25), 1.6, dash=(8, 6))
         who = "" if track else f"{hero.name}: "
         legend.append(("circle", f"{who}area that can see it now  ·  {hero.alt} km up, {hero.speed:.1f} km/s"))
+    if here:                                        # over the paths, under the satellites
+        _home_mark(c, *wm.xy(*here))
     shown = [s for s in m.sats if wm.inside(s.lat, s.lon, 8)]
     if len(shown) < len(m.sats):
         legend.append(("", f"{len(m.sats) - len(shown)} more beyond the edge of the map"))
@@ -657,9 +679,17 @@ class SatellitesScene(P.PartsScene):
     """``graphics: {scene: satellites, source, title, hours, ...}`` (``core/satopts.py``)."""
 
     def __init__(self, w: int, h: int, *, title: str = "", tz: str = "UTC", hour_format: str = "24h", hours: int = 12,
-                 **kw: Any) -> None:
+                 show_position: bool = False, **kw: Any) -> None:
         super().__init__(w, h, **kw)
+        self.show_position = bool(show_position)
+        self._home: tuple[float, float] | None = None
         self.title, self.tz, self.hour_format, self.hours = title, tz, hour_format, int(hours)
+
+    def set_home(self, home: tuple[float, float] | None) -> None:
+        """The observer's position, from process memory (never a fact); kept only when the page shows it."""
+        home = home if self.show_position else None
+        if home != self._home:
+            self._home, self._base = home, None
 
     def model(self, view: Any, t: float) -> tuple[SM.Model, str, str, str]:
         m = SM.model(view, t, tz=self.tz, hour_format=self.hour_format)
@@ -691,13 +721,13 @@ class SatellitesScene(P.PartsScene):
                           tuple(p for p in m.passes if p.live))
         table_key = (m.state, m.no_location, m.passes, m.stale, m.stale_limit, m.error, m.error_ago, m.retry_in,
                      m.cut, m.min_el, m.hours, hours, ph)
-        map_key = (m.state, m.utc, m.utc_text, m.hero, m.track, ph,
+        map_key = (self._home, m.state, m.utc, m.utc_text, m.hero, m.track, ph,
                    tuple((s.norad, s.name, s.lat, s.lon, s.alt, s.speed, s.sunlit) for s in m.sats))
         out = [("head", (0, 0, 1920, 112), head, draw_head),
                ("sky", SKY, sky_key, lambda c: sky_card(c, m)),
                ("table", (828, 124, 1060, ph), table_key, lambda c: passes_card(c, m, hours, ph)),
                ("map", (828, 124 + ph + 16, 1060, 916 - ph - 16), map_key,
-                lambda c: map_card(c, m, 124 + ph + 16, 916 - ph - 16)),
+                lambda c: map_card(c, m, 124 + ph + 16, 916 - ph - 16, self._home)),
                ("foot", (0, 1046, 1920, 34), (m.min_el,), lambda c: P.footer(c, footer_text(m)))]
         if not m.state and not m.no_location and (m.cur or m.nxt):
             out.insert(2, ("number", NUMBER, countdown(m), lambda c: number_part(c, m)))

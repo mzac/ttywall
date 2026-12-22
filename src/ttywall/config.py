@@ -639,6 +639,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},
                             "wind_alarm": {"type": "number", "minimum": 1, "maximum": 500},
                             "hours": {"enum": [6, 12, 24, 48]},
+                            "show_position": {"type": "boolean"},  # satellites: mark the observer on the map (#775)
                         },
                         "required": ["scene"],
                         "if": {"properties": {"scene": {"const": "cameras"}}},

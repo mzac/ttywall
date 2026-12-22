@@ -1936,6 +1936,8 @@ class ViewerRegistry:
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
             scene.set_data(view)
+            if opts.get("show_position"):
+                scene.set_home(home_of(src))     # memory only, as for the radar's map (#775)
 
         self._feed_scene(v, apply)
         self._gfx_export(v)

@@ -24,8 +24,11 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
     tz = g.get("tz") or default_tz
     if not isinstance(tz, str) or len(tz) > 64:
         raise ValueError(f"{where}.tz: an IANA time zone name such as Europe/Berlin")
+    show = g.get("show_position", False)
+    if not isinstance(show, bool):
+        raise ValueError(f"{where}.show_position: true or false")
     return {"source": src.strip(), "title": " ".join(title.split()), "hours": int(hours), "tz": tz, "hour_format": hf,
-            "alerts": bool(g.get("alerts", True))}
+            "alerts": bool(g.get("alerts", True)), "show_position": show}
 
 
 def widget_options(widget: str, o: Mapping[str, Any]) -> dict[str, Any]:

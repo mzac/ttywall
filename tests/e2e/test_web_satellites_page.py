@@ -75,6 +75,8 @@ def test_satellites_page(base, size, name):
             assert pg.input_value("#page-kind") == "satellites" and pg.is_hidden("#pe-selgroup")
             assert pg.input_value("[aria-label='page source']") == "orbit"
             pg.fill("#page-id", name)
+            assert not pg.is_checked("[aria-label='show_position']")      # #775: off by default
+            pg.check("[aria-label='show_position']")
             pg.fill("[aria-label='heading']", "Above us")
             pg.press("[aria-label='heading']", "Tab")
             assert pg.query_selector("#pe-boardform [aria-label='stops']") is None
@@ -85,9 +87,11 @@ def test_satellites_page(base, size, name):
             pg.wait_for_selector(".modal.modal-editor", state="hidden")
             doc = pg.evaluate("""n => fetch('api/v1/pages', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
                 .then(r => r.json()).then(d => d.pages.filter(p => p.id === n)[0].page)""", name)
-            assert doc["graphics"] == {"scene": "satellites", "source": "orbit", "title": "Above us"}, doc
+            assert doc["graphics"] == {"scene": "satellites", "source": "orbit", "title": "Above us",
+                                       "show_position": True}, doc
             pg.goto(base + f"displays?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='heading']")
+            assert pg.is_checked("[aria-label='show_position']")
             assert pg.input_value("[aria-label='heading']") == "Above us" and pg.input_value("#page-kind") == "satellites"
             assert not errors, errors
         finally:

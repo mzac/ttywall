@@ -180,7 +180,7 @@ def test_labels_never_cover_one_another(many, least, monkeypatch):
 def test_page_options():
     o = pagescenes.normalise({"scene": "satellites", "source": " sky "}, "Europe/Berlin")
     assert o == {"source": "sky", "title": "", "hours": 12, "tz": "Europe/Berlin", "hour_format": "inherit",
-                 "alerts": True}
+                 "alerts": True, "show_position": False}
     for bad in ({}, {"source": "a", "title": "x" * 41}, {"source": "a", "hours": 7}, {"source": "a", "hours": True},
                 {"source": "a", "hour_format": "9h"}):
         with pytest.raises(ValueError):
@@ -238,3 +238,53 @@ def test_next_label_stays_clear_of_the_notice(monkeypatch):
                 placed += 1
                 assert x1 <= 480 - 160 or x0 >= 480 + 160 or base <= 480 - 52 or top >= 480 + 30, (turn, text)
     assert placed
+
+
+@pytest.mark.parametrize("home", [(47.5, 8.2), (0.0, 179.9), (-54.0, -179.9), (89.0, 0.0)])
+def test_the_observer_on_the_map(home, monkeypatch):
+    """#775: a green mark with "You" where the observer is, clear of the satellites' names; off by default."""
+    from ttywall.render.gfx import wxcanvas as wx
+
+    v = view(many=60)
+    m = SM.model(v, v.now)
+    boxes: list = []
+    real, names = wx.C.__init__, {s.name for s in m.sats} | {"You"}
+
+    def init(self, *a, **k):
+        real(self, *a, **k)
+        inner = self.d.text
+
+        def text(xy, s, *aa, **kk):
+            if str(s) in names:
+                boxes.append((str(s), self.d.textbbox(xy, s, font=kk["font"], anchor=kk.get("anchor"))))
+            inner(xy, s, *aa, **kk)
+        self.d.text = text
+
+    monkeypatch.setattr(wx.C, "__init__", init)
+    S.map_card(P.canvas(1920, 1080, 1.0), m, 540, 500, home)
+    you = [b for n, b in boxes if n == "You"]
+    assert len(you) == (0 if home[0] > 85 else 1)            # beyond the edge of the map: no mark
+    for a in you:
+        assert all(n == "You" or not (a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]) for n, b in boxes)
+
+
+def test_the_page_keeps_the_position_only_when_it_shows_it():
+    v = view()
+    pics = []
+    for show in (False, True):
+        s = scene(v, show_position=show)
+        s.render(v.now)                                      # already on screen when the position arrives
+        s.set_home((47.5, 8.2))
+        assert s._home == ((47.5, 8.2) if show else None)
+        pics.append(s.render(v.now))
+    assert ImageChops.difference(*pics).getbbox()
+
+
+def test_the_observer_is_in_the_middle_of_the_map(monkeypatch):
+    seen: list = []
+    real = S.WorldMap
+    monkeypatch.setattr(S, "WorldMap", lambda *a, **k: (seen.append(k["lon0"]), real(*a, **k))[1])
+    m = SM.model(view(), view().now)
+    for home in (None, (47.5, 8.2), (-20.0, -175.4)):
+        S.map_card(P.canvas(1920, 1080, 1.0), m, 540, 500, home)
+    assert seen == [0.0, 8, -175]

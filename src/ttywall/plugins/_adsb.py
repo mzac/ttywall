@@ -50,7 +50,7 @@ _HOMES: dict[str, tuple[float, float]] = {}
 
 
 def remember_home(source_id: str, home: tuple[float, float] | None) -> None:
-    """The receiver position of a source, for the graphics radar's map. Process memory only: it is not a fact, so
+    """The receiver's (or observer's) position of a source, for the map of the radar and satellites pages. Process memory only: it is not a fact, so
     it is in no state, API, metric, export, backup or log (privacy rules of docs/plugins/adsb.md)."""
     if home is None:
         _HOMES.pop(source_id, None)
