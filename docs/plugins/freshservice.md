@@ -16,6 +16,7 @@ It is the secret `token`, sent as the user name of basic authentication. ttywall
 |---|---|---|---|
 | `url` * | string (uri) |  | **Helpdesk URL.** https://example.freshservice.com or https://example.freshdesk.com |
 | `product` | `freshservice` / `freshdesk` | `"freshservice"` | **Product.** |
+| `workspace` | string |  | **Workspace (Freshservice).** A workspace number, or all. Empty: Freshservice answers with the primary workspace only *Advanced.* |
 | `queues` | list of text |  | **Queues.** One per line: name / options / filter query, e.g. urgent / title=Urgent warn=5 / status:2 AND priority:4. Options: title max (1-100) warn crit oldest=4h show=ids/titles/counts count_only=yes |
 | `show` | `ids` / `titles` / `counts` | `"ids"` | **What to show.** ids: number, priority, age; titles adds the ticket subject; counts: only per queue |
 | `acked_when` | `assigned` / `never` | `"assigned"` | **Counts as acknowledged.** assigned: a ticket with an agent does not flash *Advanced.* |
@@ -57,6 +58,9 @@ first; in a longer queue the oldest tickets may be among those not read. Without
 at the tickets read and the fact `<queue>_capped` is 1. The priority and unassigned counts cover the listed tickets
 only.
 
+Freshservice accounts with several workspaces: without `workspace` the API answers with the primary workspace only. Set
+its number, or `all` (then only global fields can be used in the query). Freshdesk has no workspaces and ignores it.
+
 ## Priority, state and due time
 
 The API's numbers: 4 (urgent) = p1, 3 = p2, 2 = p3, 1 (low) = p4; change with `priority_map` (`3 = p1`). A ticket with
@@ -64,7 +68,7 @@ an agent (`responder_id`) counts as acknowledged (`acked_when`). Status 3 (pendi
 also 6 and 7. Set `on_hold_statuses` if your helpdesk uses other numbers.
 
 With `sla: true`, a ticket past `due_by` is breached and one within `sla_warn_within` (1h) is at risk; either flashes
-even when assigned. Tickets on hold are not judged. The first-response time (`fr_due_by`) is not used: the filter does
+even when assigned. Tickets on hold, resolved (4) or closed (5) are not judged. The first-response time (`fr_due_by`) is not used: the filter does
 not say whether the ticket has been answered.
 
 ## Privacy

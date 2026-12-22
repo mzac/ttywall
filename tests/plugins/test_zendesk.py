@@ -94,6 +94,8 @@ async def test_titles_counts_count_only_and_view(zendesk):
     k = by_key(snap)
     assert k["ticket/20002"].title == "20002 Slow page" and k["ticket/20010"].title == "20010 Quote"
     assert any(p.startswith("/api/v2/views/360001/tickets.json") for _, p in zendesk.requests)
+    sorts = ["sort_by=created&" in p for _, p in zendesk.requests]  # a view sorts by column name, not field name
+    assert sorts == [False, True] and "sort_by=created_at&" in zendesk.requests[0][1]
     snap = await poll(plugin(), zendesk, queues=["a | show=counts | group:Support"], show="titles")
     assert [i.key for i in snap.items] == ["queue/a"]
     snap = await poll(plugin(), zendesk, queues=["a | count_only=yes | group:Support"])

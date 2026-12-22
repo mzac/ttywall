@@ -64,7 +64,7 @@ def test_schema_and_check_config():
           "queues": QUEUES + ['q | | "priority:4"']}
     validate_options(FreshservicePlugin, ok)
     bad = [{k: v for k, v in ok.items() if k != "url"}, {k: v for k, v in ok.items() if k != "queues"},
-           {**ok, "queues": ["nopipes"]}, {**ok, "queues": ['a | | tag:"x"']}, {**ok, "product": "other"},
+           {**ok, "queues": ["nopipes"]}, {**ok, "queues": ['a | | tag:"x"']}, {**ok, "product": "other"}, {**ok, "workspace": "x"},
            {**ok, "sla_warn_within": "soon"}, {**ok, "priority_map": ["4 = p9"]}, {**ok, "on_hold_statuses": ["x"]},
            {**ok, "bogus": 1}]
     for b in bad:
@@ -94,6 +94,17 @@ async def test_due_time_and_titles(fresh):
     assert "sla" not in k["ticket/303"].labels and "sla" not in k["ticket/304"].labels
     assert k["ticket/301"].title == "301 Slow page"
     assert snap.facts["sla_breached"] == 1 and snap.facts["sla_risk"] == 1
+
+
+async def test_resolved_tickets_have_no_due_time_and_workspace(fresh):
+    fresh.filters["group_id:1"] = [ticket(501, "x", ago(9000), status=s, due=ago(600)) | {"id": 500 + s} for s in (2, 4, 5)]
+    k = by_key(await poll(plugin(), fresh, queues=QUEUES, sla=True, workspace="all"))
+    assert k["ticket/502"].labels["sla"] == "breached"
+    assert "sla" not in k["ticket/504"].labels and "sla" not in k["ticket/505"].labels
+    await poll(plugin(), fresh, queues=QUEUES, workspace="7")
+    await poll(plugin(), fresh, queues=QUEUES)
+    await poll(plugin(), fresh, queues=QUEUES, workspace="7", product="freshdesk")
+    assert [p.get("workspace_id") for p in fresh.params] == ["0", "7", None, None]
 
 
 async def test_freshdesk_pages_sorting_cap_and_count_only(fresh):

@@ -162,6 +162,7 @@ class ZendeskPlugin(Plugin):
         view = VIEW_RE.match(q.query)
         if view:
             path, key = f"/api/v2/views/{view.group(1)}/tickets.json", "tickets"
+            params["sort_by"] = "created"  # a view sorts by its column names, the search by field names
         else:
             if OTHER_TYPE_RE.search(q.query):
                 return T.QueueResult(q, error="query rejected")
