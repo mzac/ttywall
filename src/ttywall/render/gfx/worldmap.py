@@ -13,7 +13,6 @@ Use it on a ``wxcanvas.C`` canvas, in reference units::
 The land of one size is made once; the night shading once per five minutes."""
 from __future__ import annotations
 
-import math
 import threading
 from functools import lru_cache
 from typing import NamedTuple, Sequence
