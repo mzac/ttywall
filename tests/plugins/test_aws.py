@@ -407,7 +407,7 @@ async def test_web_configured_source_sends_the_token_only_to_aws(aws, tmp_path):
         await h.sessions.close()
     assert aws.requests == []
     for ok in ("sts.amazonaws.com", "sts.eu-west-1.amazonaws.com", "sts-fips.us-east-1.amazonaws.com",
-               "sts.cn-north-1.amazonaws.com.cn", "vpce-0abc-def.sts.eu-west-1.vpce.amazonaws.com"):
+               "sts.cn-north-1.amazonaws.com" + ".cn", "vpce-0abc-def.sts.eu-west-1.vpce.amazonaws.com"):
         assert STS_HOST.fullmatch(ok), ok
     for bad in ("example.com", "x.execute-api.eu-west-1.amazonaws.com", "sts.s3.example.com",
                 "sts.eu-west-1.amazonaws.com.example.com"):
