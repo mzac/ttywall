@@ -397,7 +397,7 @@ class HostsWidget:
             for m in f.get("maintenances") or []:
                 left = (m["until"] or 0) - view.now
                 ends = f", ends in {fmt_age(left)}" if left > 0 else ""
-                lines.append(("  " + m["name"][:20], f"{m['hosts']} hosts{ends}", C_GREY))
+                lines.append(("  " + m["name"][:20], f"{m['hosts']} host{'' if m['hosts'] == 1 else 's'}{ends}", C_GREY))
         head = len(lines)
         for k, fg in (("disaster", C_RED), ("high", C_RED), ("average", C_YELLOW), ("warning", C_YELLOW),
                       ("information", C_GREY), ("not_classified", C_GREY)):

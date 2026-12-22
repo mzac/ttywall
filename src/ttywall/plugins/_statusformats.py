@@ -92,6 +92,7 @@ def from_betterstack(body: Mapping[str, Any], now: float) -> dict[str, Any]:
             continue
         components.append({"id": str(r.get("id")), "name": str(a.get("public_name") or "?"),
                            "status": BETTERSTACK_STATE.get(str(a.get("status")), "unknown")})
+    by_id = {c["id"]: c for c in components}
     names = {c["id"]: c["name"] for c in components}
     incidents: list[dict[str, Any]] = []
     maintenances: list[dict[str, Any]] = []
@@ -102,7 +103,8 @@ def from_betterstack(body: Mapping[str, Any], now: float) -> dict[str, Any]:
         if a.get("aggregate_state") == "resolved":
             continue
         name = str(a.get("title") or "report")
-        ids = [str(x.get("status_page_resource_id")) for x in _dicts(a.get("affected_resources"))]
+        resources = _dicts(a.get("affected_resources"))
+        ids = [str(x.get("status_page_resource_id")) for x in resources]
         affected = [{"id": i, "name": names[i]} for i in ids if i in names]
         if a.get("report_type") == "maintenance":
             start, end = _time(a.get("starts_at")), _time(a.get("ends_at"))
@@ -112,6 +114,11 @@ def from_betterstack(body: Mapping[str, Any], now: float) -> dict[str, Any]:
             maintenances.append({"id": str(r.get("id") or name), "name": name, "status": status,
                                  "scheduled_for": a.get("starts_at"), "components": affected})
         else:
+            for i, x in zip(ids, resources):
+                # a report written by hand can say more than the monitor behind the resource, which may still be green
+                state = BETTERSTACK_STATE.get(str(x.get("status")))
+                if i in by_id and by_id[i]["status"] == "operational" and state:
+                    by_id[i]["status"] = state
             incidents.append({"name": name, "started_at": a.get("starts_at"), "components": affected,
                               "_state": BETTERSTACK_IMPACT.get(str(a.get("aggregate_state")), "degraded")})
     return {"components": components, "incidents": incidents, "scheduled_maintenances": maintenances}

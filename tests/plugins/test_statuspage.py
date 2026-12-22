@@ -437,6 +437,13 @@ async def test_betterstack(other):
     assert k["B/Login trouble"].severity is Severity.WARN
     assert k["B/upcoming/6"].severity is Severity.INFO
     assert snap.facts["pages"][0]["components"] == 2 and other.violations == []
+    # a report written by hand about a resource whose monitor is still green
+    manual = report("5", "Web is slow", "manual", "degraded", _iso(-1), None, ["2"])
+    manual["attributes"]["affected_resources"][0]["status"] = "degraded"
+    other.documents["/index.json"]["included"].append(manual)
+    other.failing = {"/summary.json"}  # a guess answered with a 5xx does not stop the search
+    k = by_key(await poll(StatuspagePlugin(), other, pages=[f"B | {other.url}"]))
+    assert k["B/Web"].severity is Severity.WARN and k["B/Web"].detail == "Web is slow"
 
 
 async def test_statusio(other):

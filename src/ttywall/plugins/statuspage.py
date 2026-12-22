@@ -284,7 +284,7 @@ class StatuspagePlugin(Plugin):
             for other in alternatives(url):
                 try:
                     body = await self._fetch(ctx, other)
-                except (_NotHere, AuthError):
+                except (_NotHere, AuthError, ConnectionError):  # one guess that fails must not hide the next
                     continue
                 self._found[url] = other
                 return body

@@ -169,9 +169,12 @@ class FakeStatusOther(FakeBase):
         self.name = name
         self.documents: dict[str, Any] = {}
         self.asked: list[str] = []
+        self.failing: set[str] = set()  # paths answered with a 503
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         self.asked.append(request.path)
+        if request.path in self.failing:
+            return web.Response(status=503)
         doc = self.documents.get(request.path)
         if doc is None:
             return web.Response(status=404)

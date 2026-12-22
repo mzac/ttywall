@@ -24,13 +24,13 @@ address itself (a feed such as `<page>/feed`) are tried once; the one that answe
 A server error (`5xx`) is not a reason to look elsewhere. A status.io page's own address does not work, only its API
 address (the id is in the page's source).
 
-These formats are read from their public JSON as documented by the vendors; they were built against synthetic
-examples and have not been checked against every live page.
+The formats follow the vendors' public documentation; vendors change them without notice, and an answer the plugin does
+not know is reported as an error of the source, never as "all fine".
 
 | Format | Notes |
 |---|---|
 | instatus | No component list: each active incident is an item `page/incident title` (impact major = `major`, partial or minor = `partial`, degraded = `degraded`), and `components` matches incident titles. A page that says it has issues and lists none shows one `has issues` item |
-| Better Stack | Resources are components (`downtime` = `major`, `not_monitored` left out); unresolved reports give the incident titles; maintenance reports give maintenance |
+| Better Stack | Resources are components (`downtime` = `major`, `not_monitored` left out; an open report can mark a resource its monitor still calls operational); unresolved reports give the incident titles; maintenance reports give maintenance |
 | status.io | Components and their status codes (partial disruption and security event = `partial`, service disruption = `major`), incidents, active and upcoming maintenance |
 
 ## The account to create
