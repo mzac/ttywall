@@ -109,7 +109,8 @@ async def test_matrix_old_messages_need_no_name_lookup_and_ids_are_hidden(mx):
     assert "old" not in [i.detail for i in messages(snap)] and len(messages(snap)) == 5
     assert not any("dave" in p for _, p in mx.requests)
     snap = await run(mx, names="hidden")
-    assert not any("example.com" in i.detail or i.labels["author"] for i in messages(snap))
+    assert [i.detail for i in messages(snap)][:4] == ["hello", "@room maintenance at noon", "hi @someone", "[file]"]
+    assert {i.labels["author"] for i in messages(snap)} == {""}
 
 
 async def test_matrix_allow_list(mx):
