@@ -39,7 +39,7 @@ from ttywall.plugin_api import SizeHints
 from ttywall.plugins._camera import CameraWidget
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, KpiTile,
                                      ProblemsWidget, bar, draw_big, draw_table, draw_tile_grid, fmt_age, fmt_stamp, temp_colour,
-                                     local_dt, notice, read_since, shorten_labels, spark, write_since)
+                                     local_dt, notice, read_since, sanitize, shorten_labels, spark, write_since)
 
 PROBLEM_CLASSES = {"problem", "moisture", "smoke", "gas", "safety", "tamper", "carbon_monoxide"}
 BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
@@ -1620,9 +1620,9 @@ class WeatherWidget:
         canvas.text_ellipsis(0, 0, head, canvas.w, C_WHITE, bold=True)
         if e.avail and e.get("temp", None) is not None:
             warm = f"{float(e.get('temp', 0)):.0f}{tu}"
-            x = len(head) - len(warm)
-            if len(head) <= canvas.w:
-                canvas.text(x, 0, warm, temp_colour(float(e.get("temp", 0)), tu), bold=True)
+            cells = len(sanitize(head))  # a decomposed letter in the name takes one cell
+            if cells <= canvas.w:
+                canvas.text(cells - len(warm), 0, warm, temp_colour(float(e.get("temp", 0)), tu), bold=True)
         y = 1
         if canvas.h > y and e.get("humidity", None) is not None:
             wind = f"  wind {float(e.get('wind', 0)):.0f} {e.get('wind_unit')}" if e.get("wind", None) is not None else ""

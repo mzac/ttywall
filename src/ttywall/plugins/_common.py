@@ -21,6 +21,7 @@ import aiohttp
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints, big_number, big_size
 from ttywall.render.bignum import fit_best
+from ttywall.render.cells import sanitize  # noqa: F401 (re-exported to plugins)
 from ttywall.render.tempramp import draw_range_bars, temp_colour  # noqa: F401 (re-exported to plugins)
 from ttywall.render.term import V_BAR, V_BAR_EMPTY, V_SPARK  # noqa: F401 (V_SPARK re-exported to plugins)
 

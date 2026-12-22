@@ -30,9 +30,9 @@ pages:
   days:
     grid: {cols: 24, rows: 12}
     boxes:
-      - {widget: forecast, at: [0, 0, 24, 4], title: Next days, options: {source: "@weather", mode: daily}}
-      - {widget: "@hazards.quakes", at: [0, 4, 14, 5], title: Earthquakes}
-      - {widget: "@hazards.space", at: [14, 4, 10, 5], title: Space weather}
+      - {widget: forecast, at: [0, 0, 24, 5], title: Next days, options: {source: "@weather", mode: daily}}
+      - {widget: "@hazards.quakes", at: [0, 5, 14, 4], title: Earthquakes}
+      - {widget: "@hazards.space", at: [14, 5, 10, 4], title: Space weather}
       - {widget: "@weather.problems", at: [0, 9, 24, 3], title: Weather alerts}
   around:
     grid: {cols: 24, rows: 12}
