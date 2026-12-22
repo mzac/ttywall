@@ -86,6 +86,7 @@ mean the facts and checks that need them are skipped.
 | Widget | Shows | Options |
 |---|---|---|
 | `summary` | WAN state, address, latency and loss; devices online; clients (wired/wifi); gateway cpu, memory, temperature. | none |
+| `wan` | One row per WAN uplink (WAN, WAN 2): state, latency, packet loss and address. Needs the classic API (the integration API reports no WAN health). Traffic per uplink is not published. | none |
 | `devices` | Adopted devices, offline first: state, kind, firmware. | `max` |
 | `problems` | This source's problem list. | `max` |
 | `graph` | The 24 h WAN traffic and latency graph (classic API; [docs/graph.md](../graph.md)). | see the page |

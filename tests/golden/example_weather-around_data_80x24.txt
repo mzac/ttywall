@@ -21,7 +21,7 @@
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- ALERT  display desk-1 (80x24)   screen on   flash on   sources 15/15 fresh     
+ ALERT  display desk-1 (80x24)   screen on   flash on   sources 17/17 fresh     
 --- fg
 77777777777777777777777777777777777777777777777777777777777777777777ffffffffffff
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

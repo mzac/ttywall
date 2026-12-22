@@ -56,6 +56,7 @@ resolver if you prefer one line. The plugin has no secrets.
 |---|---|
 | `summary` | One row per resolver: state (`UP`, `DEGRADED` when some probes fail, `DOWN` when none answers), probes OK, average answer time; a last line "all 2 resolvers answer" or what is wrong. Renders from 40x8 |
 | `probes` | Every probe (resolver and name) with its result, worst first |
+| `times` | One bar per resolver with its average answer time in the last poll, coloured by the worst probe; `DOWN` when none answered |
 | `problems` | The problems of this source |
 
 ## Request rate

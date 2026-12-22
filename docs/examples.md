@@ -18,7 +18,7 @@ Around (the same as `weather.yaml` below, kept equal by `tests/test_templates.py
 |---|---|---|
 | `overview.yaml` | `example-overview`: source strip, problems, clock, cluster, Icinga and Tailscale summaries | `clock`, `k8s`, `icinga`, `ts` |
 | `kubernetes.yaml` | `example-kubernetes`: cluster summary, nodes with meters, workloads, unhealthy pods, problems | `k8s` |
-| `network.yaml` | `example-network`: UniFi summary and devices, Tailscale devices, time servers, LibreNMS alerts, problems | `unifi`, `ts`, `ntp`, `librenms` |
+| `network.yaml` | `example-network`: UniFi summary, WAN uplinks and devices, Tailscale devices, DNS resolver times, time servers, BGP sessions, LibreNMS alerts, problems | `unifi`, `ts`, `dns`, `ntp`, `rt` (mikrotik), `librenms` |
 | `power.yaml` | `example-power`: UPS summary and detail, a host's CPU, memory, load and alerts, problems | `ups` (nut), `glances` |
 | `backups.yaml` | `example-backups`: one row per backup job, a summary and the jobs that are late or down | `hc` (healthchecks, tag `backup`) |
 | `syncthing.yaml` | `example-syncthing`: folders out of sync, devices away and the problems of one Syncthing instance | `sync` (syncthing) |

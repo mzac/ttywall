@@ -16,8 +16,8 @@ from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, draw_table,
-                                     notice)
+from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, Cell, ProblemsWidget,
+                                     draw_table, meter_row, notice)
 
 SEVERITY_DEFAULTS = {"no_answer": "crit", "error": "warn", "slow": "info"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -353,9 +353,44 @@ class ProbesWidget:
         draw_table(canvas, self.COLUMNS, rows)
 
 
-DnsPlugin.widgets = {"summary": SummaryWidget, "probes": ProbesWidget, "problems": ProblemsWidget}
+class TimesWidget:
+    """One bar per resolver: its average answer time in the last poll, scaled to the slowest one."""
+
+    FLOOR_MS = 50.0  # the full bar is at least this long, so a few milliseconds do not look slow
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        rows = view.facts.get("resolvers")
+        if not rows:
+            notice(canvas, view, "no data")
+            return
+        stale = view.status.state.value != "fresh"
+        worst: dict[str, Severity] = {}
+        for i in view.items:
+            res = i.labels.get("resolver", "")
+            if i.key.startswith("probe/"):
+                worst[res] = max(worst.get(res, Severity.OK), i.severity)
+        top = max([self.FLOOR_MS] + [r["ms"] for r in rows if r["ms"] is not None])
+        shown = rows if len(rows) <= canvas.h else rows[: max(0, canvas.h - 1)]
+        name_w = max(len(r["resolver"]) for r in rows)
+        for y, r in enumerate(shown):
+            if r["answered"]:
+                fg, text = SEV_FG.get(worst.get(r["resolver"], Severity.OK), C_GREEN), f"{r['ms']:g} ms"
+            else:  # red from the first silent poll, like the summary (the item is only info until fail_after)
+                fg, text = C_RED, "DOWN"
+            if stale:
+                fg, text = C_GREY, "STALE" if not r["answered"] else text
+            meter_row(canvas, y, r["resolver"], 0.0 if r["ms"] is None else r["ms"] / top, text, fg, name_w, 8)
+        if len(shown) < len(rows) and len(shown) < canvas.h:
+            canvas.text_ellipsis(0, len(shown), f"+{len(rows) - len(shown)} more", canvas.w, C_DIM)
+
+
+DnsPlugin.widgets = {"summary": SummaryWidget, "probes": ProbesWidget, "times": TimesWidget, "problems": ProblemsWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+TimesWidget.size_hints = SizeHints((28, 2), (50, 4), (100, 8), "both")
 ProbesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")

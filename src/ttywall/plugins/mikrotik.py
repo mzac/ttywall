@@ -421,9 +421,42 @@ class RoutingWidget:
         draw_table(canvas, (Column("SEV", 4, 10), Column("PROTO", 4, 5), Column("PEER", 8, 9), Column("STATE", 8, 5)), rows)
 
 
+class BgpWidget:
+    """BGP sessions only, down first, with the peer address and AS; the last line counts them. Options: ``max``."""
+
+    options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1, "title": "Most rows shown"}}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        its = sorted((i for i in view.items if i.key.startswith("bgp/")), key=lambda i: (-int(i.severity), i.title))
+        if not its:
+            f = view.facts
+            notice(canvas, view, "no data" if "has_bgp" not in f else
+                   "no BGP sessions" if f["has_bgp"] else "BGP is not read from this router")
+            return
+        stale = view.status.state.value != "fresh"
+        rows = [(Cell("STALE", C_GREY, True) if stale else _sev_cell(i), Cell(i.title, C_WHITE),
+                 Cell(i.detail if canvas.w >= 60 else i.detail.partition(",")[0], C_GREY),  # narrow: no uptime
+                 Cell(i.labels.get("peer", ""), C_GREY), Cell(i.labels.get("as", ""), C_GREY))
+                for i in its[: self.max]]
+        foot = canvas.h >= 3
+        draw_table(canvas.sub(0, 0, canvas.w, canvas.h - 1) if foot else canvas,
+                   (Column("SEV", 5 if stale else 4, 10), Column("PEER", 8, 9, max_width=28), Column("STATE", 11, 8),
+                    Column("ADDRESS", 11, 4), Column("AS", 5, 3, "r")), rows)
+        if foot:
+            up, down = view.facts.get("bgp_up", 0), view.facts.get("bgp_down", 0)
+            fg = C_GREY if stale else (C_RED if down else C_GREEN)
+            canvas.text_ellipsis(0, canvas.h - 1, f"{up} of {up + down} sessions established", canvas.w, fg, bold=fg == C_RED)
+
+
 MikrotikPlugin.widgets = {"health": HealthWidget, "interfaces": InterfacesWidget, "routing": RoutingWidget,
-                          "problems": ProblemsWidget}
+                          "bgp": BgpWidget, "problems": ProblemsWidget}
 
 HealthWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 InterfacesWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")
 RoutingWidget.size_hints = SizeHints((32, 8), (60, 12), None, "both")
+BgpWidget.size_hints = SizeHints((32, 5), (60, 10), (110, 24), "both")

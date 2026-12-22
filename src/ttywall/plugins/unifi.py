@@ -462,6 +462,37 @@ class SummaryWidget:
             canvas.text_ellipsis(kw + 2, y, b, max(0, canvas.w - kw - 2), fg, bold=fg == C_RED)
 
 
+class WanWidget:
+    """One row per WAN uplink: state, latency, packet loss, address."""
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        pass
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        subs = [(sub, label) for sub, label in (("wan", "WAN"), ("wan2", "WAN 2")) if f.get(f"{sub}/status")]
+        if not subs:
+            notice(canvas, view, "no WAN data" if "devices" in f else "no data")
+            return
+        stale = view.status.state.value != "fresh"
+        bad = {i.key: i.severity for i in view.items if i.key.startswith("wan")}
+        rows = []
+        for sub, label in subs:
+            st = str(f[f"{sub}/status"])
+            word, fg = {"ok": ("UP", C_GREEN), "warning": ("DEGRADED", C_YELLOW),
+                        "error": ("DOWN", C_RED)}.get(st, ("UNKNOWN", C_GREY))
+            if stale:
+                word, fg = "STALE", C_GREY
+            old = C_GREY if stale else C_WHITE
+            lat, loss = f.get(f"{sub}/latency"), f.get(f"{sub}/loss")
+            rows.append((Cell(label, C_WHITE), Cell(word, fg, True),
+                         Cell("-" if lat is None else f"{lat:.0f} ms", C_YELLOW if f"wanlat/{sub}" in bad and not stale else old),
+                         Cell("-" if loss is None else f"{loss:g}%", C_YELLOW if f"wanloss/{sub}" in bad and not stale else old),
+                         Cell(str(f.get(f"{sub}/ip") or "-"), C_GREY)))
+        draw_table(canvas, (Column("UPLINK", 6, 10), Column("STATE", 8, 9), Column("LATENCY", 7, 7, "r"),
+                            Column("LOSS", 5, 6, "r"), Column("ADDRESS", 15, 3)), rows)
+
+
 class DevicesWidget:
     """Adopted devices: state, kind, firmware. Options: ``max``."""
 
@@ -491,11 +522,13 @@ class DevicesWidget:
                             Column("FIRMWARE", 8, 2)), rows)
 
 
-UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "problems": ProblemsWidget, "graph": GraphWidget}
+UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "problems": ProblemsWidget, "graph": GraphWidget,
+                        "wan": WanWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
+WanWidget.size_hints = SizeHints((32, 3), (60, 4), (100, 6), "both")
 DevicesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
 
 
