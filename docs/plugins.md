@@ -176,6 +176,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `http_snapshot` | [HTTP snapshot](plugins/http_snapshot.md) | An endpoint of your own that answers ttywall's snapshot JSON. |
 | `metno` | [Weather (MET Norway)](plugins/metno.md) | Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key. |
 | `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
+| `pskreporter` | [Digital-mode spots (PSK Reporter)](plugins/pskreporter.md) | Who hears your station and whom it hears (FT8 and other digital modes), from PSK Reporter. |
 | `satellites` | [Satellites (TLE tracking)](plugins/satellites.md) | ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4). |
 | `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional US alerts from NWS. |
 
