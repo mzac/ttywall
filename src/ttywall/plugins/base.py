@@ -75,6 +75,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "http_json": "ttywall.plugins.http_json:HttpJsonPlugin",
     "http_snapshot": "ttywall.plugins.http_snapshot:HttpSnapshotPlugin",
     "icinga": "ttywall.plugins.icinga:IcingaPlugin",
+    "influxdb": "ttywall.plugins.influxdb:InfluxdbPlugin",
     "internet_outages": "ttywall.plugins.internet_outages:InternetOutagesPlugin",
     "jellyfin": "ttywall.plugins.jellyfin:JellyfinPlugin",
     "jira": "ttywall.plugins.jira:JiraPlugin",

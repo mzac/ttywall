@@ -24,6 +24,12 @@ pages:
 
 `deploy/dev/demo.yaml` has the same page fed by made-up traffic (`selftest` with `wan_series: true`).
 
+## From Prometheus or InfluxDB
+
+The [`promql`](plugins/promql.md) source (range queries; also VictoriaMetrics, Thanos, Mimir) and the
+[`influxdb`](plugins/influxdb.md) source (1.x, 2.x, 3.x, with a Telegraf recipe for WAN counters) publish the series you
+name in their `graphs` lines; name them `wan.rx` and `wan.tx` and the widget needs no series options.
+
 ## Options
 
 | option | default | meaning |
@@ -54,5 +60,4 @@ equal to its default is not written, other keys in the box options are kept.
 
 ## Not yet
 
-Prometheus range queries, an InfluxDB source, SNMP interface counters and a Telegraf recipe will publish the same series
-(follow-up issues); then the same widget draws them.
+SNMP interface rates sampled by ttywall itself (Telegraf or a Prometheus SNMP exporter can do it today).

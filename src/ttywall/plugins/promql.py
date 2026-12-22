@@ -1,5 +1,6 @@
-"""promql plugin: instant queries against Prometheus or VictoriaMetrics become rows, meters, tiles and KPI facts
-(docs/plugins/promql.md). Polling only; read-only: ``GET /api/v1/query``.
+"""promql plugin: instant queries against Prometheus or VictoriaMetrics become rows, meters, tiles and KPI facts,
+and range queries become time series for the ``graph`` widget (docs/plugins/promql.md). Polling only; read-only:
+``GET /api/v1/query`` and ``GET /api/v1/query_range``.
 """
 
 from __future__ import annotations
@@ -7,13 +8,16 @@ from __future__ import annotations
 import json
 import math
 import re
-from typing import Any, Mapping
+import time
+from typing import Any, Callable, Mapping
 
-from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import AuthError, Canvas, Column, Context, GraphWidget, Item, Plugin, Series, Severity, Snapshot
+from ttywall.plugin_api import SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      Tile, draw_table, draw_tiles, fmt_num, meter_row, notice, read_capped, parse_options,
                                      threshold_severity)
+from ttywall.plugins._series import LINE_PATTERN, MAX_GRAPHS, MAX_POINTS, emit, error_item, parse_graphs
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 NAME_RE = r"^[a-z][a-z0-9_]{0,39}$"
@@ -67,13 +71,13 @@ class PromqlPlugin(Plugin):
     name = "promql"
     title = "PromQL queries"
     category = "monitoring"
-    summary = "Values from Prometheus queries."
+    summary = "Values and graphs from Prometheus queries."
     keywords = ('prometheus', 'metrics', 'query')
     default_interval = 30.0
     secrets = {"token": "Bearer token, when the endpoint needs one (optional)",
                "password": "Password for basic authentication, when a username is set (optional)"}
     config_schema = {
-        "type": "object", "additionalProperties": False, "required": ["url", "queries"],
+        "type": "object", "additionalProperties": False, "required": ["url"],
         "properties": {
             "url": {"type": "string", "format": "uri", "title": "URL",
                     "description": "Base URL of Prometheus or VictoriaMetrics, e.g. http://prometheus.example.net:9090",
@@ -88,8 +92,44 @@ class PromqlPlugin(Plugin):
                                        "title=\"CPU\" unit=% warn=70 crit=90 dir=above|below rows=instance,mountpoint "
                                        "group=instance min=0 max=100 empty=ok|info|warn|crit limit=100",
                         "x-ttywall": {"order": 3}},
+            "graphs": {"type": "array", "maxItems": MAX_GRAPHS,
+                       "items": {"type": "string", "pattern": LINE_PATTERN},
+                       "title": "Graphs (range queries)",
+                       "description": "One per line: name | options | PromQL, each giving exactly one series for the "
+                                      "graph widget, e.g. wan.rx | unit=bit/s | rate(ifHCInOctets{ifName=\"eth0\"}[5m])*8. "
+                                      "Options: title unit scale warn crit dir=above|below empty=ok|info|warn|crit",
+                       "x-ttywall": {"order": 4}},
+            "range_hours": {"type": "number", "minimum": 0.5, "maximum": 168, "default": 24, "title": "Graph range (hours)",
+                            "x-ttywall": {"order": 5, "unit": "h"}},
+            "step": {"type": "integer", "minimum": 10, "maximum": 3600, "default": 300, "title": "Graph step",
+                     "description": "seconds between two points; range / step is at most 1999",
+                     "x-ttywall": {"order": 6, "unit": "s"}},
+            "graph_refresh": {"type": "integer", "minimum": 30, "maximum": 3600, "default": 60,
+                              "title": "Graph refresh", "description": "seconds between two range queries",
+                              "x-ttywall": {"order": 7, "unit": "s", "advanced": True}},
         },
     }
+
+    def __init__(self, now: Callable[[], float] = time.time) -> None:
+        self._now = now
+        self._graphs_at = -1e18
+        self._graphs: tuple[list[Item], dict[str, Any], list[Series], int] = ([], {}, [], 0)
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
+        if not options.get("queries") and not options.get("graphs"):
+            return ["queries"], "required"
+        try:
+            graphs = parse_graphs(options.get("graphs"))
+        except ValueError:
+            return ["graphs"], "line"
+        names = {str(line).split("|", 1)[0].strip() for line in options.get("queries") or []}
+        names |= {n + suffix for n in names for suffix in FACT_SUFFIXES}
+        if any(g["name"] in names for g in graphs):
+            return ["graphs"], "name also used by a query"
+        if graphs and float(options.get("range_hours", 24)) * 3600 / int(options.get("step", 300)) >= MAX_POINTS:
+            return ["step"], "range / step is at most 1999 points"
+        return None
 
     async def _get(self, ctx: Context, path: str, params: Mapping[str, str]) -> tuple[int, Any]:
         base = str(ctx.config["url"]).rstrip("/")
@@ -118,7 +158,10 @@ class PromqlPlugin(Plugin):
         items: list[Item] = []
         facts: dict[str, Any] = {}
         errors = 0
-        queries = parse_queries(ctx.config["queries"])
+        queries = parse_queries(ctx.config["queries"]) if ctx.config.get("queries") else []
+        graphs = parse_graphs(ctx.config.get("graphs"))
+        if not queries and not graphs:
+            raise ValueError("nothing to read: set queries or graphs")
         for q in queries:
             status, body = await self._get(ctx, "/api/v1/query", {"query": str(q["query"])})
             if not isinstance(body, dict) or "status" not in body:
@@ -135,9 +178,56 @@ class PromqlPlugin(Plugin):
                 self._rows(q, body["data"], items, facts)
             except (KeyError, TypeError, ValueError, IndexError, AttributeError) as e:
                 raise ValueError(f"unexpected answer from the endpoint ({type(e).__name__})") from None
-        facts["queries"] = len(queries)
+        series: list[Series] = []
+        if graphs:
+            if self._now() - self._graphs_at >= float(ctx.config.get("graph_refresh", 60)) - 1e-9:
+                self._graphs = await self._ranges(ctx, graphs)
+                self._graphs_at = self._now()
+            g_items, g_facts, series, g_errors = self._graphs
+            items += g_items
+            facts.update(g_facts)
+            errors += g_errors
+        facts["queries"] = len(queries) + len(graphs)
         facts["queries_failed"] = errors
-        return Snapshot(items=tuple(items), facts=facts)
+        return Snapshot(items=tuple(items), facts=facts, series=tuple(series))
+
+    async def _ranges(self, ctx: Context,
+                      graphs: list[dict[str, Any]]) -> tuple[list[Item], dict[str, Any], list[Series], int]:
+        """Each graph line as one range query: ``(items, facts, series, failed)``."""
+        step = int(ctx.config.get("step", 300))
+        end = int(self._now() // step) * step
+        # whole steps, so the last point is at ``end`` whatever the range
+        start = end - max(1, int(float(ctx.config.get("range_hours", 24)) * 3600 // step)) * step
+        if (end - start) // step >= MAX_POINTS:
+            raise ValueError("graphs: range / step is at most 1999 points")
+        items: list[Item] = []
+        facts: dict[str, Any] = {}
+        series: list[Series] = []
+        errors = 0
+        for g in graphs:
+            status, body = await self._get(ctx, "/api/v1/query_range",
+                                           {"query": g["query"], "start": str(start), "end": str(end), "step": str(step)})
+            if not isinstance(body, dict) or "status" not in body:
+                raise ValueError("unexpected answer from the endpoint")
+            if body["status"] != "success":
+                if status not in (400, 422):
+                    raise ValueError(f"the endpoint reported {str(body.get('errorType') or 'an error')[:40]}")
+                errors += 1
+                items.append(error_item(g, f"query rejected ({str(body.get('errorType') or 'error')[:30]})"))
+                continue
+            try:
+                if body["data"]["resultType"] != "matrix":
+                    raise ValueError("not a range result")
+                result = body["data"]["result"]
+                if len(result) > 1:
+                    errors += 1
+                    items.append(error_item(g, f"{len(result)} series, use sum() or a label filter"))
+                    continue
+                points = [(float(t), float(v)) for t, v in result[0]["values"]] if result else []
+            except (KeyError, TypeError, ValueError, IndexError, AttributeError) as e:
+                raise ValueError(f"unexpected answer from the endpoint ({type(e).__name__})") from None
+            emit(g, points, items, facts, series, always_item=False, now=self._now())
+        return items, facts, series, errors
 
     @staticmethod
     def _rows(q: Mapping[str, Any], data: Mapping[str, Any], items: list[Item], facts: dict[str, Any]) -> None:
@@ -196,11 +286,17 @@ class PromqlPlugin(Plugin):
                 facts[f"{name}_avg"] = sum(finite_vals) / len(finite_vals)
 
     async def test(self, ctx: Context) -> str:
-        n = len(parse_queries(ctx.config["queries"]))
+        n = len(parse_queries(ctx.config["queries"])) if ctx.config.get("queries") else 0
+        graphs = parse_graphs(ctx.config.get("graphs"))
+        if graphs:
+            _items, _facts, series, failed = await self._ranges(ctx, graphs)
+            if failed:
+                raise ValueError(f"{failed} of {len(graphs)} graph queries were rejected or gave more than one series")
         status, body = await self._get(ctx, "/api/v1/query", {"query": "1"})
         if status != 200 or not isinstance(body, dict) or body.get("status") != "success":
             raise ValueError("the endpoint did not answer a test query")
-        return f"connected; {n} queries configured"
+        more = f", {len(graphs)} graphs ({len(series)} with data)" if graphs else ""
+        return f"connected; {n} queries configured{more}"
 
 
 # ---- widgets -------------------------------------------------------------------------------------------------------
@@ -341,7 +437,7 @@ class KpiWidget:
 
 
 PromqlPlugin.widgets = {"table": TableWidget, "meters": MetersWidget, "tiles": TilesWidget, "kpi": KpiWidget,
-                        "problems": ProblemsWidget}
+                        "problems": ProblemsWidget, "graph": GraphWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)

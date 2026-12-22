@@ -1,7 +1,9 @@
 # PromQL plugin (`promql`)
 
-Runs **instant queries** against Prometheus or VictoriaMetrics and turns the answers into rows, meters, KPI tiles and
-facts, with warn/crit thresholds per query. Read-only: only `GET /api/v1/query`.
+Runs **instant queries** against Prometheus or VictoriaMetrics (Thanos and Mimir speak the same API) and turns the
+answers into rows, meters, KPI tiles and facts, with warn/crit thresholds per query. **Range queries** become time series
+for the [`graph` widget](../graph.md). Read-only: only `GET /api/v1/query` and `GET /api/v1/query_range`. For Mimir give
+the URL with its prefix (`http://mimir.example.net/prometheus`).
 
 ## The account to create
 
@@ -16,7 +18,11 @@ query only; the plugin never writes.
 |---|---|---|---|
 | `url` * | string (uri) |  | **URL.** Base URL of Prometheus or VictoriaMetrics, e.g. http://prometheus.example.net:9090 |
 | `username` | string |  | **Username.** For basic authentication (the password is the secret) |
-| `queries` * | list of text |  | **Queries.** One per line: name / options / PromQL. Options (all optional, space separated): title="CPU" unit=% warn=70 crit=90 dir=above/below rows=instance,mountpoint group=instance min=0 max=100 empty=ok/info/warn/crit limit=100 |
+| `queries` | list of text |  | **Queries.** One per line: name / options / PromQL. Options (all optional, space separated): title="CPU" unit=% warn=70 crit=90 dir=above/below rows=instance,mountpoint group=instance min=0 max=100 empty=ok/info/warn/crit limit=100 |
+| `graphs` | list of text |  | **Graphs (range queries).** One per line: name / options / PromQL, each giving exactly one series for the graph widget, e.g. wan.rx / unit=bit/s / rate(ifHCInOctets{ifName="eth0"}[5m])*8. Options: title unit scale warn crit dir=above/below empty=ok/info/warn/crit |
+| `range_hours` | number | `24` | **Graph range (hours).** (h) |
+| `step` | integer | `300` | **Graph step.** seconds between two points; range / step is at most 1999 (s) |
+| `graph_refresh` | integer | `60` | **Graph refresh.** seconds between two range queries (s) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -50,6 +56,25 @@ An instant vector gives one row per series, named by the `rows` labels (all labe
 series without labels). A scalar gives one row. Rows are items `q/<name>/<row>`; two series with the same row name get
 `#2`, `#3`. At most `limit` rows (default 100) are kept and the fact `<name>_truncated` says how many were left out.
 
+## Graphs (range queries)
+
+`graphs` has one line per series: `name | options | PromQL`. The name may have one dot (`wan.rx`, `wan.tx` are what the
+`graph` widget draws by default). Each query must give exactly one series (use `sum()` or a label filter). Options:
+`title`, `unit`, `scale` (multiplies every value), `warn`, `crit`, `dir`, `empty`. At most 16 lines. The range is
+`range_hours` (default 24) in steps of `step` seconds (default 300), at most 1999 steps; it is asked again every
+`graph_refresh` seconds (default 60).
+
+```yaml
+graphs:
+  - 'wan.rx | unit=bit/s | sum(rate(ifHCInOctets{instance="192.0.2.1", ifName="eth0"}[5m])) * 8'
+  - 'wan.tx | unit=bit/s | sum(rate(ifHCOutOctets{instance="192.0.2.1", ifName="eth0"}[5m])) * 8'
+```
+
+The newest value of a series is the fact `<name>`. A line with `warn` or `crit` is also a row `g/<name>`, judged by the
+newest value. A series without points, or whose newest point is older than 15 minutes and than three times its usual
+spacing, has no current value: no fact, and `empty` decides the severity. A rejected query or one with several series is unknown. A graph may not share a name with a query or one of its facts (`<name>_max`, ...).
+`queries` may be left out when there are graphs.
+
 ## What counts as a problem
 
 | Object | Condition | Severity |
@@ -76,8 +101,10 @@ So that facts cannot collide, a query may not be named `queries` or `queries_fai
 | `tiles` | KPI blocks: label, value coloured by threshold, query name. | `query`, `max` |
 | `kpi` | One value, large (the worst series when there are several). | `query` |
 | `problems` | This source's problem list. | `max` |
+| `graph` | The `graphs` series ([graph.md](../graph.md)). | see graph.md |
 
 ## Request rate
 
-One `GET /api/v1/query` per query per poll, sequentially, every 30 seconds by default. Keep queries cheap (recording
-rules, short ranges). `Test` asks `1`.
+One `GET /api/v1/query` per query per poll, sequentially, every 30 seconds by default, and one
+`GET /api/v1/query_range` per graph line every `graph_refresh` seconds. Keep queries cheap (recording
+rules, short ranges). `Test` asks `1` and runs each graph query.
