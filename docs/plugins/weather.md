@@ -61,6 +61,10 @@ sources:
 or the name from the page. Because it says roughly where you live it is a write-only secret. A wrong value is not
 reported: it simply matches no alert, so check it once while your area has a warning.
 
+**An active alert names its area.** The published text is shown unchanged and it contains the area ("... Warning issued
+for Austria - ..."), on the wall and wherever problems go (web interface, API, MQTT, notifications). That is a district, never your
+coordinates, and only while an alert is active. Environment Canada alerts name their region in the same way.
+
 **How often.** With `canada` or `meteoalarm` the alerts are read at least every 5 minutes, also when `interval` (the
 weather poll) is longer. The download is the whole country each time: about 1 MB compressed for Canada on a winter
 day, up to a few MB for a large European country; more in a storm. The limit is 16 MiB per answer; a feed over it

@@ -317,7 +317,7 @@ class WeatherPlugin(Plugin):
                 out = await wa.canada(ctx, lat, lon, sev, str(ctx.config.get("alert_language") or "en"),
                                       self._now(), USER_AGENT)
             else:
-                areas = {a.strip().casefold() for a in (ctx.secret("alert_area") or "").split(";") if a.strip()}
+                areas = {wa.text(a, wa.AREA_MAX).casefold() for a in (ctx.secret("alert_area") or "").split(";") if a.strip()}
                 if not areas:
                     return [], "the alert_area secret is not set"
                 out = await wa.meteoalarm(ctx, str(ctx.config.get("alert_country") or ""), areas, sev, self._now(),
@@ -465,6 +465,8 @@ class WeatherPlugin(Plugin):
         snap = await self.poll(ctx)
         f = snap.facts
         extra = f", {f['alerts']} alerts" if "alerts" in f else ""
+        if f.get("alerts_error"):
+            extra = f"; alerts: {f['alerts_error']}"
         return f"connected; {f['place']}: {_fmt(f['temperature'])}{f['temp_unit']} {f['condition']}{extra}"
 
 
@@ -507,11 +509,11 @@ class CurrentWidget:
             lines.append([(f"{n} weather alert{'s' if n != 1 else ''}", C_RED if worst >= Severity.CRIT else C_YELLOW, True)])
         if f.get("alerts_error"):
             lines.append([("alerts unavailable", C_GREY, False)])
-        if n and f.get("alerts_source"):
-            lines.append([(str(f["alerts_source"]), C_DIM, False)])
         stale = view.status.state.value != "fresh" and view.age is not None
         if stale:
             lines.append([(f"data {int(view.age // 60)}m old", C_GREY, False)])
+        if n and f.get("alerts_source"):   # last: a small box drops this line, not the age
+            lines.append([(str(f["alerts_source"]), C_DIM, False)])
         y0 = 0
         if canvas.h >= len(lines) + 3 and canvas.w >= 24 and f.get("temperature") is not None:
             # Room to spare: the temperature in big digits (#90), unit and condition beside it.

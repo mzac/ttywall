@@ -116,6 +116,23 @@ async def test_meteoalarm_area_colours_updates_and_expiry(wx):
     assert alerts(await poll(wx, {"alert_area": "XX001"}, **cfg)) == []
 
 
+async def test_meteoalarm_long_area_names_match_and_stay_apart(wx):
+    base = "Node1 Synthetic District with a Very Long Official Name - the "
+    wx.atom = [atom_entry(1, area=base + "eastern part"), atom_entry(1, area=base + "western part")]
+    cfg = {"alerts": "meteoalarm", "alert_country": "germany"}
+    (a,) = alerts(await poll(wx, {"alert_area": base + "western part"}, **cfg))
+    assert "western part" in a.detail
+    assert len(alerts(await poll(wx, {"alert_area": "XX001"}, **cfg))) == 2
+
+
+async def test_source_test_reports_an_alert_failure(wx):
+    h = harness(wx, alerts="meteoalarm", alert_country="austria")
+    try:
+        assert "alert_area secret is not set" in await h.plugin.test(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
 async def test_meteoalarm_key_survives_an_update_that_moves_the_onset(wx):
     cfg, area = {"alerts": "meteoalarm", "alert_country": "austria"}, {"alert_area": "XX001"}
     wx.atom = [atom_entry(1)]
@@ -178,7 +195,7 @@ async def test_failures_keep_the_weather_and_flag_alerts(wx, monkeypatch):
 async def test_hostile_text_is_cleaned(wx):
     wx.atom = [atom_entry(1, title="Yellow \x85bad\u202e title " + "x" * 500, event="e\u2028vent")]
     a = alerts(await poll(wx, {"alert_area": "XX001"}, alerts="meteoalarm", alert_country="austria"))[0]
-    assert a.detail.isprintable() and a.title == "e vent" and len(a.detail) <= 260 and a.detail.endswith("issued 17 Dec 12:00 UTC")
+    assert a.detail.isprintable() and a.title == "e vent" and len(a.detail) <= 300 and a.detail.endswith("issued 17 Dec 12:00 UTC")
 
 
 async def test_alerts_are_reread_between_weather_polls(wx, monkeypatch):

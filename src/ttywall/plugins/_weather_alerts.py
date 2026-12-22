@@ -33,6 +33,7 @@ CANADA_PAGE = 500
 CANADA_MAX_PAGES = 10
 CANADA_MAX_BYTES = 16 * 1024 * 1024  # one page
 METEOALARM_MAX_BYTES = 16 * 1024 * 1024
+AREA_MAX = 200  # German area names exceed 60 characters and differ only at the end
 CANADA_SOURCE = "Data Source: Environment and Climate Change Canada"
 
 # feed slug -> the national service MeteoAlarm's terms want named
@@ -123,7 +124,7 @@ def contains(geometry: Any, lat: float, lon: float) -> bool:
 
 def _item(key: str, name: str, level: str, message: str, since: float | None, source: str) -> Item:
     aid = hashlib.sha1(key.encode()).hexdigest()[:12]
-    return Item(f"alert/{aid}", name[:60], Severity.parse(level), message[:260], since=since,
+    return Item(f"alert/{aid}", name[:60], Severity.parse(level), message[:300], since=since,
                 labels={"kind": "alert", "source": source})
 
 
@@ -184,7 +185,7 @@ async def canada(ctx: Context, lat: float, lon: float, sev: Mapping[str, str], l
         area = text(p.get(f"feature_name_{suffix}") or p.get("feature_name_en"), 60)
         issued = when(p.get("publication_datetime"))
         msg = f"{name}{' - ' + area if area else ''} - ECCC" \
-              f"{_issued(issued, 'emis' if suffix == 'fr' else 'issued')}"
+              f"{_issued(issued, 'émis' if suffix == 'fr' else 'issued')}"
         item = _item(f"canada/{p['alert_code']}", name, level, msg, issued, "canada")
         if item.key not in out or item.severity > out[item.key].severity:
             out[item.key] = item
@@ -216,7 +217,7 @@ def _meteoalarm_items(raw: bytes, country: str, areas: set[str], sev: Mapping[st
         for link in e.findall(f"{_ATOM}link"):
             for code in parse_qs(urlsplit(link.get("href") or "").query).get("geocode", []):
                 ids.add(code.rsplit(":", 1)[-1])
-        area = text(e.findtext(f"{_CAP}areaDesc"), 60)
+        area = text(e.findtext(f"{_CAP}areaDesc"), AREA_MAX)
         if not areas & {i.casefold() for i in (*ids, area) if i}:
             continue
         if (e.findtext(f"{_CAP}status") or "").strip() != "Actual":
@@ -234,7 +235,7 @@ def _meteoalarm_items(raw: bytes, country: str, areas: set[str], sev: Mapping[st
     for (area, event, onset), (sent, e, _) in latest.items():
         if (e.findtext(f"{_CAP}message_type") or "").strip() == "Cancel":
             continue
-        title = text(e.findtext(f"{_ATOM}title"), 110) or event
+        title = text(e.findtext(f"{_ATOM}title"), 150) or event
         first = title.split(" ", 1)[0].lower()
         severity = _COLOURS[first] if first in _COLOURS else (e.findtext(f"{_CAP}severity") or "").strip().lower()
         level = sev.get(severity, "info") if severity else "ok"
