@@ -32,6 +32,7 @@ class ScreensaverConfig:
     resume_after: float = 0.0  # minutes of quiet after an interruption before it may start again; 0 = same as ``after``
     allow_heavy: bool = False  # savers marked heavy (fire, plasma) may be picked by "random"/the playlist
     playlist: tuple[str, ...] = ()  # style "random" picks from these (default: all savers)
+    with_problems: bool = False  # open problems do not keep it away; only a new or worse one ends it (#792)
     every: float = 0.0  # minutes; with style "random" the saver changes this often while showing (0 = once per start)
 
 
@@ -48,6 +49,7 @@ SCHEMA: dict[str, Any] = {
         "resume_after": {"type": "number", "minimum": 0, "maximum": 1440},
         "allow_heavy": {"type": "boolean"},
         "playlist": {"type": "array", "items": {"enum": list(SAVERS)}, "maxItems": MAX_PLAYLIST},
+        "with_problems": {"type": "boolean"},
         "every": {"type": "number", "minimum": 0, "maximum": 1440},
     },
 }
@@ -65,6 +67,7 @@ def parse(raw: Any) -> ScreensaverConfig:
         resume_after=float(d.get("resume_after", 0.0)),
         allow_heavy=bool(d.get("allow_heavy", False)),
         playlist=tuple(x for x in _list(d.get("playlist")) if x in SAVERS)[:MAX_PLAYLIST],
+        with_problems=bool(d.get("with_problems", False)),
         every=float(d.get("every", 0.0)),
     )
 

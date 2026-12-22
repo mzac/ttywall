@@ -3126,6 +3126,7 @@
         $('assign-ss-every').value = ssOn && sv.every ? sv.every : '';
         ['problem', 'message', 'key'].forEach(function (k) { $('assign-ss-int-' + k).checked = ssInt.indexOf(k) >= 0; });
         $('assign-ss-heavy').checked = !!sv.allow_heavy;
+        $('assign-ss-with').checked = !!sv.with_problems;
         $('assign-ss-acked').checked = !!(sv.blocked_by && sv.blocked_by.indexOf('acked') >= 0);
         Array.prototype.forEach.call(document.querySelectorAll('.assign-ss-pl'), function (c) { c.checked = !!(sv.playlist && sv.playlist.indexOf(c.value) >= 0); });
         $('assign-ss-preview').dataset.id = info.id;
@@ -3381,6 +3382,7 @@
           every: $('assign-ss-every').value.trim() === '' ? null : Number($('assign-ss-every').value),
           interrupt_on: ['problem', 'message', 'key'].filter(function (k) { return $('assign-ss-int-' + k).checked; }),
           blocked_by: $('assign-ss-acked').checked ? ['acked'] : null,
+          with_problems: $('assign-ss-with').checked ? true : null,
           allow_heavy: $('assign-ss-heavy').checked ? true : null,
           playlist: Array.prototype.filter.call(document.querySelectorAll('.assign-ss-pl'), function (c) { return c.checked; }).map(function (c) { return c.value; }) },
         bell_pattern: (function () { var o = {}; ['count', 'every', 'max'].forEach(function (k) { var v = $('assign-bp-' + k).value.trim(); if (v !== '') o[k] = Number(v); }); return Object.keys(o).length ? o : null; })(),
