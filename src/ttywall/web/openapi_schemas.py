@@ -333,7 +333,7 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
     "POST /pages/{id}/pending-secrets/move": (200, obj("moved", moved=INT)),
     "POST /pages/preview": (200, ref("Preview")),
     "POST /pages/clock-preview": (200, obj("png width height", png=STR, width=INT, height=INT)),
-    "GET /templates": (200, obj("templates", templates=arr(_Y))),
+    "GET /templates": (200, obj("templates readonly", templates=arr(_Y), readonly=BOOL)),
     "POST /templates/{id}/instantiate": (201, obj("dry_run pages dashboards added", dry_run=BOOL, pages=arr(STR),
                                                    dashboards=arr(STR), added=arr(STR))),
     "POST /pages/template-preview": (200, obj("text lines errors syntax sources", text=STR, lines=arr(STR),

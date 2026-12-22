@@ -31,7 +31,8 @@ def _describe(ctx, doc: dict[str, Any]) -> dict[str, Any]:
 @require("admin")
 async def template_list(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
-    return web.json_response({"templates": [_describe(ctx, d) for d in T.all_templates().values()]})
+    return web.json_response({"templates": [_describe(ctx, d) for d in T.all_templates().values()],
+                              "readonly": bool(ctx.readonly)})
 
 
 @require("admin")

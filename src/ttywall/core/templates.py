@@ -83,6 +83,9 @@ def instantiate(doc: dict[str, Any], roles: dict[str, str], prefix: str | None =
     prefix = prefix or str(doc.get("prefix") or doc["id"])
     if not NAME_RE.match(prefix):
         raise TemplateError("name: letters, digits, '-' and '_' (at most 64)", "prefix")
+    longest = max((len(k) for k in doc["pages"]), default=0)
+    if len(prefix) + 1 + longest > 64:   # page names follow the same rule as any page id (at most 64)
+        raise TemplateError(f"name: at most {63 - longest} characters for this template", "prefix")
     rx = _role_re(doc)
     pages: dict[str, Any] = {}
     for key, page in doc["pages"].items():

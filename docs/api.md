@@ -525,7 +525,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/templates` | admin | Built-in templates with their roles and the sources that can fill them |
 | POST | `/templates/{id}/instantiate` | admin | Create the pages and dashboard of a template for the chosen sources (dry run supported) |
 
-`GET /templates` returns 200: `templates`
+`GET /templates` returns 200: `templates`, `readonly`
 
 `POST /templates/{id}/instantiate` body: `roles`, `name`, `dry_run`
 

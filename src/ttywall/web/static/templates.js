@@ -20,7 +20,7 @@
     });
   }
 
-  function dialog(templates) {
+  function dialog(templates, readonly) {
     var body = el('div', 'tpl-form'), err = el('p', 'error'), foot = el('div', 'actions');
     err.setAttribute('role', 'alert');
     var tsel = el('select'); tsel.id = 'tpl-pick'; tsel.setAttribute('aria-label', 'template');
@@ -55,6 +55,7 @@
     }
     tsel.addEventListener('change', fill);
     fill();
+    if (readonly) { go.disabled = true; go.title = 'read-only: TTYWALL_CONFIG_READONLY'; result.textContent = 'The configuration is read-only (TTYWALL_CONFIG_READONLY): no pages can be created here.'; }
     var m = TTYModal.open({ title: 'New pages from a template', body: body, footer: foot, wide: false });
     cancel.addEventListener('click', function () { TTYModal.close(m, true); });
     go.addEventListener('click', function () {
@@ -71,6 +72,6 @@
   }
 
   btn.addEventListener('click', function () {
-    api('GET', 'templates').then(function (d) { dialog(d.templates || []); }).catch(function (e) { window.alert(e.message); });
+    api('GET', 'templates').then(function (d) { dialog(d.templates || [], !!d.readonly); }).catch(function (e) { window.alert(e.message); });
   });
 })();
