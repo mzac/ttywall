@@ -83,6 +83,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "logql": "ttywall.plugins.logql:LogqlPlugin",
     "longhorn": "ttywall.plugins.longhorn:LonghornPlugin",
     "mattermost": "ttywall.plugins.mattermost:MattermostPlugin",
+    "metno": "ttywall.plugins.metno:MetNoPlugin",
     "mikrotik": "ttywall.plugins.mikrotik:MikrotikPlugin",
     "mqtt_topic": "ttywall.plugins.mqtt_topic:MqttTopicPlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",

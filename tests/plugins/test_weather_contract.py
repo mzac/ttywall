@@ -8,6 +8,7 @@ from tests.plugins.fakes.weather import FakeWeather
 from tests.plugins.harness import Harness
 from ttywall.plugins import _weather as wx
 from ttywall.plugins.homeassistant import HomeAssistantPlugin
+from ttywall.plugins.metno import MetNoPlugin
 from ttywall.plugins.weather import WeatherPlugin
 from ttywall.plugins.weatherflow import WeatherFlowPlugin
 
@@ -28,7 +29,7 @@ def test_conditions_are_a_closed_set():
 
 
 def test_declarations_use_known_fields():
-    for cls in (WeatherFlowPlugin, WeatherPlugin, HomeAssistantPlugin):
+    for cls in (WeatherFlowPlugin, WeatherPlugin, HomeAssistantPlugin, MetNoPlugin):
         assert "weather" in cls.provides
         assert wx.declared_fields(cls) <= set(wx.FIELDS), cls.name
         assert set(LEGACY_NAMES) | set(wx.FIELDS) >= wx.declared_fields(cls)
