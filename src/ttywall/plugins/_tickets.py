@@ -76,8 +76,8 @@ class Options:
 
 @dataclass
 class QueueResult:
-    """One queue's answer: ``total`` open tickets of which ``tickets`` (at most ``max``) were listed. ``error`` set:
-    the source rejected the query."""
+    """One queue's answer: ``total`` open tickets of which ``tickets`` were read, in the order to list them: all count,
+    the first ``max`` become items. ``error`` set: the source rejected the query."""
 
     queue: Queue
     tickets: list[Ticket] = field(default_factory=list)
@@ -142,6 +142,72 @@ def priority_of(labels: Sequence[str], pmap: Mapping[str, str]) -> str:
     return min(found) if found else ""
 
 
+class RateLimited(Exception):
+    """The server asked to wait. Not an authentication failure."""
+
+    def __init__(self, until: float) -> None:
+        super().__init__("rate limited")
+        self.until = until
+
+
+GRACE_POLLS = 3  # a rate-limited source keeps its last picture for this many intervals
+
+
+def common_properties(order: int = 10) -> dict[str, Any]:
+    """The options every ticket queue adapter has, for its ``config_schema`` (``order``: of the first)."""
+    return {
+        "show": {"enum": list(SHOW_MODES), "default": "ids", "title": "What to show",
+                 "description": "ids: id, priority, age; titles adds the title; counts: only per queue",
+                 "x-ttywall": {"order": order}},
+        "acked_when": {"enum": ["assigned", "never"], "default": "assigned", "title": "Counts as acknowledged",
+                       "description": "assigned: a ticket somebody is assigned to does not flash",
+                       "x-ttywall": {"order": order + 1, "advanced": True}},
+        "unassigned_after": {"type": "string", "pattern": r"^\s*(\d+(\.\d+)?\s*[smhd]?)?\s*$",
+                             "title": "Unassigned too long after", "description": "e.g. 4h or 1d; empty: off",
+                             "x-ttywall": {"order": order + 2, "advanced": True}},
+        "show_assignee": {"type": "boolean", "default": False, "title": "Show the assignee",
+                          "x-ttywall": {"order": order + 3, "advanced": True}},
+    }
+
+
+def severity_property(names: Mapping[str, str], order: int) -> dict[str, Any]:
+    """The ``severity`` option: ``names`` maps a condition to its form title."""
+    return {"type": "object", "additionalProperties": False, "title": "Severity mapping",
+            "description": "What each condition means here",
+            "properties": {k: {"enum": ["ok", "info", "warn", "crit"], "default": SEVERITY_DEFAULTS[k], "title": t}
+                           for k, t in names.items()},
+            "x-ttywall": {"order": order, "advanced": True}}
+
+
+def options_of(config: Mapping[str, Any]) -> Options:
+    """``Options`` from a source's configuration (``common_properties`` and ``severity``)."""
+    ua = str(config.get("unassigned_after") or "").strip()
+    return Options(show=config.get("show") or "ids", show_assignee=bool(config.get("show_assignee")),
+                   acked_when=config.get("acked_when") or "assigned",
+                   unassigned_after=parse_duration(ua) if ua else None,
+                   severity={**SEVERITY_DEFAULTS, **(config.get("severity") or {})})
+
+
+def worst_first(tickets: Sequence[Ticket], now: float, o: Options) -> list[Ticket]:
+    """Most severe (then oldest) first, for a source that cannot sort that way itself."""
+    return sorted(tickets, key=lambda t: (-int(ticket_severity(t, now, o)), t.priority or "p9", t.opened, t.id))
+
+
+def snapshot_parts(results: Sequence[QueueResult], now: float, o: Options,
+                   history: dict[str, list[int]]) -> tuple[list[Item], dict[str, Any]]:
+    """Items and facts of all queues, with totals and history."""
+    items: list[Item] = []
+    facts: dict[str, Any] = {}
+    taken: set[str] = set()
+    for res in results:
+        qi, qf = queue_result(res, now, o, taken)
+        items += qi
+        facts.update(qf)
+    totals(results, facts)
+    record_history(history, results, facts)
+    return items, facts
+
+
 def clean(text: Any, limit: int = TITLE_MAX) -> str:
     """Printable characters only, whitespace collapsed, cut to ``limit`` (text from a source is untrusted)."""
     s = " ".join("".join(c if c.isprintable() else " " for c in str(text)).split())
@@ -191,10 +257,11 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
     oldest_age = max((now - t.opened for t in pool if t.opened), default=0.0)
     worst = Severity.OK
     items: list[Item] = []
-    for t in tickets:
+    listed = min(len(tickets), q.max)
+    for n, t in enumerate(tickets):
         s = ticket_severity(t, now, o)
         worst = max(worst, s)
-        if show == "counts" or q.count_only:
+        if n >= listed or show == "counts" or q.count_only:
             continue
         key = f"{t.kind}/{t.id}"
         if key in taken:
@@ -234,14 +301,14 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
         bits.append(f"{len(unassigned)} {'unacknowledged' if unassigned[0].kind == 'alert' else 'unassigned'}")
     items.append(Item(f"queue/{name}", title, qs, ", ".join(bits)[:80],
                       labels={"kind": "queue", "queue": name, "open": str(res.total)}))
-    facts: dict[str, Any] = {f"{name}_open": res.total, f"{name}_truncated": 1 if res.total > len(tickets) else 0}
+    facts: dict[str, Any] = {f"{name}_open": res.total, f"{name}_truncated": 1 if res.total > listed else 0}
     if not q.count_only:
         for p in PRIORITIES:
             facts[f"{name}_{p}"] = counts[p]
         facts[f"{name}_unassigned"] = len(unassigned)
         facts[f"{name}_oldest_age"] = int(oldest_age)
         if show != "counts":
-            facts[f"{name}_more"] = max(0, res.total - len(tickets))  # found by the search, not listed
+            facts[f"{name}_more"] = max(0, res.total - listed)  # found by the search, not listed
     return items, facts
 
 
