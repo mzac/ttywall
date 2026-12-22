@@ -5,9 +5,9 @@ Read-only, public feeds, no keys: the USGS earthquake GeoJSON summary feed (``<u
 ``alerts.json``). Nothing is a problem unless a threshold is set: quakes are ``ok`` rows until ``warn_magnitude`` /
 ``crit_magnitude`` say otherwise, the Kp index and the G/R/S scales likewise (``warn_kp``, ``warn_scale``, ...).
 
-Privacy: the optional ``location`` secret ("lat,lon" or a grid square) is used for the distance only.
-Quake rows carry the distance
-rounded to 5 km and never a bearing or a coordinate of yours; the feed's own epicentre is not published either.
+Privacy: the optional ``location`` secret ("lat,lon" or a grid square) is used for the distance only. Quake
+rows carry the distance rounded to 5 km and never a bearing or a coordinate of yours; the feed's own epicentre is not
+published either.
 """
 
 from __future__ import annotations

@@ -4,9 +4,8 @@ Read-only: one ``GET <url>/v1/forecast`` of Open-Meteo (public, no key) per poll
 ``GET <nws_url>/alerts/active?point=<lat>,<lon>`` of the US National Weather Service (public, a User-Agent without
 personal data is required). Nothing else is ever requested.
 
-The place is private: it is the write-only secret ``location`` (``lat,lon`` or a grid square), sent only to those two services
-and
-never put in facts, items, logs or error texts (the fallback place name is "Weather", not the coordinates).
+The place is private: it is the write-only secret ``location`` (``lat,lon`` or a grid square), sent only to those two
+services and never put in facts, items, logs or error texts (the fallback place name is "Weather", not the coordinates).
 """
 
 from __future__ import annotations

@@ -603,8 +603,9 @@ def position_to_locator(lat: float, lon: float, length: int = 6) -> str:
         raise ValueError("a locator has 4, 6 or 8 characters")
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError("the position is outside -90..90, -180..180")
-    x = min(int((lon + 180) / 360 * _CELLS), _CELLS - 1)
-    y = min(int((lat + 90) / 180 * _CELLS), _CELLS - 1)
+    # round before cutting: a float just below an edge (5 degrees east gave 22199.999...) belongs to the next square
+    x = min(int(round((lon + 180) / 360 * _CELLS, 6)), _CELLS - 1)
+    y = min(int(round((lat + 90) / 180 * _CELLS, 6)), _CELLS - 1)
     out, cell = "", _CELLS
     for i in range(length // 2):
         cell //= _STEPS[i]

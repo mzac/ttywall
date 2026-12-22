@@ -28,6 +28,10 @@ def test_position_to_locator_edges():
     assert position_to_locator(-90, -180, 8) == "AA00aa00"
     assert position_to_locator(90, 180, 8) == "RR99xx99"
     assert position_to_locator(1.5, -2.25, 4) == "IJ81"
+    for i in range(4320):  # every south-west corner on a 6 character edge stays in its own square
+        lat, lon = i / 24 - 90, i / 12 - 180
+        south, west = locator_to_position(position_to_locator(lat, lon))
+        assert (south - 1 / 48, west - 1 / 24) == pytest.approx((lat, lon), abs=1e-6)
     for bad in ((91, 0), (0, 181), (float("nan"), 0)):
         with pytest.raises(ValueError):
             position_to_locator(*bad)

@@ -7,9 +7,9 @@ runs in-process between refreshes. A refresh that fails while an element set is 
 and the set ages; once it is older than ``stale_days`` an item turns ``warn`` (the predictions are getting worse).
 With nothing on hand the failure is the source's.
 
-Privacy: the observer position is the write-only secret ``location`` ("lat,lon" or a grid square, optional ",altitude_m").
-Only azimuth,
-elevation and range reach facts, items and widgets; the position itself is never published, logged or shown.
+Privacy: the observer position is the write-only secret ``location`` ("lat,lon" or a grid square, optional
+",altitude_m"). Only azimuth, elevation and range reach facts, items and widgets; the position itself is never
+published, logged or shown.
 """
 
 from __future__ import annotations
