@@ -138,7 +138,9 @@ class P1Plugin(Plugin):
         if used is None and returned is None:
             raise ValueError("the telegram has no power values (1.7.0, 2.7.0)")
         grid = ((used or 0.0) - (returned or 0.0)) * 1000.0
-        today = E.day_share(self._day, self._clock(), meter_day(telegram) or time.strftime("%y%m%d", time.localtime(self._clock())),
+        now = self._clock()
+        day = meter_day(telegram) or time.strftime("%y%m%d", time.localtime(now))
+        today = E.day_share(self._day, now, day,
                             {"import_today": energy_total(telegram, 1), "export_today": energy_total(telegram, 2)})
         return E.build({"pv": None, "load": None, "grid": grid, "battery": None}, self._keeper, today=today)
 

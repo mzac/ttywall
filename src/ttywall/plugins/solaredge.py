@@ -156,7 +156,9 @@ class SolarEdgePlugin(Plugin):
             grid = -power if power is not None else None      # the meter counts export as positive
             totals["export_today"] = kwh(acc32(meter[105], meter[106]), meter[121])
             totals["import_today"] = kwh(acc32(meter[113], meter[114]), meter[121])
-        if pv is None and grid is None:
+        # a battery on the DC side that charges from the grid makes the AC power negative: that is not house power
+        load = max(0.0, grid + (pv if status in ASLEEP else ac)) if pv is not None and grid is not None else None
+        if pv is None and grid is None and status != FAULT:     # a fault is shown even without power values
             raise ValueError("the inverter has no power values")
         now = self._clock()
         today = E.day_share(self._day, now, time.strftime("%y%m%d", time.localtime(now)), totals)
@@ -175,7 +177,7 @@ class SolarEdgePlugin(Plugin):
             items.append(Item("inverter", "Inverter", sev, message, labels={"kind": "inverter"}))
             if word != "producing":
                 extra["mode"] = word
-        return E.build({"pv": pv, "load": None, "grid": grid, "battery": None}, self._keeper, today=today,
+        return E.build({"pv": pv, "load": load, "grid": grid, "battery": None}, self._keeper, today=today,
                        extra=extra, items=items)
 
     async def test(self, ctx: Context) -> str:  # type: ignore[override]

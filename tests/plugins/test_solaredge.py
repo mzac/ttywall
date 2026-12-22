@@ -96,12 +96,21 @@ async def test_night_is_no_alarm(se):
     assert f["pv_w"] == 0.0 and "grid_w" not in f
 
 
+async def test_battery_charging_from_the_grid_is_not_house_power(se):
+    se.ac, se.grid = -2000, -2600
+    f = (await poll(se)).facts
+    assert f["pv_w"] == 0.0 and f["grid_w"] == 2600.0 and f["load_w"] == 600.0
+
+
 async def test_fault_appears_and_clears(se):
     se.status, se.vendor = 7, 18
     item = items(await poll(se))["inverter"]
     assert item.severity is Severity.WARN and "18" in item.detail
     assert items(await poll(se, severity={"inverter_fault": "crit"}))["inverter"].severity is Severity.CRIT
-    se.status, se.vendor = 4, 0
+    se.ac, se.meters = 0x8000, []                     # no power value at all: the fault still shows
+    snap = await poll(se)
+    assert items(snap)["inverter"].severity is Severity.WARN and "pv_w" not in snap.facts
+    se.status, se.vendor, se.ac = 4, 0, 3000
     assert items(await poll(se))["inverter"].severity is Severity.OK
 
 

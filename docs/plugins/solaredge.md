@@ -35,7 +35,7 @@ The registers are those of SolarEdge's "SunSpec Implementation Technical Note" (
 | Solar | inverter AC power (40083, scale factor 40084); lifetime energy (40093-40095) |
 | Inverter state | 40107, vendor code 40108 |
 | Grid | power of the export/import meter, its export and import counters (positive power at the meter = export) |
-| House | computed: solar + grid |
+| House | computed: the inverter's AC power + grid |
 
 - **Meter:** the grid values need a SolarEdge meter set up as export/import (up to three meters are looked at;
   production and consumption meters are passed over). Without one only the solar values are shown.

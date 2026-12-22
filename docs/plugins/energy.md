@@ -7,7 +7,6 @@ The first version has **no connection of its own**. It reads the values a `homea
 publishes (plugin API 1.10, `ctx.fact`) and sends nothing to Home Assistant, so it is read-only by construction. Direct
 local sources publish the same facts without Home Assistant: [Fronius](fronius.md), [Shelly energy meter](shelly_em.md),
 [Enphase](enphase.md), [P1 smart meter](p1.md), [SolarEdge](solaredge.md) and [Victron GX](victron.md).
-SolarEdge is not built yet.
 
 The `power` widget draws sparklines of solar, house, grid and battery power. With a Home Assistant source they come from
 the series that source keeps for the mapped sensors (`entity/<id>/spark`; kW are converted, `grid_invert` and

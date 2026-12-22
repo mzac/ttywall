@@ -1,5 +1,5 @@
-"""Fake P1 bridge (DSMR telegrams over TCP), Victron GX and SolarEdge inverter (Modbus TCP), synthetic data. All keep every byte
-the client sends: a read-only plugin sends nothing to the bridge and only "read holding registers" over Modbus."""
+"""Fake P1 bridge (DSMR telegrams over TCP), Victron GX and SolarEdge inverter (Modbus TCP), synthetic data. All keep every
+byte the client sends: a read-only plugin sends nothing to the bridge and only "read holding registers" over Modbus."""
 
 from __future__ import annotations
 
