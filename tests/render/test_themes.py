@@ -12,8 +12,8 @@ from ttywall.render.diff import attach_sequence, detach_sequence, palette_sequen
 from ttywall.render.term import LINUX, XTERM
 
 
-def test_five_built_in_themes_and_the_default():
-    assert list(T.BUILTIN) == ["dark16", "light16", "high-contrast", "amber", "green", "colour-blind", "console"]
+def test_the_built_in_themes_and_the_default():
+    assert list(T.BUILTIN) == ["dark16", "light16", "high-contrast", "amber", "green", "red", "colour-blind", "console"]
     assert T.DEFAULT.is_default_palette and T.resolve(None).id == "dark16"
     for t in T.BUILTIN.values():
         assert len(t.palette) == 16 and all(len(c) == 6 for c in t.palette) and t.builtin
@@ -173,3 +173,31 @@ def test_plugin_bar_maps_the_fine_colour_to_the_bar_roles_and_keeps_state_colour
     bar(c, 0, 1, 10, 0.5, C_RED)
     assert [g.fg[i] for i in range(10)] == [V_BAR] * 5 + [V_BAR_EMPTY] * 5
     assert [g.fg[10 + i] for i in range(10)] == [C_RED] * 5 + [V_BAR_EMPTY] * 5
+
+
+def test_the_red_theme_golden():
+    """#799: a problem page drawn with the ``red`` theme: the text and the palette slot of every cell."""
+    from pathlib import Path
+    import os
+
+    from ttywall.core.severity import Severity
+    from ttywall.core.state import Item, Snapshot, Store
+    from ttywall.render.info import HeaderInfo
+    from ttywall.render.layout import render_page
+
+    store = Store(clock=lambda: 1_800_000_000.0)
+    store.register_source("nas", 30)
+    store.publish("nas", Snapshot(items=[Item("disk", "disk full", Severity.CRIT), Item("fan", "fan slow", Severity.WARN)]))
+    store.pages = {"p": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]}}
+    th = T.BUILTIN["red"]
+    info = HeaderInfo(display_id="d1", page_name="p", page_index=0, page_count=1, now=1_800_000_000.0, timezone="UTC")
+    grid = T.recolour(render_page(store, "p", 80, 16, T.apply_profile(LINUX, th), 0, info), th.remap())
+    rows = ["palette " + " ".join(th.palette)]
+    for y in range(grid.rows):
+        a = y * grid.cols
+        rows += [grid.row_text(y).rstrip(), "".join(f"{v:x}" for v in grid.fg[a:a + grid.cols])]
+    got = "\n".join(rows) + "\n"
+    path = Path(__file__).parent.parent / "golden" / "theme_red_80x16.txt"
+    if os.environ.get("UPDATE_GOLDEN"):
+        path.write_text(got, encoding="utf-8")
+    assert got == path.read_text(encoding="utf-8")

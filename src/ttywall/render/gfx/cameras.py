@@ -83,6 +83,8 @@ def tile_rects(layout: str, n: int, x: int, y: int, w: int, h: int, gap: int = G
 
 
 class CameraScene:
+    night = False   # the red night look (#799)
+
     truecolour = True
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", cameras: Sequence[tuple[str, str, str]] = (),
@@ -245,7 +247,7 @@ class CameraScene:
             d.text((x0 + 12, y0 + 7), line, font=f, fill=col)
         else:
             d.rectangle([x0, y0, w - BORDER - 1, y0 + bh - 1], fill=col)
-            d.text((x0 + 12, y0 + 7), line, font=f, fill=(0, 0, 0) if sev != "info" else (255, 255, 255))
+            d.text((x0 + 12, y0 + 7), line, font=f, fill=(0, 0, 0) if sev != "info" or self.night else (255, 255, 255))
 
     def _draw_highlight(self, t: float, ci: int, rect: tuple[int, int, int, int]) -> None:
         """A frame on the chosen tile: amber (as the radar's selection) with a dark line inside it, so it shows on
@@ -295,6 +297,9 @@ class CameraScene:
         col = self._border_colour(t)
         for k in range(BORDER):                      # border: the alert colour, or none
             d.rectangle([k, k, w - 1 - k, h - 1 - k], outline=col or (0, 0, 0))
+        if col and self.night and not self.alert[0]:
+            from ttywall.render.gfx.studioclock import dash_border
+            dash_border(d, self.size, BORDER)
         crit, warn, muted, unknown = self.alert
         f = font(15, True)
         d.text((BORDER + 4, BORDER + 2), self.title[:40], font=f, fill=(200, 215, 200))

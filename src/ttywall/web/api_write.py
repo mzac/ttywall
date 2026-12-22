@@ -935,11 +935,11 @@ async def display_assign(request: web.Request) -> web.Response:
     cur = ctx.settings.get_object("display_configs", did)
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
-    unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
+    unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "night", "brightness", "fps", "bandwidth",
                             "keyboard", "messages", "bell", "bell_pattern", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
-                                           '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "fps" '
+                                           '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "night" (off|red), "brightness" (10-100), "fps" '
                                            '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_pattern" ({count 1-5, every 10-3600 s, max 1-50}), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed: slow|normal|fast, pixel_fps 5-60}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
@@ -1068,6 +1068,24 @@ async def display_assign(request: web.Request) -> web.Response:
                 raise ApiError(422, "invalid", "bell_quiet.mode is off or once", field="bell_quiet.mode")
             doc["bell_quiet"] = bq
         clear_quiet = True  # #442: the quiet hours just saved count, not older MQTT overrides of them
+    clear_look = []
+    if "night" in body:
+        if body["night"] in (None, "", "off"):
+            doc.pop("night", None)
+        elif body["night"] == "red":
+            doc["night"] = "red"
+        else:
+            raise ApiError(422, "invalid", "night is off or red", field="night")
+        clear_look.append("night")  # the setting just saved counts, not an older override of it
+    if "brightness" in body:
+        b = body["brightness"]
+        if b in (None, "", 100):
+            doc.pop("brightness", None)
+        elif isinstance(b, bool) or not isinstance(b, int) or not 10 <= b <= 100:
+            raise ApiError(422, "invalid", "brightness is a whole number from 10 to 100", field="brightness")
+        else:
+            doc["brightness"] = b
+        clear_look.append("brightness")
     for key, lo, hi in (("fps", 5, 20), ("bandwidth", 50, 100000)):
         if key in body:
             v = body[key]
@@ -1104,12 +1122,14 @@ async def display_assign(request: web.Request) -> web.Response:
         ctx.store.clear_display_state(did, "lock_vt")
     if clear_motion:
         ctx.store.clear_display_state(did, "motion")
+    if clear_look:
+        ctx.store.clear_display_state(did, *clear_look)
     if clear_quiet:
         ctx.store.clear_display_state(did, "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode")
     _audit(ctx, request, "display_assign", did)
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
-                              **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "fps", "bandwidth",
+                              **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "night", "brightness", "fps", "bandwidth",
                                            "keyboard", "messages", "bell", "bell_pattern", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header")
                                  if k in doc}})
 

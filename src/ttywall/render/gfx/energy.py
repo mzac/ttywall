@@ -405,7 +405,8 @@ def _nice(value: float, steps: Sequence[float]) -> float:
     return next((s for s in steps if s >= value), math.ceil(value))
 
 
-def day_card(c: wx.C, x: float, y: float, w: float, h: float, m: EM.Model) -> None:
+def day_card(c: wx.C, x: float, y: float, w: float, h: float, m: EM.Model, night: bool = False) -> None:
+    """``night`` (the red look, #799): solar and house are both red then, so the house line is dashed."""
     P.card(c, x, y, w, h, "Power  ·  today", "5-min means · time local")
     d, n = m.day, m.now
     if d.empty:
@@ -452,7 +453,10 @@ def day_card(c: wx.C, x: float, y: float, w: float, h: float, m: EM.Model) -> No
         c.line([(x + 24, ly + 14), (x + 58, ly + 14)], PV_C, width=8, round_cap=False)
     if n.has_load:
         c.text(x + 24, ly + 50, "House", 19, wx.TXT, bold=True)
-        c.line([(x + 24, ly + 64), (x + 58, ly + 64)], HOUSE_C, width=3)
+        if night:
+            dashed(c, [(x + 24, ly + 64), (x + 58, ly + 64)], HOUSE_C, width=3, dash=8, gap=5)
+        else:
+            c.line([(x + 24, ly + 64), (x + 58, ly + 64)], HOUSE_C, width=3)
     if d.yesterday:
         c.text(x + 24, ly + 94, "yesterday", 14, wx.DIM)
         dashed(c, [(x + 100, ly + 89), (x + 140, ly + 89)], GHOST, width=2, dash=6, gap=5)
@@ -474,7 +478,11 @@ def day_card(c: wx.C, x: float, y: float, w: float, h: float, m: EM.Model) -> No
             c.line(pts, PV_C, width=2.5, round_cap=False)
     for seg in d.load:
         if len(seg) >= 2:
-            c.line([(X(f), Y1(v)) for f, v in seg], HOUSE_C, width=2.2, round_cap=False)
+            pts = [(X(f), Y1(v)) for f, v in seg]
+            if night:
+                dashed(c, pts, HOUSE_C, width=2.6, dash=9, gap=5)
+            else:
+                c.line(pts, HOUSE_C, width=2.2, round_cap=False)
     bw_ = (gx1 - gx0) / 288
     for seg in d.grid:
         for f, v in seg:
@@ -603,7 +611,7 @@ class EnergyScene(P.PageScene):
                    bold=False)
         if counters:
             today_card(c, 1264, 124, 624, 592, m.today)
-        day_card(c, 32, 732, 1856, 308, m)
+        day_card(c, 32, 732, 1856, 308, m, night=self.night)
         if m.state:
             foot = f"SOURCE NOT CURRENT  ·  {m.reason}  ·  the curve shows what was recorded before"
         else:

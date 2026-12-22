@@ -24,6 +24,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
+from ttywall.render import night
 from ttywall.transport import wire
 
 log = logging.getLogger("ttywall.gfx")
@@ -109,6 +110,7 @@ class GfxPump:
         else:
             self._enc = PictureEncoder(level)
             self._g_enc = None
+        self.look = night.PLAIN              # night look and brightness (#799), applied to what is sent
         self._g_on = g_on
         self.need_key = True
         self._last_img: Any = None           # the picture of the last render, to spot a scene that returned it again
@@ -172,6 +174,19 @@ class GfxPump:
 
     def request_key(self) -> None:
         """``R`` from the client (it left graphics by itself): G on + a key picture at the next free tick."""
+        self.need_key = True
+
+    @property
+    def night(self) -> bool:
+        return self.look.red
+
+    def set_look(self, lk: night.Look) -> None:
+        """The night look / brightness changed: one key picture (with its palette) shows it; no cost afterwards for
+        the indexed encoding, a filter over the changed rectangles for true colour."""
+        if lk == self.look:
+            return
+        self.look = lk
+        self.with_scene_async(lambda sc, _n=lk.red: setattr(sc, "night", _n))
         self.need_key = True
 
     def ack(self, seq: int, ms: int) -> None:
@@ -293,6 +308,9 @@ class GfxPump:
 
     def _work(self, t: float, key: bool) -> tuple[list[bytes], bytes, float]:
         t0 = time.perf_counter()
+        lk = self.look
+        if self.truecolour:
+            self._enc.post = (lambda im, _l=lk: night.image(im, _l)) if lk.active else None
         with self.lock:
             self._apply_pending()
             if hasattr(self.scene, "cheap_fade"):
@@ -305,7 +323,7 @@ class GfxPump:
             self._last_img = img
             if self.rotate:
                 img = rotate_picture(img, self.rotate)
-            pal = self.scene.palette() if key and not self.truecolour else b""
+            pal = night.palette(self.scene.palette(), lk) if key and not self.truecolour else b""
         # the lock is let go before diffing and zlib: only this worker touches the encoder, and the feeders of the
         # event loop only change the scene, so they wait for the render but not for the encoding
         if key:

@@ -17,7 +17,7 @@
 ║                               │ Space                 pause / resume rotation                                                │                               ║
 ║                               │ b                     screen off (any key turns it back on)                                  │                               ║
 ║                               │ F5                    repaint this display                                                   │                               ║
-║                               │ F12                   identify this display (flash its name)                                 │                               ║
+║                               │ F12  N                identify (flash its name) · night look                                 │                               ║
 ║                               │ ?  F1                 this help                                                              │                               ║
 ║                               │ Esc  q                close, clear selection, clear focus                                    │                               ║
 ║                               │ x                     dismiss the message banner (Esc does too while one is shown; changing  │                               ║

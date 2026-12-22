@@ -212,7 +212,21 @@ def _ellipse_mask(w: int, h: int, box: tuple[float, float, float, float], inner:
     return m
 
 
+def dash_border(d: "ImageDraw.ImageDraw", size: tuple[int, int], width: int, gap: object = (0, 0, 0)) -> None:
+    """Cut gaps into an alert border of ``width`` pixels. The red night look (#799) does this to a border that is not
+    critical: solid = critical, dashed = warning, so the two differ without colour."""
+    w, h = size
+    n = max(12, w // 48)
+    for x in range(n, w - width, 2 * n):
+        for y in (0, h - width):
+            d.rectangle([x, y, min(x + n, w - width) - 1, y + width - 1], fill=gap)
+    for y in range(n, h - width, 2 * n):
+        for x in (0, w - width):
+            d.rectangle([x, y, x + width - 1, min(y + n, h - width) - 1], fill=gap)
+
+
 class ClockScene:
+    night = False           # the red night look (#799)
     truecolour = True
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", style: str = "studio", face: str = "round",
@@ -817,12 +831,17 @@ class ClockScene:
             self._set(f"l{i}", (i, self.lamp_states[i]))
         if self.alerts:
             col = self._border_colour(t)
+            dashed = bool(col and self.night and not self.alert[0])
             for nm in ("bt", "bb", "bl", "br"):
                 self._set(nm, col)
+        else:
+            dashed = False
         bkey = (self._banner[:5], int(t) % 2 if self._banner[3] else 0) if self._banner else None
         if self._out is None or self._dirty or bkey != self._out_bkey or self._help != self._out_help \
                 or self._hints != self._out_hints:
             self._out = self._canvas.copy()
+            if dashed:
+                dash_border(ImageDraw.Draw(self._out), self.size, max(2, self.size[1] // 160))
             if bkey is not None:
                 self._draw_banner(self._out, bkey[1])
             if self._help:
@@ -913,7 +932,7 @@ class ClockScene:
             d.text((m + 12, m + 7), line, font=f, fill=col)
         else:
             d.rectangle(box, fill=col)
-            d.text((m + 12, m + 7), line, font=f, fill=(0, 0, 0) if sev != "info" else (255, 255, 255))
+            d.text((m + 12, m + 7), line, font=f, fill=(0, 0, 0) if sev != "info" or self.night else (255, 255, 255))
 
     def _border_colour(self, t: float) -> RGB | None:
         crit, warn, muted, unknown = self.alert

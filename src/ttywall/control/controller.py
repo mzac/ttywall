@@ -235,6 +235,15 @@ class StoreController:
         """D26: ``text`` or ``graphics`` for this display now; None goes back to its setting."""
         self._override(display, "mode", mode, by, at)
 
+    def set_night(self, display: str, night: str | None, *, by: str | None = None, at: float | None = None) -> None:
+        """#799: ``off`` or ``red`` for this display now; None goes back to its setting."""
+        self._override(display, "night", night, by, at)
+
+    def set_brightness(self, display: str, brightness: int | None, *, by: str | None = None,
+                       at: float | None = None) -> None:
+        """#799: 10-100 percent for this display now; None goes back to its setting."""
+        self._override(display, "brightness", brightness, by, at)
+
     def set_bell(self, display: str, bell: str | None, *, by: str | None = None, at: float | None = None) -> None:
         """#135: ``off``, ``once`` or ``repeat`` for this display now; None goes back to its setting."""
         self._override(display, "bell", bell, by, at)

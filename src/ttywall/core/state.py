@@ -1075,7 +1075,7 @@ class Store:
         bell: str | None = None, lock_vt: bool | None = None, motion: bool | None = None,
         bell_quiet_from: str | None = None, bell_quiet_to: str | None = None, bell_quiet_mode: str | None = None,
         screensaver: str | None = None, ss_after: float | None = None, ss_resume_after: float | None = None,
-        ss_blocked_acked: bool | None = None,
+        ss_blocked_acked: bool | None = None, night: str | None = None, brightness: int | None = None,
         by: str | None = None, at: float | None = None,
     ) -> None:
         """Set the desired state of a display (kept across restarts and applied when it attaches). With ``by``
@@ -1088,10 +1088,10 @@ class Store:
                             ("bell", bell), ("lock_vt", lock_vt), ("motion", motion), ("bell_quiet_from", bell_quiet_from),
                             ("bell_quiet_to", bell_quiet_to), ("bell_quiet_mode", bell_quiet_mode),
                             ("screensaver", screensaver), ("ss_after", ss_after), ("ss_resume_after", ss_resume_after),
-                            ("ss_blocked_acked", ss_blocked_acked)):
+                            ("ss_blocked_acked", ss_blocked_acked), ("night", night), ("brightness", brightness)):
             if value is not None:
                 d[name] = (value if isinstance(value, str) else float(value) if name in ("ss_after", "ss_resume_after")
-                           else bool(value))
+                           else int(value) if name == "brightness" else bool(value))
                 if by is not None and name != "schedules":
                     self._stamp(display_id, name, by, at)
         if d != before:
@@ -1322,7 +1322,7 @@ class Store:
                     k: v for k, v in d.items()
                     if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt", "motion",
                              "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode", "screensaver",
-                             "ss_after", "ss_resume_after", "ss_blocked_acked")
+                             "ss_after", "ss_resume_after", "ss_blocked_acked", "night", "brightness")
                 }
                 gm = d.get("games")
                 if isinstance(gm, dict):

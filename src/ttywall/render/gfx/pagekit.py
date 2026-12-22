@@ -229,6 +229,7 @@ class PageScene:
     the help list and the key bar are laid over it as on the other scenes. Nothing moves."""
 
     truecolour = True
+    night = False           # the red night look is on (#799): give series that differ by colour alone a second cue
     exact = True            # drawn, no camera noise: every changed pixel is sent (#774)
 
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", alerts: bool = True, tc: Sequence = (),
@@ -304,7 +305,7 @@ class PageScene:
         return out
 
     def render(self, t: float) -> Image.Image:
-        from ttywall.render.gfx.studioclock import ClockScene    # its overlays (border, banner, help, key bar)
+        from ttywall.render.gfx.studioclock import ClockScene, dash_border   # its overlays (border, banner, help, key bar)
 
         if self.too_small:
             if self._out is None:
@@ -332,6 +333,8 @@ class PageScene:
             d = ImageDraw.Draw(out)
             for i in range(max(2, h // 160)):
                 d.rectangle([i, i, w - 1 - i, h - 1 - i], outline=border)
+            if self.night and not self.alert[0]:
+                dash_border(d, self.size, max(2, h // 160))
         if bkey is not None:
             ClockScene._draw_banner(self, out, bkey[1])  # type: ignore[arg-type]
         if self._help:

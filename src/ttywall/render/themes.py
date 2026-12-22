@@ -12,7 +12,7 @@ The line style is ``default`` (single boxes, double for a flashing alert), ``sin
 (the 7-bit glyph set, also for terminals without box drawing).
 
 A theme is pure data: ``Theme`` is frozen and hashable, so a render cache can key on it. Custom themes live in the
-settings store (``themes`` objects); the five built in plus the default cannot be edited.
+settings store (``themes`` objects); the built-in ones cannot be edited.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from ttywall.render import night
 from ttywall.render.cells import Grid
 from ttywall.render.term import ASCII_GLYPHS, DARK16_PALETTE, V_FLASH_A_BG, V_FLASH_B, VIRTUAL_DEFAULTS, TermProfile
 
@@ -165,6 +166,11 @@ def _mono(base: tuple[int, int, int]) -> tuple[str, ...]:
     return tuple(out)
 
 
+# #799: the red night palette: pure red (no green, no blue). Its dim slots sit much higher than in _mono (red has a
+# quarter of white's luminance); slot 1 stays darker because white text lies on it while a critical box flashes
+_RED_LEVELS = (0.0, 0.52, 0.70, 0.74, 0.64, 0.68, 0.78, 0.86, 0.66, 1.0, 0.80, 0.94, 0.86, 0.76, 0.82, 1.0)
+_RED = tuple(f"{round(255 * lv):02x}0000" for lv in _RED_LEVELS)
+
 _LIGHT = ("f4f1e8", "f0b4af", "1f7a3a", "8a5a00", "1f4fa3", "7a3a9a", "0e7080", "2a2e36",
           "6b7280", "c0261f", "17692f", "9a5b00", "1d4ed8", "8e44ad", "0f766e", "000000")
 _CONTRAST = ("000000", "990000", "00cc00", "cc9900", "5555ff", "ff55ff", "00cccc", "ffffff",
@@ -183,10 +189,23 @@ BUILTIN: dict[str, Theme] = {t.id: t for t in (
     _make("high-contrast", "High contrast", _CONTRAST, builtin=True),
     _make("amber", "Amber monochrome", _mono((255, 176, 0)), (("acked", 3),), builtin=True),
     _make("green", "Green monochrome", _mono((51, 255, 102)), (("acked", 3),), builtin=True),
+    _make("red", "Red monochrome (night)", _RED, (("acked", 3),), builtin=True),
     _make("colour-blind", "Colour-blind safe (blue and orange)", _COLOURBLIND, (("acked", 1),), builtin=True),
     _make("console", "Console (near-black, green and orange)", _CONSOLE, builtin=True),
 )}
 DEFAULT = BUILTIN["dark16"]
+
+
+def for_look(theme: Theme, look: night.Look) -> Theme:
+    """``theme`` as a display shows it with this night look and brightness (#799). Night red replaces the palette and
+    roles with the ``red`` theme's (a light or custom palette would not stay readable, or dark); the line style and box
+    appearance stay. Brightness scales whatever palette is left."""
+    if not look.active:
+        return theme
+    palette, roles = (_RED, BUILTIN["red"].roles) if look.red else (theme.palette, theme.roles)
+    k = look.brightness / 100
+    scaled = tuple("".join(f"{round(int(c[i:i + 2], 16) * k):02x}" for i in (0, 2, 4)) for c in palette)
+    return _make(theme.id, theme.title, scaled, roles, theme.lines, theme.builtin, theme.appearance)
 
 
 def normalise_palette(value: Any) -> tuple[str, ...]:
