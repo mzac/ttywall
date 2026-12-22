@@ -298,7 +298,7 @@ def field_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> 
     for label, value, unit in rows:                 # the card keeps a wide margin under its last line
         c.caps(x + 24, yy + 12, label, 13, wx.LABEL)
         if not value:
-            c.text(x + 24, yy + 44, "not reported", 22, wx.DIM)
+            c.text(x + 24, yy + 44, MISSING if m.reason else "not reported", 22, wx.DIM)     # no data: nothing is known
         else:
             c.value(x + 24, yy + 47, P.fit(c, value, 32, w - 100), unit, 32, usize=18)
         yy += 62
@@ -512,7 +512,7 @@ def _box_numbers(c: wx.C, x: float, y: float, w: float, m: SM.Model) -> None:
 def _box_line(c: wx.C, x: float, y: float, w: float, m: SM.Model) -> None:
     line = " · ".join(p for p in ("" if m.bz is None else f"Bz {_signed(m.bz)} nT", m.geomag.title(),
                                   f"noise {m.noise}" if m.noise else "") if p)
-    size = max(13.0, min(16.0, 16.0 * w / max(1.0, c.tw(line, 16))))
+    size = max(12.0, min(16.0, 16.0 * 0.97 * w / max(1.0, c.tw(line, 16))))       # font sizes are whole pixels
     c.text(x, y, P.fit(c, line, size, w), size, wx.LABEL)
 
 

@@ -39,6 +39,27 @@ def test_model_reads_the_feed():
     assert "BZ −11.4 nT" in H._strip(bad) and "warn K 5, warn M5, crit X1" in H.footer_text(bad)
 
 
+def test_not_reported_is_said_only_about_a_current_feed(monkeypatch):
+    said = []
+    real = H.wx.C.text
+    monkeypatch.setattr(H.wx.C, "text", lambda c, x, y, s, *a, **k: said.append(s) or real(c, x, y, s, *a, **k))
+    scene(view()).render(NOW)
+    assert "not reported" in said                       # foF2 is "No Report" in the feed
+    said.clear()
+    scene(view(state=SourceState.STALE)).render(NOW)
+    assert "not reported" not in said and "data is stale" in said
+
+
+def test_the_box_line_is_not_cut(monkeypatch):
+    said = []
+    real = H.wx.C.text
+    monkeypatch.setattr(H.wx.C, "text", lambda c, x, y, s, *a, **k: said.append(s) or real(c, x, y, s, *a, **k))
+    for size in ((960, 540), (640, 360)):
+        said.clear()
+        H.box_picture(SM.model(view(BLACKOUT), NOW), *size)
+        assert any("noise S5-S6" in s for s in said), size
+
+
 def test_without_limits_nothing_is_an_alarm():
     m = SM.model(view(BLACKOUT, limits=None), NOW)
     assert (m.k_level, m.x_level) == ("ok", "ok") and not H._alarms(m) and "no K or X-ray limit" in H.footer_text(m)
