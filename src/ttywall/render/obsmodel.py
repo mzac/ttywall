@@ -100,8 +100,6 @@ class Model:
     alpaca_down: bool = False
     sequence: Sequence_ | None = None
     frame: Frame | None = None
-    safe: bool | None = None
-    has_safety: bool = False
     alarms: tuple[tuple[str, str], ...] = ()
 
 
@@ -216,13 +214,11 @@ def build(view: Any, t: float, *, tz: str = "UTC", hour_format: str = "24h", sou
 
     alarms = sorted(((i.severity.label, text(f"{i.title}: {i.detail}" if i.detail else i.title, 48))
                      for i in view.items if i.severity.label != "ok"), key=lambda a: ORDER.index(a[0]))
-    has_safety = "safe" in f
-    safe = f.get("safe") if isinstance(f.get("safe"), bool) else None
-    if safe is True:
+    if f.get("safe") is True:
         alarms.append(("ok", "Safe to observe"))
     return Model("", age=age, mount=mount, guide=guide, tiles=tuple(_tiles(f, levels)), alpaca_down=alpaca_down,
-                 sequence=_sequence(f, elapsed, at, last, t, left), frame=_frame(f, at), safe=safe,
-                 has_safety=has_safety, alarms=tuple(alarms[:8]), **base)
+                 sequence=_sequence(f, elapsed, at, last, t, left), frame=_frame(f, at),
+                 alarms=tuple(alarms[:8]), **base)
 
 
 def _sequence(f: Any, elapsed: float, at: Any, last: float, t: float, meridian: float | None) -> Sequence_ | None:
