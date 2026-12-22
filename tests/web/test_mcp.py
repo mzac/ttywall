@@ -327,3 +327,50 @@ async def test_masked_rule_keys_survive_a_round_trip(m):
     assert "export_config" in r["error"]["message"]
     assert "s1/x/a" in await tool(m, m.admin, "export_config", {"kind": "settings", "id": "rules"})
     assert (await preview(m, "settings", "rules", [{**seen[0], "cap": "warn"}]))["confirm"]
+
+
+async def test_every_tool_runs_its_handler(m):
+    """The handlers get a stand-in for ``web.Request``: one that reads another attribute would answer 500 here."""
+    from ttywall.core import timers
+    from ttywall.plugin_api import Item, Severity, Snapshot
+    m.store.register_source("s1", 600)
+    m.store.publish("s1", Snapshot(items=[Item("s1/x/a", "disk full", Severity.CRIT)]))
+    m.settings.put_object("pages", "p1", PAGE)
+    m.ctx.controller.timers = eng = timers.TimerEngine(m.clock)
+    eng.configure("tm", timers.parse_defs("tm", {"timers": [{"id": "tea", "kind": "timer", "duration": "5m"}]}))
+    m.ctx.hub.connected = lambda _id: True
+    row, _key = m.ctx.displays.create("wall-a", actor="t")
+    m.registry.add(row.id)
+    posted = await tool(m, m.control, "post_message", {"text": "hello"})
+    args = {
+        "get_screen_text": {"page": "net"}, "acknowledge_problems": {"all": True},
+        "unacknowledge_problems": {"keys": ["s1/x/a"]},
+        "display_command": {"display": row.id, "command": "screen", "on": True},
+        "post_message": {"text": "again"}, "delete_message": {"id": posted["id"]},
+        "timer_command": {"source": "tm", "id": "tea", "action": "start"},
+        "quick_timer": {"label": "tea", "minutes": 3}, "get_config": {"kind": "page"},
+        "get_config_schema": {"what": "widgets", "name": "note"}, "export_config": {"kind": "page", "id": "p1"},
+        "preview_config_change": {"kind": "page", "id": "p1", "action": "delete"},
+        "apply_config_change": {"confirm": "mcpc_unknown"},
+    }
+    refused = {}
+    for name in mcp_tools.TOOLS:
+        r = await rpc(m, m.admin, "tools/call", {"name": name, "arguments": args.get(name, {})})
+        d = await r.json()
+        assert r.status == 200 and "result" in d, (name, d)
+        if d["result"]["isError"]:
+            refused[name] = json.loads(d["result"]["content"][0]["text"][len(mcp_tools.NOTICE):])["error"]["code"]
+    assert refused == {"apply_config_change": "no_preview"}
+    assert {t["by"] for t in (await tool(m, m.read, "list_timers"))["timers"]} == {"mcp (mcp:admin)"}
+    for kind in ("source", "dashboard", "theme", "schedule", "display"):
+        await tool(m, m.admin, "get_config", {"kind": kind})
+    assert await tool(m, m.admin, "get_config_schema", {"what": "source_types"})
+
+
+async def test_a_display_assignment_changes_only_what_it_names(m):
+    m.settings.put_object("pages", "p1", PAGE)
+    row, _key = m.ctx.displays.create("wall-a", actor="t")
+    m.settings.put_object("display_configs", row.id, {"pages": ["p1"], "lock_vt": True})
+    p = await preview(m, "display", row.id, {"lock_vt": None})
+    await tool(m, m.admin, "apply_config_change", {"confirm": p["confirm"]})
+    assert m.settings.get_object("display_configs", row.id).doc == {"pages": ["p1"]}

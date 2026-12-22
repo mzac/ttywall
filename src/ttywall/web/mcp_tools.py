@@ -601,7 +601,8 @@ _CHANGE = _schema({
     "document": {"type": ["object", "array"], "description":
                  "The whole new object. source: {type, config, enabled}; page, dashboard, theme, schedule: the object "
                  "as get_config shows it under 'doc' or 'page'; settings: the whole section (rules is a list); "
-                 "display: the assignment (dashboard, pages, theme, ...). A page box is {widget, at: [column, row, width, "
+                 "display: only the assignment settings to change (dashboard, pages, theme, ...; null resets one, the others "
+                 "stay). A page box is {widget, at: [column, row, width, "
                  "height], options} with a widget name of get_config_schema, on a 12 x 12 grid unless the page has 'grid'."}}, ("kind", "id", "action"))
 
 
