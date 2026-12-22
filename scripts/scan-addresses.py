@@ -49,7 +49,7 @@ DOMAIN_OK_SUFFIX = (
     "json-schema.org", "iana.org", "crazymax.dev", "naturalearthdata.com", "ourairports.com", "naciscdn.org",
     "llmstxt.org", "codeberg.org", "overpass-api.de", "kumi.systems", "private.coffee", "mictronics.de",
     # Public services that source plugins read (their docs pages name them); a tenant domain only as "example.".
-    "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
+    "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "weather.gc.ca", "meteoalarm.org", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
     "gatech.edu", "celestrak.org", "space-track.org",
     "usno.navy.mil",  # the reference almanac of tests/core/test_astro.py
     "fleetdm.com",

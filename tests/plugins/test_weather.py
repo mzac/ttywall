@@ -49,7 +49,7 @@ def test_schema_is_valid_and_strict():
                 {"id": "w", "type": "weather", "key": "x"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(WeatherPlugin, bad)
-    assert WeatherPlugin.api == 1 and set(WeatherPlugin.secrets) == {"location"}
+    assert WeatherPlugin.api == 1 and set(WeatherPlugin.secrets) == {"location", "alert_area"}
 
 
 async def test_metric_facts_and_request(wx):

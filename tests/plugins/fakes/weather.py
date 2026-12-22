@@ -44,6 +44,40 @@ def alert(n: int, severity: str = "Severe", status: str = "Actual") -> dict[str,
         "headline": f"Synthetic Warning {n} issued for node1 County", "effective": "2026-12-17T12:00:00+00:00"}}
 
 
+def ca_alert(n: int, *, kind: str = "warning", colour: str | None = None, status: str = "issued", box=(-1, -1, 1, 1),
+             code: str | None = None, published: str = "2026-12-17T12:00:00.000Z",
+             expires: str = "2026-12-18T12:00:00.000Z") -> dict[str, Any]:
+    """One Environment Canada feature over an invented area around (0,0)."""
+    w, s, e, nth = box
+    return {"type": "Feature", "id": f"synthetic{n}_area{n}", "geometry": {
+        "type": "Polygon", "coordinates": [[[w, s], [e, s], [e, nth], [w, nth], [w, s]]]}, "properties": {
+        "alert_code": code or f"X{n}", "alert_type": kind, "alert_name_en": f"synthetic warning {n}",
+        "alert_name_fr": f"avertissement synthetique {n}", "feature_name_en": f"Node{n} County",
+        "feature_name_fr": f"Comte Node{n}", "feature_id": f"area{n}", "risk_colour_en": colour, "status_en": status,
+        "publication_datetime": published, "expiration_datetime": expires}}
+
+
+def atom_entry(n: int, *, colour: str = "Yellow", area: str = "Node1 Valley", code: str = "XX001",
+               severity: str = "Moderate", message_type: str = "Alert", status: str = "Actual",
+               sent: str = "2026-12-17T12:00:00+00:00", expires: str = "2026-12-18T12:00:00+00:00",
+               event: str | None = None, title: str | None = None) -> str:
+    """One entry of a MeteoAlarm Atom feed for an invented area."""
+    event = event or f"synthetic event {n}"
+    title = title or f"{colour} Synthetic Warning {n} issued for Testland - {area}"
+    return f"""<entry>
+<cap:geocode><valueName>NUTS3</valueName><value>ZZ{code[-3:]}</value></cap:geocode>
+<link title="{area}" href="https://example.com?geocode=EMMA_ID:{code}" hreflang="en"/>
+<cap:areaDesc>{area}</cap:areaDesc><cap:event>{event}</cap:event><cap:sent>{sent}</cap:sent>
+<cap:expires>{expires}</cap:expires><cap:onset>2026-12-17T12:00:00+00:00</cap:onset>
+<cap:severity>{severity}</cap:severity><cap:message_type>{message_type}</cap:message_type>
+<cap:status>{status}</cap:status><title>{title}</title></entry>"""
+
+
+def atom_feed(entries: list[str]) -> str:
+    return ('<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom" '
+            'xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2"><title>synthetic</title>' + "".join(entries) + "</feed>")
+
+
 # Fixed redirect targets, one per endpoint (never built from the request, code scanning py/url-redirection). Each
 # redirects to itself, so it loops, and carries a synthetic place that must not reach an error message.
 REDIRECT_TARGETS = {
@@ -62,6 +96,12 @@ class FakeWeather(FakeBase):
         self.reason = "Latitude must be in range of -90 to 90."
         self.nws_status: int | None = None
         self.nws_raw: str | None = None
+        self.ca: list[dict[str, Any]] = []
+        self.ca_status: int | None = None
+        self.ca_raw: str | None = None
+        self.atom: list[str] = []
+        self.atom_status: int | None = None
+        self.atom_raw: str | None = None
         self.user_agents: list[str] = []
         self.air_status: int | None = None
         self.air_current: dict[str, Any] | None = None
@@ -97,4 +137,18 @@ class FakeWeather(FakeBase):
             if self.nws_raw is not None:
                 return web.Response(text=self.nws_raw, content_type="application/geo+json")
             return web.json_response({"type": "FeatureCollection", "features": self.alerts})
+        if request.path == "/collections/weather-alerts/items":
+            if self.ca_status:
+                return web.Response(status=self.ca_status)
+            if self.ca_raw is not None:
+                return web.Response(text=self.ca_raw, content_type="application/geo+json")
+            off, limit = int(q.get("offset", 0)), int(q.get("limit", 500))
+            return web.json_response({"type": "FeatureCollection", "features": self.ca[off:off + limit]})
+        if request.path.startswith("/feeds/meteoalarm-legacy-atom-"):
+            if "*/*" not in request.headers.get("Accept", ""):
+                return web.Response(status=406)  # as the real server does without it
+            if self.atom_status:
+                return web.Response(status=self.atom_status)
+            return web.Response(text=self.atom_raw if self.atom_raw is not None else atom_feed(self.atom),
+                                content_type="application/atom+xml")
         return web.json_response({"error": "not found"}, status=404)
