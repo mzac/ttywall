@@ -27,7 +27,7 @@ differ. The display client draws it like a page. One small wire addition (docs/w
 | `boids` | A flock of arrow heads (`< > ^ v`) that keep their distance, match headings and stick together; the screen wraps around. Light. |
 | `random` | One of the above, picked each time a saver starts (not the heavy ones unless `allow_heavy`). |
 
-Both use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
+All use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
 `life` is played on half-block pixels (twice the rows) on profiles whose font has them (`xterm`, patched console font); on the stock console one cell is one pixel.
 `life`, `fire`, `plasma` and `rain` change the most cells (a `life` generation every 3 ticks; the byte cap thins them). A saver needs a display of at least 40x9 characters (one row is the status line).
 
