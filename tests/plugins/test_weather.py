@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
+import aiohttp
 import jsonschema
 import pytest
 
@@ -13,6 +15,7 @@ from ttywall.render.term import LINUX_BLOCKS
 from tests.plugins.s2_helpers import Clock, scheduled, wait_state
 from ttywall.core.state import SourceState
 from ttywall.plugin_api import AuthError, Severity
+from ttywall.plugins._common import private_url
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.weather import WeatherPlugin, compass, describe
 
@@ -190,6 +193,38 @@ async def test_location_secret_never_leaks(wx, caplog):
     for part in ("12.3", "65.4", "12.35", "65.43"):
         assert part not in blob
     assert all("authorization" not in q.lower() for _, q in wx.requests)
+
+
+@pytest.mark.parametrize("path", ["/v1/forecast", "/v1/air-quality", "/alerts/active"])
+async def test_redirect_loop_does_not_leak_the_place(wx, path):
+    wx.redirect = {path}
+
+    async def run():
+        return await poll(wx, location="12.3456,65.4321", air_url=wx.url, air_quality=True, alerts="nws")
+
+    if path == "/v1/forecast":
+        with pytest.raises(ConnectionError) as e:
+            await run()
+        text = str(e.value)
+    else:  # the weather is still good; the failure is reported as text
+        snap = await run()
+        text = snap.facts["air_error" if path == "/v1/air-quality" else "alerts_error"]
+    assert "TooManyRedirects" in text
+    assert "12.3" not in text and "65.4" not in text
+
+
+async def test_connection_timeout_does_not_quote_the_url(monkeypatch):
+    """aiohttp's connect timeout names the whole URL; the helper keeps only the error type."""
+
+    async def never(self, *args, **kwargs):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(aiohttp.TCPConnector, "_create_connection", never)
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20, connect=0.05)) as s:
+        with pytest.raises(ConnectionError) as e, private_url("Open-Meteo"):
+            await s.get("http://192.0.2.1/v1/forecast", params={"latitude": "12.3456"})
+    assert type(e.value) is ConnectionError
+    assert str(e.value) == "Open-Meteo request failed (ConnectionTimeoutError)"
 
 
 async def test_location_missing_or_bad_fails_without_quoting_it(wx):

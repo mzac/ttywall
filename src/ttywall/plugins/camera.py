@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import aiohttp
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
+from ttywall.plugins._common import private_url
 import ttywall.plugins._ffmpeg as _ffmpeg
 from ttywall.plugins._camera import (CameraWidget, camera_label, check_url, describe, fill, read_limited, snapshot_loop)
 
@@ -163,14 +164,15 @@ class CameraPlugin(Plugin):
                 kw["headers"] = {"Authorization": f"Bearer {values['token']}"}
             elif mw:
                 kw["middlewares"] = mw
-            async with session.get(url, **kw) as r:
-                if r.status in (401, 403):
-                    raise AuthError("the camera rejected the login")
-                if 300 <= r.status < 400:
-                    raise ConnectionError("the camera redirected the request (redirects are not followed)")
-                if r.status != 200:
-                    raise ConnectionError(f"the camera answered HTTP {r.status}")
-                return await read_limited(r)
+            with private_url("the camera"):  # a placeholder may put the password in the URL
+                async with session.get(url, **kw) as r:
+                    if r.status in (401, 403):
+                        raise AuthError("the camera rejected the login")
+                    if 300 <= r.status < 400:
+                        raise ConnectionError("the camera redirected the request (redirects are not followed)")
+                    if r.status != 200:
+                        raise ConnectionError(f"the camera answered HTTP {r.status}")
+                    return await read_limited(r)
 
         return fetch
 

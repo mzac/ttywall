@@ -98,6 +98,27 @@ async def test_errors_redirect_size_and_unknown_camera(cam):
         await first(h, "D")
 
 
+async def test_response_error_does_not_quote_a_password_in_the_query():
+    """aiohttp's error for an unparsable answer quotes the request URL, in an encoding the scheduler does not redact."""
+
+    async def garbage(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"this is not HTTP\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(garbage, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        h = harness({"cameras": [f"Gate = http://127.0.0.1:{port}/q?pw={{password}}"]}, {"password": "p@ss w!rd"})
+        with pytest.raises(ConnectionError, match="ClientResponseError") as e:
+            await first(h, "Gate")
+        assert "ss" not in str(e.value).replace("ClientResponseError", "") and "rd" not in str(e.value)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
 @pytest.mark.parametrize("line,rule", [
     ("Gate = http://user:pw@cam.example.net/s.jpg", "credentials-in-url"),
     ("Gate = rtsp://u:p@cam.example.net/s", "credentials-in-url"),

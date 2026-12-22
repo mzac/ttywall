@@ -19,7 +19,7 @@ import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
-                                     ProblemsWidget, draw_big, notice, parse_location, spark)
+                                     ProblemsWidget, draw_big, notice, parse_location, private_url, spark)
 
 DEFAULT_URL = "https://api.open-meteo.com"
 DEFAULT_NWS_URL = "https://api.weather.gov"
@@ -174,25 +174,26 @@ class WeatherPlugin(Plugin):
         self._now = now
 
     async def _get(self, ctx: Context, what: str, url: str, params: Mapping[str, str], accept: str) -> Any:
-        async with ctx.http().get(url, params=params, headers={"User-Agent": USER_AGENT, "Accept": accept}) as r:
-            if r.status != 200:
-                reason = ""
-                if what == "Open-Meteo":
-                    try:
-                        body = await r.json(content_type=None)
-                        if isinstance(body, dict) and isinstance(body.get("reason"), str):
-                            reason = body["reason"][:100]
-                            for v in params.values():  # never echo the place (or any value we sent) into an error
-                                if len(v) > 3 and v in reason:
-                                    reason = reason.replace(v, "...")
-                            reason = ": " + reason
-                    except ValueError:
-                        pass
-                raise ConnectionError(f"{what} answered HTTP {r.status}{reason}")
-            try:
-                return await r.json(content_type=None)
-            except ValueError:
-                raise ValueError(f"{what} answered non-JSON") from None
+        with private_url(what):  # the query is the place
+            async with ctx.http().get(url, params=params, headers={"User-Agent": USER_AGENT, "Accept": accept}) as r:
+                if r.status != 200:
+                    reason = ""
+                    if what == "Open-Meteo":
+                        try:
+                            body = await r.json(content_type=None)
+                            if isinstance(body, dict) and isinstance(body.get("reason"), str):
+                                reason = body["reason"][:100]
+                                for v in params.values():  # never echo the place (or any value we sent) into an error
+                                    if len(v) > 3 and v in reason:
+                                        reason = reason.replace(v, "...")
+                                reason = ": " + reason
+                        except ValueError:
+                            pass
+                    raise ConnectionError(f"{what} answered HTTP {r.status}{reason}")
+                try:
+                    return await r.json(content_type=None)
+                except ValueError:
+                    raise ValueError(f"{what} answered non-JSON") from None
 
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config

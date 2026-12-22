@@ -44,6 +44,15 @@ def alert(n: int, severity: str = "Severe", status: str = "Actual") -> dict[str,
         "headline": f"Synthetic Warning {n} issued for node1 County", "effective": "2026-12-17T12:00:00+00:00"}}
 
 
+# Fixed redirect targets, one per endpoint (never built from the request, code scanning py/url-redirection). Each
+# redirects to itself, so it loops, and carries a synthetic place that must not reach an error message.
+REDIRECT_TARGETS = {
+    "/v1/forecast": "/v1/forecast?latitude=12.3456&longitude=65.4321",
+    "/v1/air-quality": "/v1/air-quality?latitude=12.3456&longitude=65.4321",
+    "/alerts/active": "/alerts/active?point=12.3456,65.4321",
+}
+
+
 class FakeWeather(FakeBase):
     def __init__(self) -> None:
         super().__init__()
@@ -57,10 +66,13 @@ class FakeWeather(FakeBase):
         self.air_status: int | None = None
         self.air_current: dict[str, Any] | None = None
         self.air_queries: list[dict[str, str]] = []
+        self.redirect: set[str] = set()  # paths that loop
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         self.user_agents.append(request.headers.get("User-Agent", ""))
         q = request.query
+        if request.path in self.redirect:
+            raise web.HTTPFound(REDIRECT_TARGETS[request.path])
         if request.path == "/v1/forecast":
             if self.status_override:
                 return web.json_response({"error": True, "reason": self.reason},
