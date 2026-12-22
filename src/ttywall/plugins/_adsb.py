@@ -33,7 +33,8 @@ EARTH_KM = 6371.0088
 STRIDE = 10
 ALT_GROUND = -1
 ALT_UNKNOWN = -9999
-F_NOPOS, F_GROUND, F_MIL, F_INT, F_EMERG, F_STALE = 1, 2, 4, 8, 16, 32
+F_NOPOS, F_GROUND, F_MIL, F_INT, F_EMERG, F_STALE, F_WATCH = 1, 2, 4, 8, 16, 32, 64
+C_ACCENT = 13  # theme role accent (bright magenta): aircraft on the watch list
 STALE_POSITION_S = 15.0
 EMERGENCY_SQUAWKS = {7500: "hijack", 7600: "radio failure", 7700: "emergency"}
 EMERGENCY_CODES = {"general", "minfuel", "nordo", "unlawful", "downed"}  # ``emergency`` values of aircraft.json
@@ -172,6 +173,10 @@ class Aircraft:
         return bool(self.flags & F_STALE)
 
     @property
+    def watched(self) -> bool:
+        return bool(self.flags & F_WATCH)
+
+    @property
     def callsign(self) -> str:
         return self.flight or self.hex
 
@@ -275,6 +280,8 @@ def plain_data(a: Aircraft, units: str) -> str:
 def aircraft_fg(a: Aircraft) -> int:
     if a.emergency:
         return C_RED
+    if a.watched:
+        return C_ACCENT
     if a.ground:
         return C_CYAN
     return C_DIM if a.stale else C_WHITE
@@ -288,14 +295,17 @@ def _opt_num(v: Any) -> float | None:
 
 
 def filtered(view: SourceView, o: Mapping[str, Any]) -> list[Aircraft]:
-    """The aircraft a widget shows: ``hide_ground``, ``max_range``, ``min_altitude`` and ``max_altitude`` (display
-    units) applied."""
+    """The aircraft a widget shows: ``hide_ground``, ``max_range``, ``min_altitude``, ``max_altitude`` (display
+    units) and ``only`` (``watch``: on the source's watch list, ``military``: the decoder's military flag) applied."""
     units = str(view.facts.get("units") or "aviation")
     mr = _opt_num(o.get("max_range"))
     lo, hi = _opt_num(o.get("min_altitude")), _opt_num(o.get("max_altitude"))
     k = 1.0 if aviation(units) else 1 / FT_M  # option altitude -> ft
     out = []
+    only = o.get("only")
     for a in decode(view.facts):
+        if (only == "watch" and not a.watched) or (only == "military" and not a.flags & F_MIL):
+            continue
         if o.get("hide_ground") and a.ground:
             continue
         if mr and (not a.has_pos or a.dist_km > from_dist(mr, units)):
@@ -359,7 +369,7 @@ def draw_list(canvas: Canvas, view: SourceView, o: Mapping[str, Any]) -> None:
 class ListWidget:
     """Nearby aircraft as a table, nearest first: flight, altitude (flight level above 18000 ft), distance, bearing,
     speed, type, squawk; columns drop when narrow. Options: ``sort``, ``max`` (rows), ``hide_ground``, ``max_range``,
-    ``min_altitude``, ``max_altitude`` (display units)."""
+    ``min_altitude``, ``max_altitude`` (display units), ``only`` (``watch`` | ``military``)."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "sort": {"enum": list(SORTS), "default": "distance", "title": "Sort by"},
@@ -367,7 +377,9 @@ class ListWidget:
         "hide_ground": {"type": "boolean", "default": False, "title": "Hide aircraft on the ground"},
         "max_range": {"type": "number", "minimum": 0, "title": "Only within (nm or km)"},
         "min_altitude": {"type": "number", "title": "Only above (ft or m)"},
-        "max_altitude": {"type": "number", "title": "Only below (ft or m)"}}}
+        "max_altitude": {"type": "number", "title": "Only below (ft or m)"},
+        "only": {"enum": ["watch", "military"], "title": "Only aircraft",
+                 "description": "watch: on the source's watch list; military: the decoder's military flag"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})

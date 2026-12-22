@@ -196,6 +196,7 @@ longitude 0 and made-up callsigns, hexes and registrations.
 | `trail_points` | integer | `6` | **Trail length.** Points kept per aircraft for the radar trails (0 = none) |
 | `trail_step` | number | `10` | **Trail point every.** (s) |
 | `alert_range` | number |  | **Emergencies only within.** nm or km; 0 or empty = any distance (needs a position) *Advanced.* |
+| `watch` | list of text |  | **Watch list.** One entry per line: an ICAO hex (e.g. a00001), a callsign or registration pattern with * and ? (TST*), an aircraft type code (B738), or the words military or interesting (decoder database flags). hex:, flight:, reg: and type: prefixes limit an entry to one field. A match is an item, severity 'watch' (info by default) |
 | `min_message_rate` | number |  | **Warn below messages per second.** 0 = off (an empty sky at night is normal) *Advanced.* |
 | `quiet_after` | integer |  | **Warn when no aircraft for.** Seconds; 0 = off (s) *Advanced.* |
 | `range_hold` | integer | `60` | **Auto range changes after.** Seconds the radar's auto range must want another step before it changes (s) *Advanced.* |
@@ -209,6 +210,7 @@ longitude 0 and made-up callsigns, hexes and registrations.
 | `severity.feeder_down` | `ok` / `info` / `warn` / `crit` | `"warn"` | **feeder down.** |
 | `severity.low_rate` | `ok` / `info` / `warn` / `crit` | `"warn"` | **low rate.** |
 | `severity.receiver_fault` | `ok` / `info` / `warn` / `crit` | `"warn"` | **receiver fault.** |
+| `severity.watch` | `ok` / `info` / `warn` / `crit` | `"info"` | **watch.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -230,6 +232,7 @@ Use `ca_file` or `fingerprint` for a decoder behind an internal certificate auth
 | Message rate below `min_message_rate` (off by default) | `receiver/feed` | warn (`low_rate`) |
 | No aircraft for `quiet_after` seconds (off by default: an empty sky at night is normal) | `receiver/feed` | warn (`low_rate`) |
 | Squawk 7500, 7600 or 7700, or the decoder's `emergency` field set (general, minfuel, nordo, unlawful, downed), within `alert_range` if set | `emergency/<hex>`; disappears (and so resolves) with the aircraft | warn (`emergency`) |
+| An aircraft in view matching a `watch` entry (hex, callsign or registration pattern with `*`/`?`, type code, `military`, `interesting`; `hex:`/`flight:`/`reg:`/`type:` limit an entry to one field) | `watch/<hex>`; disappears (and so resolves) with the aircraft | info (`watch`) |
 | FR24 feeder reachable but `feed_status` is not `connected`, or `monitor.json` not readable | `feeder/fr24` | warn (`feeder_down`) |
 | `aircraft.json` whose own `now` has not advanced for `stale_after` seconds (a stopped decoder) | the source fails: the usual `unknown` problem; the last data stays on screen with its age | unknown |
 | Decoder not reachable, HTTP error, not JSON, no `now` | the source is `failed` | unknown |
@@ -241,7 +244,7 @@ something nobody in the house can act on. Set `severity: {emergency: crit}` if y
 
 | Widget | Shows |
 |---|---|
-| `list` | A table, nearest first: FLIGHT, ALT (flight level from 18000 ft, `GND` on the ground, `^` or `v` while climbing or descending), DIST, BRG, SPD, TYPE (from the decoder or the aircraft database), SQWK; low-priority columns drop when narrow, `+N more` at the end. Positions older than 15 s are dim, emergencies red. Options: `sort` (`distance`, `altitude`, `callsign`, `speed`), `max`, `hide_ground`, `max_range`, `min_altitude`, `max_altitude` (display units) |
+| `list` | A table, nearest first: FLIGHT, ALT (flight level from 18000 ft, `GND` on the ground, `^` or `v` while climbing or descending), DIST, BRG, SPD, TYPE (from the decoder or the aircraft database), SQWK; low-priority columns drop when narrow, `+N more` at the end. Positions older than 15 s are dim, emergencies red, aircraft on the `watch` list in the accent colour (magenta; the text radar's labels too). Options: `sort` (`distance`, `altitude`, `callsign`, `speed`), `max`, `hide_ground`, `max_range`, `min_altitude`, `max_altitude` (display units), `only` (`watch`: only aircraft on the watch list, `military`: only those the decoder's database flags as military) |
 | `radar` | The radar scope, see below. Falls back to the compact list below 30x12 cells |
 | `stats` | Tiles: aircraft and the number with a position (with a sparkline), farthest now and today, messages per second (with a sparkline), strongest signal, the FR24 feeder. Renders from 40x8 |
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import fnmatch
 import json
 import math
 import re
@@ -23,7 +24,7 @@ import aiohttp
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, SizeHints, Snapshot
 from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EMERGENCY_SQUAWKS, F_EMERG, F_GROUND, F_INT,
-                                   F_MIL, F_NOPOS, F_STALE, FT_M, MAX_AIRCRAFT, NM_KM, STALE_POSITION_S, AutoRange,
+                                   F_MIL, F_NOPOS, F_STALE, F_WATCH, FT_M, MAX_AIRCRAFT, NM_KM, STALE_POSITION_S, AutoRange,
                                    ListWidget, StatsWidget, fmt_dist, dist_unit, from_dist, offset_km, polar_km,
                                    range_steps_km, remember_home)
 from ttywall.plugins._adsb_scope import RadarWidget
@@ -33,7 +34,8 @@ from ttywall.plugins._fr24 import Digest, parse_flights_js, parse_status
 from ttywall.plugins._sbs import SbsTable
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
-SEVERITY_DEFAULTS = {"emergency": "warn", "feeder_down": "warn", "low_rate": "warn", "receiver_fault": "warn"}
+SEVERITY_DEFAULTS = {"emergency": "warn", "feeder_down": "warn", "low_rate": "warn", "receiver_fault": "warn",
+                    "watch": "info"}
 STATUS_EVERY = 60.0  # the FR24 box's status page is polled slowly
 STATS_EVERY = 10.0
 SBS_PORT = 30003
@@ -63,6 +65,38 @@ def clean(v: Any, n: int) -> str:
     if not isinstance(v, str):
         return ""
     return "".join(c for c in v if "!" <= c <= "~")[:n]
+
+
+def watch_rules(cfg: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """The ``watch`` entries as (field, lower-case pattern); field ``any`` matches hex, callsign, registration or
+    type, ``flag`` the decoder's ``military`` / ``interesting`` database flags."""
+    rules: list[tuple[str, str]] = []
+    for raw in cfg.get("watch") or ():
+        e = clean(str(raw), 24).strip().lower()
+        if not e:
+            continue
+        field, _, pat = e.partition(":")
+        if field not in ("hex", "flight", "reg", "type") or not pat:
+            field, pat = ("flag" if e in ("military", "interesting") else "any"), e
+        rules.append((field, pat))
+    return rules
+
+
+def watch_hit(rules: list[tuple[str, str]], r: Mapping[str, Any]) -> str:
+    """The first pattern of ``rules`` that aircraft record ``r`` matches, else ""."""
+    if not rules:
+        return ""
+    vals = {"hex": r["hex"], "flight": r["flight"].lower(), "reg": r["reg"].lower(), "type": r["type"].lower()}
+    for field, pat in rules:
+        if field == "flag":
+            ok = r["mil"] if pat == "military" else r["int"]
+        elif field == "any":
+            ok = any(v and fnmatch.fnmatchcase(v, pat) for v in vals.values())
+        else:
+            ok = bool(vals[field]) and fnmatch.fnmatchcase(vals[field], pat)
+        if ok:
+            return pat
+    return ""
 
 
 class AdsbPlugin(Plugin):
@@ -134,6 +168,14 @@ class AdsbPlugin(Plugin):
             "alert_range": {"type": "number", "minimum": 0, "title": "Emergencies only within",
                             "description": "nm or km; 0 or empty = any distance (needs a position)",
                             "x-ttywall": {"order": 8, "advanced": True}},
+            "watch": {"type": "array", "items": {"type": "string", "maxLength": 24}, "maxItems": 50,
+                      "title": "Watch list",
+                      "description": "One entry per line: an ICAO hex (e.g. a00001), a callsign or registration "
+                                     "pattern with * and ? (TST*), an aircraft type code (B738), or the words "
+                                     "military or interesting (decoder database flags). hex:, flight:, reg: and "
+                                     "type: prefixes limit an entry to one field. A match is an item, severity "
+                                     "'watch' (info by default)",
+                      "x-ttywall": {"order": 8.5}},
             "min_message_rate": {"type": "number", "minimum": 0, "title": "Warn below messages per second",
                                  "description": "0 = off (an empty sky at night is normal)",
                                  "x-ttywall": {"order": 9, "advanced": True}},
@@ -403,6 +445,7 @@ class AdsbPlugin(Plugin):
             facts["satellites"] = sats
         items = [self._feed_item(cfg, sev, now, recs, units)]
         items += self._emergencies(cfg, sev, recs, units)
+        items += self._watch(cfg, sev, recs, units)
         items += self._fr24_items(cfg, sev, st, temp)
         return Snapshot(items=tuple(items), facts=facts)
 
@@ -588,6 +631,7 @@ class AdsbPlugin(Plugin):
             facts["no_home"] = True
         items = [self._feed_item(cfg, sev, now, recs, units)]
         items += self._emergencies(cfg, sev, recs, units)
+        items += self._watch(cfg, sev, recs, units)
         if fr24:
             if "feeding" in st:
                 facts["feeding"] = "YES" if st["feeding"] else "NO"
@@ -673,6 +717,7 @@ class AdsbPlugin(Plugin):
         facts = self._facts(cfg, units, now, recs, msgs)
         items = [self._feed_item(cfg, sev, now, recs, units)]
         items += self._emergencies(cfg, sev, recs, units)
+        items += self._watch(cfg, sev, recs, units)
         fr = await self._fr24(ctx, sev)
         if fr is not None:
             items.append(fr)
@@ -752,6 +797,7 @@ class AdsbPlugin(Plugin):
         dists = []
         rssis = []
         db = self._db
+        watch = watch_rules(cfg)
         for i, r in enumerate(recs):
             if db is not None and not (r["type"] and r["reg"]):  # what the receiver reports wins over the database
                 hit = db.lookup(r["hex"])
@@ -762,6 +808,8 @@ class AdsbPlugin(Plugin):
                 | (F_INT if r["int"] else 0) | (F_STALE if r["pos"] is not None and r["age"] > STALE_POSITION_S else 0)
             if r["sq"] in EMERGENCY_SQUAWKS or r["emerg"]:
                 flags |= F_EMERG
+            if watch_hit(watch, r):  # after the database lookup: type and registration from it count too
+                flags |= F_WATCH
             r["flags"] = flags
             tracks += [round(e, 2), round(n, 2), r["alt"], -1 if r["gs"] is None else round(r["gs"]),
                        -1 if r["trk"] is None else round(r["trk"]), round(r["vs"]), r["sq"], round(r["age"], 1), flags,
@@ -844,6 +892,27 @@ class AdsbPlugin(Plugin):
                 detail += f", {fmt_dist(d, units)} {dist_unit(units)} away"
             out.append(Item(f"emergency/{r['hex']}", f"emergency {r['flight'] or r['hex']}",
                             Severity.parse(sev["emergency"]), detail, labels={"kind": "adsb"}))
+        return out
+
+    @staticmethod
+    def _watch(cfg: Mapping[str, Any], sev: Mapping[str, str], recs: list[dict[str, Any]], units: str) -> list[Item]:
+        """Aircraft matching a ``watch`` entry; the item goes with the aircraft, which resolves it."""
+        rules = watch_rules(cfg)
+        if not rules:
+            return []
+        out = []
+        for r in recs:
+            hit = watch_hit(rules, r)
+            if not hit:
+                continue
+            d = math.hypot(*r["pos"]) if r["pos"] else None
+            detail = f"on the watch list ({hit})"
+            if r["type"]:
+                detail += f", {r['type']}"
+            if d is not None:
+                detail += f", {fmt_dist(d, units)} {dist_unit(units)} away"
+            out.append(Item(f"watch/{r['hex']}", f"watch {r['flight'] or r['reg'] or r['hex']}",
+                            Severity.parse(sev["watch"]), detail, labels={"kind": "adsb"}))
         return out
 
     async def _fr24(self, ctx: Context, sev: Mapping[str, str]) -> Item | None:
