@@ -151,6 +151,21 @@ _HEADER = {
     },
 }
 
+# #11: one cell of a dashboard's KPI strip: a value spec of the core ``value`` widget (render/valuewidget.py)
+_KPI_CELL = {
+    "type": "object", "additionalProperties": False, "required": ["source"],
+    "anyOf": [{"required": ["fact"]}, {"required": ["item"]}],
+    "properties": {
+        "source": {"type": "string", "minLength": 1}, "label": {"type": "string", "maxLength": 24},
+        "fact": {"type": "string"}, "item": {"type": "string"}, "unit": {"type": "string", "maxLength": 8},
+        "digits": {"type": "integer", "minimum": 0, "maximum": 6}, "format": {"enum": ["plain", "compact"]},
+        "trend": {"type": "boolean"},
+        "thresholds": {"type": "object", "additionalProperties": False,
+                       "properties": {"warn": {"type": "number"}, "crit": {"type": "number"},
+                                      "direction": {"enum": ["above", "below"]}}},
+    },
+}
+
 CONFIG_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -326,6 +341,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "keys": _KEYS_SCHEMA,
                     "goto_key": _GOTO_KEY_SCHEMA,
                     "header": {"$ref": "#/$defs/header"},  # #11: header clock overrides of this dashboard
+                    "kpi": {"type": "array", "maxItems": 8, "items": _KPI_CELL},  # #11: KPI header strip fed by facts
                 },
             },
         },

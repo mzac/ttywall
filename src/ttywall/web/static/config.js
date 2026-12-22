@@ -1614,7 +1614,7 @@
     function delObj(kind, o) {
       ask('Delete ' + o.id, 'Delete ' + o.id + '?', 'Delete', function () { return api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err); });
     }
-    var dashKeys = null;
+    var dashKeys = null, dashKpi = null;  // dashKpi: the KPI strip (#11) has no form yet: kept as it is on save
     function renderDashPages() {
       var tb = $('dash-pages').querySelector('tbody'); tb.textContent = '';
       dashPages.forEach(function (p, i) {
@@ -1641,7 +1641,7 @@
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
       $('dash-goto').value = d.goto_key || ''; dashGotoWarn();
-      hdrFill('dash', d.header);
+      hdrFill('dash', d.header); dashKpi = d.kpi || null;
       dashKeys = KeyTable($('dash-keys'), d.keys, { pages: function () { return dashPages.map(function (p) { return p.name; }); },
         dashboards: layout.dashboards.map(function (x) { return x.id; }) });
       $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
@@ -1666,6 +1666,7 @@
       try { var keys = dashKeys && dashKeys.get(); if (keys) doc.keys = keys; } catch (e) { return err(e); }
       if ($('dash-goto').value.trim()) doc.goto_key = $('dash-goto').value.trim();
       var hd = hdrGet('dash'); if (Object.keys(hd).length) doc.header = hd;
+      if (dashKpi && dashKpi.length) doc.kpi = dashKpi;
       if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
       if ($('dash-theme').value) doc.theme = $('dash-theme').value;
       if ($('dash-ss').value) doc.screensaver = $('dash-ss').value;

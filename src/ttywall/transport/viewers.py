@@ -921,6 +921,7 @@ class ViewerRegistry:
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 hdr = dash.effective_header(self.config, dstate, v.display_id)
+                dash_kpi = (lambda d: d.kpi if d else ())(dash.effective_dashboard(self.config, dstate, v.display_id))
                 info = HeaderInfo(
                     display_id=v.display_id,
                     page_name=v.page,
@@ -933,6 +934,7 @@ class ViewerRegistry:
                     header_date=hdr["date"],
                     header_seconds=hdr["seconds"],
                     header_spinner=hdr["spinner"],
+                    kpi=dash_kpi,
                     connected_since=v.connected_since or None,
                     screen_on=v.screen_on,
                     rotating=v.rotating,
@@ -952,7 +954,10 @@ class ViewerRegistry:
                     self._gfx_stop(v)
                     v.last_grid = None
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
-                stamp = self.store.page_stamp(self._page_sources(v.page))  # read before the render: a change made
+                srcs = self._page_sources(v.page)
+                if srcs is not None and dash_kpi:  # the KPI strip (#11) reads its cells' sources too
+                    srcs = srcs | {str(c.get("source") or "") for c in dash_kpi}
+                stamp = self.store.page_stamp(srcs)  # read before the render: a change made
                 # while drawing (an expiry) only costs one more render
                 jit = jitter_offset(now) if self._jitter_on(v.display_id) and penv is None else (0, 0)
                 key = key + (jit,)  # a new hour moves the picture: one more render

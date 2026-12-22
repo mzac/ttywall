@@ -56,5 +56,17 @@ From a shell: `ttywall config import examples/dashboards/sources.yaml`, then
       end: "07:00"
       set: {dashboard: example-quiet, flash: false}
   ```
+- A dashboard can show a KPI strip: one row under the header with up to eight values from any source's facts or
+  items, coloured by their thresholds (the options of the core `value` widget). It shows only when the page keeps
+  six rows below it; a narrow screen shows the first cells that get ten columns each. There is no form for it yet:
+  set it in YAML and import it (the dashboard editor keeps it when you save). For example:
+
+  ```yaml
+  dashboards:
+    example-overview:
+      kpi:
+        - {source: glances, fact: mem, label: mem, unit: "%", thresholds: {warn: 80, crit: 95}}
+        - {source: glances, fact: cpu, label: cpu, unit: "%", trend: true}
+  ```
 - `tests/test_example_dashboards.py` imports every file and renders every page, so the examples stay valid when
   widgets or options change.
