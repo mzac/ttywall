@@ -1,4 +1,5 @@
-"""Shared part of the direct energy sources (``fronius``, ``shelly_em``): the same facts as the ``energy`` source.
+"""Shared part of the direct energy sources (``enphase``, ``fronius``, ``p1``, ``shelly_em``,
+``victron``): the same facts as the ``energy`` source.
 
 A direct source reads one local, read-only API and publishes ``pv_w``, ``load_w``, ``grid_w`` (positive = import),
 ``battery_w`` (positive = charging), ``battery_pct``, ``*_today_kwh`` and the sparkline series ``*_spark`` (kept in

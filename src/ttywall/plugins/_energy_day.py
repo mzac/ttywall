@@ -1,4 +1,5 @@
-"""The day's power history of the energy sources (``energy``, ``enphase``, ``fronius``, ``shelly_em``; #743).
+"""The day's power history of the energy sources (``energy``, ``enphase``, ``fronius``, ``p1``, ``shelly_em``,
+``victron``; #743).
 
 Means of 5 minutes of solar, house, grid and battery power (W), kept for today and yesterday and saved in the runtime
 state, so a restart does not empty the curve. Buckets are counted on the epoch, not on the wall clock: midnight, the
@@ -35,6 +36,13 @@ class DayRecorder:
         self._since: float | None = None
         self._saved = -1e18
         self._series: tuple[Series, ...] = ()
+        self.extra: dict[str, Any] = {}          # the plugin's own saved values (there is one state per source)
+
+    def load(self, ctx: Context) -> None:
+        """Restore the saved state once; call it before reading or changing ``extra``."""
+        if self._rows is None:
+            self._restore(ctx.load_state())
+            self._series = self._build()
 
     def _restore(self, saved: Any) -> None:
         """Every field is checked: a bad row is skipped (a lost history starts empty)."""
@@ -46,6 +54,8 @@ class DayRecorder:
             if isinstance(r, list) and len(r) == 1 + len(KEYS) and isinstance(r[0], int):
                 self._rows[r[0]] = [_num(v) for v in r[1:]]
         self._since = _num(saved.get("since"))
+        if isinstance(saved.get("extra"), dict):
+            self.extra = saved["extra"]
 
     def _add(self, t: float, values: list[float | None]) -> bool:
         """Put the values into the bucket of ``t``; True when a new bucket began."""
@@ -79,9 +89,7 @@ class DayRecorder:
 
     def attach(self, ctx: Context, snap: Snapshot, kind: str) -> Snapshot:
         """Record the current power values of ``snap`` (only of current data) and return it with the history."""
-        if self._rows is None:
-            self._restore(ctx.load_state())
-            self._series = self._build()
+        self.load(ctx)
         facts = dict(snap.facts)
         if facts.get("has_data"):
             facts["source_type"] = kind
@@ -101,7 +109,7 @@ class DayRecorder:
                 self._series = self._build()
                 if new or changed or abs(t - self._saved) >= SAVE_EVERY:
                     self._saved = t
-                    ctx.save_state({"v": 1, "since": self._since,
+                    ctx.save_state({"v": 1, "since": self._since, **({"extra": self.extra} if self.extra else {}),
                                     "rows": [[i, *r] for i, r in sorted(self._rows.items())]})  # type: ignore[union-attr]
             if ok == 0 and self._since is not None:
                 facts["outage_since"] = round(self._since)
