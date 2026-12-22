@@ -10,12 +10,13 @@ import jsonschema
 import pytest
 
 from tests.plugins.fakes.zabbix import FakeZabbix
-from tests.plugins.harness import Harness, check_golden, view_of
+from tests.plugins.harness import Harness, check_golden, render, view_of
 from tests.plugins.s2_helpers import Clock, scheduled, wait_state
 from ttywall.core.state import SourceState
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.zabbix import ALLOWED_METHODS, ZabbixPlugin
+from ttywall.render.term import LINUX
 
 TOKEN = "synthetic-zbx-token-0001"
 CLOCK = 1797500000
@@ -59,7 +60,8 @@ def test_schema_is_valid_and_strict():
 def test_allow_list_has_no_write_method():
     assert not [m for m in ALLOWED_METHODS if m.endswith((".acknowledge", ".update", ".delete", ".create", ".logout"))]
     assert {m for m in ALLOWED_METHODS if m != "user.login"} <= {"apiinfo.version", "problem.get", "trigger.get",
-                                                                  "host.get", "hostgroup.get"}
+                                                                  "host.get", "hostgroup.get",
+                                                                  "maintenance.get"}
 
 
 async def test_write_method_is_refused_before_any_request(zbx):
@@ -288,3 +290,33 @@ async def test_widgets_survive_tiny_empty_and_stale_views(zbx):
         for w in ZabbixPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_maintenance_details(zbx):
+    zbx.host("10002").update(maintenance_status="1", maintenanceid="77", active_available="2")
+    zbx.maintenances = [{"maintenanceid": "77", "name": "Patch night", "active_till": str(int(NOW) + 7200)}]
+    snap = await poll(zbx)  # off by default: no extra request, no names
+    assert "maintenance.get" not in zbx.methods and "maintenances" not in snap.facts
+    snap = await poll(zbx, maintenance_details=True)
+    assert snap.facts["maintenances"] == [{"name": "Patch night", "hosts": 1, "until": int(NOW) + 7200}]
+    item = by_key(snap)["host/10002"]
+    assert item.detail.endswith("(maintenance: Patch night)") and item.labels["maintenance"] == "Patch night"
+    text = render(ZabbixPlugin.widgets["hosts"]({}), view_of(snap, now=NOW), 80, 16, LINUX)
+    assert "Patch night" in text and "ends in 2h" in text and "none" in text
+    zbx.no_maintenance_right = True  # a role without the method: the names are left out, the source stays up
+    snap = await poll(zbx, maintenance_details=True)
+    assert "maintenances" not in snap.facts and snap.facts["hosts_maintenance"] == 1
+    assert zbx.violations == []
+
+
+async def test_refused_maintenance_get_keeps_the_login_and_waits(zbx):
+    zbx.host("10002").update(maintenance_status="1", maintenanceid="77")
+    zbx.no_maintenance_right = True
+    h = Harness(ZabbixPlugin(now=lambda: NOW), {"url": zbx.url, "username": "viewer", "maintenance_details": True},
+                {"password": zbx.password})
+    try:
+        for _ in range(3):
+            await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert zbx.methods.count("user.login") == 1 and zbx.methods.count("maintenance.get") == 1

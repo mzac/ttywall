@@ -3,7 +3,7 @@
 Shows active Zabbix problems and the availability of monitored hosts on a ttywall screen. It uses the Zabbix
 JSON-RPC API (Zabbix 6.4 or later, 7.x included). Read-only: Zabbix defines every API call as a `POST` to
 `api_jsonrpc.php`, so the plugin sends `POST`s, but only methods from a fixed allow-list: `problem.get`,
-`trigger.get`, `host.get`, `hostgroup.get`, `apiinfo.version` and, only when a password is used instead of an API
+`trigger.get`, `host.get`, `hostgroup.get`, `apiinfo.version`, `maintenance.get` (only with `maintenance_details`) and, only when a password is used instead of an API
 token, `user.login`. Any other method (`event.acknowledge`, `*.update`, `user.logout`, ...) is refused inside the
 plugin before a request is made. ttywall never acknowledges or closes a problem in Zabbix; it shows that someone did.
 
@@ -27,6 +27,7 @@ expire and be revoked on its own).
 | `min_severity` | `not_classified` / `information` / `warning` / `average` / `high` / `disaster` | `"not_classified"` | **Minimum severity.** Zabbix severities below this are not shown |
 | `suppressed` | `ack` / `show` / `hide` | `"ack"` | **Maintenance / suppressed.** Problems suppressed by a maintenance: ack = shown as acknowledged (no flashing), show = like any other, hide = left out |
 | `hosts` | boolean | `true` | **Read hosts.** Ask host.get for the availability summary (one extra request) *Advanced.* |
+| `maintenance_details` | boolean | `false` | **Maintenance details.** Name and end of the maintenances that hosts are in (maintenance.get, only when a host is in one; needs Read hosts) *Advanced.* |
 | `limit` | integer | `200` | **Problem limit.** At most this many problems per poll, newest first *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each Zabbix severity (and an unavailable host) means here *Advanced.* |
 | `severity.not_classified` | `ok` / `info` / `warn` / `crit` | `"info"` | **not classified.** |
@@ -67,6 +68,13 @@ counted (`hosts`, `hosts_unavailable`, `hosts_maintenance`). Item keys: `problem
 `disaster`), `problems_truncated` (true when `limit` was reached, so there may be more) and the host counts. At most
 200 unavailable hosts become items; `hosts_unavailable` counts all of them.
 
+With `maintenance_details: true` (off by default) the plugin also asks `maintenance.get` for the maintenances that
+monitored hosts are in: the `hosts` widget lists each by name with the number of hosts and when it ends, an
+unavailable host names its maintenance, and the fact `maintenances` (`name`, `hosts`, `until` in epoch seconds, at
+most 20) carries them. The end is the maintenance's "active till": for a recurring maintenance that is the end of its
+whole active period, not of the current window. A user whose role may not call `maintenance.get` sees the host count
+only; the source stays up (the call is tried again an hour later).
+
 Filters: `host_groups` (names with `*` globs; hosts and problems both follow it; a pattern that matches no group fails
 the source with a clear message instead of showing everything), `tags` (a problem needs to match any line) and
 `min_severity`. At most `limit` problems (default 200, newest first) are read per poll. Text from Zabbix is
@@ -82,7 +90,7 @@ untrusted: only printable characters reach the screen.
 ## Request rate
 
 Per poll, sequentially, every 60 seconds by default: `problem.get`, `trigger.get` (only when there are problems, to
-get the host names), `host.get` (unless `hosts: false`) and `hostgroup.get` (only with `host_groups`). With a
+get the host names), `host.get` (unless `hosts: false`), `maintenance.get` (only with `maintenance_details`, when a host is in maintenance) and `hostgroup.get` (only with `host_groups`). With a
 password instead of a token one `user.login` on the first poll; when Zabbix has ended that session the request is
 repeated once after a new `user.login` (the plugin never sends `user.logout`, so its session ends when Zabbix expires
 it). An answer larger than 16 MiB fails the source. `Test` asks

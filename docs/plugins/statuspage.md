@@ -1,15 +1,37 @@
 # Status pages plugin (`statuspage`)
 
-Shows the status of the SaaS you depend on (a code host, a CDN, your ISP, a DNS provider) from their public
-**Atlassian Statuspage** (`GET <page>/api/v2/summary.json`), the format most vendors publish. One instance lists
-several pages. Read-only; the pages are public, so there are no credentials.
+Shows the status of the SaaS you depend on (a code host, a CDN, your ISP, a DNS provider) from their public status
+pages: **Atlassian Statuspage** (the format most vendors publish), **instatus**, **Better Stack**, **status.io** and
+**RSS/Atom** feeds. One instance lists several pages. Read-only; the pages are public, so there are no credentials.
 
 Polling is polite: one request per page and poll, never more often than once a minute (a shorter `interval` is
 raised to 60 seconds), and the plugin revalidates with the page's `ETag` (`If-None-Match`), so an unchanged page
 costs a `304` without a body.
 
-Not built (the format differs): instatus, Better Stack, status.io and RSS/Atom feeds. Pages that are not an
-Atlassian Statuspage are reported as "not an Atlassian Statuspage".
+## Which address to give
+
+| Page | Address | What is read |
+|---|---|---|
+| Atlassian Statuspage | `https://status.example.com` | `<page>/api/v2/summary.json` |
+| instatus | `https://status.example.com` (or `.../summary.json`) | `<page>/summary.json` |
+| Better Stack | `https://status.example.com` (or `.../index.json`) | `<page>/index.json` |
+| status.io | `https://api.status.io/1.0/status/<status page id>` (the public status API of the page) | that address |
+| Anything with a feed | the feed address, e.g. `https://status.example.com/history.rss` | that address |
+
+For a plain page address the Atlassian summary is asked first. If it is not there (`404`/`410`, or an answer that is
+none of these formats), `summary.json` (instatus), `index.json` (Better Stack) and, when the address has a path, the
+address itself (a feed such as `<page>/feed`) are tried once; the one that answers is kept until it stops answering.
+A server error (`5xx`) is not a reason to look elsewhere. A status.io page's own address does not work, only its API
+address (the id is in the page's source).
+
+These formats are read from their public JSON as documented by the vendors; they were built against synthetic
+examples and have not been checked against every live page.
+
+| Format | Notes |
+|---|---|
+| instatus | No component list: each active incident is an item `page/incident title` (impact major = `major`, partial or minor = `partial`, degraded = `degraded`), and `components` matches incident titles. A page that says it has issues and lists none shows one `has issues` item |
+| Better Stack | Resources are components (`downtime` = `major`, `not_monitored` left out); unresolved reports give the incident titles; maintenance reports give maintenance |
+| status.io | Components and their status codes (partial disruption and security event = `partial`, service disruption = `major`), incidents, active and upcoming maintenance |
 
 ## The account to create
 
@@ -20,7 +42,7 @@ None. Use `ca_file` or `fingerprint` only for a page behind an internal certific
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `pages` * | list of rows |  | **Status pages.** A name and the address of an Atlassian Statuspage or of an RSS/Atom status feed (.rss, .atom, .xml); the name is optional (default: the host). In a file, 'Name / https://status.example.com' also works |
+| `pages` * | list of rows |  | **Status pages.** A name and the address of a status page (Atlassian Statuspage, instatus, Better Stack), of status.io's API (https://api.status.io/1.0/status/<id>) or of an RSS/Atom status feed; the name is optional (default: the host). In a file, 'Name / https://status.example.com' also works |
 | `components` | list of text |  | **Components.** Only components with these names (patterns with * allowed, any page); empty: all |
 | `severity` | group |  | **Severity mapping.** What each component state means here *Advanced.* |
 | `severity.degraded` | `ok` / `info` / `warn` / `crit` | `"warn"` | **degraded performance.** |
@@ -63,7 +85,7 @@ not resolved (the first status word in the text decides: Resolved/Completed agai
 Monitoring/Update; no word counts as unresolved) becomes a warn item; the page is `degraded` while one exists.
 The title decides only when the text has no status word; an entry without a date counts as recent. Feeds carry no
 components, so the `components` filter matches the entry title. A feed with a DOCTYPE or entity
-declaration is refused. instatus, Better Stack and status.io JSON are not read yet.
+declaration is refused.
 
 ## Widgets
 
@@ -77,4 +99,5 @@ Text from the status pages is untrusted: it is shortened and only printable char
 
 ## Request rate
 
-One `GET` per page and poll, every 120 seconds by default (minimum 60), `304` when nothing changed.
+One `GET` per page and poll, every 120 seconds by default (minimum 60), `304` when nothing changed. Looking for the
+format of a page costs up to three more requests, once (at every poll while none of the addresses can be read).
