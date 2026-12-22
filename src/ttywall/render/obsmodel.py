@@ -309,7 +309,8 @@ def _tiles(f: Any, levels: dict[str, str]) -> list[Tile]:
             else:
                 value = text(f.get(f"{p}.state"), 12).capitalize() or "-"
             out.append(Tile(base, label, value, sub, level, good))
-    names, values, binary = (f.get(f"switches.{k}") or () for k in ("names", "values", "on_off"))
+    names, values, binary = (v if isinstance(v, (list, tuple)) else () for v in
+                             (f.get(f"switches.{k}") for k in ("names", "values", "on_off")))
     for name, value, on_off in zip(names, values, binary):
         v = num(value)
         if v is not None:

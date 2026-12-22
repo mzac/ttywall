@@ -115,6 +115,23 @@ def test_a_guide_step_draws_the_guiding_parts_only():
     assert box[0] >= 716 and box[1] >= 124 + 198 and box[3] <= 672
 
 
+def test_a_tracking_mount_does_not_redraw_its_card_every_poll():
+    sc = scene()
+    start = D.NOW // 60 * 60
+    draw(sc, D.view(now=start), start)
+    for i in range(1, 12):                      # one minute of polls
+        draw(sc, D.view(now=start + 5 * i), start + 5 * i)
+    assert sc.drawn["pointing"] <= 9 and sc.drawn["equipment"] == 1
+
+
+def test_a_mount_that_is_off_is_calm_and_odd_switch_facts_are_left_out(caplog):
+    v = D.view(extra={"mount.connected": False, "switches.names": 3, "switches.values": "x", "switches.on_off": True})
+    m = model(v)
+    assert m.mount.state == "disconnected" and m.mount.level == "ok" and not [t for t in m.tiles if t.kind == "switch"]
+    draw(scene(), v)
+    assert "failed" not in caplog.text
+
+
 def test_the_sky_is_worked_out_from_the_pointing_and_kept():
     h = (D.lst(D.NOW) - D.RA + 12) % 24 - 12
     alt, az = S.altaz(h, D.DEC, D.LAT)

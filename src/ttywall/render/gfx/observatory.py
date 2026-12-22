@@ -8,6 +8,7 @@ into the room. A guide step draws the guiding parts again and leaves the rest.""
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any, Callable, Hashable, Sequence
 
 from ttywall.render import obsmodel as M
@@ -109,9 +110,15 @@ class ObservatoryScene(P.PartsScene):
     # ---- the model: the source's values and the sky around the pointing
     def model(self, view: Any, t: float) -> Hashable:
         m = M.build(view, t, tz=self.tz, hour_format=self.hour_format, source=self.source)
-        return m, self._sky(m, t)
+        sky = self._sky(m, t, view.status.last_ok if view is not None else None)
+        mt = m.mount
+        if mt is not None:          # no finer than the picture shows, else every poll would draw the card again
+            fine = {k: None if v is None else round(v, digits) for k, v, digits in (
+                ("alt", mt.alt, 1), ("az", mt.az, 1), ("ra", mt.ra, 3), ("dec", mt.dec, 2), ("h", mt.h, 2))}
+            m = replace(m, mount=replace(mt, **fine))
+        return m, sky
 
-    def _sky(self, m: M.Model, t: float) -> tuple[float, float] | None:
+    def _sky(self, m: M.Model, t: float, read_at: float | None) -> tuple[float, float] | None:
         """``(tilt, sidereal time)`` of the chart, rounded to the minute it is redrawn at; None until one pointing
         of a tracking mount has told them."""
         mt = m.mount
@@ -120,9 +127,9 @@ class ObservatoryScene(P.PartsScene):
         t = t // 60 * 60
         if mt.state == "tracking" and None not in (mt.h, mt.dec, mt.alt, mt.az, mt.ra):
             tilt = S.tilt(mt.h, mt.dec, mt.alt, mt.az)
-            if tilt is not None:
+            if tilt is not None and (self._tilt is None or abs(tilt - self._tilt) > 0.3):   # not for rounding noise
                 self._tilt = round(tilt, 1)
-            self._turn = ((mt.ra + mt.h) % 24, t)
+            self._turn = ((mt.ra + mt.h) % 24, t if read_at is None else read_at)
         if self._tilt is None or self._turn is None:
             return None
         lst, at = self._turn
@@ -180,7 +187,8 @@ class ObservatoryScene(P.PartsScene):
                 out.append(f"ALT {mt.alt:.0f} AZ {mt.az:03.0f}")
             if mt.meridian_min is not None and mt.meridian_min >= 0:
                 out.append(f"MERIDIAN {M.duration(mt.meridian_min)}")
-        if g.present and not g.down and g.total is not None and g.state == "guiding":
+        if g.present and not g.down and g.total is not None and g.state == "guiding" \
+                and not (mt is not None and mt.state == "slewing"):
             out.append(f"GUIDE {g.total:.2f}{'″' if g.unit == 'arcsec' else ' px'}")
         for t in m.tiles:
             if t.kind == "camera" and t.value.endswith("°C"):
@@ -217,8 +225,8 @@ class ObservatoryScene(P.PartsScene):
         x, y, w, h = r
         P.card(c, x, y, w, h, "Telescope points at", level=mt.level)
         if mt.state in ("unreachable", "disconnected"):
-            level = "unknown"
-            P.sev_glyph(c, x + w / 2, y + h / 2 - 90, 72, level)
+            if mt.state == "unreachable":       # a mount that is switched off by day is nothing to mark
+                P.sev_glyph(c, x + w / 2, y + h / 2 - 90, 72, "unknown")
             title = "Alpaca server not reachable" if mt.state == "unreachable" else "Mount not connected"
             t, size = _fit_size(c, title, 36, w - 60, True)
             c.text(x + w / 2, y + h / 2 + 10, t, size, wx.TXT, anchor="ms", bold=True)
@@ -581,7 +589,7 @@ class ObservatoryScene(P.PartsScene):
         fit = max(0, int((bottom - (y + 186)) // step))
         for i, (name, done, planned, seconds) in enumerate(s.rows[:fit]):
             yy = y + 188 + i * step
-            cur = name == s.filter
+            cur = bool(name) and name == s.filter[:3]     # the rows carry at most three letters
             c.circle(x + 40, yy + 14, 15, fill=wx.SOFT if cur else wx.TRACK, outline=wx.TXT if cur else None, width=2)
             c.text(x + 40, yy + 14, name, 14, P.INK if cur else wx.SOFT, anchor="mm", bold=True)
             bx0, bx1 = x + 72, x + w - 180
