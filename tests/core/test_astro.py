@@ -113,6 +113,22 @@ def test_age_and_events():
     assert A.moon_events(new, 1)[0][0] == "first_quarter"
 
 
+def test_events_never_repeat():
+    """The start of the search may fall on an event or a moment before it, over some 30 years."""
+    for i in range(400):
+        t = 9e8 + i * 2.5e6
+        events = A.moon_events(t, 4)
+        for _, at in events[:1]:
+            for off in (-1.5, -0.5, 0, 0.5, 1.5):
+                events += A.moon_events(at + off, 4)
+                s = A.spring_neap(at + off)
+                assert 0 < s.to_springs < 16.5 and 0 < s.to_neaps < 16.5 and s.state != "between"
+        for k in range(0, len(events), 4):
+            four = events[k:k + 4]
+            assert all(6 * 86400 < b - a < 9 * 86400 for (_, a), (_, b) in zip(four, four[1:]))
+            assert {n for n, _ in four} == set(A.PHASE_EVENTS)
+
+
 def test_spring_neap():
     full, quarter = epoch("2026-01-03 10:03"), epoch("2026-01-10 15:48")        # USNO, as above
     s = A.spring_neap(full - 3600)

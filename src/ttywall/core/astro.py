@@ -192,20 +192,9 @@ def _phase_near(t: float, target: float) -> float:
     for _ in range(12):
         step = ((target - _elongation(t) + 180) % 360 - 180) / _RATE * 86400
         t += step
-        if abs(step) < 10:
+        if abs(step) < 0.05:
             break
     return t
-
-
-def _phase_after(t: float, step: float) -> tuple[int, float]:
-    """(multiple of ``step`` degrees, time) of the first such elongation after ``t``."""
-    e = _elongation(t)
-    k = math.floor(e / step) + 1
-    while True:
-        when = _phase_near(t + (k * step - e) / _RATE * 86400, (k * step) % 360)
-        if when > t + 1:
-            return k, when
-        k += 1
 
 
 def moon_phase(t: float) -> tuple[float, bool, str]:
@@ -230,10 +219,17 @@ def moon_age(t: float) -> float:
 
 def moon_events(t: float, n: int = 4) -> list[tuple[str, float]]:
     """The next ``n`` principal phases after ``t`` in time order: ``(one of PHASE_EVENTS, epoch seconds)``."""
+    e = _elongation(t)
+    k = math.floor(e / 90) + 1
+    when = _phase_near(t + (k * 90 - e) / _RATE * 86400, k * 90)
+    if when <= t + 1:                # ``t`` is (within rounding) this very instant: it is not a next one
+        k += 1
+        when = _phase_near(when + 90 / _RATE * 86400, k * 90)
     out: list[tuple[str, float]] = []
-    for _ in range(n):
-        k, t = _phase_after(t, 90.0)
-        out.append((PHASE_EVENTS[k % 4], t))
+    while len(out) < n:              # one quarter after the other: none can come twice
+        out.append((PHASE_EVENTS[k % 4], when))
+        k += 1
+        when = _phase_near(when + 90 / _RATE * 86400, k * 90)
     return out
 
 
@@ -250,11 +246,10 @@ def spring_neap(t: float) -> SpringNeap:
     e = _elongation(t)
     k = round(e / 90)
     state = "between"
-    if abs(_phase_near(t + (k * 90 - e) / _RATE * 86400, (k * 90) % 360) - t) <= SPRING_NEAP_DAYS * 86400:
+    if abs(_phase_near(t + (k * 90 - e) / _RATE * 86400, k * 90) - t) <= SPRING_NEAP_DAYS * 86400:
         state = "neaps" if k % 2 else "springs"
-    springs = _phase_after(t, 180.0)[1]
-    neaps = next(when for name, when in moon_events(t, 2) if name in ("first_quarter", "last_quarter"))
-    return SpringNeap(state, (springs - t) / 86400, (neaps - t) / 86400)
+    days = {name in ("new", "full"): (when - t) / 86400 for name, when in moon_events(t, 2)}    # they alternate
+    return SpringNeap(state, days[True], days[False])
 
 
 def _moon_position(t: float, lat: float, lon: float) -> tuple[float, float]:
