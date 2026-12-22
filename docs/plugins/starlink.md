@@ -71,7 +71,10 @@ Problems clear on the first poll without the condition.
 
 Facts for value widgets and rules: `state`, `uptime` (seconds), `down_mbps`, `up_mbps`, `latency_ms`, `loss_pct`,
 `obstruction_pct`, `obstructed_now`, `alerts` (names), `outages_24h`, `outage_seconds_24h`, `hardware`, `software`,
-`strip` (such as `180/22 Mbit/s`, or the state when not connected).
+`strip` (such as `180/22 Mbit/s`, or the state when not connected), `cause` (why the link is down), `outage_now`
+(seconds, only during an outage), `interval`, the limits `obstruction_warn`, `loss_warn` and `latency_warn` (0 = not
+judged), and the history `history_at` (time of each poll), `history_down`, `history_up`, `history_latency` and
+`history_loss`: one entry per poll in each, empty (`null`) where there was no value, so all share one time axis.
 
 | Widget | Shows |
 |---|---|
@@ -79,9 +82,44 @@ Facts for value widgets and rules: `state`, `uptime` (seconds), `down_mbps`, `up
 | `outages` | One bar for the last 24 hours (a red block where the link was down) and the latest outages with age, duration and cause |
 | `problems` | The problems of this source |
 
-The sparklines hold the polls since ttywall started (120 samples at most, in memory). The outage list is what ttywall
+The sparklines hold the polls of about the last hour since ttywall started (120 to 720 samples, in memory; they leave
+out polls without a value). The outage list is what ttywall
 itself has seen: the dish reports only the outage in progress in its status, so an outage that ended while ttywall
 was not running is not known. The list is kept in the runtime state and survives a restart.
+
+The `status` box takes `pixels` (`auto` or `off`).
+
+## Graphics page and picture box
+
+Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a full-screen dish page.
+Text displays stay as they are.
+
+![Starlink page](../images/starlink-page.png)
+
+In the web interface: **Displays > Pages > New Starlink page**. In YAML:
+
+```yaml
+pages:
+  uplink:
+    graphics:
+      scene: starlink
+      source: dish             # the id of a starlink source
+      title: Starlink          # optional heading
+```
+
+Further options: `hour_format` (`inherit`, `24h`, `12h`), `tz`, and `alerts: false` (no coloured border while there is a
+problem). The page shows the link state, the blocked share of the sky (a number and a gauge arc; there is no
+directional obstruction map, the plugin reads only the share), download and upload with the last hour's peak and
+average, latency and loss against their limits, the last hour of all four on one time axis (red bands: link down), the
+outages of 24 hours and the dish alerts. The scales grow when a value is above them. When the source is missing, is not
+a starlink source, has failed or is stale, the values show as unknown with the reason; the history keeps its place in
+time. A page without `boxes` shows the `status`, `outages` and `problems` widgets as its text version (text displays,
+the mirror, `/view`); a page with `boxes` shows those.
+
+A `starlink.status` box on a mixed page is drawn as a picture too (option `pixels: off` keeps the text). Small boxes
+leave out the dome and then the lower rows.
+
+![Starlink box](../images/starlink-box.png)
 
 ## Request rate
 

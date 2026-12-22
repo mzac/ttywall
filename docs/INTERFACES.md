@@ -1716,3 +1716,10 @@ midnight, the time zone and clock changes are applied when the picture is drawn.
 
 `PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
 its source, so hold-on-problem works without `boxes`.
+
+Scene `starlink` (#746; `core/starlinkopts.py`, `render/gfx/starlink.py`, model `render/starlinkmodel.py`, also used by
+the `starlink.status` pixel box in `plugins/_starlink_box.py`): options `source`, `title`, `tz`, `hour_format`,
+`alerts`. It reads the items `link`, `obstruction`, `loss`, `latency`, `alert/<name>` for the levels and the facts of
+`docs/plugins/starlink.md`; a source without the facts `state` and `outages` is reported as not a starlink source. The
+history facts are parallel lists, one entry per poll (failed polls included), placed by `history_at`; a step of more
+than 2.5 `interval`s or a `null` breaks the line.

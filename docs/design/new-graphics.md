@@ -378,6 +378,10 @@ versus two or three, and the box sizes.
 
 ## Starlink
 
+Built as `graphics: {scene: starlink}` (#746) with one change to the design below (owner decision): there is **no
+directional obstruction map** and no second request to the dish. The full page uses the dome of the box mockup (gauge
+arc, dish symbol) and has no clear/blocked legend. Pictures of the built page: `docs/plugins/starlink.md`.
+
 Files: `starlink.py` -> `starlink-page.png`, `starlink-page-obstructed.png`, `starlink-box.png`,
 `starlink-box-obstructed.png`.
 

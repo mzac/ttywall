@@ -424,6 +424,11 @@ of an `energy`, `enphase`, `fronius` or `shelly_em` source (same framebuffer req
 boxes), and the `flow` box is a pixel box. Both are still. What to check on the device: the ribbons' arrow gaps are
 visible from across the room. Options: `docs/plugins/energy.md`.
 
+**Starlink page (#746).** A page with `graphics: {scene: starlink}` shows a `starlink` source full screen (same
+framebuffer requirement as the camera pages; any other client shows the text boxes). It is still: a new picture at most
+once per poll. What to check on the device: the state word and the numbers are readable from across the room, and the
+thin history lines survive the framebuffer. Options: `docs/plugins/starlink.md`.
+
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
 framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
 ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds
