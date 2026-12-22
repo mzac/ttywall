@@ -183,6 +183,17 @@ async def test_chosen_devices_and_labels(alpaca, run):
     assert not any("configureddevices" in p for _, p in alpaca.requests)
 
 
+async def test_equipment_shows_the_chosen_names(alpaca, run):
+    alpaca.devices[("camera", 1)] = {"connected": True, "ccdtemperature": 12.0}
+    wanted = [{"type": "camera", "number": 0, "label": "main cam"}, {"type": "camera", "number": 1},
+              {"type": "dome", "number": 0, "label": "roll-off"}]
+    text = render(ObservatoryPlugin.widgets["equipment"]({}), view_of(await run(alpaca, devices=wanted).poll()), 60, 8, LINUX)
+    assert "main cam" in text and "camera2" in text and "roll-off" in text and "roof" not in text
+    snap = await run(alpaca).poll()  # the server's own names tell only the second device of a type apart
+    text = render(ObservatoryPlugin.widgets["equipment"]({}), view_of(snap), 60, 12, LINUX)
+    assert text.count("Example camera") == 1 and "roof" in text
+
+
 async def test_mount_states(alpaca, run):
     r = run(alpaca)
     mount = alpaca.devices[("telescope", 0)]

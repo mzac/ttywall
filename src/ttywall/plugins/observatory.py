@@ -309,8 +309,10 @@ class ObservatoryPlugin(Plugin):
         else:
             self._pointing.track.clear()
 
-    def _alpaca_facts(self, devices: list[tuple[str, int, str, dict[str, Any]]], facts: dict[str, Any]) -> list[tuple[str, str]]:
-        """Fill ``facts``; returns (prefix, label) of every device, the second camera being ``camera2``."""
+    def _alpaca_facts(self, devices: list[tuple[str, int, str, dict[str, Any]]], facts: dict[str, Any],
+                      named: bool) -> list[tuple[str, str]]:
+        """Fill ``facts``; returns (prefix, label) of every device, the second camera being ``camera2``. ``named``:
+        the labels are the user's (fact ``label``), else the server's own device names (fact ``device``)."""
         seen: dict[str, int] = {}
         out: list[tuple[str, str]] = []
         switches: list[tuple[str, float, bool]] = []
@@ -331,7 +333,7 @@ class ObservatoryPlugin(Plugin):
                 if value is not None and value != "":
                     facts[f"{p}.{key}"] = value
 
-            put("label", label)
+            put("label" if named else "device", label)
             put("connected", v["connected"])
             if not v["connected"]:
                 continue
@@ -487,7 +489,7 @@ class ObservatoryPlugin(Plugin):
             if not url:
                 raise ConnectionError(phd.error if phd else "nothing to read")
         facts: dict[str, Any] = {}
-        prefixes = self._alpaca_facts(devices, facts)
+        prefixes = self._alpaca_facts(devices, facts, bool(ctx.config.get("devices")))
         if phd_up:
             assert phd is not None
             scale = al.number(ctx.config.get("pixel_scale"))
@@ -705,7 +707,8 @@ def equipment_rows(f: Mapping[str, Any]) -> list[tuple[str, str, int]]:
         for p in (base, f"{base}2", f"{base}3"):
             if f"{p}.connected" not in f:
                 continue
-            name = str(f.get(f"{p}.label") or p) if p != base else base
+            plain = "roof" if p == "dome" else p
+            name = str(f.get(f"{p}.label") or (f.get(f"{p}.device") if p != base else "") or plain)
             if not f[f"{p}.connected"]:
                 rows.append((name, "not connected", C_GREY))
                 continue
@@ -728,7 +731,6 @@ def equipment_rows(f: Mapping[str, Any]) -> list[tuple[str, str, int]]:
             elif base == "rotator":
                 parts += [f"{f[f'{p}.position']:.1f} deg"] if f"{p}.position" in f else []
             elif base == "dome":
-                name = "roof" if p == "dome" else name
                 parts += [str(f[f"{p}.shutter"])] if f"{p}.shutter" in f else []
                 parts += [f"az {f[f'{p}.azimuth']:.0f}"] if f"{p}.azimuth" in f else []
             else:

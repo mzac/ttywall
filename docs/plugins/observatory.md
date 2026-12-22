@@ -56,9 +56,10 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 <!-- END GENERATED:options -->
 
 Give an Alpaca URL, a PHD2 host, or both. `devices` limits and orders what is shown and can name each device; empty
-means all the server lists (`/management/v1/configureddevices`, at most 16). A second device of a type gets the
+means all the server lists (`/management/v1/configureddevices`, at most 16). The names you give are shown by `equipment`. A second device of a type gets the
 prefix `camera2`, `focuser2` and so on; only the first telescope and the first observing-conditions device are read
-into `mount.*` and `conditions.*`.
+into `mount.*` and `conditions.*`. If the Alpaca server refuses the user name or password, the
+whole source is `auth_failed`, guiding included, until that is corrected (repeating a refused login could lock it).
 
 ```yaml
 plugins:
