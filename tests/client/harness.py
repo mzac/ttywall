@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import os
+import select
 import socket
 import struct
 import termios
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -118,23 +121,73 @@ async def stop_server(srv: Server) -> None:
     await asyncio.gather(srv.task, return_exceptions=True)
 
 
+class _Console(threading.Thread):
+    """Reads a pty master for as long as the pty lives. A real console never stops taking output; a pty nobody
+    reads is full after a few screens, the client then blocks in ``Tty.write`` and never gets to what the test
+    waits for (#748). A thread, so that it also reads while the event loop is blocked."""
+
+    def __init__(self, master: int) -> None:
+        super().__init__(daemon=True)
+        self.master = master
+        self.buf = bytearray()
+        self.lock = threading.Lock()
+        self.wake_r, self.wake_w = os.pipe()
+        self.start()
+
+    def _read(self) -> bool:
+        """Take what is there into ``buf``. False: the pty reports an error (no slave is open)."""
+        with self.lock:
+            try:
+                while chunk := os.read(self.master, 65536):
+                    self.buf += chunk
+            except BlockingIOError:
+                return True
+            except OSError:
+                return False
+        return True
+
+    def run(self) -> None:
+        while True:
+            ready, _, _ = select.select([self.master, self.wake_r], [], [])
+            if self.wake_r in ready:
+                return
+            if not self._read():
+                time.sleep(0.02)  # EIO stays "readable": do not spin
+
+    def take(self) -> bytes:
+        self._read()
+        with self.lock:
+            out, self.buf = bytes(self.buf), bytearray()
+        return out
+
+    def stop(self) -> None:
+        os.write(self.wake_w, b"q")
+        self.join(5)
+        os.close(self.wake_r)
+        os.close(self.wake_w)
+
+
+_consoles: dict[int, _Console] = {}
+
+
 def pty_pair(rows: int = 30, cols: int = 100):
+    """A console for the client. It is read all the time; close it with ``close_pty``."""
     master, slave = os.openpty()
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     os.set_blocking(master, False)
+    _consoles[master] = _Console(master)
     return master, slave, os.ttyname(slave)
 
 
+def close_pty(master: int, slave: int) -> None:
+    _consoles.pop(master).stop()  # first: the thread must never read a reused file descriptor
+    os.close(master)
+    os.close(slave)
+
+
 def drain(master) -> bytes:
-    out = b""
-    while True:
-        try:
-            chunk = os.read(master, 65536)
-        except (BlockingIOError, OSError):
-            return out
-        if not chunk:
-            return out
-        out += chunk
+    """What the client has written since the last call."""
+    return _consoles[master].take()
 
 
 async def until(pred, timeout: float = 10.0, what: str = "condition"):

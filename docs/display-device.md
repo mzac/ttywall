@@ -613,7 +613,7 @@ default: Ctrl-Alt-F2 gives a login prompt (the installer keeps one login console
 can still be recovered at the keyboard (there is no special key combination). To refuse switching on a kiosk, turn on
 "lock console switching" in Displays > Settings, section "Keyboard on the device" (or the MQTT switch "Lock console switching"); it applies at once, without a
 restart. `lock_vt = yes|no` in `/etc/ttywall/client.conf` is the device owner's choice and wins over the server;
-`--status` and the Displays page show what is in force. The client also restarts console output with every heartbeat (Scroll Lock). What stays open is what physical
+`--status` and the Displays page show what is in force. The client also restarts console output with every heartbeat, and when a write to the console has waited a second (Scroll Lock). What stays open is what physical
 access always gives: the power plug, the SD card, the network cable.
 
 **Checklist on the device** (these cannot be tested without hardware; tick them on the reference Pi with a real USB

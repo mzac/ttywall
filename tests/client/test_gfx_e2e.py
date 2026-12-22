@@ -14,9 +14,9 @@ pytest.importorskip("PIL")
 from PIL import Image  # noqa: E402
 
 from tests.client.gfxfake import expect, make_display  # noqa: E402
-from tests.client.harness import drain, pty_pair, start_server, stop_server, until  # noqa: E402
+from tests.client.harness import close_pty, drain, pty_pair, start_server, stop_server, until  # noqa: E402
 from tests.client.test_e2e import Screen, _close_code, _raw_session  # noqa: E402
-from tests.client.test_e2e import stop as _stop  # noqa: E402
+from tests.client.test_e2e import stop  # noqa: E402
 from ttywall.transport import displayws  # noqa: E402
 
 W, H = 96, 64
@@ -70,33 +70,16 @@ async def srv(tmp_path, monkeypatch, hubs):
 def term(tmp_path):
     master, slave, path = pty_pair()
     yield Screen(master), path, str(tmp_path / "state")
-    os.close(master)
-    os.close(slave)
+    close_pty(master, slave)
 
 
 def fb_pixels(path, w=W, h=H, B=2) -> bytes:
     return path.read_bytes()[: w * h * B]
 
 
-async def _drain(screen):
-    while True:                         # a full pty would block the client's writes
-        screen.pump()
-        await asyncio.sleep(0.05)
-
-
-async def stop(client, task):
-    d = getattr(client, "drainer", None)
-    try:
-        await _stop(client, task)
-    finally:
-        if d:
-            d.cancel()
-
-
 async def connect(srv, term, tt, graphics, name="wall-1"):
     screen, tty, state = term
     client, task = await srv.pair(name, tty, tt, state, pin=await srv.pin(), graphics=graphics)
-    client.drainer = asyncio.ensure_future(_drain(screen))
     await until(lambda: client.connected, 15, "connected")
     return client, task
 
