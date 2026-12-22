@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>{{ title }}</h1>
+{% from "_sidenav.html" import sidenav %}
+<h1>{{ entry or title }}</h1>
+{% if menus %}<div class="sidenav-layout">
+{{ sidenav(menus) }}
+<div class="sidenav-body">{% endif %}
 {% for s in sections %}
 <section>
   <h2{% if s.get("warn") %} class="error"{% endif %}>{{ s.title }}</h2>
@@ -28,4 +32,6 @@
   {% endif %}
 </section>
 {% endfor %}
+{% if menus %}</div>
+</div>{% endif %}
 {% endblock %}

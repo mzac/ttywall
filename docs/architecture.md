@@ -1736,7 +1736,7 @@ The top bar (#755; design notes in `docs/design/admin-nav/`) has nine entries in
 (with the number of open ones), **Messages**, **Timers**, then, for administrators, **Displays**, **Pages**,
 **Sources**, **Alerts**, **Settings**; a chip with the number of server warnings; the "?" help; and an account menu
 (change password, theme, documentation, about, sign out). Narrow screens show Problems and a Menu button. Walls and
-Schedules are reached through a row of links under Displays, Themes under Pages, History and About under Settings.
+The pages with more than one page or section have one shared side menu (#756): Displays (Displays, Add display, Walls, Schedules), Pages (Pages, Dashboards, Themes), Alerts and Settings (its sections, History, About). On a narrow screen it is a row of tabs, or a select when it has more than four entries.
 Until the first password change there is no menu besides theme and sign out.
 
 | Page | Shows and does | Role |

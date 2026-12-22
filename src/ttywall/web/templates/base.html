@@ -63,8 +63,7 @@
 </header>
 <main>
 {% if readonly and user %}<p class="warn">Configuration is read-only (TTYWALL_CONFIG_READONLY).</p>{% endif %}
-{% for name, links in partof %}<nav class="partof" data-partof="{{ name }}" aria-label="{{ name }}: related pages"{% if name != entry %} hidden{% endif %}><span class="dim">{{ name }}:</span>{% for href, label, id in links %} <a href="{{ href }}" data-id="{{ id }}"{% if page == id %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
-{% endfor %}{% block body %}{% endblock %}
+{% block body %}{% endblock %}
 </main>
 {% if help %}
 <aside id="help-panel" class="help-panel" role="complementary" aria-labelledby="help-title" tabindex="-1" hidden>

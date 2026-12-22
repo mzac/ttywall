@@ -1,12 +1,16 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Schedules</h1>
+{% from "_sidenav.html" import sidenav %}
+<h1>Displays</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
 <script type="application/json" id="layout-data">{{ data|tojson }}</script>
 
+<div class="sidenav-layout">
+{{ sidenav(menus) }}
+<div class="sidenav-body">
 <section>
-<h2>Rules</h2>
+<h2>Schedules</h2>
 <p class="dim">A schedule acts at its start and at its end, like a command sent at those two moments. Between them the latest command wins, whoever sent it (Home Assistant, the web interface, the API or another schedule). At its end a schedule returns what it set to the baseline. Times are in the server's time zone (<span id="tz"></span>).</p>
 <p><button type="button" id="sched-new" class="cfg">New schedule</button></p>
 <table id="schedules"><thead><tr><th data-sort="id">Name</th><th data-sort="displays">Displays</th><th>Days</th><th data-sort="start">From</th><th data-sort="end">To</th><th>Sets</th><th></th></tr></thead><tbody></tbody></table>
@@ -38,4 +42,6 @@
 <p class="dim">Per display: what each property is now, who set it and when, which schedules are active, and today's start and end times.</p>
 <div id="why">loading...</div>
 </section>
+</div>
+</div>
 {% endblock %}

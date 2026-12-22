@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Walls</h1>
+{% from "_sidenav.html" import sidenav %}
+<h1>Displays</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
 <script type="application/json" id="walls-data">{{ data|tojson }}</script>
 
+<div class="sidenav-layout">
+{{ sidenav(menus) }}
+<div class="sidenav-body">
 <p class="dim">A wall shows one page across a grid of displays (a 2x2 of Raspberry Pis, or one PC with several monitors, one client per console). Off unless you add a wall. Pages on the members follow the lead, the display at the top left. <a href="help?doc=video-wall">How it works</a></p>
 
 <section>
@@ -35,4 +39,6 @@
 <div id="wall-fit" class="wall-fit"><div id="wall-stage" class="wall-stage"><pre id="wall-screen" class="mirror" aria-label="the wall as one picture"></pre><div id="wall-slices" class="wall-slices" aria-hidden="true"></div></div></div>
 <pre id="wall-meter" class="mirror" aria-hidden="true">MMMMMMMMMM</pre>
 </section>
+</div>
+</div>
 {% endblock %}

@@ -1,21 +1,13 @@
 {% extends "base.html" %}
 {% block body %}
+{% from "_sidenav.html" import sidenav %}
 <h1>Settings</h1>
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so settings are managed outside the web interface.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
 
 <div class="sidenav-layout">
-<nav class="subtabs" id="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
-<a href="#general" role="tab" id="tabl-general" aria-controls="tab-general" data-tab="general">General</a>
-<a href="#backup" role="tab" id="tabl-backup" aria-controls="tab-backup" data-tab="backup">Backup and restore</a>
-<a href="#import-export" role="tab" id="tabl-import-export" aria-controls="tab-import-export" data-tab="import-export">Import and export</a>
-<a href="#mqtt" role="tab" id="tabl-mqtt" aria-controls="tab-mqtt" data-tab="mqtt">MQTT</a>
-<a href="#users" role="tab" id="tabl-users" aria-controls="tab-users" data-tab="users">Users</a>
-<a href="#webhooks" role="tab" id="tabl-webhooks" aria-controls="tab-webhooks" data-tab="webhooks">Webhooks</a>
-<a href="#tokens" role="tab" id="tabl-tokens" aria-controls="tab-tokens" data-tab="tokens">API tokens</a>
-<a href="#viewer-keys" role="tab" id="tabl-viewer-keys" aria-controls="tab-viewer-keys" data-tab="viewer-keys">SSH viewer keys</a>
-</nav>
+{{ sidenav(menus, {"Settings": "settings-tabs"}) }}
 
 <section id="tab-general" data-tabpanel="general" role="tabpanel" aria-labelledby="tabl-general">
 <h2>General</h2>

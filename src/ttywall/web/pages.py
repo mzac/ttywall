@@ -40,23 +40,69 @@ NAV_GROUPS = (("Use", (("./", "Overview", "read"), ("problems", "Problems", "rea
                           ("sources", "Sources", "admin"), ("alerts", "Alerts", "admin"),
                           ("settings", "Settings", "admin"))))
 NAV = tuple(e for _, entries in NAV_GROUPS for e in entries)
-# Pages that are no entry of their own: they belong to one, and a row of links above the page leads to them
-# (until the side menus take them in, #756 and #757). entry -> ((href, label, page id), ...), all for administrators.
-PART_OF = {
-    "Displays": (("displays#displays", "Displays", "displays"), ("walls", "Walls", "walls"),
-                 ("schedules", "Schedules", "schedules")),
-    "Pages": (("displays#pages", "Pages", "pages"), ("displays#dashboards", "Dashboards", "dashboards"),
-              ("themes", "Themes", "themes")),
-    "Settings": (("settings", "Settings", "settings"), ("history", "History", "history"), ("about", "About", "about")),
+# The side menus (#756), one per entry that has more than one page or section, drawn by templates/_sidenav.html.
+# An item is (group, page, section, label): a section is a tab of its page, chosen by the URL hash (config.js);
+# without one the item is a page of its own. The group is a label above its items, "" for none. All for administrators.
+SIDE_MENUS: dict[str, tuple[tuple[str, str, str, str], ...]] = {
+    "Displays": (("", "displays", "displays", "Displays"), ("", "displays", "add", "Add display"),
+                 ("", "walls", "", "Walls"), ("", "schedules", "", "Schedules")),
+    "Pages": (("", "displays", "pages", "Pages"), ("", "displays", "dashboards", "Dashboards"),
+              ("", "themes", "", "Themes")),
+    "Alerts": (("", "alerts", "flashing", "Flashing"), ("", "alerts", "ack-mute", "Acknowledge and mute"),
+               ("", "alerts", "overrides", "Overrides"), ("", "alerts", "rules", "Rules")),
+    "Settings": (("", "settings", "general", "General"), ("", "settings", "backup", "Backup and restore"),
+                 ("", "settings", "import-export", "Import and export"), ("", "settings", "mqtt", "MQTT"),
+                 ("", "settings", "users", "Users"), ("", "settings", "webhooks", "Webhooks"),
+                 ("", "settings", "tokens", "API tokens"), ("", "settings", "viewer-keys", "SSH viewer keys"),
+                 ("", "history", "", "History"), ("", "about", "", "About")),
 }
+# a count the page's script keeps current, hidden until there is something to count: section -> element id
+SCRIPT_COUNTS = {"overrides": "ov-count", "rules": "rule-count"}
 
 
 def nav_entry(page: str) -> str | None:
-    """The top-bar entry a page belongs to ("displays#..." also holds Pages: app.js moves the mark by the hash)."""
-    for entry, links in PART_OF.items():
-        if any(page == p for _, _, p in links):
-            return "Displays" if page == "displays" else entry
+    """The top-bar entry a page belongs to. The "displays" page holds Displays and Pages: app.js moves the mark
+    by the URL hash."""
+    for entry, items in SIDE_MENUS.items():
+        if any(page == p for _, p, _, _ in items):
+            return entry
     return next((label for _, label, _ in NAV if label.lower() == page), None)
+
+
+def side_menus(page: str, counts: dict[str, int] | None = None) -> list[dict[str, Any]]:
+    """The side menus of a page (two for "displays": the script shows the one of the URL hash)."""
+    counts = counts or {}
+    out = []
+    for entry, items in SIDE_MENUS.items():
+        if all(p != page for _, p, _, _ in items):
+            continue
+        rows = []
+        for group, p, section, label in items:
+            here = bool(section) and p == page  # a tab of this very page
+            href = "#" + section if here else (f"{p}#{section}" if section else p)
+            key = section or p
+            rows.append({"group": group, "label": label, "href": href, "tab": section if here else "",
+                         "current": not section and p == page, "key": key, "count": counts.get(key),
+                         "count_id": SCRIPT_COUNTS.get(key, "") if here else ""})
+        out.append({"entry": entry, "items": rows, "tabs": [r for r in rows if r["tab"]],
+                    "links": [r for r in rows if not r["tab"]]})
+    for m in out[1:]:
+        m["hidden"] = True
+    if out:
+        out[0]["hidden"] = False
+    return out
+
+
+def _menu_counts(ctx, page: str) -> dict[str, int]:
+    """The numbers beside the items of the Displays and Pages menus."""
+    if nav_entry(page) not in ("Displays", "Pages"):
+        return {}
+    cfg = ctx.config_getter()
+    out = {"walls": len(cfg.walls), "schedules": len(cfg.schedules), "themes": len(cfg.theme_names()),
+           "pages": len(object_docs(ctx, "pages")), "dashboards": len(object_docs(ctx, "dashboards"))}
+    if n := len(display_docs(ctx)):
+        out["displays"] = n
+    return out
 
 
 def make_env() -> jinja2.Environment:
@@ -116,16 +162,14 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     admin = ready and p.allows("admin")
     entry = nav_entry(page)
     warn = kw["warnings"] if "warnings" in kw else (warnings(ctx) if admin else [])  # Overview has them already
-    # the displays page holds two entries, so it carries both rows (the one of the URL hash is shown, app.js)
-    partof = [(e, PART_OF[e]) for e in (("Displays", "Pages") if page == "displays" else (entry,))
-              if e in PART_OF] if admin else []
+    menus = side_menus(page, _menu_counts(ctx, page)) if admin else []
     # a session principal without a session row is signed in by Home Assistant ingress or the trusted proxy (14.4)
     ingress = ctx.auth.is_ingress(request) and p is not None and p.session_hash is None
     proxy_user = p is not None and p.kind == "session" and p.session_hash is None and not ingress
     mode = ctx.auth.reauth_mode(p) if p is not None and not ingress and not proxy_user else None
-    allowed = {h for _, entries in groups for h, _ in entries} | {h for _, links in partof for h, _, _ in links}
+    allowed = {h for _, entries in groups for h, _ in entries} | {p for m in menus for _, p, _, _ in SIDE_MENUS[m["entry"]]}
     body = request.app[JINJA].get_template(template).render(
-        user=p, csrf=p.csrf if p else None, groups=groups, entry=entry, partof=partof, admin=admin,
+        user=p, csrf=p.csrf if p else None, groups=groups, entry=entry, menus=menus, admin=admin,
         counts=ctx.store.counts() if ready else None, warn_count=len(warn) if admin else 0,
         version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending, readonly=ctx.readonly,
         help=help_for(page, allowed) if ready else None, ingress=ingress, proxy_user=proxy_user,

@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Themes</h1>
+{% from "_sidenav.html" import sidenav %}
+<h1>Pages</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
 <script type="application/json" id="layout-data">{{ data|tojson }}</script>
 
+<div class="sidenav-layout">
+{{ sidenav(menus) }}
+<div class="sidenav-body">
 <section>
 <h2>Themes</h2>
 <p class="dim">A theme is 16 palette colours, a role mapping and a line style. The built-in ones cannot be changed: copy one to make your own. Set a theme per dashboard or per display.</p>
@@ -31,4 +35,6 @@
 <p><button type="submit" class="cfg">Save theme</button> <button type="button" id="theme-cancel">Cancel</button></p>
 </form>
 </section>
+</div>
+</div>
 {% endblock %}
