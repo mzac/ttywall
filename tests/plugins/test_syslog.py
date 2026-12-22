@@ -236,6 +236,17 @@ def test_buffer_is_bounded_by_lines_bytes_and_age():
     assert r.buffer.expire() and not r.buffer.lines and r.buffer.bytes == 0
 
 
+def test_a_line_that_left_the_buffer_is_forgotten_by_widgets_nobody_draws():
+    clock = Clock()
+    r = receiver(clock, max_age=60)
+    r.receive(b"<13>old", "192.0.2.1", "udp")
+    r.buffer.commit()
+    assert len(r.buffer.view("a", sl.Filter)[0]) == 1
+    clock.t += 61
+    r.buffer.expire()
+    assert not any(v.lines for v in r.buffer._views.values())
+
+
 def test_views_match_each_line_once_and_count_the_batch():
     r = receiver(lines=1000, rate=10**6, burst=10**6, max_rate=10**6)
     seen: list[str] = []

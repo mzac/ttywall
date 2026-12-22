@@ -372,13 +372,22 @@ class Buffer:
         while self.lines and self.lines[0].time < cut:
             self.bytes -= self.lines.popleft().size
             gone = True
+        self._trim_views()
         return gone
+
+    def _trim_views(self) -> None:
+        """Forget what left the ring in the widgets' lists too, also for a page nobody looks at any more."""
+        first = self.lines[0].seq if self.lines else self.seq + 1
+        for v in self._views.values():
+            while v.lines and v.lines[0].seq < first:
+                v.lines.popleft()
 
     def commit(self) -> bool:
         """Show what arrived since the last call; True when there was something."""
         if self.seq == self.visible:
             return False
         self.previous, self.visible = self.visible, self.seq
+        self._trim_views()
         return True
 
     def recent(self) -> Iterable[Line]:
@@ -415,9 +424,7 @@ class Buffer:
             v.lines.extend(reversed(found))
             v.new += new
             v.scanned = self.visible
-        first = self.lines[0].seq if self.lines else self.seq + 1
-        while v.lines and v.lines[0].seq < first:
-            v.lines.popleft()
+        self._trim_views()
         return list(v.lines), v.new
 
 

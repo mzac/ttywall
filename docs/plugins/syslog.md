@@ -25,7 +25,8 @@ Log lines regularly hold secrets and personal data. These are rules of the plugi
   `Cookie:` and `Authorization:` values), `email`,
   `ip`, `mac`. `tokens` and `secrets` are on by default. `redact_patterns` adds your own expressions. Redaction is
   **best effort**: it cannot know every way a program prints a secret. If a redaction pattern is too slow, whole lines
-  are replaced by `[redacted]` rather than shown unredacted.
+  are replaced by `[redacted]` rather than shown unredacted. The address a message **came from** is never redacted: the
+  `senders` widget shows it, and the tail does for a message without a host name.
 
 ## The account to create
 
