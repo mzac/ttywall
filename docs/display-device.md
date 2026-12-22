@@ -434,6 +434,10 @@ of a `satellites` source (same framebuffer requirement as the camera pages; any 
 During a pass only the countdown changes each second; positions move every 10 s. What to check on the device: the
 countdown ticks evenly and the map is readable. Options: `docs/plugins/satellites.md`.
 
+**HF propagation (#745).** A page with `graphics: {scene: hfprop}` shows an `hfprop` source full screen: band
+conditions, K index, X-ray class, solar figures, VHF phenomena and the grey-line map (same requirement; any other client
+shows the text boxes). Options: `docs/plugins/hfprop.md`.
+
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
 framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
 ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds

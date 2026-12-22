@@ -54,17 +54,50 @@ threshold options still apply at every poll). The Test button always asks the fe
 Band conditions, the solar flux and the VHF phenomena are always `ok` rows. Values the feed reports as "No Report" are
 left out (no fact), never shown as zero. Text from the feed is untrusted and reduced to printable ASCII.
 
+## Full-screen page
+
+A page with `graphics: {scene: hfprop}` shows the source full screen on graphics displays: the band conditions by day
+and night, the K index with the G scale, the X-ray class with the R scale, solar flux, sunspots and A index, solar wind
+and Bz, geomagnetic field, noise, MUF and foF2, the VHF phenomena, and a world map with day, twilight (the grey line)
+and night. In the web interface: Displays > Pages > New HF propagation page.
+
+![HF propagation page](../design/hfprop-page.png)
+
+(The picture is the design mockup with synthetic data.)
+
+```yaml
+pages:
+  hf:
+    graphics: {scene: hfprop, source: hfprop}
+displays:
+  shack: {pages: [hf], mode: graphics}
+```
+
+| Page option | Default | Description |
+|---|---|---|
+| `source` | | The id of an `hfprop` source (required) |
+| `title` | `HF propagation` | Heading, at most 40 characters |
+| `tz` | the general time zone | Time zone of the header clock |
+| `hour_format` | `inherit` | `24h`, `12h` |
+| `alerts` | `true` | Coloured border while there is a problem |
+
+The map is computed from the clock alone: there is no station position, so both the day and the night column are shown.
+No spots, callsign or locator. A value the feed does not report says so. When the source is missing, of another type or
+not current, the page says why and shows no values; when the feed's own `updated` time is 12 hours old or more it is
+marked "Old feed". Text displays, the text mirror and `/view` show the `bands`, `solar` and `problems` widgets instead
+(the VHF phenomena are not among them).
+
 ## Widgets
 
 | Widget | Shows |
 |---|---|
-| `bands` | Band groups with the calculated day and night condition (Poor red, Fair yellow, Good green) and the HAMQSL.com credit. Renders from 32x6; no options |
+| `bands` | Band groups with the calculated day and night condition (Poor red, Fair yellow, Good green) and the HAMQSL.com credit. Renders from 32x6. On graphics displays that support pixel boxes it is a picture with the K index, X-ray class and solar figures beside or below the table (option `pixels`: `auto` or `off`) |
 | `solar` | The K index as a 0-9 bar, SFI, SSN, A, X-ray class, solar wind, Bz and MUF when reported. Renders from 32x5; no options |
 | `problems` | The warn/crit rows only, worst first |
 
 Facts (for value widgets and rules): `sfi`, `ssn`, `a`, `k`, `k_night`, `xray` (class text), `xray_flux` (W/m2),
 `solarwind` (km/s), `bz` (nT), `muf`, `fof2` (MHz, only when reported), `protons`, `electrons`, `geomag` (text),
-`noise` (text), `updated` (text), and `band_<group>_<day|night>` such as `band_80m_40m_day` (0 poor, 1 fair, 2 good).
+`noise` (text), `updated` (text), `warn_kp`, `crit_kp`, `warn_xray`, `crit_xray` (only when set), and `band_<group>_<day|night>` such as `band_80m_40m_day` (0 poor, 1 fair, 2 good).
 
 ## Not built yet
 

@@ -16,9 +16,9 @@ from __future__ import annotations
 import math
 import threading
 from functools import lru_cache
-from typing import Sequence
+from typing import NamedTuple, Sequence
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
@@ -27,6 +27,22 @@ from ttywall.render.gfx.map import world
 SEA_DAY, SEA_TWILIGHT, SEA_NIGHT = (23, 30, 42), (17, 22, 31), (11, 14, 21)
 LAND_DAY, LAND_TWILIGHT, LAND_NIGHT = (44, 55, 72), (33, 41, 55), (25, 31, 42)
 COAST = (78, 92, 116)
+
+
+class Tones(NamedTuple):
+    """The colours of one map look: (sea, land) of day, twilight and night, the coast, and the lines along the two
+    boundaries (sunrise/sunset and the end of twilight; None: no line)."""
+    day: tuple
+    twilight: tuple
+    night: tuple
+    coast: tuple
+    lines: tuple | None = None
+
+
+TONES = Tones((SEA_DAY, LAND_DAY), (SEA_TWILIGHT, LAND_TWILIGHT), (SEA_NIGHT, LAND_NIGHT), COAST)
+# where the grey line is the subject (#745): brighter day, a violet twilight band, near-black night, both edges drawn
+TONES_GREYLINE = Tones(((40, 60, 92), (84, 108, 144)), ((50, 40, 70), (86, 72, 112)), ((7, 9, 15), (24, 29, 40)),
+                       (108, 126, 156), ((228, 186, 110), (132, 112, 176)))
 TWILIGHT_DEG = -6.0
 NIGHT_STEP = 300                    # seconds between two night shadings (the terminator moves 0.25 degree a minute)
 _lock = threading.Lock()            # several displays draw in their own threads: build the shared parts once
@@ -124,13 +140,14 @@ def _land(w: int, h: int, lon0: float, lat_top: float, lat_bot: float, min_px: f
 
 
 @lru_cache(maxsize=3)
-def _picture(w: int, h: int, lon0: float, lat_top: float, lat_bot: float, unit: float, bucket: int | None
-             ) -> Image.Image:
+def _picture(w: int, h: int, lon0: float, lat_top: float, lat_bot: float, unit: float, bucket: int | None,
+             tones: Tones = TONES) -> Image.Image:
     """The map without anything on it: sea, land, coast, graticule and (with ``bucket``) day and night at that time.
     ``unit``: pixels per reference unit."""
     land, coast = _land(w, h, lon0, lat_top, lat_bot, max(1.0, 0.35 * unit))
-    img = Image.new("RGB", (w, h), SEA_DAY)
-    img.paste(LAND_DAY, (0, 0), land)
+    day_sea, day_land = tones.day
+    img = Image.new("RGB", (w, h), day_sea)
+    img.paste(day_land, (0, 0), land)
     if bucket is not None:
         sun = sun_point(bucket * NIGHT_STEP + NIGHT_STEP / 2)
         gw, gh = max(8, min(360, round(w / unit / 3))), max(8, min(180, round(h / unit / 3)))
@@ -143,21 +160,28 @@ def _picture(w: int, h: int, lon0: float, lat_top: float, lat_bot: float, unit: 
                 cells.append(max(0, min(255, round((a + 18) / 36 * 255))))
         grid.putdata(cells)
         grid = grid.resize((w, h), Image.BICUBIC)
-        for alt, sea, ground in ((0.0, SEA_TWILIGHT, LAND_TWILIGHT), (TWILIGHT_DEG, SEA_NIGHT, LAND_NIGHT)):
+        edges = []
+        for alt, (sea, ground) in ((0.0, tones.twilight), (TWILIGHT_DEG, tones.night)):
             limit = (alt + 18) / 36 * 255
             mask = grid.point(lambda v, lim=limit: 255 if v < lim else 0)
             img.paste(sea, (0, 0), mask)
             img.paste(ground, (0, 0), ImageChops.multiply(mask, land))
+            if tones.lines:
+                size = 2 * max(1, round(unit * 0.9)) + 1
+                edges.append(ImageChops.difference(mask, mask.filter(ImageFilter.MaxFilter(size))))
     d = ImageDraw.Draw(img)
     width = max(1, round(unit * 0.8))
     for lo in range(-180, 180, 30):
         x = ((lo - lon0 + 180) % 360) / 360 * w
-        d.line([(x, 0), (x, h)], fill=wx.mix(SEA_DAY, COAST, 0.16), width=width)
+        d.line([(x, 0), (x, h)], fill=wx.mix(day_sea, tones.coast, 0.16), width=width)
     for la in range(-60, 91, 30):
         y = (lat_top - la) / (lat_top - lat_bot) * h
-        d.line([(0, y), (w, y)], fill=wx.mix(SEA_DAY, COAST, 0.28 if la == 0 else 0.16), width=width)
+        d.line([(0, y), (w, y)], fill=wx.mix(day_sea, tones.coast, 0.28 if la == 0 else 0.16), width=width)
     for pts in coast:
-        d.line(pts + [pts[0]], fill=COAST, width=max(1, round(unit * 0.9)))
+        d.line(pts + [pts[0]], fill=tones.coast, width=max(1, round(unit * 0.9)))
+    if bucket is not None and tones.lines:
+        for colour, edge in zip(tones.lines, edges):
+            img.paste(colour, (0, 0), edge)
     return img
 
 
@@ -183,13 +207,13 @@ class WorldMap:
     def inside(self, lat: float, lon: float, pad: float = 0.0) -> bool:
         return self.y + pad <= self.xy(lat, lon)[1] <= self.y + self.h - pad
 
-    def base(self, when: float | None = None, r: float = 10) -> None:
+    def base(self, when: float | None = None, r: float = 10, tones: Tones = TONES) -> None:
         """Land, sea and graticule; with ``when`` (epoch seconds) day, twilight and night."""
         c = self.c
         size = (max(1, c.p(self.w)), max(1, c.p(self.h)))
         bucket = None if when is None else int(when // NIGHT_STEP)
         with _lock:
-            img = _picture(*size, self.lon0, self.lat_top, self.lat_bot, round(c.K, 4), bucket)
+            img = _picture(*size, self.lon0, self.lat_top, self.lat_bot, round(c.K, 4), bucket, tones)
         if bucket is not None:
             self.sun = sun_point(bucket * NIGHT_STEP + NIGHT_STEP / 2)
         mask = Image.new("L", size, 0)

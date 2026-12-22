@@ -651,15 +651,13 @@ def footer_text(m: SM.Model) -> str:
             f"at its peak")
 
 
-class SatellitesScene(P.PageScene):
+class SatellitesScene(P.PartsScene):
     """``graphics: {scene: satellites, source, title, hours, ...}`` (``core/satopts.py``)."""
 
     def __init__(self, w: int, h: int, *, title: str = "", tz: str = "UTC", hour_format: str = "24h", hours: int = 12,
                  **kw: Any) -> None:
         super().__init__(w, h, **kw)
         self.title, self.tz, self.hour_format, self.hours = title, tz, hour_format, int(hours)
-        self.drawn: dict[str, int] = {}             # how often each part was drawn
-        self._parts: dict[str, tuple[Any, Image.Image]] = {}
 
     def model(self, view: Any, t: float) -> tuple[SM.Model, str, str, str]:
         m = SM.model(view, t, tz=self.tz, hour_format=self.hour_format)
@@ -701,32 +699,6 @@ class SatellitesScene(P.PageScene):
                ("foot", (0, 1046, 1920, 34), (m.min_el,), lambda c: P.footer(c, footer_text(m)))]
         if not m.state and not m.no_location and (m.cur or m.nxt):
             out.insert(2, ("number", NUMBER, countdown(m), lambda c: number_part(c, m)))
-        return out
-
-    def _draw_base(self, model: Any, bar: int) -> Image.Image:
-        w, h = self.size[0], max(16, self.size[1] - bar)
-        s = min(w / wx.REF_W, h / wx.REF_H)
-        ox = (w - max(1, round(wx.REF_W * s))) // 2
-        oy = (h - max(1, round(wx.REF_H * s))) // 2
-        ss = 3 if s <= 1.01 else 2
-        out = Image.new("RGB", self.size, wx.BG)
-        for name, rect, key, draw in self.parts(model):
-            x, y, rw, rh = rect
-            x0, y0, x1, y1 = round(x * s), round(y * s), round((x + rw) * s), round((y + rh) * s)
-            hit = self._parts.get(name)
-            full = (key, bar)
-            if hit is None or hit[0] != full:
-                try:
-                    c = wx.C(scale=s * ss / wx.SS, origin=(x, y), size=(rw, rh), bg=wx.BG)
-                    draw(c)
-                    hit = (full, c.done(max(1, x1 - x0), max(1, y1 - y0)))
-                except Exception:   # noqa: BLE001 a bug in one card must not stop the pump
-                    log.exception("satellites page: the %s part failed", name)
-                    hit = (full, Image.new("RGB", (max(1, x1 - x0), max(1, y1 - y0)), wx.CARD))
-                self._parts[name] = hit
-                self.drawn[name] = self.drawn.get(name, 0) + 1
-            out.paste(hit[1], (ox + x0, oy + y0))
-        self.builds += 1
         return out
 
 

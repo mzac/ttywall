@@ -6,6 +6,7 @@
   // one entry per scene: the widgets a source must have, the title a page gets without one, extra fields
   var SCENES = {
     starlink: { name: 'Starlink page', widgets: ['status', 'outages'], title: 'Starlink' },
+    hfprop: { name: 'HF propagation page', widgets: ['bands', 'solar'], title: 'HF propagation' },
     satellites: { name: 'satellites page', widgets: ['sky', 'passes', 'tiles'], title: 'Satellites' },
     transit: { name: 'departure board', widgets: ['board', 'alerts'], title: 'Departures', list: ['stops', 'Stops (stop ids, comma separated; empty: all)'] },
     energy: { name: 'energy', widgets: ['flow', 'today', 'power'], title: 'Energy', number: ['px_per_kw', 'Ribbon width in pixels per kW (empty: fitted to the installation)', 1, 200] },

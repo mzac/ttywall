@@ -1696,7 +1696,7 @@ a scene to its options module (`normalise(g, default_tz, where)` -> hashable dic
 `set_hints`, `set_help` and `set_data(SourceView | None)`. `render/gfx/pagekit.py` holds the shared parts: levels
 `ok|info|warn|crit|unknown`, `sev_glyph`, `badge`, `card`, `header`, `footer`, `fit`, `strike`, and `PageScene`, whose
 subclass implements `model(view, t)` (hashable; the picture is drawn again only when it changes) and `draw(canvas,
-model)`. The page editor's form is `web/static/boardpage.js` (one entry per scene). A new page adds: the `PAGE_SCENES`
+model)`, or subclasses `PartsScene` and implements `parts(model)` (each part drawn again only when its own key changes). The page editor's form is `web/static/boardpage.js` (one entry per scene). A new page adds: the `PAGE_SCENES`
 entry and options module, the scene in `gfx.make_scene`, the `scene` enum (and any new option) in `config.py`, the form
 entry, button and kind in `displays.html`/`config.js`/`app.css`.
 
@@ -1723,10 +1723,17 @@ pass lane), `tz`, `hour_format`, `alerts`. It reads the facts `tracked`, `sats`,
 each second, so the scene draws the page in parts (`SatellitesScene.parts`: name, rectangle, key, draw) and redraws
 only those whose key changed.
 
-World map (`render/gfx/worldmap.py`, for this page and #745): `WorldMap(c, x, y, w, h, lon0, lat_top, lat_bot)` on a
+World map (`render/gfx/worldmap.py`, for this page and `hfprop`): `WorldMap(c, x, y, w, h, lon0, lat_top, lat_bot)` on a
 `wxcanvas.C`; `base(when)` draws land (from `mapdata/world.bin`), graticule and day/twilight/night at `when` (5 minute
-steps, cached per size), `sun_mark()`, `xy(lat, lon)`, `runs`/`track(points, colour, width, dash)` (cut at the map
+steps, cached per size; `tones=TONES_GREYLINE` = the stronger look with both edges of the twilight band drawn), `sun_mark()`, `xy(lat, lon)`, `runs`/`track(points, colour, width, dash)` (cut at the map
 edge); `sun_point(when)`, `sun_altitude(lat, lon, sun)`.
+
+Scene `hfprop` (#745: `core/hfpropopts.py`, `render/gfx/hfprop.py`, model `render/hfpropmodel.py`, also used by the
+`hfprop.bands` pixel box in `plugins/_hfprop_box.py`): options `source`, `title`, `tz`, `hour_format`, `alerts`. It reads
+the items `solar/k`, `solar/xray` (severity), `band/*`, `vhf/*` and the facts of `docs/plugins/hfprop.md`, including the
+limits `warn_kp`, `crit_kp`, `warn_xray`, `crit_xray` when set. A source without `solar/`, `band/` or `vhf/` items is
+reported as not an hfprop source; a source that is not fresh shows the reason and no values; a feed whose `updated` time
+is 12 h old or more is marked "Old feed". The grey line uses the clock only and is drawn again every 5 minutes.
 
 `PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
 its source, so hold-on-problem works without `boxes`.
