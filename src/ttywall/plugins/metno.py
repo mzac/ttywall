@@ -13,12 +13,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import aiohttp
 
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Context, Item, Plugin, Severity, Snapshot
-from ttywall.plugins._common import ProblemsWidget, parse_location
+from ttywall.plugins._common import ProblemsWidget, parse_location, private_url
 import ttywall.plugins.weather as ow
 
 DEFAULT_URL = "https://api.met.no"
@@ -114,7 +113,7 @@ class MetNoPlugin(Plugin):
         _zone(cfg.get("timezone"))  # a bad option fails with its own message, not as "unexpected answer"
         base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
         params = {"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"}
-        try:
+        with private_url("MET Norway"):
             async with ctx.http().get(f"{base}/weatherapi/locationforecast/2.0/compact", params=params,
                                       headers={"User-Agent": USER_AGENT, "Accept": "application/json"}) as r:
                 if r.status not in (200, 203):  # 203: this API version is deprecated, the data is still valid
@@ -123,9 +122,6 @@ class MetNoPlugin(Plugin):
                     body = await r.json(content_type=None)
                 except ValueError:
                     raise ValueError("MET Norway answered non-JSON") from None
-        except (aiohttp.ClientResponseError, aiohttp.InvalidURL) as e:
-            # their text carries the request URL, whose query is the place: never let it reach an error message
-            raise ConnectionError(f"MET Norway request failed ({type(e).__name__})") from None
         try:
             facts = self._facts(body, cfg)
         except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:

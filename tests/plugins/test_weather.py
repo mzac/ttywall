@@ -192,6 +192,24 @@ async def test_location_secret_never_leaks(wx, caplog):
     assert all("authorization" not in q.lower() for _, q in wx.requests)
 
 
+@pytest.mark.parametrize("path", ["/v1/forecast", "/v1/air-quality", "/alerts/active"])
+async def test_redirect_loop_does_not_leak_the_place(wx, path):
+    wx.redirect = {path}
+
+    async def run():
+        return await poll(wx, location="12.3456,65.4321", air_url=wx.url, air_quality=True, alerts="nws")
+
+    if path == "/v1/forecast":
+        with pytest.raises(ConnectionError) as e:
+            await run()
+        text = str(e.value)
+    else:  # the weather is still good; the failure is reported as text
+        snap = await run()
+        text = snap.facts["air_error" if path == "/v1/air-quality" else "alerts_error"]
+    assert "TooManyRedirects" in text
+    assert "12.3" not in text and "65.4" not in text
+
+
 async def test_location_missing_or_bad_fails_without_quoting_it(wx):
     """No login exists, so nothing is ever AuthError (auth_failed): a missing or bad location fails the source."""
     with pytest.raises(ValueError, match="not set") as e:

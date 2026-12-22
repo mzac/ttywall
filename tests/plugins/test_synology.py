@@ -292,3 +292,10 @@ async def test_widgets_survive_tiny_empty_and_stale_views(dsm):
         for w in SynologyPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_redirect_loop_does_not_leak_the_login(dsm):
+    dsm.redirect = True  # the target carries a synthetic password and session id
+    with pytest.raises(ConnectionError, match="TooManyRedirects") as e:
+        await poll(dsm)
+    assert "synthetic-marker" not in str(e.value) and PW not in str(e.value)

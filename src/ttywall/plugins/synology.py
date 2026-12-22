@@ -15,7 +15,7 @@ from typing import Any, Mapping
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_GREEN, C_GREY, C_WHITE, C_YELLOW, SEV_FG, SEV_WORD, Cell, ProblemsWidget, draw_table,
-                                     fmt_age, meter_row, notice, threshold_severity)
+                                     fmt_age, meter_row, notice, threshold_severity, private_url)
 
 SEVERITY_DEFAULTS = {"volume_degraded": "warn", "volume_crashed": "crit", "disk_warning": "warn", "disk_failing": "crit",
                      "update": "info", "backup_failed": "warn"}
@@ -134,15 +134,16 @@ class SynologyPlugin(Plugin):
 
     async def _call(self, ctx: Context, path: str, params: Mapping[str, str]) -> Mapping[str, Any]:
         base = str(ctx.config["url"]).rstrip("/")
-        async with ctx.http().get(f"{base}/webapi/{path}", params=dict(params), headers={"Accept": "application/json"}) as r:
-            if r.status in (401, 403):
-                raise AuthError(f"DSM rejected the request (HTTP {r.status})")
-            if r.status != 200:
-                raise ConnectionError(f"DSM answered HTTP {r.status}")
-            try:
-                body = await r.json(content_type=None)
-            except ValueError:
-                raise ValueError("DSM answered non-JSON") from None
+        with private_url("DSM"):  # the query holds the password or the session id
+            async with ctx.http().get(f"{base}/webapi/{path}", params=dict(params), headers={"Accept": "application/json"}) as r:
+                if r.status in (401, 403):
+                    raise AuthError(f"DSM rejected the request (HTTP {r.status})")
+                if r.status != 200:
+                    raise ConnectionError(f"DSM answered HTTP {r.status}")
+                try:
+                    body = await r.json(content_type=None)
+                except ValueError:
+                    raise ValueError("DSM answered non-JSON") from None
         if not isinstance(body, dict) or not isinstance(body.get("success"), bool):
             raise ValueError("unexpected answer from DSM")
         return body

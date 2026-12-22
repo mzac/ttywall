@@ -20,6 +20,9 @@ def volume(i: int, status: str = "normal", total: int = 4_000_000_000_000, used:
             "size": {"total": str(total), "used": str(used)}}
 
 
+REDIRECT_TARGET = "/webapi/auth.cgi?passwd=synthetic-marker&_sid=synthetic-marker"
+
+
 class FakeDsm(FakeBase):
     def __init__(self, user: str = "synthetic-ro", password: str = "synthetic-dsm-pw-0001") -> None:
         super().__init__()
@@ -39,6 +42,7 @@ class FakeDsm(FakeBase):
         self.fail_apis: dict[str, int] = {}  # api -> error code
         self.raw: str | None = None
         self.status_override: int | None = None
+        self.redirect = False
 
     def ok(self, data: Any) -> web.Response:
         return web.json_response({"success": True, "data": data})
@@ -48,6 +52,8 @@ class FakeDsm(FakeBase):
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         q = request.query
+        if self.redirect:  # a fixed target that loops and carries a synthetic session id
+            raise web.HTTPFound(REDIRECT_TARGET)
         if self.status_override:
             return web.Response(status=self.status_override)
         if self.raw is not None:

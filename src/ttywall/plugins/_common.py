@@ -1,6 +1,6 @@
 """Drawing helpers shared by the built-in source plugins.
 
-Imports only ``ttywall.plugin_api`` and the standard library, like any plugin. It is internal to
+Imports only ``ttywall.plugin_api``, ``aiohttp`` and the standard library, like any plugin. It is internal to
 the built-ins (the plugin API has no table/bar/spark helpers yet, see docs/plugins.md "Gaps"); a
 third-party plugin copies what it needs (``examples/plugin-template/`` does).
 """
@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
+
+import aiohttp
 
 from ttywall.plugin_api import Canvas, Column, Item, Severity, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints, big_number, big_size
@@ -571,3 +574,15 @@ def parse_location(text: str) -> tuple[float, float]:
     if not (-90 <= a <= 90 and -180 <= b <= 180) or not (math.isfinite(a) and math.isfinite(b)):
         raise ValueError("the location secret is outside -90..90, -180..180")
     return a, b
+
+
+@contextmanager
+def private_url(what: str) -> Iterator[None]:
+    """Around a request whose URL holds something private (a place, a password, a session id). The text of aiohttp's
+    response and URL errors (a redirect loop, a bad redirect target) quotes the URL with its query, and the scheduler
+    only redacts a secret's own value, not its parts or every encoding of it. They become a ``ConnectionError`` that
+    names only the error type."""
+    try:
+        yield
+    except (aiohttp.ClientResponseError, aiohttp.InvalidURL) as e:
+        raise ConnectionError(f"{what} request failed ({type(e).__name__})") from None
