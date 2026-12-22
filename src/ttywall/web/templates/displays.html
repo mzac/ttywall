@@ -271,7 +271,7 @@
 
 <section id="tab-pages" data-tabpanel="pages" role="tabpanel" aria-labelledby="tabl-pages" hidden>
 <p class="dim">A page is a grid of boxes. Widgets draw into their box; Edit shows the server's own rendering of the page at any display size, Open shows it live in a new tab.</p>
-<p class="actions"><button type="button" id="page-new" class="cfg primary">New page</button> <button type="button" id="page-newcam" class="cfg">New camera page</button> <button type="button" id="page-newclock" class="cfg">New clock page</button> <button type="button" id="page-newtransit" class="cfg">New departure board</button> <button type="button" id="page-newenergy" class="cfg">New energy page</button> <button type="button" id="page-newstarlink" class="cfg">New Starlink page</button> <button type="button" id="page-newtpl" class="cfg">New from template</button></p>
+<p class="actions"><button type="button" id="page-new" class="cfg primary">New page</button> <button type="button" id="page-newcam" class="cfg">New camera page</button> <button type="button" id="page-newclock" class="cfg">New clock page</button> <button type="button" id="page-newtransit" class="cfg">New departure board</button> <button type="button" id="page-newenergy" class="cfg">New energy page</button> <button type="button" id="page-newstarlink" class="cfg">New Starlink page</button> <button type="button" id="page-newsatellites" class="cfg">New satellites page</button> <button type="button" id="page-newtpl" class="cfg">New from template</button></p>
 <p id="page-chips" class="actions" role="group" aria-label="show"><button type="button" class="chip" data-chip="all" aria-pressed="true">All <span data-chipn></span></button><button type="button" class="chip" data-chip="unused" aria-pressed="false">Not used <span data-chipn></span></button> <button type="button" id="page-pickall" class="cfg" hidden></button> <button type="button" id="page-delunused" class="cfg danger" hidden></button></p>
 <table id="pages" class="cards"><thead><tr><th data-sort="id">Name</th><th data-sort="title">Title</th><th data-sort="grid">Grid</th><th data-sort="boxes">Boxes</th><th data-sort="used">Used by</th><th data-sort="origin">Origin</th><th></th></tr></thead><tbody></tbody></table>
 
@@ -375,7 +375,7 @@
 <div class="pe-side">
 <p class="actions"><label>Name <input id="page-id" type="text" maxlength="40" size="20" aria-label="page name"></label>
 <label>Title <input id="page-title-in" type="text" maxlength="60" size="24" aria-label="page title"></label>
-<label id="pe-kindrow">Kind <select id="page-kind" aria-label="page kind" data-nodirty><option value="boxes">boxes (text widgets)</option><option value="cameras">camera page (graphics displays)</option><option value="clock">studio clock</option><option value="transit">departure board (transit)</option><option value="energy">energy (solar, battery, grid)</option><option value="starlink">Starlink dish</option></select></label></p>
+<label id="pe-kindrow">Kind <select id="page-kind" aria-label="page kind" data-nodirty><option value="boxes">boxes (text widgets)</option><option value="cameras">camera page (graphics displays)</option><option value="clock">studio clock</option><option value="transit">departure board (transit)</option><option value="energy">energy (solar, battery, grid)</option><option value="starlink">Starlink dish</option><option value="satellites">satellites (sky plot and map)</option></select></label></p>
 <div id="pe-camform" hidden></div>
 <div id="pe-clockform" hidden></div>
 <div id="pe-boardform" hidden></div>

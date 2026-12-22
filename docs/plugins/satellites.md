@@ -109,13 +109,55 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 |---|---|
 | `passes` | Table of the next passes, soonest first: satellite, rise time (local), countdown, peak elevation (degrees), duration, where it rises (compass) and `vis` for a visible pass; a pass in progress is highlighted and says `NOW`. Options `max` (rows), `visible_only`. Renders from 32x4 |
 | `tiles` | One tile per satellite: position now (latitude, longitude rounded to a degree) and a note: overhead with its elevation, else the countdown to the next pass, else altitude and speed. Options `max`, `name` (one satellite). Renders from 24x4 |
-| `sky` | Polar sky plot, north up: horizon, rings at 30 and 60 degrees, N/E/S/W, the satellites above the horizon with their names (a grey mark: in Earth's shadow), and the path of the pass in progress or of the next one. Drawn with half blocks where the font has them, dotted on the stock console font; below 24x11 it lists the satellites above the horizon instead. Option `labels` |
+| `sky` | Polar sky plot, north up: horizon, rings at 30 and 60 degrees, N/E/S/W, the satellites above the horizon with their names (a grey mark: in Earth's shadow), and the path of the pass in progress or of the next one. Drawn with half blocks where the font has them, dotted on the stock console font; below 24x11 it lists the satellites above the horizon instead. Options `labels`, and for the [picture](#graphics-page-and-picture-box) `pixels`, `hour_format` |
 | `problems` | The warn/crit rows only, worst first |
 
 Facts (for value widgets and rules): `tracked`, `above` (satellites above your horizon), `sats` (per satellite: `name`,
 `lat`, `lon`, `alt`, `speed`, `sunlit`, and with a location `az`, `el`, `range`, `above`), `passes` (per pass: `name`,
 `rise`, `peak`, `set` as epoch seconds, `max_el`, `rise_az`, `peak_az`, `set_az`, `visible`, `arc`),
-`elements_age_days`, `elements_fetched`, `no_location`.
+`elements_age_days`, `elements_fetched`, `no_location`, `tracks` (per satellite, for the world map: the sub-satellite
+points `[lat, lon]` from 25 minutes back to one orbit ahead, with `t0`, `step` and `period` in seconds; the first 100
+satellites), `min_elevation`, `hours`, `max_passes`, `stale_days`, and after a failed refresh `refresh_error`,
+`refresh_tried`, `refresh_retry_s`.
 
-Not built yet: the world ground-track map (needs a bundled low-resolution coastline and a map helper), magnitudes and
-Space-Track.
+Not built yet: magnitudes and Space-Track.
+
+## Graphics page and picture box
+
+Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a full-screen page with a
+sky plot and a countdown, the next passes on a time lane, and a world map with day and night. Text displays stay as
+they are.
+
+![Satellites page](../design/satellites-page.png)
+
+In the web interface: **Displays > Pages > New satellites page**. In YAML:
+
+```yaml
+pages:
+  sky:
+    graphics:
+      scene: satellites
+      source: orbit          # the id of a satellites source
+      title: Satellites      # optional heading
+      hours: 12              # optional: the time lane of the pass table (6, 12, 24 or 48)
+```
+
+Further options: `hour_format` (`inherit`, `24h`, `12h`), `tz`, and `alerts: false` (no coloured border while there is
+a problem).
+
+- **Sky plot and countdown**: the pass in progress (time until it sets, ticking every second) or the next one (time
+  until it rises). Names are placed so that they never cover one another; in a crowded sky some are left out, the
+  satellite of the pass is named first.
+- **Passes**: one row per satellite, soonest first, up to six; the bar height is the peak elevation, a yellow bar a
+  visible pass. With element sets older than `stale_days` a banner says so and the times carry a `~`.
+- **Map**: where the satellites are, the next orbit of the one the page is about, the area that can see it now (a circle
+  around the satellite, from its altitude) and day, twilight and night from the clock. **Your position is never drawn.**
+  The map and the orbit path use public data only (element sets and the time).
+
+A source that does not exist, is of another kind, or is not fresh says so: no positions or passes are shown then. A page
+without `boxes` shows the `sky`, `passes` and `tiles` widgets as its text version (text displays, the mirror, `/view`).
+
+A `satellites.sky` box on a mixed page is drawn as a picture too (option `pixels: off` keeps the text): the plot, the
+countdown and the passes that follow.
+
+![Satellites box](../design/satellites-box.png)

@@ -1714,6 +1714,20 @@ and the day history those sources keep (`plugins/_energy_day.py`): series `day.p
 plugin state (at most once a minute and on a new bucket); facts `source_type` and `outage_since` (epoch). Local
 midnight, the time zone and clock changes are applied when the picture is drawn.
 
+Scene `satellites` (`core/satopts.py`, `render/gfx/satellites.py`, model `render/satmodel.py`, also used by the
+`satellites.sky` pixel box in `plugins/_satellites_pixels.py`): options `source`, `title`, `hours` (6|12|24|48, the
+pass lane), `tz`, `hour_format`, `alerts`. It reads the facts `tracked`, `sats`, `passes`, `tracks`
+(`[{norad, period, t0, step, points: [[lat, lon]]}]`, from element set and time only, never the observer),
+`no_location`, `elements_age_days`, `min_elevation`, `hours`, `max_passes`, `stale_days`, `refresh_error`,
+`refresh_tried`, `refresh_retry_s`, and the items `elements/stale`, decayed `sat/*` and `pass/*`. The countdown ticks
+each second, so the scene draws the page in parts (`SatellitesScene.parts`: name, rectangle, key, draw) and redraws
+only those whose key changed.
+
+World map (`render/gfx/worldmap.py`, for this page and #745): `WorldMap(c, x, y, w, h, lon0, lat_top, lat_bot)` on a
+`wxcanvas.C`; `base(when)` draws land (from `mapdata/world.bin`), graticule and day/twilight/night at `when` (5 minute
+steps, cached per size), `sun_mark()`, `xy(lat, lon)`, `runs`/`track(points, colour, width, dash)` (cut at the map
+edge); `sun_point(when)`, `sun_altitude(lat, lon, sun)`.
+
 `PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
 its source, so hold-on-problem works without `boxes`.
 

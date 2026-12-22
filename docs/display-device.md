@@ -429,6 +429,11 @@ framebuffer requirement as the camera pages; any other client shows the text box
 once per poll. What to check on the device: the state word and the numbers are readable from across the room, and the
 thin history lines survive the framebuffer. Options: `docs/plugins/starlink.md`.
 
+**Satellites (#744).** A page with `graphics: {scene: satellites}` is a full-screen sky plot, pass table and world map
+of a `satellites` source (same framebuffer requirement as the camera pages; any other client shows the text boxes).
+During a pass only the countdown changes each second; positions move every 10 s. What to check on the device: the
+countdown ticks evenly and the map is readable. Options: `docs/plugins/satellites.md`.
+
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
 framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
 ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds

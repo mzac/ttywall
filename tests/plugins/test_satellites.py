@@ -410,3 +410,19 @@ async def test_problems_widget_golden(cs):
     snap, now = await _view(cs)
     assert [i.severity for i in snap.items if i.key == "elements/stale"] == [Severity.WARN]
     check_golden("satellites_problems", SatellitesPlugin.widgets["problems"]({}), view_of(snap, now=now))
+
+
+async def test_ground_track_is_published_and_owes_nothing_to_the_observer(cs):
+    """The world map's orbit path (#744): from the element set and the time only, so it is the same wherever the
+    observer is, and there without one."""
+    a = await poll(cs)
+    b = await poll(cs, secrets={"location": "47.5,8.2"})
+    c = await poll(cs, secrets={})
+    assert a.facts["tracks"] == b.facts["tracks"] == c.facts["tracks"]
+    row = a.facts["tracks"][0]
+    assert set(row) == {"norad", "period", "t0", "step", "points"} and 5000 < row["period"] < 6000
+    assert row["t0"] <= T0 - 1500 and row["t0"] + row["step"] * (len(row["points"]) - 1) >= T0 + row["period"]
+    s = orb.sat_from_omm(next(r for r in cs.groups["stations"] if r["NORAD_CAT_ID"] == row["norad"]))
+    lat, lon = orb.fix(s, row["t0"] + 3 * row["step"], None).lat, orb.fix(s, row["t0"] + 3 * row["step"], None).lon
+    assert row["points"][3] == [round(lat, 1), round(lon, 1)]
+    assert a.facts["hours"] == 24 and a.facts["min_elevation"] == 10 and a.facts["stale_days"] == 7
