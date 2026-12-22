@@ -18,6 +18,7 @@ import ttywall.plugins._gtfsrt as rt
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREY, C_RED, C_WHITE, SEV_FG, SEV_WORD, Cell, draw_table, notice,
                                      read_capped)
+from ttywall.plugins._transit_board import PixelBoard
 
 SEVERITY_DEFAULTS = {"alert": "warn", "cancelled": "warn", "delayed": "info"}
 SEVERITY_TITLES = {"alert": "Service alert on your stops or routes", "cancelled": "Next departure or a route trip cancelled",
@@ -284,7 +285,8 @@ class TransitPlugin(Plugin):
                                           "route": route_name, "dest": d["dest"], "order": str(order),
                                           "time": str(d["time"] or ""),
                                           "delay": "" if d["delay"] is None else str(int(d["delay"])),
-                                          "cancelled": "1" if d["cancelled"] else ""}))
+                                          "cancelled": "1" if d["cancelled"] else "",
+                                          "late": "1" if late and not d["cancelled"] else ""}))
             total += len(seen)
             first = next((d["time"] for d in lst if d["time"] and not d["cancelled"]), None)
             if first is not None:
@@ -299,7 +301,8 @@ class TransitPlugin(Plugin):
         alert_items = self._alerts(alerts, now, set(stops), routes, shown_routes, sev, st)
         items += alert_items
         facts.update(departures=total, alerts=len(alert_items), cancelled=cancelled_n,
-                     feed_age=int(now - feed.timestamp) if feed.timestamp else 0, static_names=bool(names))
+                     feed_age=int(now - feed.timestamp) if feed.timestamp else 0, static_names=bool(names),
+                     stops=[{"id": s, "name": st["stops"].get(s, s)} for s in stops], look_ahead_minutes=ahead // 60)
         return Snapshot(items=tuple(items), facts=facts)
 
     @staticmethod
@@ -368,23 +371,30 @@ def _delay(it: Item) -> str:
     return "on time" if m == 0 else f"{m:+d} min"
 
 
-class BoardWidget:
-    """Departure board: stop (when several), route, destination, minutes, delay. Options: ``max`` (rows), ``stop`` (one stop)."""
+class BoardWidget(PixelBoard):
+    """Departure board: stop (when several), route, destination, minutes, delay. Options: ``max`` (rows), ``stop`` (one stop),
+    ``pixels``. On a graphics display whose client shows pixel boxes it is a picture (``plugins/_transit_board.py``)."""
 
     size_hints = SizeHints((32, 5), (60, 12), None, "both")
     options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1, "title": "Most rows shown"},
-        "stop": {"type": "string", "title": "Only this stop_id"}}}
+        "stop": {"type": "string", "title": "Only this stop_id"},
+        "stops": {"type": "array", "items": {"type": "string"}, "title": "Only these stop_ids"},
+        "hour_format": {"enum": ["24h", "12h"], "default": "24h", "title": "Hours (picture)"},
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.max = int(o["max"]) if o.get("max") else None
         self.stop = str(o.get("stop") or "")
+        self.stops = (self.stop,) if self.stop else tuple(str(s) for s in o.get("stops") or ())
+        self.init_pixels(o)
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         deps = [i for i in view.items if i.labels.get("kind") in ("departure", "cancellation")]
-        if self.stop:
-            deps = [i for i in deps if i.labels.get("stop") == self.stop]
+        if self.stops:
+            deps = [i for i in deps if i.labels.get("stop") in self.stops]
         if not deps:
             notice(canvas, view, "no departures")
             return

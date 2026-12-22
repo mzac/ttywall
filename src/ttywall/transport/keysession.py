@@ -460,14 +460,14 @@ class Keyboard:
     @staticmethod
     def picture(v: "Viewer") -> str | None:
         """What the display shows as pixels: "radar" (a radar picture with its own keys), "cameras" (a camera
-        page: a picture without radar keys), "clock" (the studio clock and the weather scene: page keys only) or None (a text page; a text page with pixel boxes is a text page)."""
+        page: a picture without radar keys), "clock" (the studio clock, the weather scene and the source pages: page keys only) or None (a text page; a text page with pixel boxes is a text page)."""
         if getattr(v, "gfx_pump", None) is None:
             return None
         key = getattr(v, "gfx_key", None)
         kind = key[0] if isinstance(key, tuple) and key else None
         if kind == "layer":
             return None
-        return "cameras" if kind == "cameras" else "clock" if kind in ("studioclock", "weather") else "radar"
+        return "cameras" if kind == "cameras" else "clock" if kind in ("studioclock", "weather", "page") else "radar"
 
     @staticmethod
     def is_weather(v: "Viewer") -> bool:

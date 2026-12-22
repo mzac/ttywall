@@ -20,6 +20,7 @@ from typing import Any, Callable, Mapping
 
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
+from ttywall.core import pagescenes
 from ttywall.core import dashboards as dash
 from ttywall.core.keyboard import VIEWER_PREFIX  # noqa: F401  re-exported: registry id of an SSH pty viewer (#266)
 from ttywall.core.camentry import MIN_INTERVAL, VIDEO_MIN_INTERVAL, CamEntry, parse_entry, parse_grid, reading_order
@@ -1783,7 +1784,7 @@ class ViewerRegistry:
         source) whenever they change."""
         opts = self.weather_spec(v)
         if opts is None:
-            return False
+            return self._graphics_page(v, now, no_flash)
         src, fsrc, fbs = opts.pop("source"), opts.pop("forecast"), opts.pop("fallback")
         opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
         if v.gfx_pump is not None and not v.gfx_pump.running:
@@ -1848,6 +1849,92 @@ class ViewerRegistry:
 
         self._feed_scene(v, apply)
         v.gfx_fed = stamp
+        self._gfx_export(v)
+        return True
+
+    # ---- full-screen source pages (#742, core/pagescenes.py) --------------------------------------------------------------
+
+    def page_spec(self, v: Viewer) -> tuple[str, dict[str, Any]] | None:
+        """``(scene, options)`` when ``v`` should show a source page as pixels now, else None (its text version):
+        display in graphics mode, the page's ``graphics`` option names a scene of ``PAGE_SCENES`` and the client offers
+        a true-colour encoding."""
+        if v.gfx is None or v.gfx_start is None:
+            return None
+        if dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) != "graphics":
+            return None
+        g = dash.page_graphics(self.config, v.page)
+        if g is None or g.get("scene") not in pagescenes.PAGE_SCENES or not self._gfx_available():
+            return None
+        from ttywall.render.gfx.truecolour import truecolour_format
+
+        name = truecolour_format(v.gfx["fmt"])
+        if name is None or name not in v.gfx.get("enc", ()):
+            return None
+        try:
+            o = pagescenes.normalise(g, self.config.timezone)
+        except ValueError:
+            return None
+        if o.get("hour_format") == "inherit":
+            o["hour_format"] = "12h" if self.config.time_format == "12h" else "24h"
+        return str(g["scene"]), o
+
+    def _graphics_page(self, v: Viewer, now: float, no_flash: bool) -> bool:
+        """The source page counterpart of ``_graphics_weather``: same pump lifecycle; the scene gets the alert counts
+        and the view of its source (the scene decides itself when its picture changed)."""
+        spec = self.page_spec(v)
+        if spec is None:
+            return False
+        scene_name, opts = spec
+        src = opts.pop("source")
+        opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}
+        if v.gfx_pump is not None and not v.gfx_pump.running:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+            v.gfx_retry_at = now + 30.0
+            self._m_gfx_on.set(0, display=v.display_id)
+        if now < v.gfx_retry_at:
+            return False
+        c = self.config.displays.get(v.display_id)
+        fps, kbs = (c.fps, c.bandwidth) if c else (15, 500.0)
+        key = ("page", scene_name, src, tuple(sorted(opts.items(), key=lambda kv: kv[0])), fps, kbs)
+        if v.gfx_pump is not None and v.gfx_key != key:
+            self._gfx_export(v)
+            v.gfx_pump = v.gfx_key = None
+        if v.gfx_pump is None:
+            from ttywall.render import gfx
+
+            def make(w: int, h: int, fmt: str, _n: str = scene_name, _o: dict = opts) -> Any:
+                return gfx.make_scene(_n, w, h, fmt=fmt, **_o)
+
+            try:
+                assert v.gfx_start is not None
+                v.gfx_pump = v.gfx_start(make, fps=float(fps), max_kbs=float(kbs))
+            except Exception:
+                log.exception("%s page for %s could not start; showing text", scene_name, v.display_id)
+                v.gfx_pump = None
+            if v.gfx_pump is None:
+                return False
+            v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
+            self._m_gfx_on.set(1, display=v.display_id)
+        probs = self.store.problems()
+        crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
+        warn = sum(1 for p in probs if p.severity.label == "warn" and not p.acked)
+        unknown = sum(1 for p in probs if p.severity.label == "unknown" and not p.acked)
+        muted = self.store.is_muted
+        flash = not no_flash and any(self.store.is_flashing(p) for p in probs)
+        banner = v.msg_banner
+        hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
+        help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
+        view = self.store.view(src) if src in self.store.source_ids() else None
+
+        def apply(scene: Any) -> None:
+            scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
+            scene.set_banner(banner)
+            scene.set_hints(hints[0], hints[2], hints[1])
+            scene.set_help(help_rows)
+            scene.set_data(view)
+
+        self._feed_scene(v, apply)
         self._gfx_export(v)
         return True
 

@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
+from ttywall.core import pagescenes
 from ttywall.core.wxkinds import WX_KINDS
 from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
@@ -910,6 +911,8 @@ def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: Te
 
         draw_weather_text(store, area, gfx, header_info.timezone, page_name)
         return
+    if not page.boxes and gfx.get("scene") in pagescenes.PAGE_SCENES:   # #742: the source's own text widgets
+        page = parse_page(page_name, {"boxes": pagescenes.text_boxes(gfx)}, profile.look)
     if not page.boxes:
         # an empty page (a new one, all boxes removed): say so; the header counters still show any problem
         msg = [f"page '{page_name}' has no boxes", "add some in the web interface: Dashboards > Pages"]

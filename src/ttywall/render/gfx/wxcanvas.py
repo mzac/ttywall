@@ -184,6 +184,9 @@ class C:
         self.d.text(self.pt(x, y), s, font=self.MF(size, bold), fill=fill, anchor=anchor)
         return self.MF(size, bold).getlength(s) / self.K
 
+    def mono_width(self, s, size, bold=False):
+        return self.MF(size, bold).getlength(s) / self.K
+
     def halo_text(self, x, y, s, size, fill, halo, anchor="ls"):
         self.d.text(self.pt(x, y), s, font=self.F(size), fill=fill, anchor=anchor, stroke_width=self.p(4), stroke_fill=halo)
         return self.tw(s, size)

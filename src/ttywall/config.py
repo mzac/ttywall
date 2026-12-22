@@ -555,7 +555,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit"]},
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
@@ -630,6 +630,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                                                     "items": {"type": "string", "minLength": 1, "maxLength": 64}}]},
                             "title": {"type": "string", "maxLength": 40},
                             "forecast_label": {"type": "string", "maxLength": 24},
+                            # #742: scene transit (departure board; the rules are in core/transitopts.py)
+                            "stops": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
                             "latitude": {"type": "number", "minimum": -90, "maximum": 90},
                             "longitude": {"type": "number", "minimum": -180, "maximum": 180},
                             "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},
@@ -1056,6 +1058,16 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
 
             try:
                 weatheropts.normalise(g, str((data.get("general") or {}).get("timezone") or fallback_timezone(data)), f"pages.{name}.graphics")
+            except ValueError as e:
+                raise ConfigError(str(e)) from None
+
+    from ttywall.core import pagescenes
+
+    for name, page in pages.items():
+        g = page.get("graphics")
+        if isinstance(g, Mapping) and g.get("scene") in pagescenes.PAGE_SCENES:
+            try:
+                pagescenes.normalise(g, str((data.get("general") or {}).get("timezone") or fallback_timezone(data)), f"pages.{name}.graphics")
             except ValueError as e:
                 raise ConfigError(str(e)) from None
 

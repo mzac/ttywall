@@ -2529,12 +2529,17 @@
       mp.hidden = !m;
       if (m) mp.textContent = visible(m + ' box' + (m > 1 ? 'es' : '') + ' point' + (m > 1 ? '' : 's') + ' at a source that was deleted (red, dashed): choose another widget or remove ' + (m > 1 ? 'them' : 'it'));
     }
-    var pgfx = null, pkind = 'boxes', camUi = null, camSay = null, clockUi = null;
+    var pgfx = null, pkind = 'boxes', camUi = null, camSay = null, clockUi = null, boardUi = null;
     function clockForm() {
       if (!clockUi) clockUi = window.TTYClockPage.create({ root: $('pe-clockform'), el: el, api: api, onChange: schedulePreview });
       return clockUi;
     }
-    function otherScene() { return !!(pgfx && pgfx.scene !== 'cameras' && pgfx.scene !== 'clock'); }  // radar: kept as it is
+    function isBoard(k) { return window.TTYBoardPage.scenes.indexOf(k) >= 0; }  // source pages (boardpage.js)
+    function boardForm() {
+      if (!boardUi) boardUi = window.TTYBoardPage.create({ root: $('pe-boardform'), el: el, onChange: schedulePreview });
+      return boardUi;
+    }
+    function otherScene() { return !!(pgfx && pgfx.scene !== 'cameras' && pgfx.scene !== 'clock' && !isBoard(pgfx.scene)); }  // radar: kept as it is
     function camForm() {
       if (!camUi) camUi = window.TTYCamPage.create({
         root: $('pe-camform'), stage: $('pe-stage'), el: el, visible: visible, api: api,
@@ -2557,10 +2562,12 @@
         camForm().show(pgfx && pgfx.scene === 'cameras' ? pgfx : null, pageLocked);
       }
       if (k === 'clock') clockForm().show(pgfx && pgfx.scene === 'clock' ? pgfx : null, pageLocked);
+      $('pe-boardform').hidden = !isBoard(k);
+      if (isBoard(k)) boardForm().show(k, pgfx && pgfx.scene === k ? pgfx : null, layout.widgets, pageLocked);
     }
     $('page-kind').addEventListener('change', function () {
       var k = $('page-kind').value;
-      if (k === 'cameras' || k === 'clock') { if (pgfx && pgfx.scene !== k) { $('page-kind').value = pkind; return; } setKind(k); }
+      if (k === 'cameras' || k === 'clock' || isBoard(k)) { if (pgfx && pgfx.scene !== k) { $('page-kind').value = pkind; return; } setKind(k); }
       else setKind('boxes');  // pgfx stays: switching back shows the saved cameras again; only Save drops them
       schedulePreview();
     });
@@ -2573,6 +2580,7 @@
       if (Object.keys(pdef).length) doc.appearance = pdef;
       if (pkind === 'cameras') doc.graphics = camForm().collect();  // the camera form (camerapage.js) keeps keys it does not know
       else if (pkind === 'clock') doc.graphics = clockForm().collect();  // the clock form (clockpage.js) keeps zones, lamps, countdown
+      else if (isBoard(pkind)) doc.graphics = boardForm().collect();
       else if (otherScene()) doc.graphics = pgfx;  // other graphics options (radar, D26) are edited in the YAML/API, kept as they are
       pbox.forEach(function (b) {
         var box = { widget: b.widget, at: b.at.slice() };
@@ -2628,7 +2636,7 @@
     window.addEventListener('resize', fit);
 
     function editPage(o, kind) {
-      var d = o ? o.doc : kind === 'cameras' || kind === 'clock' ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
+      var d = o ? o.doc : kind === 'cameras' || kind === 'clock' || isBoard(kind) ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
       pageLocked = !!(o && o.locked) || ro; pageStored = !!o; pwPageId = '';
       // a file-managed page opened before left the form's controls disabled (lockAll): start from enabled, the code
       // below disables what this page needs
@@ -2655,7 +2663,8 @@
       renderBoxes();
       undoButtons();
       $('page-form').dataset.locked = pageLocked ? 'yes' : 'no';
-      setKind(kind === 'cameras' || (pgfx && pgfx.scene === 'cameras') ? 'cameras' : kind === 'clock' || (pgfx && pgfx.scene === 'clock') ? 'clock' : 'boxes');
+      var scene = (pgfx && pgfx.scene) || kind;
+      setKind(scene === 'cameras' || scene === 'clock' || isBoard(scene) ? scene : 'boxes');
       lockAll($('page-form'));
       M.openBox($('page-box'), { wide: true, cls: 'modal-editor', onClose: function () { if (pageTimer) clearTimeout(pageTimer); pdrag = null; moveSeq++; },
         focus: function () { return $('page-id'); }, onEscape: escDeselect });
@@ -2664,6 +2673,7 @@
     $('page-new').addEventListener('click', function () { editPage(null); });
     $('page-newcam').addEventListener('click', function () { editPage(null, 'cameras'); });
     $('page-newclock').addEventListener('click', function () { editPage(null, 'clock'); });
+    $('page-newtransit').addEventListener('click', function () { editPage(null, 'transit'); });
     $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });
     $('pe-pick').addEventListener('change', function () { selectBox(Number($('pe-pick').value), true); });
     $('pe-deselect').addEventListener('click', function () { selectBox(-1, true); });
