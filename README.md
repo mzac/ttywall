@@ -116,7 +116,7 @@ Built and tested:
   line (checked before anything is touched, rolled back on failure), a backup before every database migration, and
   an optional passphrase that also wraps the master key. A backup without the key contains no credential in clear.
 - **Source plugins** (all read-only, tested against fake servers): Home Assistant, Kubernetes, Icinga 2, Checkmk,
-  UniFi, LibreNMS, Prometheus, Uptime Kuma, GitHub, GitLab, Gitea/Forgejo, Jira, ServiceNow, PagerDuty, Tailscale, Talos, cameras, weather,
+  UniFi, LibreNMS, Prometheus, Uptime Kuma, GitHub, GitLab, Gitea/Forgejo, Jira, YouTrack, Linear, ServiceNow, PagerDuty, Tailscale, Talos, cameras, weather,
   calendars, timers and many more, plus HTTP JSON, HTTP snapshot and Command sources for your own services. The
   complete list, one page per source, is the index in [docs/plugins.md](docs/plugins.md) (generated from the
   registry); a plugin template, `scripts/plugin-check` and an author guide are there too ([AGENTS.md](AGENTS.md)).

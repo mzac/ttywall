@@ -130,11 +130,13 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `gitlab` | [GitLab](plugins/gitlab.md) | Open issues, incidents, merge requests and pipelines from GitLab (gitlab.com or self-managed). |
 | `jira` | [Jira](plugins/jira.md) | Open Jira and Jira Service Management issues by JQL, with SLA (Cloud and Data Center). |
 | `jsm_ops` | [JSM Operations alerts](plugins/jsm_ops.md) | Open alerts of Jira Service Management Operations (the successor of Opsgenie), read-only. |
+| `linear` | [Linear](plugins/linear.md) | Open issues from Linear, with priority and SLA. |
 | `mattermost` | [Mattermost](plugins/mattermost.md) | Recent posts and mentions of chosen Mattermost channels (read-only account). |
 | `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
 | `redmine` | [Redmine](plugins/redmine.md) | Open Redmine issues by filter, read-only. |
 | `servicenow` | [ServiceNow](plugins/servicenow.md) | ServiceNow incidents, changes and requests by encoded query, with SLA (Table API, read-only). |
 | `slack` | [Slack](plugins/slack.md) | Recent messages and mentions of chosen Slack channels (read-only bot). |
+| `youtrack` | [YouTrack](plugins/youtrack.md) | Unresolved issues from JetBrains YouTrack (Cloud or self-hosted). |
 | `zammad` | [Zammad](plugins/zammad.md) | Open Zammad tickets by search query (self-hosted or cloud), read-only. |
 
 **Media**
