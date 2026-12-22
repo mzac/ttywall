@@ -51,6 +51,7 @@ DOMAIN_OK_SUFFIX = (
     # Public services that source plugins read (their docs pages name them); a tenant domain only as "example.".
     "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
     "gatech.edu", "celestrak.org", "space-track.org",
+    "usno.navy.mil",  # the reference almanac of tests/core/test_astro.py
     "fleetdm.com",
     "atlassian.com", "example.atlassian.net", "example.zendesk.com", "example.freshservice.com", "example.freshdesk.com",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
