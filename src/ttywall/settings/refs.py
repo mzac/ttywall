@@ -18,6 +18,19 @@ class SourceInUse(ConfigError):
         super().__init__(f"source {sid!r} is still used by: " + "; ".join(r["text"] for r in refs))
 
 
+# Links into the web interface. Relative, without a leading slash (every page is one level below the application root),
+# so that they stay inside a path prefix (Home Assistant ingress, a reverse proxy sub-path). All of them are made here.
+DASHBOARDS_LINK = "displays#dashboards"
+RULES_LINK = "alerts#rules"
+OVERRIDES_LINK = "alerts#overrides"
+
+
+def page_link(page_id: str, box: int | None = None) -> str:
+    """Opens page ``page_id`` in the page editor, at box number ``box`` (from 1) if given."""
+    at = f"&box={box}" if box is not None else ""
+    return f"displays?page={quote(page_id, safe='')}{at}#pages"
+
+
 def _widget_source(widget: Any) -> str | None:
     return widget.partition(".")[0] if isinstance(widget, str) and "." in widget else None
 
@@ -76,7 +89,7 @@ def _box_ref(row: Any, doc: dict[str, Any], i: int, b: dict[str, Any], sid: str)
     locked = bool(getattr(row, "locked", False))  # a page of the configuration file: only the file can change it
     return {"kind": "page", "id": row.id, "box": title or "", "box_index": i, "widget": b["widget"], "source": sid,
             "text": f"{_page_label(row, doc)}, {what}" + (" (page managed by the configuration file)" if locked else ""),
-            "link": f"/displays?page={quote(row.id, safe='')}&box={i + 1}#pages", "removable": not locked}
+            "link": page_link(row.id, i + 1), "removable": not locked}
 
 
 def missing_source_boxes(store: Any) -> list[dict[str, Any]]:
@@ -100,7 +113,7 @@ def missing_source_boxes(store: Any) -> list[dict[str, Any]]:
         miss = ({g["source"]} if isinstance(g, dict) and g.get("source") else set()) | camera_sources(g)
         for sid in sorted(miss - have):
             out.append({"kind": "page", "id": row.id, "box": "", "box_index": None, "widget": "graphics", "source": sid,
-                        "text": f"{_page_label(row, doc)}, graphics", "link": f"/displays?page={quote(row.id, safe='')}#pages",
+                        "text": f"{_page_label(row, doc)}, graphics", "link": page_link(row.id),
                         "removable": False})
     return out
 
@@ -127,7 +140,7 @@ def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
                 if row.locked:
                     blocked_pages.add(row.id)
         g = doc.get("graphics")
-        link = f"/displays?page={quote(row.id, safe='')}#pages"
+        link = page_link(row.id)
         if isinstance(g, dict) and (g.get("source") or default_adsb) == sid:
             what = "graphics source" if g.get("source") else "graphics (first ADS-B source, the default)"
             out.append({"kind": "page", "id": row.id, "box": "", "box_index": None, "widget": "graphics", "source": sid,
@@ -144,16 +157,16 @@ def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
         via = sorted(used_pages.intersection(pages or []))
         if via:
             out.append({"kind": "dashboard", "id": row.id, "box": "", "widget": "", "source": sid,
-                        "text": f'dashboard "{row.id}" (through page {", ".join(via)})', "link": "/displays#dashboards",
+                        "text": f'dashboard "{row.id}" (through page {", ".join(via)})', "link": DASHBOARDS_LINK,
                         "removable": not blocked_pages.intersection(via)})
     rules = store.get_section("rules")
     for i, r in enumerate(rules[0] if rules and isinstance(rules[0], list) else []):
         if isinstance(r, dict) and isinstance(r.get("match"), dict) and r["match"].get("source") == sid:
             out.append({"kind": "rule", "id": str(i + 1), "box": "", "widget": "", "source": sid, "removable": False,
-                        "text": f"alert rule {i + 1} ({r.get('action') or 'rule'} for source {sid})", "link": "/alerts#rules"})
+                        "text": f"alert rule {i + 1} ({r.get('action') or 'rule'} for source {sid})", "link": RULES_LINK})
     prob = store.get_section("problems")
     srcs = prob[0].get("sources") if prob and isinstance(prob[0], dict) else None
     if isinstance(srcs, dict) and sid in srcs:
         out.append({"kind": "alert", "id": sid, "box": "", "widget": "", "source": sid, "removable": False,
-                    "text": f"alert override for source {sid}", "link": "/alerts#overrides"})
+                    "text": f"alert override for source {sid}", "link": OVERRIDES_LINK})
     return out
