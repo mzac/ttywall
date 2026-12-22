@@ -232,6 +232,41 @@ async def test_only_requested_names_are_sent(tt, tmp_path):
         assert len(f) <= 1 + 64 and f[:1] == b"K"
 
 
+async def test_any_key_is_sent_only_while_the_server_asked(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    await c.handle_control(json.dumps({"keys": {"send": ["right"]}}).encode())
+    c.on_input(b"z")
+    await settle()
+    assert keys_on_wire(sent) == []  # no "any" asked: silence, as with an old server
+    await c.handle_control(json.dumps({"keys": {"send": ["right"], "any": True}}).encode())
+    c.on_input(b"z")  # not in the list, still a key
+    c.on_input(b"\x1b[C")  # in the list: sent by name, not twice
+    await settle()
+    assert keys_on_wire(sent) == ["any", "right"]
+    await c.handle_control(json.dumps({"keys": {"send": ["right"]}}).encode())  # a frame without "any" switches it off
+    c.on_input(b"z")
+    await settle()
+    assert keys_on_wire(sent) == ["any", "right"]
+
+
+async def test_any_key_waits_for_an_unfinished_sequence(tt, tmp_path):
+    c, sent = mk_client(tt, tmp_path)
+    await c.handle_control(json.dumps({"keys": {"send": ["right", "esc"], "any": True}}).encode())
+    c.on_input(b"\x1b")  # the start of Right, split over two reads: no "any" yet
+    c.on_input(b"[C")
+    await settle()
+    assert keys_on_wire(sent) == ["right"]  # reported once, by name
+    c.on_input(b"\x1b")  # a lone Esc in the list: sent by name after the wait, no "any"
+    c._esc_due()
+    await settle()
+    assert keys_on_wire(sent) == ["right", "esc"]
+    await c.handle_control(json.dumps({"keys": {"send": ["right"], "any": True}}).encode())
+    c.on_input(b"\x1b")  # a lone Esc not in the list: "any" after the wait
+    c._esc_due()
+    await settle()
+    assert keys_on_wire(sent) == ["right", "esc", "any"]
+
+
 async def test_empty_list_switches_keys_off_and_reconnect_starts_off(tt, tmp_path):
     c, sent = mk_client(tt, tmp_path)
     await c.handle_control(b'{"keys": {"send": ["right"]}}')

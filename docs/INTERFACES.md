@@ -1629,6 +1629,9 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
 - `transport/viewers.py` `ViewerRegistry._screensaver` (called per viewer in `render_pass` before any page work): blocking
   conditions in `_saver_blocked`, frame clock `Viewer.ss_next` (the run loop wakes for `saver_due`), byte budget over a 5 s
   window, `end_saver` (called by `Keyboard.on_key`: the key is swallowed), `saver_state(display)` for the web interface.
+  `Keyboard.sync_any(v)` (each pass, after `_screensaver`) sends `C {"keys": {"send": <sent_keys>, "any": bool}}` when
+  `Viewer.saver` starts or ends (only with cap `keys` and a control channel; `Viewer.sent_any`); `on_key(v, "any")` ends
+  the saver whatever the keyboard setting, and is `ignored` with no saver showing (wire 4.3a, #556).
 - Controller `set_screensaver(display, style|None)`, `set_screensaver_option(display, after|resume_after|blocked_acked, value|None)`
   (#556); schedule property `screensaver`; MQTT select `screensaver` (`<prefix>/display/<id>/screensaver/set|state`), numbers
   `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked` (same topic pattern, #556); API: assignment field `screensaver` (object or null), display command

@@ -4,7 +4,7 @@ A display can show an animation instead of its dashboard while nothing needs att
 default**; nothing changes until you turn it on for a display.
 
 The server draws it: a saver is cells in the same grid as a page, sent as ordinary `D` frames through the per-viewer
-differ. The display client does not change and cannot tell a saver from a page; no wire change.
+differ. The display client draws it like a page. One small wire addition (docs/wire.md 4.3a): while a saver shows, a client with the `keys` capability is asked to report every key press, so any key ends it, not only the keys of the display's key set; an older client or server keeps the old behaviour.
 
 ## Savers
 

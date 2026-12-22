@@ -362,6 +362,24 @@ The server never logs or stores key names; it records the actions they cause (th
 `rate_limited`). A key cannot name a command, a
 path, a setting or text: the set above is all there is, and what each name means is decided on the server.
 
+### 4.3a Any key ends a screensaver (#556)
+
+While a screensaver shows (docs/screensavers.md) the server adds a field to the key frame it already sends:
+`C {"keys": {"send": [...], "any": true}}`. `send` repeats the current list, because an older client reads only that
+field and would otherwise clear its key set. While `any` is true the client sends `K {"k": "any"}` for a key press
+that is not one of the names in `send` (an unknown key or sequence, a control character, an Esc not in `send`), at most
+once per read from the terminal and inside the same 20 a second. While an escape sequence is unfinished it waits for its
+end or the 50 ms Esc timeout, so a key split over two reads is reported once. The server ends the saver (as the keys of the key set do, honouring
+`interrupt_on`) and answers with the ordinary `D` frames; `any` carries no other meaning. It works with the keyboard
+setting `off` too. When the saver ends the server sends `any: false`; any other `C {"keys"}` without `any` also
+switches it off, and a new connection starts with it off.
+
+| Client | Server | What happens |
+|---|---|---|
+| old | new | No `keys` capability, or the client ignores `any`: the saver ends only on the display's key set, as before. |
+| new | old | The server never sends `any`, so the client never sends `K "any"`. |
+| any | new | `K "any"` while no saver shows is ignored and counted `ignored`. |
+
 ### 4.4 Console keys the kernel acts on (client and installer)
 
 Not part of the stream, but part of what the client does with a keyboard: with the lock on (the display setting
