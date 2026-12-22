@@ -1327,7 +1327,7 @@
   }
   if (gf) {
     var g = attrJson(gf, 'doc') || {};
-    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays; $('g-selfsource').checked = g.self_source !== false; $('g-time_format').value = g.time_format || ''; $('g-header_clock').value = g.header_clock || ''; $('g-header_date').checked = g.header_date !== false; $('g-header_seconds').checked = g.header_seconds !== false; $('g-header_spinner').checked = !!g.header_spinner;
+    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays; $('g-mcp').checked = !!g.mcp; $('g-selfsource').checked = g.self_source !== false; $('g-time_format').value = g.time_format || ''; $('g-header_clock').value = g.header_clock || ''; $('g-header_date').checked = g.header_date !== false; $('g-header_seconds').checked = g.header_seconds !== false; $('g-header_spinner').checked = !!g.header_spinner;
     ['session_idle_days', 'session_absolute_days'].forEach(function (k) { $('g-' + k).value = g[k] == null ? '' : g[k]; });
     var pa = g.proxy_signin || {};
     $('g-pa_enabled').checked = !!pa.enabled;
@@ -1363,6 +1363,7 @@
       if ($('g-header_spinner').checked) out.header_spinner = true; else delete out.header_spinner;
       if ($('g-selfsource').checked) delete out.self_source; else out.self_source = false;
       if ($('g-plaintext').checked) out.allow_plaintext_displays = true; else delete out.allow_plaintext_displays;
+      if ($('g-mcp').checked) out.mcp = true; else delete out.mcp;
       ['session_idle_days', 'session_absolute_days'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = Number(v); else delete out[k]; });
       var npa = {};
       if ($('g-pa_enabled').checked) npa.enabled = true;

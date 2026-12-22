@@ -39,7 +39,7 @@ async def message_post(request: web.Request) -> web.Response:
     if extra:
         raise ApiError(422, "invalid", "unknown field " + ", ".join(sorted(extra)) + " (known: " + ", ".join(sorted(FIELDS)) + ")")
     try:
-        m = ctx.controller.post_message(body.get("text"), by=p.actor, origin="web" if p.kind == "session" else "api",
+        m = ctx.controller.post_message(body.get("text"), by=p.actor, origin={"session": "web", "mcp": "mcp"}.get(p.kind, "api"),
                                         config=ctx.config_getter(), audit=False,
                                         **{k: body[k] for k in FIELDS - {"text"} if k in body})
     except M.MessageRefused as e:

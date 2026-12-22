@@ -95,7 +95,7 @@ def public_open(fn):
 
 @dataclass(frozen=True)
 class Principal:
-    kind: str  # "session" | "token"
+    kind: str  # "session" | "token" | "mcp" (an API token used over /mcp, #274)
     name: str
     role: str  # "admin" | "viewer" ("admin"/"viewer" derived from the scope for tokens)
     scopes: frozenset[str]
@@ -113,7 +113,14 @@ class Principal:
 
     @property
     def actor(self) -> str:
-        return self.name if self.kind == "session" else f"token:{self.name}"
+        if self.kind == "session":
+            return self.name
+        return f"{'mcp' if self.kind == 'mcp' else 'token'}:{self.name}"
+
+    @property
+    def via(self) -> str:
+        """What a command is stamped with: "mcp" or "web"."""
+        return "mcp" if self.kind == "mcp" else "web"
 
 
 PRINCIPAL = web.RequestKey("principal", Principal)

@@ -73,7 +73,7 @@ async def timer_action(request: web.Request) -> web.Response:
         m = body["minutes"]
         value = float(m) * 60 if isinstance(m, (int, float)) and not isinstance(m, bool) else "x"
     try:
-        with command_source(f"web ({p.actor})"):
+        with command_source(f"{p.via} ({p.actor})"):
             row = ctx.controller.timer_command(key, action, value)
     except T.TimerError as e:
         raise _error(e) from None
@@ -93,7 +93,7 @@ async def timer_quick(request: web.Request) -> web.Response:
     if secs is None or not isinstance(label, str) or not (source is None or isinstance(source, str)):
         raise ApiError(400, "bad_request", 'send {"label": "...", "minutes": 5} (or "seconds")')
     try:
-        with command_source(f"web ({p.actor})"):
+        with command_source(f"{p.via} ({p.actor})"):
             row = ctx.controller.quick_timer(label, secs, source=source)
     except T.TimerError as e:
         raise _error(e) from None

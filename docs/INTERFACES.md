@@ -1813,3 +1813,20 @@ rewritten.
 - MQTT: display and server entities keep their `unique_id`s (select options change). The entities of a `timer`
   source's timers carry the source id, so Home Assistant sees **new** entities after renaming it; the old discovery
   topics are cleared.
+
+## 33. MCP endpoint (#274; user documentation in `docs/mcp.md`)
+
+- `web/mcp.py`: route `/mcp` (all methods), marked `public_open` and signing in itself: 404 unless
+  `Config.mcp_enabled` (`general.mcp`), else a bearer API token (`Principal.kind == "mcp"`, `actor` `mcp:<name>`,
+  `via` `mcp` stamps commands). Cross-site checks come from the authentication middleware. Both protocol eras;
+  `State` (rate limiter, confirmations) is memory only.
+- `web/mcp_tools.py`: `TOOLS` (name, level, description, JSON schema, coroutine). A tool that acts or configures calls
+  the `/api/v1` handler through `invoke` (`ToolRequest` stands in for `web.Request`: `app`, principal, `match_info`,
+  `query`, `json()`/`read()`, `remote`, `headers`, `scheme`, `host`); the handler's `require` mark is checked there.
+  Input schemas of commands come from `web/openapi_schemas.REQUESTS`. A handler reachable this way may use no other
+  request attribute.
+- Preview: the write handler runs inside `settings.db.transaction()` which is rolled back, with `reapply=None` and a
+  store whose `_bump` / `clear_display_state` do nothing. It must not suspend (`_run_now` enforces it): a write handler
+  that starts to await real work needs a dry-run path here. A new runtime side effect of a write handler must be added
+  to `_StillStore`.
+- `POST /api/v1/problems/unack` (`control`) and `Controller.unack_many`: take back ttywall's own acknowledgements.

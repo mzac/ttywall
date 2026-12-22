@@ -71,6 +71,13 @@ browser is treated as untrusted (printable characters only; templates escape; a 
 An administrator can point a source at any URL the server can reach. That is by design: give the administrator role to
 people you trust with that.
 
+## The MCP endpoint (AI assistants)
+
+`/mcp` is off by default (`general.mcp`). It accepts API tokens only, and the token's scope decides what an assistant
+can do; no tool reaches users, tokens, backups or restore, and secrets are never returned or accepted. An assistant
+reads text that your sources and users wrote, which may try to steer it: give it a `read` token unless it needs more.
+The full list of what each scope can do: [mcp.md](mcp.md).
+
 ## Metrics and probes
 
 `/livez`, `/readyz` and `/metrics` need no sign-in. `/metrics` lists source ids, display ids and counts, no secrets, and

@@ -32,6 +32,7 @@ SUMMARIES: dict[str, str] = {
     "GET /state": "Whole state document: sources, problems, displays, mute",
     "GET /problems": "Current problems",
     "POST /problems/ack": "Acknowledge problems by key",
+    "POST /problems/unack": "Take back acknowledgements by key",
     "POST /mute": "Mute flashing for some minutes",
     "DELETE /mute": "Unmute",
     "GET /events": "Server-sent events stream of state documents",

@@ -138,7 +138,7 @@ async def wall_command(request: web.Request) -> web.Response:
         if not isinstance(value, str) or value not in wall_page_options(ctx.config_getter(), wall):
             raise ApiError(422, "invalid", "page is one of the pages the wall can show")
     try:
-        with command_source(f"web ({p.actor})"):
+        with command_source(f"{p.via} ({p.actor})"):
             ctx.controller.wall_command(wall, cmd, value)
     except ValueError as e:
         raise ApiError(409, "fixed_page", str(e)) from None

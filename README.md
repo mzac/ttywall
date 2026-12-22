@@ -295,7 +295,7 @@ Steps and a ready-to-paste prompt: [docs/ai-agents.md](docs/ai-agents.md).
 
 ## Docs
 
-[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Security](docs/security.md) · [Display devices](docs/display-device.md) · [Example dashboards](docs/examples.md) · [Pages with an AI agent](docs/ai-agents.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Inbound webhooks](docs/webhooks.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
+[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Security](docs/security.md) · [Display devices](docs/display-device.md) · [Example dashboards](docs/examples.md) · [Pages with an AI agent](docs/ai-agents.md) · [MCP for AI assistants](docs/mcp.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Inbound webhooks](docs/webhooks.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
 
 ## Contributing
 

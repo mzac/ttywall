@@ -20,7 +20,7 @@ SUMMARY = (
 SECTIONS = [
     ("Start here", ["README.md", "AGENTS.md", "docs/plugins.md", "CONTRIBUTING.md"]),
     ("Guides", ["docs/docker.md", "docs/kubernetes.md", "docs/home-assistant.md", "docs/display-device.md",
-                "docs/security.md", "docs/examples.md", "docs/graph.md", "docs/messages.md", "docs/ai-agents.md"]),
+                "docs/security.md", "docs/examples.md", "docs/graph.md", "docs/messages.md", "docs/ai-agents.md", "docs/mcp.md"]),
     ("Reference", ["docs/api.md", "docs/wire.md", "docs/INTERFACES.md", "docs/architecture.md"]),
 ]
 # Where the first paragraph is not a description, the line is written here (checked: the file must exist).

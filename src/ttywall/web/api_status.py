@@ -68,6 +68,19 @@ async def ack(request: web.Request) -> web.Response:
 
 
 @require("control")
+async def unack(request: web.Request) -> web.Response:
+    """Take back ttywall's own acknowledgement; an upstream one stays."""
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    keys = (await read_json(request)).get("keys")
+    if not isinstance(keys, list) or not keys or len(keys) > MAX_ACK_KEYS or not all(isinstance(k, str) for k in keys):
+        raise ApiError(400, "bad_request", 'send {"keys": [...]}')
+    found = set(ctx.controller.unack_many(keys))
+    unknown = [k for k in keys if k not in found]
+    ctx.settings.audit(p.actor, "unack", f"{len(found)} problem(s)", ctx.auth.client_ip(request))
+    return web.json_response({"unacked": len(found), "unknown": unknown})
+
+
+@require("control")
 async def mute(request: web.Request) -> web.Response:
     ctx, p = request.app[CTX], request[PRINCIPAL]
     body = await read_json(request) if request.can_read_body else {}
@@ -141,6 +154,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     app.router.add_get(prefix + "/state", state)
     app.router.add_get(prefix + "/problems", problems)
     app.router.add_post(prefix + "/problems/ack", ack)
+    app.router.add_post(prefix + "/problems/unack", unack)
     app.router.add_post(prefix + "/mute", mute)
     app.router.add_delete(prefix + "/mute", unmute)
     app.router.add_get(prefix + "/events", events)
