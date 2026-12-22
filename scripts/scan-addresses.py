@@ -52,7 +52,7 @@ DOMAIN_OK_SUFFIX = (
     "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
     "gatech.edu", "celestrak.org", "space-track.org",
     "fleetdm.com",
-    "atlassian.com", "example.atlassian.net",
+    "atlassian.com", "example.atlassian.net", "example.zendesk.com", "example.freshservice.com", "example.freshdesk.com",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
     # Public references cited by the research in docs/design/weather-graphics.md (standards bodies, met services,
     # manufacturers' manuals, papers).

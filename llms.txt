@@ -56,6 +56,7 @@
 - [Enphase gateway plugin (enphase)](https://github.com/mzac/ttywall/blob/main/docs/plugins/enphase.md): Solar production, house consumption and grid power of an Enphase IQ Gateway (Envoy) read over the local network.
 - [Command plugin (exec)](https://github.com/mzac/ttywall/blob/main/docs/plugins/exec.md): Runs a command of yours that prints snapshots as JSON: one object per line on stdout.
 - [Fleet plugin (fleet)](https://github.com/mzac/ttywall/blob/main/docs/plugins/fleet.md): Shows what Fleet (device management on osquery) knows about your hosts: how many are online, which have not checked in for too long, and which global policies hosts fail.
+- [Freshservice / Freshdesk plugin (freshservice)](https://github.com/mzac/ttywall/blob/main/docs/plugins/freshservice.md): Shows open Freshservice or Freshdesk tickets next to the monitoring sources: one queue per filter query, the priority as severity, unassigned tickets as unacknowledged.
 - [Frigate plugin (frigate)](https://github.com/mzac/ttywall/blob/main/docs/plugins/frigate.md): Shows the health of a Frigate NVR: which cameras deliver frames, how fast the detectors infer, how full the recording storage is, and the version.
 - [Fronius plugin (fronius)](https://github.com/mzac/ttywall/blob/main/docs/plugins/fronius.md): Solar, battery and grid power straight from a Fronius inverter (Symo, Primo, GEN24, Tauro) through its local Solar API v1.
 - [Gatus plugin (gatus)](https://github.com/mzac/ttywall/blob/main/docs/plugins/gatus.md): Shows the health of the endpoints a Gatus server checks, from GET /api/v1/endpoints/statuses every 30 seconds.
@@ -132,4 +133,5 @@
 - [YouTrack plugin (youtrack)](https://github.com/mzac/ttywall/blob/main/docs/plugins/youtrack.md): Shows the unresolved issues of JetBrains YouTrack (Cloud or self-hosted) next to the monitoring sources, one queue per search query.
 - [Zabbix plugin (zabbix)](https://github.com/mzac/ttywall/blob/main/docs/plugins/zabbix.md): Shows active Zabbix problems and the availability of monitored hosts on a ttywall screen.
 - [Zammad plugin (zammad)](https://github.com/mzac/ttywall/blob/main/docs/plugins/zammad.md): Shows open Zammad tickets next to the monitoring sources: one queue per search, the priority as severity, unassigned tickets as unacknowledged.
+- [Zendesk plugin (zendesk)](https://github.com/mzac/ttywall/blob/main/docs/plugins/zendesk.md): Shows open Zendesk tickets next to the monitoring sources: one queue per search or view, the priority as severity, unassigned tickets as unacknowledged.
 - [ZFS plugin (zfs)](https://github.com/mzac/ttywall/blob/main/docs/plugins/zfs.md): Shows the health and fullness of ZFS pools on a plain Linux or FreeBSD host (for TrueNAS and Proxmox use their own sources).

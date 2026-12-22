@@ -125,6 +125,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `freshservice` | [Freshservice / Freshdesk](plugins/freshservice.md) | Open Freshservice or Freshdesk tickets by filter query, read-only. |
 | `gitea` | [Gitea / Forgejo](plugins/gitea.md) | Open issues, pull requests and Actions runs from Gitea or Forgejo (self-hosted, Codeberg). |
 | `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
 | `gitlab` | [GitLab](plugins/gitlab.md) | Open issues, incidents, merge requests and pipelines from GitLab (gitlab.com or self-managed). |
@@ -138,6 +139,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `slack` | [Slack](plugins/slack.md) | Recent messages and mentions of chosen Slack channels (read-only bot). |
 | `youtrack` | [YouTrack](plugins/youtrack.md) | Unresolved issues from JetBrains YouTrack (Cloud or self-hosted). |
 | `zammad` | [Zammad](plugins/zammad.md) | Open Zammad tickets by search query (self-hosted or cloud), read-only. |
+| `zendesk` | [Zendesk](plugins/zendesk.md) | Open Zendesk tickets by search query or view, read-only. |
 
 **Media**
 

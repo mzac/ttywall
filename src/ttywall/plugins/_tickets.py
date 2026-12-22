@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Awaitable, Callable, Mapping, Sequence
 
-from ttywall.plugin_api import Canvas, Column, Item, Severity, SizeHints, SourceView, TermProfile
+from ttywall.plugin_api import Canvas, Column, Item, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, SEV_WORD, Cell, KpiTile, ProblemsWidget,
                                      draw_table, draw_tile_grid, fmt_age, notice, parse_options)
 
@@ -22,6 +22,7 @@ NAME_RE = r"^[a-z][a-z0-9_]{0,39}$"
 TITLE_MAX = 80
 MAX_QUEUES = 20
 HISTORY_POINTS = 48  # samples kept per queue for the sparkline fact (one per poll, memory only)
+GRACE_POLLS = 3  # a rate-limited poll keeps the last good answer for this many intervals
 
 SEVERITY_DEFAULTS = {"p1": "crit", "p2": "warn", "p3": "info", "p4": "info", "p5": "info", "none": "info",
                      "unassigned_long": "warn",
@@ -83,6 +84,39 @@ class QueueResult:
     tickets: list[Ticket] = field(default_factory=list)
     total: int = 0
     error: str = ""
+
+
+class RateLimited(Exception):
+    """The source answered 429. Not an authentication failure."""
+
+
+class Backoff:
+    """Rate limit handling of one instance: nothing is asked again before ``Retry-After``, and the last good answer is
+    kept (with the fact ``rate_limited``) for ``GRACE_POLLS`` intervals before the source counts as failed."""
+
+    def __init__(self, what: str) -> None:
+        self.what = what
+        self.not_before = 0.0
+        self._last: tuple[Snapshot, float] | None = None
+
+    def hit(self, retry_after: str | None, now: float) -> None:
+        text = (retry_after or "").strip()
+        wait = float(text) if text.isdigit() else 60.0
+        self.not_before = now + min(3600.0, max(5.0, wait))
+        raise RateLimited(f"rate limited by {self.what}")
+
+    async def run(self, now: float, interval: float, collect: Callable[[], Awaitable[Snapshot]]) -> Snapshot:
+        try:
+            if self.not_before > now:
+                raise RateLimited(f"rate limited by {self.what}")
+            snap = await collect()
+        except RateLimited:
+            if self._last is not None and now - self._last[1] < GRACE_POLLS * interval:
+                old = self._last[0]
+                return Snapshot(items=old.items, facts={**old.facts, "rate_limited": 1})
+            raise ConnectionError(f"rate limited by {self.what} (retry in {max(0, int(self.not_before - now))} s)") from None
+        self._last = (snap, now)
+        return snap
 
 
 def parse_duration(text: Any, where: str = "duration") -> float:
