@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -565,15 +566,97 @@ async def read_capped(response: Any, limit: int, what: str = "the answer") -> by
 ProblemsWidget.size_hints = SizeHints((32, 8), (100, 24), None, "both")
 
 
-def parse_location(text: str) -> tuple[float, float]:
-    """``"lat,lon"`` in decimal degrees. The message never quotes the value."""
+# ---- positions: "lat,lon" or a Maidenhead grid square -------------------------------------------------------------
+
+EARTH_KM = 6371.0
+# field (A-R), square (0-9), subsquare (A-X), extended square (0-9): 4, 6 or 8 characters in any case
+_LOCATOR = re.compile(r"[A-Ra-r]{2}[0-9]{2}(?:[A-Xa-x]{2}(?:[0-9]{2})?)?")
+_STEPS = (18, 10, 24, 10)  # how many cells each pair of characters divides the one before into
+_CELLS = math.prod(_STEPS)  # cells around the globe (and pole to pole) at 8 characters
+_FORMS = "'lat,lon' in decimal degrees or a grid square (locator) of 4, 6 or 8 characters"
+
+
+class LocationError(ValueError):
+    """The location secret is malformed: a configuration error that fails the source (never a grey row).
+    The message never quotes the value."""
+
+
+def locator_to_position(locator: str) -> tuple[float, float]:
+    """``(lat, lon)`` of the centre of a Maidenhead square of 4, 6 or 8 characters."""
+    text = locator.strip()
+    if not _LOCATOR.fullmatch(text):
+        raise LocationError("not a grid square (locator) of 4, 6 or 8 characters")
+    lat = lon = 0.0
+    size = 1.0  # of the current cell, as a part of the whole range
+    for i in range(len(text) // 2):
+        size /= _STEPS[i]
+        x, y = (int(c) if i % 2 else ord(c.upper()) - ord("A") for c in text[2 * i:2 * i + 2])
+        lon += x * size
+        lat += y * size
+    return (lat + size / 2) * 180 - 90, (lon + size / 2) * 360 - 180
+
+
+def position_to_locator(lat: float, lon: float, length: int = 6) -> str:
+    """The Maidenhead square of 4, 6 or 8 characters that holds a position (``JJ00aa`` style). A square owns its
+    south and west edges; the north pole and 180 degrees east fall in the last row and column."""
+    if length not in (4, 6, 8):
+        raise ValueError("a locator has 4, 6 or 8 characters")
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("the position is outside -90..90, -180..180")
+    # round before cutting: a float just below an edge (5 degrees east gave 22199.999...) belongs to the next square
+    x = min(int(round((lon + 180) / 360 * _CELLS, 6)), _CELLS - 1)
+    y = min(int(round((lat + 90) / 180 * _CELLS, 6)), _CELLS - 1)
+    out, cell = "", _CELLS
+    for i in range(length // 2):
+        cell //= _STEPS[i]
+        for n in (x // cell % _STEPS[i], y // cell % _STEPS[i]):
+            out += str(n) if i % 2 else chr(ord("A" if i == 0 else "a") + n)
+    return out
+
+
+def parse_position(text: str, *, altitude: bool = False, min_chars: int = 4) -> tuple[float, float, float | None]:
+    """``(lat, lon, altitude_m or None)`` from ``"lat,lon"`` or a locator (the centre of its square); with
+    ``altitude`` either may be followed by ``,metres``. ``min_chars`` refuses locators too coarse for the source.
+    Raises ``LocationError``, which never quotes the value."""
+    form = _FORMS + (", optionally followed by ',altitude_m'" if altitude else "")
+    parts = [x.strip() for x in text.strip().split(",")]
+    square = bool(_LOCATOR.fullmatch(parts[0]))
+    if square and len(parts[0]) < min_chars:
+        raise LocationError(f"the location secret is a {len(parts[0])} character grid square: this source needs "
+                            f"{min_chars} or more characters, or 'lat,lon'")
+    head = 1 if square else 2  # parts that make up the position
     try:
-        a, b = (float(x) for x in text.strip().split(","))
+        if len(parts) - head not in ((0, 1) if altitude else (0,)):
+            raise ValueError
+        nums = [float(x) for x in parts[1 if square else 0:]]
     except ValueError:
-        raise ValueError("the location secret must be 'lat,lon' in decimal degrees") from None
-    if not (-90 <= a <= 90 and -180 <= b <= 180) or not (math.isfinite(a) and math.isfinite(b)):
-        raise ValueError("the location secret is outside -90..90, -180..180")
-    return a, b
+        raise LocationError(f"the location secret must be {form}") from None
+    lat, lon = locator_to_position(parts[0]) if square else (nums[0], nums[1])
+    alt = nums[-1] if len(parts) > head else None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (alt is not None and not math.isfinite(alt)):
+        raise LocationError("the location secret is outside -90..90, -180..180")
+    return lat, lon, alt
+
+
+def parse_location(text: str, *, min_chars: int = 4) -> tuple[float, float]:
+    """``(lat, lon)`` from ``"lat,lon"`` or a locator. The message never quotes the value."""
+    lat, lon, _ = parse_position(text, min_chars=min_chars)
+    return lat, lon
+
+
+def distance_bearing(lat0: float, lon0: float, lat: float, lon: float) -> tuple[float, float]:
+    """Great-circle ``(km, initial bearing in degrees from north)`` from the first position to the second."""
+    p1, p2, dl = math.radians(lat0), math.radians(lat), math.radians(lon - lon0)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    km = 2 * EARTH_KM * math.asin(min(1.0, math.sqrt(a)))
+    y = math.sin(dl) * math.cos(p2)
+    x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return km, math.degrees(math.atan2(y, x)) % 360
+
+
+def locator_distance_bearing(here: str, there: str) -> tuple[float, float]:
+    """``distance_bearing`` between the centres of two locators (the short path)."""
+    return distance_bearing(*locator_to_position(here), *locator_to_position(there))
 
 
 @contextmanager

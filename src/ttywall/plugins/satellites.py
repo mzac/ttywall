@@ -7,8 +7,9 @@ runs in-process between refreshes. A refresh that fails while an element set is 
 and the set ages; once it is older than ``stale_days`` an item turns ``warn`` (the predictions are getting worse).
 With nothing on hand the failure is the source's.
 
-Privacy: the observer position is the write-only secret ``location`` ("lat,lon" or "lat,lon,altitude_m"). Only azimuth,
-elevation and range reach facts, items and widgets; the position itself is never published, logged or shown.
+Privacy: the observer position is the write-only secret ``location`` ("lat,lon" or a grid square, optional
+",altitude_m"). Only azimuth, elevation and range reach facts, items and widgets; the position itself is never
+published, logged or shown.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Canvas, Context, Item, PixelCanvas, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 import ttywall.plugins._orbit as orb
-from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, Column, ProblemsWidget,
-                                     Tile, draw_table, draw_tiles, fmt_age, notice, read_capped, zone)
+from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, Column, LocationError,
+                                     ProblemsWidget, Tile, draw_table, draw_tiles, fmt_age, notice, parse_position,
+                                     read_capped, zone)
 from ttywall.plugins._satellites_pixels import PixelSky
 
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
@@ -38,22 +40,12 @@ STATE_VERSION = 1
 GROUP_RE = r"^[a-z0-9][a-z0-9-]{0,40}$"
 
 
-class LocationError(ValueError):
-    """The location secret is malformed: a configuration error that fails the source. Never quotes the value."""
-
-
 def parse_observer(text: str) -> orb.Observer:
-    """``"lat,lon"`` or ``"lat,lon,altitude_m"`` in decimal degrees / metres."""
-    try:
-        parts = [float(x) for x in text.strip().split(",")]
-        if len(parts) not in (2, 3):
-            raise ValueError
-    except ValueError:
-        raise LocationError("the location secret must be 'lat,lon' or 'lat,lon,altitude_m' in decimal degrees") from None
-    lat, lon = parts[0], parts[1]
-    alt = parts[2] if len(parts) == 3 else 0.0
-    if not all(math.isfinite(x) for x in parts) or not (-90 <= lat <= 90 and -180 <= lon <= 180 and -500 <= alt <= 9000):
-        raise LocationError("the location secret is out of range")
+    """``"lat,lon"`` or a grid square (locator), either with an optional ``,altitude_m``."""
+    lat, lon, alt = parse_position(text, altitude=True)
+    alt = alt or 0.0
+    if not -500 <= alt <= 9000:
+        raise LocationError("the altitude in the location secret is outside -500..9000 m")
     return orb.Observer(lat, lon, alt / 1000.0)
 
 
@@ -79,7 +71,8 @@ class SatellitesPlugin(Plugin):
     summary = "ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4)."
     keywords = ("satellite", "iss", "tle", "celestrak", "sgp4", "pass", "orbit", "starlink", "amateur radio", "weather satellite")
     default_interval = 10.0
-    secrets = {"location": "Your position as 'lat,lon' or 'lat,lon,altitude_m', used only to compute passes and look angles "
+    secrets = {"location": "Your position as 'lat,lon' or a grid square (locator, such as JJ00aa; 6 or more characters are "
+                           "better for passes), optionally followed by ',altitude_m'. Used only to compute passes and look angles "
                            "(never published, logged or shown). Without it there are no passes, only positions"}
     config_schema = {
         "type": "object",

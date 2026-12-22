@@ -460,3 +460,12 @@ def test_watch_rules_fields_and_flags():
     assert keys("hex:a0000?") == ["watch/a00001", "watch/a00002", "watch/a00003"]
     item = AdsbPlugin._watch({"watch": ["TST1"]}, SEVERITY_DEFAULTS, recs, "nm")[0]
     assert item.title == "watch TST1" and "(tst1)" in item.detail and "B738" in item.detail
+
+
+async def test_location_secret_grid_square(fake, run):
+    fake.serve_receiver = False
+    snap = await run({"location": "JJ00aa"}).poll()
+    assert snap.facts["with_position"] == 8
+    with pytest.raises(ValueError, match="6 or more") as e:
+        await run({"location": "JJ00"}).poll()
+    assert "JJ00" not in str(e.value)

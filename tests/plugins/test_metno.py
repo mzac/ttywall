@@ -150,3 +150,8 @@ async def test_redirect_loop_does_not_leak_the_place(fake):
     with pytest.raises(ConnectionError) as e:
         await poll(fake, location="12.3456,65.4321")
     assert "12.3456" not in str(e.value) and "65.4321" not in str(e.value)
+
+
+async def test_location_as_grid_square(fake):
+    snap = await poll(fake, location="jj00aa")
+    assert snap.items or snap.facts

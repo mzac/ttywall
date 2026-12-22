@@ -1,7 +1,7 @@
 # A full-screen ADS-B radar page for ttywall (plugin `adsb`, docs/plugins/adsb.md). All names are placeholders.
 # Merge the `plugins` entry and the `pages` entry into your configuration (or add the source and the page in the web
 # interface). The receiver's position is never written here: the decoder reports distances or its own position, or
-# store the secret `location` ("lat,lon") in the web interface / with `location_env`.
+# store the secret `location` ("lat,lon" or a grid square such as JJ00aa) in the web interface / with `location_env`.
 
 plugins:
   - id: sky

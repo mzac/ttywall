@@ -16,8 +16,11 @@ pasted `tle` list.
 
 ## Your location (secret)
 
-Passes need to know where you are. The write-only secret `location` holds your position as `lat,lon` or
-`lat,lon,altitude_m` in decimal degrees and metres (for example `47.5,8.2,430`). It is used for the look angles only and
+Passes need to know where you are. The write-only secret `location` holds your position as `lat,lon` in
+decimal degrees (for example `47.5,8.2`) or as a Maidenhead grid square (locator) of 4, 6 or 8 characters (for example
+`JJ00aa`, upper or lower case), which means the centre of the square. Either may be followed by the altitude in metres
+(`47.5,8.2,430`, `JJ00aa,430`). 4 characters cover about 2 by 1 degrees: they are accepted, but 6 or more are better
+for passes. It is used for the look angles only and
 is **never published, logged, returned by the API, exported or shown**: facts, rows and widgets carry azimuth, elevation
 and range of a satellite as seen from you, and the sub-satellite point (latitude/longitude of the satellite itself,
 public information, rounded to 0.1 degree), nothing else. A malformed value makes the source fail with a message that
@@ -90,7 +93,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Your position as 'lat,lon' or 'lat,lon,altitude_m', used only to compute passes and look angles (never published, logged or shown). Without it there are no passes, only positions | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | Your position as 'lat,lon' or a grid square (locator, such as JJ00aa; 6 or more characters are better for passes), optionally followed by ',altitude_m'. Used only to compute passes and look angles (never published, logged or shown). Without it there are no passes, only positions | `location_file: /path` or `location_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem

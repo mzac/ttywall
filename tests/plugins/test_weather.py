@@ -258,3 +258,8 @@ async def test_air_quality_failure_keeps_the_weather(wx):
     wx.air_status, wx.air_current = None, {"european_aqi": "x"}
     snap = await poll(wx, air_url=wx.url, air_quality=True)
     assert "aqi" not in snap.facts and snap.facts["temperature"] == 21.4
+
+
+async def test_location_as_grid_square(wx):
+    snap = await poll(wx, location="JJ00aa")
+    assert snap.items or snap.facts

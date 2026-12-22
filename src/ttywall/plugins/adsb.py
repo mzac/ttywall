@@ -107,7 +107,8 @@ class AdsbPlugin(Plugin):
     summary = "Aircraft near you from a local ADS-B receiver."
     keywords = ('aircraft', 'radar', 'planes', 'sdr', 'flights')
     default_interval = 2.0
-    secrets = {"location": "Receiver position as 'lat,lon' (wins over the decoder's receiver.json and the FR24 box's GPS; "
+    secrets = {"location": "Receiver position as 'lat,lon' or a grid square (locator) of 6 or 8 characters, such as JJ00aa "
+                           "(wins over the decoder's receiver.json and the FR24 box's GPS; "
                            "it never leaves ttywall: positions are converted to km from it on arrival)",
                "password": "Password for HTTP Digest authentication, or Basic over https (FR24 receiver box, or a decoder behind "
                            "a login)"}
@@ -309,7 +310,8 @@ class AdsbPlugin(Plugin):
     @staticmethod
     def _secret_home(ctx: Context) -> tuple[float, float] | None:
         loc = ctx.secret("location")
-        return parse_location(loc) if loc else None
+        # the radar is centred here: a 4 character square (some 2 by 1 degrees) is too coarse
+        return parse_location(loc, min_chars=6) if loc else None
 
     async def _home_position(self, ctx: Context, rj_url: str, now: float) -> tuple[float, float] | None:
         """The location secret first, then receiver.json (held in memory, retried every 10 minutes)."""

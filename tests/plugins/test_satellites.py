@@ -437,3 +437,13 @@ async def test_the_satellites_of_listed_passes_have_a_track_beyond_the_limit(cs,
     assert snap.facts["passes"]
     assert {t["norad"] for t in snap.facts["tracks"]} == {p["norad"] for p in snap.facts["passes"]}
     assert (await poll(cs, secrets={})).facts["tracks"] == []
+
+
+def test_parse_observer_grid_square():
+    o = parse_observer(" jj00AA , 430 ")
+    assert (o.lat, o.lon, o.alt_km) == pytest.approx((1 / 48, 1 / 24, 0.43))
+    assert parse_observer("JJ00").alt_km == 0.0
+    for bad in ("JJ00ya", "JJ00aa,99999"):
+        with pytest.raises(LocationError) as e:
+            parse_observer(bad)
+        assert bad not in str(e.value)
