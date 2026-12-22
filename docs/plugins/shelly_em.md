@@ -54,6 +54,11 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | `password` | Password of the meter's login, Generation 1 only (HTTP basic); leave empty without a login | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
+## Graphics page
+
+This source can also fill a full-screen [energy page](energy.md#graphics-page) on graphics displays, and its `flow`
+box is drawn as a picture there. It keeps 5-minute means of its power values for today and yesterday.
+
 ## What counts as a problem
 
 The meter has no threshold problems; an unreachable meter, an HTTP error or an answer without a power value fails the

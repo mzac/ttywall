@@ -13,6 +13,7 @@ from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Context, Plugin, Snapshot
 import ttywall.plugins._energy_direct as E
+from ttywall.plugins._energy_day import DayRecorder
 
 
 class ShellyEmPlugin(Plugin):
@@ -55,8 +56,12 @@ class ShellyEmPlugin(Plugin):
 
     def __init__(self) -> None:
         self._keeper = E.SeriesKeeper()
+        self._day = DayRecorder()
 
     async def poll(self, ctx: Context) -> Snapshot:
+        return self._day.attach(ctx, await self._current(ctx), self.name)
+
+    async def _current(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
         base = str(cfg["url"]).rstrip("/")
         gen1 = str(cfg.get("generation", "2")) == "1"

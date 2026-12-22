@@ -1887,6 +1887,8 @@ class ViewerRegistry:
         scene_name, opts = spec
         src = opts.pop("source")
         opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}
+        if scene_name == "energy":          # named in its header even when there is no such source
+            opts["source"] = src
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None

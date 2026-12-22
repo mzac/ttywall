@@ -2674,6 +2674,7 @@
     $('page-newcam').addEventListener('click', function () { editPage(null, 'cameras'); });
     $('page-newclock').addEventListener('click', function () { editPage(null, 'clock'); });
     $('page-newtransit').addEventListener('click', function () { editPage(null, 'transit'); });
+    $('page-newenergy').addEventListener('click', function () { editPage(null, 'energy'); });
     $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });
     $('pe-pick').addEventListener('change', function () { selectBox(Number($('pe-pick').value), true); });
     $('pe-deselect').addEventListener('click', function () { selectBox(-1, true); });

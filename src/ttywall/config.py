@@ -555,7 +555,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy"]},
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
@@ -632,6 +632,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "forecast_label": {"type": "string", "maxLength": 24},
                             # #742: scene transit (departure board; the rules are in core/transitopts.py)
                             "stops": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
+                            # #743: scene energy (core/energyopts.py)
+                            "px_per_kw": {"oneOf": [{"const": "auto"}, {"type": "number", "minimum": 1, "maximum": 200}]},
                             "latitude": {"type": "number", "minimum": -90, "maximum": 90},
                             "longitude": {"type": "number", "minimum": -180, "maximum": 180},
                             "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},

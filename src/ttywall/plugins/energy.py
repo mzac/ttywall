@@ -11,6 +11,8 @@ import time
 from typing import Any, Mapping
 
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugins._energy_box import PixelFlow
+from ttywall.plugins._energy_day import DayRecorder
 from ttywall.plugins._common import spark, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, C_CYAN, C_BLUE, bar, fmt_num, notice
 
 SEVERITY_DEFAULTS = {"grid_outage": "crit", "battery_low": "warn", "battery_critical": "crit"}
@@ -112,6 +114,7 @@ class EnergyPlugin(Plugin):
 
     def __init__(self) -> None:
         self._started: float | None = None
+        self._day = DayRecorder()
 
     # ---- reading ---------------------------------------------------------------------------------------------
 
@@ -166,6 +169,9 @@ class EnergyPlugin(Plugin):
         return out
 
     async def poll(self, ctx: Context) -> Snapshot:
+        return self._day.attach(ctx, await self._current(ctx), self.name)
+
+    async def _current(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
         h = ctx.source_state(cfg["source"])
@@ -304,13 +310,18 @@ def _arrow(canvas: Canvas, x: int, y: int, w: int, flow: float | None, right_pos
     canvas.text(x, y, line, fg, bold=True)
 
 
-class FlowWidget:
-    """Solar on top, grid | house | battery below, arrows with the power between them. Options: none."""
+class FlowWidget(PixelFlow):
+    """Solar on top, grid | house | battery below, arrows with the power between them. Options: ``pixels``. On a
+    graphics display whose client shows pixel boxes it is a picture (``plugins/_energy_box.py``)."""
 
     size_hints = SizeHints((40, 8), (70, 14), None, "both")
+    options_schema: dict[str, Any] = {"type": "object", "properties": {
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.options = dict(options or {})
+        self.init_pixels(self.options)
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         f = view.facts
