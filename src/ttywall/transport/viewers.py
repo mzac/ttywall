@@ -145,6 +145,7 @@ class Viewer:
     ss_sent: list = field(default_factory=list)
     ss_failed: bool = False
     ss_resume: bool = False  # the last saver was interrupted: the quiet time before the next is ``resume_after``
+    ss_known: dict[str, int] = field(default_factory=dict)  # with_problems: the open problems already seen -> severity
     ss_started: float = 0.0  # when the showing saver started (the playlist)
 
 
@@ -1173,23 +1174,24 @@ class ViewerRegistry:
     def _saver_blocked(self, v: Viewer, now: float, msgs: tuple, dstate: dict) -> set[str]:
         """What keeps a saver away (or ends it): a subset of ``problem``, ``message``, ``key`` (the three that
         ``interrupt_on`` may switch off for a showing saver) and ``other`` (identify, a camera command, the screen
-        off, graphics mode, a display too small: always). A problem that is acknowledged does not block unless
-        ``blocked_by`` has ``acked``; a muted one does (mute is not "all clear")."""
+        off, a display too small: always). A problem that is acknowledged does not block unless ``blocked_by`` has
+        ``acked``; a muted one does (mute is not "all clear"). With ``with_problems`` only a problem that is new or
+        got worse since the last look blocks, for that one look: the quiet time then starts again (#792)."""
         out: set[str] = set()
         cfg = ss.settings(self.config, v.display_id, dstate)
         if msgs:
             out.add("message")
         if now < v.identify_until or v.cam_override is not None or not v.screen_on:
             out.add("other")
-        if dash.effective_mode(self.config, dstate, v.display_id) != "text":
-            out.add("other")
         if v.keys is not None and v.keys.active(now):
             out.add("key")
         if v.cols < savers.Saver.min_size[0] or v.rows < savers.Saver.min_size[1] + 1:
             out.add("other")
         acked_counts = "acked" in cfg.blocked_by
-        if any(acked_counts or not p.acked for p in self.store.problems()):
+        counted = {p.key: int(p.severity) for p in self.store.problems() if acked_counts or not p.acked}
+        if any(sev > v.ss_known.get(k, -1) for k, sev in counted.items()) if cfg.with_problems else counted:
             out.add("problem")
+        v.ss_known = counted
         return out
 
     def _saver_end(self, v: Viewer) -> None:
@@ -1252,6 +1254,8 @@ class ViewerRegistry:
                 v.ss_req, v.ss_size, v.ss_next, v.ss_sent = style, (v.cols, v.rows), now, []
                 v.ss_resume, v.ss_started = False, now
                 v.last_grid = None
+                if v.gfx_pump is not None or self._is_layer(v):  # a graphics display (#792): the picture ends, text shows
+                    self._gfx_stop(v)
                 self._m_ss_on.set(1, display=v.display_id)
             if now < v.ss_next and v.last_grid is not None:
                 return True
@@ -1267,8 +1271,14 @@ class ViewerRegistry:
             v.saver.clock_text = clock
             v.saver.date_text = W.format_date(now, self.config.timezone)
             v.saver.draw(grid, 1 if at_top else 0)
-            since = W.format_hhmm(v.ss_since or now, self.config.timezone, self.config.time_format)
-            savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  all clear since {since}")
+            crit = sum(1 for p in self.store.problems() if not p.acked and p.severity == Severity.CRIT)
+            others = sum(1 for p in self.store.problems() if not p.acked) - crit
+            if crit or others:  # never "all clear" while something is open
+                note = ", ".join(t for t, n in ((f"{crit} critical", crit), (f"{others} other" if crit else
+                                 f"{others} problem{'s' if others != 1 else ''}", others)) if n) + " open"
+            else:
+                note = f"all clear since {W.format_hhmm(v.ss_since or now, self.config.timezone, self.config.time_format)}"
+            savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  {note}", alert=bool(crit or others))
             grid = themes.recolour(grid, theme.remap())
             if now >= v.next_full:
                 v.last_grid, v.next_full = None, now + FULL_REPAINT_EVERY

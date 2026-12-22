@@ -46,14 +46,20 @@ displays:
       blocked_by: []     # [acked]: acknowledged problems keep the saver away too
       interrupt_on: [problem, message, key]   # what ends a showing saver (default: all three)
       resume_after: 0    # minutes of quiet after an interruption before it may start again; 0 = same as "after"
+      with_problems: false # true: open problems do not keep it away; only a new or worse one ends it
       allow_heavy: false # savers marked heavy (fire, plasma) may be picked by "random"/the playlist; a style named directly always runs
       playlist: []       # style random picks from these (default: all savers)
       every: 0           # minutes; with random the saver changes this often while showing (0 = once per start)
 ```
 
+With `with_problems: true` the saver also runs while problems are open, critical ones too. The status line then says how
+many are open instead of "all clear". A problem that is new, or gets worse, still ends the saver so that the dashboard is
+seen; it may start again after the quiet time (`resume_after`, else `after`). Without `problem` in `interrupt_on` it
+keeps running even then. A problem that comes and goes counts as new each time.
+
 `interrupt_on` only concerns a saver that is already showing; a problem or message still keeps one from starting. A key
 that is not in `interrupt_on` is swallowed (not passed on to the dashboard) and the saver stays. Identify, a camera command,
-the screen off and graphics mode always end it. With `every` set, a random saver steps through the playlist in order.
+and the screen off always end it. With `every` set, a random saver steps through the playlist in order.
 
 A dashboard may carry a default: `dashboards.<id>.screensaver: rain` (a Screensaver field in the dashboard form). It
 applies to displays showing that dashboard whose own `style` is `off` (the default); a display that sets a style, or a
@@ -81,9 +87,9 @@ A saver shows only when **none** of these is true; when one becomes true the nex
 full (at most about 100 ms later):
 
 - an unacknowledged problem (warn or critical, or a stale or failed source). An acknowledged problem does not count
-  (unless `blocked_by` has `acked`); a muted one does (mute is not "all clear");
+  (unless `blocked_by` has `acked`); a muted one does (mute is not "all clear"). With `with_problems` only a new or worse one counts;
 - a message on the board for this display;
-- identify, a camera command, the on-screen keyboard in use, the screen off, or a display in graphics mode;
+- identify, a camera command, the on-screen keyboard in use, or the screen off;
 - any key on a display with the keyboard on: the key ends the saver and is **not** passed on to the dashboard. The quiet
   time then starts again.
 
@@ -93,8 +99,10 @@ If a saver raises an error, the display shows the dashboard and the saver stays 
 ## The status line
 
 The time stays on screen (the owner's requirement for displays, docs/architecture.md 17.7): one row shows the clock and
-"all clear since HH:MM". It swaps between the top and the bottom row every 10 minutes and shifts sideways a little, so it
+"all clear since HH:MM", or how many problems are open. It swaps between the top and the bottom row every 10 minutes and shifts sideways a little, so it
 does not burn in. It cannot be turned off.
+
+A display in graphics mode shows a saver as text too: the picture stops, and comes back when the saver ends.
 
 ## Cost
 

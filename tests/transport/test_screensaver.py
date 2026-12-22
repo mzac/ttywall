@@ -350,3 +350,61 @@ def test_any_key_not_asked_of_client_without_keys(keys, clock):
     assert v.saver is not None
     assert not any("any" in c.get("keys", {}) for c in ctl)
     assert reg.keyboard.on_key(v, "any") == "ignored"
+
+
+def _row(v):
+    return "".join(chr(c) for c in v.last_grid.cp[: v.cols]) + "".join(chr(c) for c in v.last_grid.cp[-v.cols:])
+
+
+def test_with_problems_runs_and_only_a_new_or_worse_one_ends_it(keys, clock):
+    """#792: open problems do not keep it away; the status line counts them."""
+    store, reg, v, out = setup(keys, clock, with_problems=True, resume_after=2.0)
+    a, b = Item("a", "a", Severity.CRIT), Item("b", "b", Severity.WARN)
+    store.publish("src", Snapshot(items=[a]))
+    run(reg, clock, 70)
+    assert v.saver is not None
+    assert "1 critical open" in _row(v) and "all clear" not in _row(v)
+    store.publish("src", Snapshot(items=[a, b]))  # new
+    reg.render_pass()
+    assert v.saver is None
+    run(reg, clock, 100)
+    assert v.saver is None  # the quiet time after an interruption
+    run(reg, clock, 30)
+    assert v.saver is not None and "1 critical, 1 other open" in _row(v)
+    store.publish("src", Snapshot(items=[a, Item("b", "b", Severity.CRIT)]))  # worse
+    reg.render_pass()
+    assert v.saver is None
+    run(reg, clock, 130)
+    assert v.saver is not None
+    store.publish("src", Snapshot(items=[a]))  # one less: no reason to end it
+    reg.render_pass()
+    assert v.saver is not None
+
+
+def test_with_problems_and_no_problem_in_interrupt_on_keeps_running(keys, clock):
+    store, reg, v, out = setup(keys, clock, with_problems=True, interrupt_on=("message", "key"))
+    run(reg, clock, 70)
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.CRIT)]))
+    reg.render_pass()
+    assert v.saver is not None
+
+
+def test_a_graphics_display_shows_it_and_the_picture_comes_back(clock):
+    """#792: the picture stops for the saver and starts again after it."""
+    from tests.transport.test_gfx_pages import Rig, cfg
+
+    c = cfg("graphics")
+    c.displays["d1"] = dataclasses.replace(c.displays["d1"], screensaver=ss.ScreensaverConfig(style="rain", after=1.0))
+    r = Rig(clock, c)
+    r.sky()
+    r.reg.add(r.v)
+    r.go("radar")
+    assert r.v.gfx_pump is not None and len(r.pumps) == 1
+    for _ in range(35):
+        clock.advance(2)
+        r.sky()
+        r.reg.render_pass()
+    assert r.v.saver is not None and r.v.gfx_pump is None and ("G off",) in r.log
+    assert r.reg.end_saver(r.v)
+    r.reg.render_pass()
+    assert r.v.saver is None and r.v.gfx_pump is not None and len(r.pumps) == 2

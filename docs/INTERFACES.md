@@ -1619,7 +1619,7 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
 ## 25. Screensavers (issue #89; user documentation in `docs/screensavers.md`)
 
 - `core/screensaver.py`: names (`SAVERS`, `STYLES` = off + savers + random), `ScreensaverConfig` (`displays.<id>.screensaver`:
-  `style`, `after` minutes, `fps`, `max_kbytes`, `blocked_by`, `interrupt_on`, `resume_after`, `allow_heavy`, `playlist`, `every` (#556); JSON schema in `SCHEMA`), `effective(config, state, display)` -> (style, forced):
+  `style`, `after` minutes, `fps`, `max_kbytes`, `blocked_by`, `interrupt_on`, `resume_after`, `with_problems` (#792), `allow_heavy`, `playlist`, `every` (#556); JSON schema in `SCHEMA`), `effective(config, state, display)` -> (style, forced):
   the display-state override `screensaver` (command, MQTT select, schedule) wins over the setting, which wins over the effective
   dashboard's `screensaver` when the display's own style is `off` (#556); an override starts the saver after `FORCED_AFTER` (30 s)
   quiet, the setting after `after` minutes. `settings(config, display, state=None)`: the display's options with the display-state

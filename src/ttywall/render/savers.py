@@ -970,6 +970,7 @@ def make(name: str, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1, densi
     return REGISTRY[name](cols, rows, glyphs, seed, density, label)
 
 
-def status_row(grid: Grid, y: int, x0: int, text: str) -> None:
-    """The one line a saver always leaves: clock and "all clear since" (17.7: the time stays on screen)."""
-    grid.set_run(x0, y, text[: max(0, grid.cols - x0)], HEAD, 0, False)
+def status_row(grid: Grid, y: int, x0: int, text: str, alert: bool = False) -> None:
+    """The one line a saver always leaves: clock and "all clear since", or how many problems are open (``alert``)
+    (17.7: the time stays on screen)."""
+    grid.set_run(x0, y, text[: max(0, grid.cols - x0)], 3 if alert else HEAD, 0, alert)

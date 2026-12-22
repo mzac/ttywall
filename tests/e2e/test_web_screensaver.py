@@ -34,6 +34,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.fill("#assign-ss-resume", "20")  # #556 options
             pg.uncheck("#assign-ss-int-key")
             pg.check("#assign-ss-acked")
+            pg.check("#assign-ss-with")
             pg.check(".assign-ss-pl[value=rain]")
             pg.locator("#assign-ss-style").scroll_into_view_if_needed()
             pg.click("#assign-ss-preview")
@@ -56,7 +57,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.click("#asec-tab-screen")
             assert pg.input_value("#assign-ss-style") == "pipes" and pg.input_value("#assign-ss-after") == "3"
             assert pg.input_value("#assign-ss-resume") == "20" and not pg.is_checked("#assign-ss-int-key")
-            assert pg.is_checked("#assign-ss-int-problem") and pg.is_checked("#assign-ss-acked")
+            assert pg.is_checked("#assign-ss-int-problem") and pg.is_checked("#assign-ss-acked") and pg.is_checked("#assign-ss-with")
             assert pg.is_checked(".assign-ss-pl[value=rain]") and not pg.is_checked(".assign-ss-pl[value=starfield]")
             pg.locator(".assign-ss-pl[value=rain]").scroll_into_view_if_needed()
             shot(pg, f"screensaver-options-{tag}")
