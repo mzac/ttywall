@@ -12,7 +12,8 @@ from aiohttp import web
 from tests.plugins.fakes.base import FakeBase
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "zabbix.json"
-READ_METHODS = {"apiinfo.version", "user.login", "problem.get", "trigger.get", "host.get", "hostgroup.get"}
+READ_METHODS = {"apiinfo.version", "user.login", "problem.get", "trigger.get", "host.get", "hostgroup.get",
+                "maintenance.get"}
 
 
 class FakeZabbix(FakeBase):
@@ -27,6 +28,8 @@ class FakeZabbix(FakeBase):
         self.methods: list[str] = []
         self.params: dict[str, Any] = {}
         self.seq = 900
+        self.maintenances: list[dict[str, str]] = []
+        self.no_maintenance_right = False
 
     def allowed(self, method: str, path: str) -> bool:  # POST to the endpoint is how JSON-RPC reads
         return method == "POST" and path == "/api_jsonrpc.php"
@@ -75,6 +78,11 @@ class FakeZabbix(FakeBase):
             return self._err("Not authorized.")
         if method not in READ_METHODS:
             return self._err("not available")
+        if method == "maintenance.get":
+            if self.no_maintenance_right:
+                return self._err("No permissions to call \"maintenance.get\".")
+            rows = [m for m in self.maintenances if m["maintenanceid"] in params["maintenanceids"]]
+            return web.json_response({"jsonrpc": "2.0", "id": 1, "result": copy.deepcopy(rows)})
         if method == "hostgroup.get":
             return web.json_response({"jsonrpc": "2.0", "id": 1, "result": copy.deepcopy(d["groups"])})
         if method == "host.get":

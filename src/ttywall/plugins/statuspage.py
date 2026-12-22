@@ -1,7 +1,9 @@
 """statuspage plugin: the status pages of the SaaS you depend on (docs/plugins/statuspage.md).
 
-Reads the public Atlassian Statuspage summary (``GET <page>/api/v2/summary.json``) of every page listed, with ETag
-revalidation, at most once a minute. Read-only, no credentials: these pages are public.
+Reads the public summary of every page listed (Atlassian Statuspage ``GET <page>/api/v2/summary.json``; instatus,
+Better Stack and status.io through ``_statusformats``), with ETag revalidation, at most once a minute. Read-only, no
+credentials: these pages are public. When a page address has no Atlassian summary, the others are looked for once
+and the one that answered is kept.
 
 A page address ending in ``.rss``, ``.atom`` or ``.xml`` (or an answer that is an RSS/Atom feed) is read as a feed: every
 entry younger than ``feed_days`` whose latest update is not resolved becomes a warn item. Documents with a DOCTYPE or
@@ -29,6 +31,7 @@ from urllib.parse import urlsplit
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
+from ttywall.plugins._statusformats import CONVERTERS, detect
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      Tile, draw_table, draw_tiles, fmt_age, notice, parse_iso, read_capped)
 
@@ -54,6 +57,28 @@ FEED_DONE = ("resolved", "completed", "postmortem", "post-mortem", "cancelled", 
 FEED_OPEN = ("investigating", "identified", "monitoring", "in progress", "update", "scheduled", "verifying")
 _TAG = re.compile(r"<[^>]*>")
 _STATUS = re.compile(r"\b(" + "|".join(re.escape(w) for w in FEED_DONE + FEED_OPEN) + r")\b")
+ATLASSIAN_PATH = "/api/v2/summary.json"
+STATUSIO_PATH = "/1.0/status/"
+
+
+class _NotHere(Exception):
+    """This address answered, but with nothing this plugin reads: another address of the page may."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def alternatives(url: str) -> list[str]:
+    """Where else to look when ``<page>/api/v2/summary.json`` is not there: instatus, Better Stack, and the address as
+    written (a feed such as ``<page>/feed``) when it has a path."""
+    if not url.endswith(ATLASSIAN_PATH):
+        return []
+    root = url[:-len(ATLASSIAN_PATH)]
+    out = [root + "/summary.json", root + "/index.json"]
+    if urlsplit(root).path.strip("/"):
+        out.append(root)
+    return out
 
 
 def parse_pages(lines: Any) -> list[tuple[str, str]]:
@@ -92,8 +117,8 @@ def parse_pages(lines: Any) -> list[tuple[str, str]]:
         if path.lower().endswith(FEED_SUFFIXES):
             out.append((name, parts._replace(query="", fragment="").geturl()))
             continue
-        if not path.endswith(".json"):
-            path += "/api/v2/summary.json"
+        if not path.endswith(".json") and STATUSIO_PATH not in path:
+            path += ATLASSIAN_PATH
         out.append((name, parts._replace(path=path, query="", fragment="").geturl()))
     return out
 
@@ -199,7 +224,7 @@ class StatuspagePlugin(Plugin):
     title = "Status pages"
     category = "cloud"
     summary = "Status of the SaaS services you depend on, from their public status pages."
-    keywords = ("saas", "statuspage", "outage", "incident", "atlassian")
+    keywords = ("saas", "statuspage", "outage", "incident", "atlassian", "instatus", "betterstack", "status.io")
     default_interval = 120.0
     config_schema = {
         "type": "object", "additionalProperties": False, "required": ["pages"],
@@ -213,9 +238,10 @@ class StatuspagePlugin(Plugin):
                                           "url": {"type": "string", "maxLength": 300, "title": "URL",
                                                   "description": "https://status.example.com"}}}]},
                       "maxItems": MAX_PAGES, "title": "Status pages",
-                      "description": "A name and the address of an Atlassian Statuspage or of an RSS/Atom status feed "
-                                     "(.rss, .atom, .xml); the name is optional "
-                                     "(default: the host). In a file, 'Name | https://status.example.com' also works",
+                      "description": "A name and the address of a status page (Atlassian Statuspage, instatus, Better "
+                                     "Stack), of status.io's API (https://api.status.io/1.0/status/<id>) or of an "
+                                     "RSS/Atom status feed; the name is optional (default: the host). In a file, "
+                                     "'Name | https://status.example.com' also works",
                       "x-ttywall": {"order": 1, "string_fields": ["name", "url"]}},
             "components": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 50,
                            "title": "Components",
@@ -245,8 +271,26 @@ class StatuspagePlugin(Plugin):
 
     def __init__(self) -> None:
         self._cache: dict[str, tuple[str, Mapping[str, Any]]] = {}  # url -> (ETag, parsed answer)
+        self._found: dict[str, str] = {}  # page url -> the other address that answered for it
 
     async def _summary(self, ctx: Context, url: str) -> Mapping[str, Any]:
+        found = self._found.get(url)
+        try:
+            return await self._fetch(ctx, found or url)
+        except _NotHere as first:
+            if found:
+                del self._found[url]  # it moved: look again at the next poll
+                raise first.error from None
+            for other in alternatives(url):
+                try:
+                    body = await self._fetch(ctx, other)
+                except (_NotHere, AuthError, ConnectionError):  # one guess that fails must not hide the next
+                    continue
+                self._found[url] = other
+                return body
+            raise first.error from None
+
+    async def _fetch(self, ctx: Context, url: str) -> Mapping[str, Any]:
         headers = {"Accept": "application/json, application/atom+xml, application/rss+xml;q=0.9"}
         cached = self._cache.get(url)
         if cached:
@@ -257,26 +301,32 @@ class StatuspagePlugin(Plugin):
             if r.status in (401, 403):
                 raise AuthError(f"the status page asks for a login (HTTP {r.status}); only public pages are supported")
             if r.status != 200:
-                raise ConnectionError(f"the status page answered HTTP {r.status}")
+                error = ConnectionError(f"the status page answered HTTP {r.status}")
+                if r.status in (404, 410):
+                    raise _NotHere(error)
+                raise error
             raw = await read_capped(r, MAX_BODY, "the status page answer")
             etag = r.headers.get("ETag", "")
+        try:
+            body = self._decode(raw)
+        except ValueError as err:
+            raise _NotHere(err) from None
+        if etag:
+            self._cache[url] = (etag, body)
+        else:
+            self._cache.pop(url, None)
+        return body
+
+    @staticmethod
+    def _decode(raw: bytes) -> Mapping[str, Any]:
         try:
             body = json.loads(raw)
         except ValueError:
             if raw.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] != b"<":
                 raise ValueError("the status page answered non-JSON") from None
-            body = parse_feed(raw)
-            if etag:
-                self._cache[url] = (etag, body)
-            else:
-                self._cache.pop(url, None)
-            return body
-        if not isinstance(body, dict) or not isinstance(body.get("components"), list):
-            raise ValueError("not an Atlassian Statuspage summary")
-        if etag:
-            self._cache[url] = (etag, body)
-        else:
-            self._cache.pop(url, None)
+            return parse_feed(raw)
+        if detect(body) is None:
+            raise ValueError("not an Atlassian Statuspage summary, nor another status format this plugin reads")
         return body
 
     @staticmethod
@@ -307,6 +357,13 @@ class StatuspagePlugin(Plugin):
               look_ahead: float = 0.0, now: float = 0.0, feed_days: float = 3.0) -> tuple[list[Item], dict[str, Any]]:
         if "_feed" in body:
             return self._feed_page(page, body, patterns, feed_days, now)
+        convert = CONVERTERS.get(detect(body) or "")
+        if convert:
+            body = convert(body, now)
+        by_title = bool(body.get("_by_title"))
+
+        def wanted(title: Any) -> bool:
+            return not patterns or any(fnmatch.fnmatchcase(str(title or "").lower(), p) for p in patterns)
         incidents = [i for i in body.get("incidents") or [] if isinstance(i, dict)]
         by_comp: dict[str, Mapping[str, Any]] = {}
         for inc in incidents:
@@ -347,15 +404,20 @@ class StatuspagePlugin(Plugin):
             since = _since(inc.get("started_at") if inc else None, inc.get("created_at") if inc else None,
                            c.get("updated_at"))
             add(f"{page}/{name}", Severity.parse(sev[state]), detail or COMPONENT_WORD[state], state, since)
-        if not patterns:
+        if not patterns or by_title:
             # incidents that name no component, and maintenance in progress that names none
             for inc in incidents:
-                if not inc.get("components"):
-                    level = Severity.parse(IMPACT_SEVERITY.get(str(inc.get("impact")), "warn"))
-                    add(f"{page}/incident", level, str(inc.get("name") or "incident"), "incident",
+                if not inc.get("components") and wanted(inc.get("name")):
+                    state = inc.get("_state")
+                    level = Severity.parse(sev[state] if state in sev else
+                                           IMPACT_SEVERITY.get(str(inc.get("impact")), "warn"))
+                    name = str(inc.get("name") or "incident")
+                    # converted formats list several of these: the title keeps their keys apart and stable
+                    add(f"{page}/{name[:60]}" if convert else f"{page}/incident", level, name, "incident",
                         _since(inc.get("started_at"), inc.get("created_at")))
             for m in body.get("scheduled_maintenances") or []:
-                if isinstance(m, dict) and m.get("status") == "in_progress" and not m.get("components"):
+                if isinstance(m, dict) and m.get("status") == "in_progress" and not m.get("components") \
+                        and wanted(m.get("name")):
                     add(f"{page}/maintenance", Severity.parse(sev["maintenance"]),
                         str(m.get("name") or "maintenance"), "maintenance", _since(m.get("scheduled_for")))
         upcoming: list[tuple[float, str, str]] = []
@@ -367,6 +429,8 @@ class StatuspagePlugin(Plugin):
                 if start is None or not now <= start <= now + look_ahead:
                     continue
                 names = [str(c.get("name") or "") for c in m.get("components") or [] if isinstance(c, dict)]
+                if by_title:
+                    names = [str(m.get("name") or "")]
                 if patterns and not any(fnmatch.fnmatchcase(n.lower(), p) for n in names for p in patterns):
                     continue
                 mname = str(m.get("name") or "maintenance")[:60]

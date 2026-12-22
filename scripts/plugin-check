@@ -74,6 +74,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._snmp",
     "ttywall.plugins._sntp",
     "ttywall.plugins._starlink_box",
+    "ttywall.plugins._statusformats",
     "ttywall.plugins._tempest",
     "ttywall.plugins._tempest_api",
     "ttywall.plugins._tickets",

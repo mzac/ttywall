@@ -363,3 +363,110 @@ def test_feed_text_decides_before_title():
     assert feed_resolved("no status word here", "[Resolved] API errors")
     doc = _rss([("m", "Monitoring stack slow", _rfc(1), "<strong>Resolved</strong> - fine again")]).encode()
     assert parse_feed(doc)["_feed"][0]["title"] == "Monitoring stack slow"
+
+
+# --- instatus, Better Stack, status.io ----------------------------------------------------------------------------
+
+from tests.plugins.fakes.uptime import FakeStatusOther  # noqa: E402
+
+
+@pytest.fixture
+async def other():
+    f = FakeStatusOther()
+    await f.start()
+    yield f
+    await f.stop()
+
+
+def _iso(hours):
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+async def test_instatus_is_found_once_and_read(other):
+    other.documents["/summary.json"] = {
+        "page": {"name": "Example", "status": "HASISSUES"},
+        "activeIncidents": [{"name": "API errors", "started": _iso(-1), "status": "INVESTIGATING",
+                             "impact": "MAJOROUTAGE"},
+                            {"name": "Slow mail", "status": "MONITORING", "impact": "DEGRADEDPERFORMANCE"},
+                            {"name": "Old", "status": "RESOLVED", "impact": "MAJOROUTAGE"}],
+        "activeMaintenances": [{"name": "DB upgrade", "status": "NOTSTARTEDYET", "start": _iso(2)}]}
+    plugin = StatuspagePlugin()
+    h = Harness(plugin, {"pages": [f"I | {other.url}"]})
+    try:
+        snap = await plugin.poll(h.ctx)
+        other.asked.clear()
+        await plugin.poll(h.ctx)
+        assert other.asked == ["/summary.json"]  # the address that answered is kept
+    finally:
+        await h.sessions.close()
+    k = by_key(snap)
+    assert k["I/API errors"].severity is Severity.CRIT and k["I/API errors"].since
+    assert k["I/Slow mail"].severity is Severity.WARN and "I/Old" not in k
+    assert [i.title for i in snap.items if "/upcoming/" in i.key] == ["I/upcoming: DB upgrade"]
+    row = snap.facts["pages"][0]
+    assert row["state"] == "outage" and row["components"] == 0 and row["upcoming"] == 1
+    k = by_key(await poll(StatuspagePlugin(), other, pages=[f"I | {other.url}"], components=["*mail*"],
+                          severity={"degraded": "crit"}))
+    assert list(k) == ["I/Slow mail"] and k["I/Slow mail"].severity is Severity.CRIT
+    other.documents["/summary.json"] = {"page": {"status": "HASISSUES"}}
+    snap = await poll(StatuspagePlugin(), other, pages=[f"I | {other.url}/summary.json"])
+    assert snap.facts["pages"][0]["state"] == "degraded"
+    assert other.violations == []
+
+
+async def test_betterstack(other):
+    def res(rid, name, status):
+        return {"type": "status_page_resource", "id": rid, "attributes": {"public_name": name, "status": status}}
+
+    def report(rid, title, kind, state, start, end, affected):
+        return {"type": "status_report", "id": rid, "attributes": {
+            "title": title, "report_type": kind, "aggregate_state": state, "starts_at": start, "ends_at": end,
+            "affected_resources": [{"status_page_resource_id": a} for a in affected]}}
+
+    other.documents["/index.json"] = {
+        "data": {"type": "status_page", "attributes": {"aggregate_state": "downtime"}},
+        "included": [res("1", "API", "downtime"), res("2", "Web", "operational"), res("3", "Lab", "not_monitored"),
+                     report("9", "API unreachable", "manual", "downtime", _iso(-1), None, ["1"]),
+                     report("8", "Login trouble", "manual", "degraded", _iso(-1), None, []),
+                     report("7", "Past", "manual", "resolved", _iso(-9), _iso(-8), ["1"]),
+                     report("6", "Disk swap", "maintenance", "maintenance", _iso(3), _iso(4), ["2"])]}
+    snap = await poll(StatuspagePlugin(), other, pages=[f"B | {other.url}"])
+    k = by_key(snap)
+    assert k["B/API"].severity is Severity.CRIT and k["B/API"].detail == "API unreachable"
+    assert k["B/Web"].severity is Severity.OK and "B/Lab" not in k
+    assert k["B/Login trouble"].severity is Severity.WARN
+    assert k["B/upcoming/6"].severity is Severity.INFO
+    assert snap.facts["pages"][0]["components"] == 2 and other.violations == []
+    # a report written by hand about a resource whose monitor is still green
+    manual = report("5", "Web is slow", "manual", "degraded", _iso(-1), None, ["2"])
+    manual["attributes"]["affected_resources"][0]["status"] = "degraded"
+    other.documents["/index.json"]["included"].append(manual)
+    other.failing = {"/summary.json"}  # a guess answered with a 5xx does not stop the search
+    k = by_key(await poll(StatuspagePlugin(), other, pages=[f"B | {other.url}"]))
+    assert k["B/Web"].severity is Severity.WARN and k["B/Web"].detail == "Web is slow"
+
+
+async def test_statusio(other):
+    other.documents["/1.0/status/abc123"] = {"result": {
+        "status_overall": {"status": "Partial Service Disruption", "status_code": 400},
+        "status": [{"id": "c1", "name": "API", "status_code": 400}, {"id": "c2", "name": "CDN", "status_code": 100},
+                   {"id": "c3", "name": "New", "status_code": 999}],
+        "incidents": [{"name": "Packet loss", "datetime_open": _iso(-2), "components_affected": [{"_id": "c1"}]}],
+        "maintenance": {"active": [], "upcoming": [{"_id": "m1", "name": "Router work",
+                                                    "datetime_planned_start": _iso(5)}]}}}
+    snap = await poll(StatuspagePlugin(), other, pages=[f"S | {other.url}/1.0/status/abc123"])
+    k = by_key(snap)
+    assert k["S/API"].severity is Severity.WARN and k["S/API"].detail == "Packet loss"
+    assert k["S/CDN"].severity is Severity.OK and k["S/New"].severity is Severity.UNKNOWN
+    assert k["S/upcoming/m1"].title == "S/upcoming: Router work"
+    assert snap.facts["pages"][0]["text"] == "Partial Service Disruption"
+    assert other.asked == ["/1.0/status/abc123"]
+
+
+async def test_feed_address_without_suffix_and_nothing_found(other):
+    other.documents["/feed"] = _rss([("a", "API errors", _rfc(1), "Investigating")])
+    snap = await poll(StatuspagePlugin(), other, pages=[f"F | {other.url}/feed"])
+    assert [i.key for i in snap.items] == ["F/a"]
+    other.documents = {"/api/v2/summary.json": "<!DOCTYPE html><html></html>", "/index.json": {"hello": 1}}
+    with pytest.raises(ValueError, match="HTML page"):  # the first address's answer is what gets reported
+        await poll(StatuspagePlugin(), other, pages=[f"N | {other.url}"])

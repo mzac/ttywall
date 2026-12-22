@@ -20,7 +20,7 @@ from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_Y
 # The only JSON-RPC methods this plugin ever sends. Everything else (event.acknowledge, *.update, *.delete,
 # user.logout, ...) raises before a request is made.
 ALLOWED_METHODS = frozenset({"apiinfo.version", "user.login", "problem.get", "trigger.get", "host.get",
-                             "hostgroup.get"})
+                             "hostgroup.get", "maintenance.get"})
 
 LEVELS = ("not_classified", "information", "warning", "average", "high", "disaster")  # Zabbix severity 0..5
 SEVERITY_DEFAULTS = {"not_classified": "info", "information": "info", "warning": "warn", "average": "warn",
@@ -28,6 +28,8 @@ SEVERITY_DEFAULTS = {"not_classified": "info", "information": "info", "warning":
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 MAX_PROBLEMS = 500
 MAX_HOST_ITEMS = 200  # unavailable hosts become items up to this many; the facts still count all of them
+MAX_MAINTENANCES = 20  # listed in the facts, with the option maintenance_details
+MAINTENANCE_RETRY = 3600.0  # seconds before maintenance.get is tried again after a refusal
 MAX_BODY = 16 * 1024 * 1024  # one JSON-RPC answer (host.get on a large installation is the biggest)
 IFACE_WORD = {1: "agent", 2: "SNMP", 3: "IPMI", 4: "JMX"}  # interface.type
 
@@ -100,6 +102,10 @@ class ZabbixPlugin(Plugin):
             "hosts": {"type": "boolean", "default": True, "title": "Read hosts",
                       "description": "Ask host.get for the availability summary (one extra request)",
                       "x-ttywall": {"order": 7, "advanced": True}},
+            "maintenance_details": {"type": "boolean", "default": False, "title": "Maintenance details",
+                                    "description": "Name and end of the maintenances that hosts are in "
+                                                   "(maintenance.get, only when a host is in one; needs Read hosts)",
+                                    "x-ttywall": {"order": 7, "advanced": True}},
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PROBLEMS, "default": 200,
                       "title": "Problem limit", "description": "At most this many problems per poll, newest first",
                       "x-ttywall": {"order": 8, "advanced": True}},
@@ -114,6 +120,7 @@ class ZabbixPlugin(Plugin):
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._session: str | None = None
+        self._no_maintenance_until = 0.0
 
     # -- JSON-RPC -------------------------------------------------------------------------------------------
 
@@ -240,14 +247,38 @@ class ZabbixPlugin(Plugin):
                                   "selectInterfaces": ["type", "available"], "monitored_hosts": True}
             if gids:
                 hp["groupids"] = gids
+            if ctx.config.get("maintenance_details"):
+                hp["output"] = [*hp["output"], "maintenanceid"]
             hosts = await self._rpc(ctx, "host.get", hp)
+        maints = await self._maintenances(ctx, hosts) if ctx.config.get("maintenance_details") else {}
         try:
-            return self._build(sev, now, mode, problems, hosts_of, hosts, len(problems) >= params["limit"])
+            return self._build(sev, now, mode, problems, hosts_of, hosts, len(problems) >= params["limit"],
+                               maints)
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from Zabbix ({type(e).__name__})") from None
 
+    async def _maintenances(self, ctx: Context, hosts: Any) -> dict[str, tuple[str, int]]:
+        """``{maintenanceid: (name, active_till)}`` of the maintenances that hosts are in. Extra detail only: a user
+        whose role may not call maintenance.get loses the names, not the source."""
+        ids = sorted({str(h.get("maintenanceid")) for h in (hosts if isinstance(hosts, list) else [])
+                      if isinstance(h, dict) and _int(h.get("maintenance_status")) == 1 and h.get("maintenanceid")})
+        if not ids or self._now() < self._no_maintenance_until:
+            return {}
+        session = self._session  # host.get just worked with it: a refusal here says nothing about the session
+        try:
+            rows = await self._call(ctx, "maintenance.get",
+                                    {"output": ["maintenanceid", "name", "active_till"], "maintenanceids": ids},
+                                    auth=True)
+        except (AuthError, ValueError):
+            self._session = session
+            self._no_maintenance_until = self._now() + MAINTENANCE_RETRY
+            return {}
+        return {str(m["maintenanceid"]): (str(m.get("name") or "maintenance")[:60], _int(m.get("active_till")))
+                for m in (rows if isinstance(rows, list) else []) if isinstance(m, dict) and "maintenanceid" in m}
+
     def _build(self, sev: Mapping[str, str], now: float, mode: str, problems: Any, hosts_of: Mapping[str, str],
-               hosts: Any, truncated: bool = False) -> Snapshot:
+               hosts: Any, truncated: bool = False,
+               maints: Mapping[str, tuple[str, int]] | None = None) -> Snapshot:
         items: list[Item] = []
         counts = {k: 0 for k in LEVELS}
         acked = 0
@@ -275,10 +306,15 @@ class ZabbixPlugin(Plugin):
             if not isinstance(hosts, list):
                 raise ValueError("list expected")
             down = maint = 0
+            in_maint: dict[str, int] = {}
             for h in hosts:
                 nm = str(h.get("name") or h["hostid"])
                 if _int(h.get("maintenance_status")) == 1:
                     maint += 1
+                mid = str(h.get("maintenanceid")) if _int(h.get("maintenance_status")) == 1 else ""
+                mname = maints[mid][0] if maints and mid in maints else ""
+                if mname:
+                    in_maint[mid] = in_maint.get(mid, 0) + 1
                 # interface.available and active_available (active agent checks): 0 unknown, 1 yes, 2 unavailable
                 bad = sorted({IFACE_WORD.get(_int(i.get("type")), "interface") for i in (h.get("interfaces") or [])
                               if isinstance(i, dict) and _int(i.get("available")) == 2})
@@ -288,10 +324,15 @@ class ZabbixPlugin(Plugin):
                     down += 1
                     if down <= MAX_HOST_ITEMS:
                         items.append(Item(f"host/{h['hostid']}", nm, Severity.parse(sev["host_unavailable"]),
-                                          ", ".join(bad) + " unavailable",
+                                          ", ".join(bad) + " unavailable"
+                                          + (f" (maintenance: {mname})" if mname else ""),
                                           upstream_ack=_int(h.get("maintenance_status")) == 1 and mode == "ack",
-                                          labels={"host": nm, "kind": "host"}))
+                                          labels={"host": nm, "kind": "host",
+                                                  **({"maintenance": mname} if mname else {})}))
             facts.update({"hosts": len(hosts), "hosts_unavailable": down, "hosts_maintenance": maint})
+            if in_maint and maints:
+                rows = [{"name": maints[m][0], "hosts": n, "until": maints[m][1] or None} for m, n in in_maint.items()]
+                facts["maintenances"] = sorted(rows, key=lambda r: (r["until"] or 0, r["name"]))[:MAX_MAINTENANCES]
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
@@ -353,12 +394,17 @@ class HostsWidget:
             lines.append(("hosts", f"{f['hosts'] - bad}/{f['hosts']} available", C_RED if bad else C_GREEN))
             if f["hosts_maintenance"]:
                 lines.append(("maintenance", f"{f['hosts_maintenance']} hosts", C_GREY))
+            for m in f.get("maintenances") or []:
+                left = (m["until"] or 0) - view.now
+                ends = f", ends in {fmt_age(left)}" if left > 0 else ""
+                lines.append(("  " + m["name"][:20], f"{m['hosts']} host{'' if m['hosts'] == 1 else 's'}{ends}", C_GREY))
+        head = len(lines)
         for k, fg in (("disaster", C_RED), ("high", C_RED), ("average", C_YELLOW), ("warning", C_YELLOW),
                       ("information", C_GREY), ("not_classified", C_GREY)):
             n = f.get(f"problems_{k}", 0)
             if n:
                 lines.append((k.replace("_", " "), str(n), fg))
-        if len(lines) == (1 if "hosts" in f else 0) + (1 if f.get("hosts_maintenance") else 0):
+        if len(lines) == head:
             lines.append(("problems", "none", C_GREEN))
         kw = max(len(a) for a, _, _ in lines)
         for y, (a, b, fg) in enumerate(lines[: canvas.h]):

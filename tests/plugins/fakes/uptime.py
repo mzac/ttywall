@@ -159,3 +159,25 @@ class FakeStatusFeed(FakeBase):
         if request.path not in ("/history.rss", "/history.atom"):
             return web.Response(status=404)
         return web.Response(text=self.raw, content_type=self.content_type)
+
+
+class FakeStatusOther(FakeBase):
+    """A status page that is not Atlassian's: JSON documents (or feed text) at the given paths, 404 elsewhere."""
+
+    def __init__(self, name: str = "Example Other") -> None:
+        super().__init__()
+        self.name = name
+        self.documents: dict[str, Any] = {}
+        self.asked: list[str] = []
+        self.failing: set[str] = set()  # paths answered with a 503
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        self.asked.append(request.path)
+        if request.path in self.failing:
+            return web.Response(status=503)
+        doc = self.documents.get(request.path)
+        if doc is None:
+            return web.Response(status=404)
+        if isinstance(doc, str):
+            return web.Response(text=doc, content_type="text/html" if doc.startswith("<!") else "application/rss+xml")
+        return web.json_response(doc)
