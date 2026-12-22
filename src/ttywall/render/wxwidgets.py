@@ -1,6 +1,7 @@
 """The pixel weather widgets (#564, docs/design/weather-graphics.md, docs/weather-widgets.md): ``wind_compass``,
 ``thermometer``, ``wind_sock``, ``barometer``, ``humidity``, ``rain_gauge``, ``uv_meter`` and ``anemometer``; set 2 (#565): ``wind_rose``, ``wind_trace``, ``lightning``, ``sun_arc``
-and ``forecast_strip``; set 3 (#565): ``light_gauge``, ``sky_strip``, ``precip`` and ``today`` (pictures in ``render/gfx/wxextra.py``).
+and ``forecast_strip``; set 3 (#565): ``light_gauge``, ``sky_strip``, ``precip`` and ``today``; set 4 (#565): ``comfort`` and ``air_quality`` and the
+``span`` option of ``wind_rose`` (pictures in ``render/gfx/wxextra.py``).
 
 Each is a core widget (box ``source`` = any weather source) that reads the weather data contract through
 ``plugins/_weather.get`` and is a ``PixelBox``: on a graphics display whose client shows pixel boxes it is a picture
@@ -51,6 +52,13 @@ PRECIP_TYPES = {"none": "none", "rain": "rain", "hail": "hail", "rain+hail": "ra
                 "sleet": "sleet"}
 RAIN_LOOK_S = 120.0    # a dry look older than this (nobody showed the source) does not make a later wet one "starting"
 PULSE_NEW_S = 30.0     # a strike older than this when first seen (a restart, a page change) does not pulse
+SPAN_HOURS = {"1h": 1.0, "6h": 6.0, "24h": 24.0}   # wind_rose ``span`` (the default, 10m, is the 10 minute counts of the contract)
+COVER = 0.9            # a history that covers this share of the span is "the span"
+GOOD, WARM, HOT, COLD = (96, 214, 128), (255, 176, 60), (255, 84, 72), (96, 196, 255)
+AQ_BANDS = {"us": ((50, 100, 150, 200, 300, 500), ("Good", "Moderate", "Sensitive groups", "Unhealthy", "Very unhealthy", "Hazardous")),
+            "eu": ((20, 40, 60, 80, 100, 150), ("Good", "Fair", "Moderate", "Poor", "Very poor", "Extremely poor"))}
+AQ_GASES = (("pm2_5", "PM2.5", 15.0), ("pm10", "PM10", 45.0), ("ozone", "O3", 100.0), ("no2", "NO2", 25.0), ("so2", "SO2", 40.0))  # WHO 2021 guidelines, ug/m3
+POLLEN_LEVELS = (1.0, 10.0, 50.0, 200.0)      # grains/m3 where the 1st to 4th dot lights (a generic scale)
 KT = 0.514444                         # m/s per knot
 MAX_STEP = 40.0                       # degrees a frame: three cups look like turning backwards from 60
 HPA = {"hpa": 1.0, "mbar": 1.0, "mb": 1.0, "kpa": 10.0, "inhg": 33.8639, "mmhg": 1.33322}
@@ -158,7 +166,62 @@ class WxBox:
             self._precip(d, f, g, view)
         elif k == "today":
             self._today(d, f, g, view)
+        elif k == "comfort":
+            self._comfort(d, f, g)
+        elif k == "air_quality":
+            self._air(d, f, g)
         return d
+
+    # ---- set 4 (#565) ---------------------------------------------------------------------------------------------
+
+    def _comfort(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
+        unit = str(f.get("temp_unit") or "").replace("°", "").strip()[:4]
+        fahr = unit.upper().startswith("F")
+        t, rh, dew = g("temperature"), g("humidity"), g("dew_point")
+        d.update(temp=_round(t), rh=_round(rh, 0), dew=_round(dew), feels=_round(g("feels_like")), unit=unit or "C", fahr=fahr)
+        if dew is None and t is not None and rh is not None and rh > 0:      # Magnus, when the source has no dew point
+            c = (t - 32) * 5 / 9 if fahr else t
+            gam = math.log(min(rh, 100.0) / 100.0) + 17.62 * c / (243.12 + c)
+            dc = 243.12 * gam / (17.62 - gam)
+            d["dew"] = _round(dc * 9 / 5 + 32 if fahr else dc)
+        dew = d["dew"]
+        if t is None or rh is None:
+            d.update(word="", wcol=None, tone="")
+            return
+        tc = (t - 32) * 5 / 9 if fahr else t
+        dc = None if dew is None else (dew - 32) * 5 / 9 if fahr else dew
+        if tc < 5:
+            word, col, tone = "Cold", COLD, "cold"
+        elif tc > 32:
+            word, col, tone = "Hot", HOT, "crit"
+        elif dc is None:
+            word, col, tone = ("Comfortable", GOOD, "good") if 18 <= tc <= 26 and 30 <= rh <= 60 else ("Mild", GOOD, "good")
+        elif dc < 5:
+            word, col, tone = "Dry", WARM, "warn"
+        elif dc < 16:
+            word, col, tone = ("Comfortable", GOOD, "good") if 30 <= rh <= 60 or tc < 18 else ("Fine", GOOD, "good")
+        elif dc < 20:
+            word, col, tone = "Humid", WARM, "warn"
+        else:
+            word, col, tone = "Oppressive", HOT, "crit"
+        if rh >= 90 and tc >= 5:
+            word, col, tone = "Damp", COLD, "cold"
+        d.update(word=word, wcol=col, tone=tone)
+
+    def _air(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
+        scale = "us" if str(f.get("aqi_scale") or "eu").lower().startswith("us") else "eu"
+        edges, words = AQ_BANDS[scale]
+        aqi = g("aqi")
+        aqi = None if aqi is None or aqi < 0 else aqi
+        level = 0 if aqi is None else sum(1 for e in edges[:-1] if aqi > e)
+        d.update(aqi=_round(aqi, 0), scale=scale, level=level, word="" if aqi is None else words[level], edges=edges)
+        d["gases"] = tuple((lab, _round(v, 1), lim) for key, lab, lim in AQ_GASES if (v := g(key)) is not None and v >= 0)
+        pol = []
+        for key, lab in (("pollen_tree", "tree"), ("pollen_grass", "grass"), ("pollen_weed", "weed")):
+            v = g(key)
+            if v is not None and v >= 0:
+                pol.append((lab, _round(v, 0), sum(1 for e in POLLEN_LEVELS if v >= e)))
+        d["pollen"] = tuple(pol)
 
     # ---- set 2 (#565) ---------------------------------------------------------------------------------------------
 
@@ -169,23 +232,29 @@ class WxBox:
         return tuple(int(max(0.0, x)) if (x := WW.num(c)) is not None else 0 for c in v)
 
     def _rose(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
+        span = str(self.o.get("span") or "10m")
         petals: tuple = ()
         banded = False
-        raw = f.get("wind_dir_bands")
-        if isinstance(raw, (list, tuple)) and len(raw) == 16:
-            rows = [self._counts(r, 4) for r in raw]
-            if all(rows):
-                petals, banded = tuple(rows), True
-        if not petals:
-            c16 = self._counts(f.get("wind_dir_hist16"), 16)
-            if c16:
-                petals = tuple((c, 0, 0, 0) for c in c16)
-            else:
-                c8 = self._counts(f.get("wind_dir_hist"), 8)
-                if c8:
-                    petals = tuple((c, 0, 0, 0) for c in c8)
+        window = ""
+        if span in SPAN_HOURS:
+            petals, banded, window = self._rose_span(f, SPAN_HOURS[span])
+        else:
+            raw = f.get("wind_dir_bands")
+            if isinstance(raw, (list, tuple)) and len(raw) == 16:
+                rows = [self._counts(r, 4) for r in raw]
+                if all(rows):
+                    petals, banded = tuple(rows), True
+            if not petals:
+                c16 = self._counts(f.get("wind_dir_hist16"), 16)
+                if c16:
+                    petals = tuple((c, 0, 0, 0) for c in c16)
+                else:
+                    c8 = self._counts(f.get("wind_dir_hist"), 8)
+                    if c8:
+                        petals = tuple((c, 0, 0, 0) for c in c8)
+            window = "last 10 minutes"
         n = sum(sum(p) for p in petals)
-        d.update(petals=petals if n else (), n=n, banded=banded, window="last 10 minutes" if n else "")
+        d.update(petals=petals if n else (), n=n, banded=banded, window=window if n else "")
         bearing = g("wind_dir")
         d["dir"] = None if bearing is None else round(bearing % 360, 0)
         if n:
@@ -193,6 +262,42 @@ class WxBox:
             i = tot.index(max(tot))
             d["dom"] = WW.compass_name(i * 360.0 / len(tot))
             d["share"] = round(100.0 * tot[i] / n)
+
+    @staticmethod
+    def _rose_span(f: Mapping[str, Any], hours: float) -> tuple[tuple, bool, str]:
+        """The rose over ``hours`` from the direction history lists (the ``_long`` ones, 48 h, when the span needs them):
+        every list point counts once in its 22.5 degree sector, in the speed band of the speed at the same time. A
+        source whose history is shorter shows what it has and says so in the window text."""
+        options = []
+        for dk, sk, hk in (("wind_dir_history_long", "wind_history_long", "history_long_hours"),
+                           ("wind_dir_history", "wind_history", "history_hours")):
+            dirs, hrs = f.get(dk), WW.num(f.get(hk))
+            if isinstance(dirs, list) and len(dirs) >= 2 and hrs and hrs > 0:
+                options.append((dirs, f.get(sk), hrs))
+        if not options:
+            return (), False, ""
+        pick = next((o for o in reversed(options) if o[2] >= hours * COVER), None) or max(options, key=lambda o: o[2])
+        dirs, spd, have = pick
+        k = len(dirs) if have <= hours else max(1, round(len(dirs) * hours / have))
+        dirs = dirs[-k:]
+        covered = min(hours, have)
+        speeds = [WW.num(v) for v in spd[-k:]] if isinstance(spd, list) else []
+        speeds = [None] * (len(dirs) - len(speeds)) + speeds
+        unit = str(f.get("wind_unit") or "").lower()
+        factor = WW.TO_MS.get(unit)
+        banded = bool(factor) and any(v is not None for v in speeds)
+        rows = [[0, 0, 0, 0] for _ in range(16)]
+        for deg, sp in zip(dirs, speeds):
+            dv = WW.num(deg)
+            if dv is None:
+                continue
+            band = 0
+            if banded and sp is not None:
+                bf = WW.beaufort(sp * factor)
+                band = 0 if bf <= 2 else 1 if bf <= 4 else 2 if bf <= 6 else 3
+            rows[int(((dv % 360) + 11.25) // 22.5) % 16][band] += 1
+        text = f"last {hours:g} h" if covered >= hours * COVER else f"last {covered:.1f} h (of {hours:g} h)"
+        return tuple(tuple(r) for r in rows), banded, text
 
     def _trace(self, d: dict, f: Mapping[str, Any], g: Any) -> None:
         unit = str(f.get("wind_unit") or "")[:16]
@@ -552,6 +657,10 @@ class WxBox:
         if k == "precip":
             pulse = self._rain_start(view, now) if 0.0 <= now - self._asked < 1.5 else None
             return GX.precip_gauge(w, h, d, pal, pulse)
+        if k == "comfort":
+            return GX.comfort_chart(w, h, d, pal)
+        if k == "air_quality":
+            return GX.air_quality(w, h, d, pal)
         if k == "light_gauge":
             return GX.light_gauge(w, h, d, pal)
         if k == "sky_strip":
@@ -618,7 +727,7 @@ class WxBox:
             return
         d = self.values(view)
         {"wind_rose": _t_rose, "wind_trace": _t_trace, "lightning": _t_lightning, "thermometer": _t_thermo, "wind_sock": _t_sock, "barometer": _t_baro, "humidity": _t_humid,
-         "light_gauge": _t_light, "sky_strip": _t_sky, "precip": _t_precip, "today": _t_today,
+         "comfort": _t_comfort, "air_quality": _t_air, "light_gauge": _t_light, "sky_strip": _t_sky, "precip": _t_precip, "today": _t_today,
          "rain_gauge": _t_rain, "uv_meter": _t_uv, "anemometer": _t_anemo}[self.kind](canvas, d, caps)
 
 
@@ -944,3 +1053,30 @@ def _t_today(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
         canvas.text(0, 2, "rain " + (" ".join(bits) or NO), W.C_BLUE, max_w=w)
     if canvas.h > 3 and d["rise"] is not None and d["set"] is not None:
         canvas.text(0, 3, f"sun {d['rise'] // 60 % 24:02d}:{d['rise'] % 60:02d}-{d['set'] // 60 % 24:02d}:{d['set'] % 60:02d}", W.C_DIM, max_w=w)
+
+
+def _t_comfort(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    w = canvas.w
+    tone = {"good": W.C_GREEN, "warn": W.C_AMBER, "crit": W.C_RED, "cold": W.C_CYAN}.get(d.get("tone"), W.C_DIM)
+    t, rh = d["temp"], d["rh"]
+    head = f"{d['word'] or NO}  {_s(t, 0)}°{d['unit']} {_s(rh, 0)}%" if t is not None or rh is not None else f"comfort {NO}"
+    canvas.text(0, 0, head, tone if d["live"] else W.C_DIM, bold=True, max_w=w)
+    if canvas.h > 1:
+        canvas.text(0, 1, f"dew {_s(d['dew'], 0)}°  feels {_s(d['feels'], 0)}°", W.C_GREY, max_w=w)
+    if canvas.h > 2 and w >= 12:
+        marks = {round(0.3 * (w - 1)): "[", round(0.6 * (w - 1)): "]"}
+        _bar(canvas, 0, 2, w, None if rh is None else rh / 100, W.C_CYAN, marks)
+
+
+def _t_air(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
+    w = canvas.w
+    aqi = d["aqi"]
+    if aqi is None and not d["gases"] and not d["pollen"]:
+        canvas.text(0, 0, f"air quality {NO}", W.C_DIM, max_w=w)
+        return
+    col = (W.C_GREEN, W.C_AMBER, W.C_AMBER, W.C_RED, W.C_MAGENTA, W.C_MAGENTA)[d["level"]] if aqi is not None else W.C_DIM
+    canvas.text(0, 0, f"AQI {_s(aqi, 0)} {d['word']}".strip(), col if d["live"] else W.C_DIM, bold=True, max_w=w)
+    if canvas.h > 1 and d["gases"]:
+        canvas.text(0, 1, "  ".join(f"{lab} {_s(v, 0)}" for lab, v, _ in d["gases"]), W.C_GREY, max_w=w)
+    if canvas.h > 2 and d["pollen"]:
+        canvas.text(0, 2, "pollen " + "  ".join(f"{lab} {'*' * lev or '-'}" for lab, _, lev in d["pollen"]), W.C_AMBER, max_w=w)

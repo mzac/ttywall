@@ -23,6 +23,7 @@ from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YE
 
 DEFAULT_URL = "https://api.open-meteo.com"
 DEFAULT_NWS_URL = "https://api.weather.gov"
+DEFAULT_AIR_URL = "https://air-quality-api.open-meteo.com"
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"  # NWS asks for an identifying agent; no personal data
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 ALERT_DEFAULTS = {"extreme": "crit", "severe": "warn", "moderate": "info", "minor": "info"}
@@ -120,7 +121,8 @@ class WeatherPlugin(Plugin):
     provides = ("weather",)   # the weather data contract (docs/weather-contract.md)
     weather_fields = frozenset({
         "temperature", "feels_like", "humidity", "pressure", "pressure_trend", "pressure_tendency", "wind", "wind_gust",
-        "wind_dir", "rain_today", "cloud_cover", "condition", "condition_code", "observed_ts", "temp_high", "temp_low", "hourly", "daily"})
+        "wind_dir", "rain_today", "cloud_cover", "condition", "condition_code", "observed_ts", "temp_high", "temp_low", "hourly", "daily",
+        "aqi", "aqi_scale", "pm2_5", "pm10", "ozone", "no2", "so2", "pollen_tree", "pollen_grass", "pollen_weed"})
     default_interval = 900.0
     config_schema = {
         "type": "object",
@@ -149,10 +151,19 @@ class WeatherPlugin(Plugin):
                                "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k}
                                               for k, d in ALERT_DEFAULTS.items()},
                                "x-ttywall": {"order": 10, "advanced": True}},
+            "air_quality": {"type": "boolean", "default": False, "title": "Air quality and pollen",
+                            "description": "Also ask the Open-Meteo air quality service (one more request per poll, the same "
+                                           "place) for the air quality index, particles and gases and, in Europe, pollen",
+                            "x-ttywall": {"order": 9}},
+            "aqi_scale": {"enum": ["eu", "us"], "default": "eu", "title": "Air quality index",
+                          "description": "eu: the European index (0-100 and above). us: the US AQI (0-500)",
+                          "x-ttywall": {"order": 9}},
             "url": {"type": "string", "format": "uri", "default": DEFAULT_URL, "title": "Open-Meteo URL",
                     "description": "Only for your own Open-Meteo server", "x-ttywall": {"order": 11, "advanced": True}},
             "nws_url": {"type": "string", "format": "uri", "default": DEFAULT_NWS_URL, "title": "NWS URL",
                         "x-ttywall": {"order": 12, "advanced": True}},
+            "air_url": {"type": "string", "format": "uri", "default": DEFAULT_AIR_URL, "title": "Air quality URL",
+                        "description": "Only for your own Open-Meteo server", "x-ttywall": {"order": 13, "advanced": True}},
         },
     }
 
@@ -219,6 +230,8 @@ class WeatherPlugin(Plugin):
             if alerts_error:
                 facts["alerts_error"] = alerts_error
                 items.append(Item("alerts", "alerts", Severity.UNKNOWN, alerts_error, labels={"kind": "alerts"}))
+        if cfg.get("air_quality"):
+            facts.update(await self._air(ctx, lat, lon, str(cfg.get("aqi_scale") or "eu")))
         facts["strip"] = f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}"
         return Snapshot(items=tuple(items), facts=facts)
 
@@ -288,6 +301,41 @@ class WeatherPlugin(Plugin):
             return wx.tendency_from_series(v[0], (v[1] + v[2]) / 2, v[3])
         except (KeyError, TypeError, AttributeError, ValueError):
             return None, None
+
+    async def _air(self, ctx: Context, lat: float, lon: float, scale: str) -> dict[str, Any]:
+        """Air quality and pollen facts (``current`` of the Open-Meteo air quality service). A failure is reported as the
+        fact ``air_error`` (the weather itself is still good); pollen is only there for Europe, so a missing value is
+        simply left out."""
+        key = "us_aqi" if scale == "us" else "european_aqi"
+        cur = ("pm10,pm2_5,ozone,nitrogen_dioxide,sulphur_dioxide,alder_pollen,birch_pollen,olive_pollen,grass_pollen,"
+               "mugwort_pollen,ragweed_pollen")
+        base = str(ctx.config.get("air_url") or DEFAULT_AIR_URL).rstrip("/")
+        try:
+            body = await self._get(ctx, "Open-Meteo air quality", f"{base}/v1/air-quality",
+                                   {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "current": f"{key},{cur}"},
+                                   "application/json")
+            c = body["current"]
+            if not isinstance(c, dict):
+                raise ValueError("object expected")
+
+            def v(name: str) -> float | None:
+                x = c.get(name)
+                return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 else None
+
+            def total(*names: str) -> float | None:
+                vals = [x for x in (v(n) for n in names) if x is not None]
+                return _round(sum(vals), 0) if vals else None
+
+            out = {"aqi": _round(v(key), 0), "aqi_scale": "us" if scale == "us" else "eu", "pm2_5": _round(v("pm2_5")),
+                   "pm10": _round(v("pm10")), "ozone": _round(v("ozone"), 0), "no2": _round(v("nitrogen_dioxide")),
+                   "so2": _round(v("sulphur_dioxide")),
+                   "pollen_tree": total("alder_pollen", "birch_pollen", "olive_pollen"),
+                   "pollen_grass": total("grass_pollen"), "pollen_weed": total("mugwort_pollen", "ragweed_pollen")}
+            return {k: x for k, x in out.items() if x is not None}
+        except ConnectionError as e:
+            return {"air_error": str(e)}
+        except (KeyError, TypeError, AttributeError, ValueError):
+            return {"air_error": "Open-Meteo air quality answered something unexpected"}
 
     async def _nws(self, ctx: Context, lat: float, lon: float) -> tuple[list[Item], str]:
         """Active NWS alerts as items. A failure is reported as text (the weather itself is still good)."""

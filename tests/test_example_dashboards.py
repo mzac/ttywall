@@ -26,7 +26,8 @@ TYPES = {p["id"]: p["type"] for p in SOURCES}
 CORE_WIDGETS = {"problems", "value", "note", "strip", "qr", "messages",
                 "wind", "trend", "suntimes", "forecast", "history",   # the last five read the weather data contract
                 "wind_compass", "thermometer", "wind_sock", "barometer", "humidity", "rain_gauge", "uv_meter", "anemometer",
-                "wind_rose", "wind_trace", "lightning", "sun_arc", "forecast_strip", "light_gauge", "sky_strip", "precip", "today"}   # the pixel weather widgets (#564)
+                "wind_rose", "wind_trace", "lightning", "sun_arc", "forecast_strip", "light_gauge", "sky_strip", "precip", "today",
+                "comfort", "air_quality"}   # the pixel weather widgets (#564)
 FILES = sorted(p for p in DIR.glob("*.yaml") if p.name != "sources.yaml")
 PAGES = {name: page for f in FILES for name, page in yaml.safe_load(f.read_text())["pages"].items()}
 

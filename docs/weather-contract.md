@@ -36,6 +36,9 @@ Rules:
 | `lightning_3h`, `lightning_band_edges`, `lightning_bands`, `strikes` | `dist_unit` | strikes in 3 hours, the zone edges (ascending), the count per zone (one more than the edges), recent strikes as `[minutes ago, distance]` |
 | `visibility` | `dist_unit` | |
 | `cloud_cover` | | percent |
+| `aqi`, `aqi_scale` | | air quality index and its scale (`eu`: 0-100 and above, `us`: 0-500) |
+| `pm2_5`, `pm10`, `ozone`, `no2`, `so2` | | ug/m3 |
+| `pollen_tree`, `pollen_grass`, `pollen_weed` | | grains/m3 |
 | `condition`, `condition_code` | | text and the fixed set above |
 | `observed_ts` | | epoch seconds of the observation |
 | `sunrise_ts`, `sunset_ts`, `day_length_change` | | today's sunrise and sunset (epoch) and the day length against yesterday in minutes |
@@ -51,7 +54,7 @@ Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` 
 
 Which source fills what (first wave): `weatherflow` the observation, statistics and history fields (with `mode: both|api` also `hourly`, `daily`, `condition`, `condition_code` from the Tempest forecast, and the fact `forecast_credit`); `weather`
 (Open-Meteo) temperature, feels like, humidity, pressure, wind, cloud cover, condition, today's high/low and rain,
-`hourly` and `daily`; `metno` (MET Norway) temperature, dew point, humidity, pressure, wind and direction, cloud cover, condition, today's high/low and rain, `hourly` and `daily` (no pressure history, so no tendency); `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
+`hourly` and `daily`, and with `air_quality: true` the air quality and pollen fields; `metno` (MET Norway) temperature, dew point, humidity, pressure, wind and direction, cloud cover, condition, today's high/low and rain, `hourly` and `daily` (no pressure history, so no tendency); `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
 gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
 units the entity reports, and with `weather_sensors` it fills fields from sensor entities (a station integrated in Home
 Assistant: Ecowitt, Davis, Netatmo, Ambient, ...; docs/plugins/homeassistant.md).

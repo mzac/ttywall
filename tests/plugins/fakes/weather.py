@@ -54,6 +54,9 @@ class FakeWeather(FakeBase):
         self.nws_status: int | None = None
         self.nws_raw: str | None = None
         self.user_agents: list[str] = []
+        self.air_status: int | None = None
+        self.air_current: dict[str, Any] | None = None
+        self.air_queries: list[dict[str, str]] = []
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         self.user_agents.append(request.headers.get("User-Agent", ""))
@@ -67,6 +70,15 @@ class FakeWeather(FakeBase):
             return web.json_response(forecast(int(q.get("forecast_days", 7)), int(q.get("forecast_hours", 24)),
                                               q.get("temperature_unit") == "fahrenheit",
                                               int(q.get("past_hours", 0))))
+        if request.path == "/v1/air-quality":
+            self.air_queries.append(dict(q))
+            if self.air_status:
+                return web.Response(status=self.air_status)
+            cur = self.air_current if self.air_current is not None else {
+                "time": "2026-12-17T14:00", "european_aqi": 34, "us_aqi": 61, "pm10": 18.2, "pm2_5": 9.4, "ozone": 71.0,
+                "nitrogen_dioxide": 12.5, "sulphur_dioxide": 3.1, "alder_pollen": 2.0, "birch_pollen": 14.0,
+                "olive_pollen": None, "grass_pollen": 55.0, "mugwort_pollen": None, "ragweed_pollen": None}
+            return web.json_response({"latitude": 0.0, "longitude": 0.0, "current": cur})
         if request.path == "/alerts/active":
             if self.nws_status:
                 return web.Response(status=self.nws_status)
