@@ -380,3 +380,46 @@ async def test_header_override_assignment(denv):
             assert "header" not in denv.ctx.settings.get_object("display_configs", did).doc
     finally:
         await ws.close()
+
+
+# ---- reports with keys missing (#752) --------------------------------------------------------------------------------
+
+NET = {"link": "eth0 1000 Mb/s", "clock": True, "gateway": True, "dns": False, "clock_source": "192.0.2.1",
+       "clock_synced_ago": 90}
+STATUS = {"screen": "on", "temp_c": 50.0, "throttled": 0, "cpu_pct": 10.0, "mem_pct": 20.0, "disk_pct": 30.0,
+          "load1": 0.5, "cores": 4, "host_uptime": 7200, "health": {"ip": "192.0.2.7"}, "clock_skew": 0.1, "net": NET}
+HELLO = {"client": "ttywall-tty 1.0.0", "hostname": "pi", "cols": 80, "rows": 24, "sha256": "0" * 64,
+         "build": "1.0.0+000000000000", "caps": ["keys"], "rotate": 1, "font": "Uni2-Terminus16"}
+
+
+def _without(doc, key):
+    return {k: v for k, v in doc.items() if k != key}
+
+
+async def _connected(denv, name="desk-1"):   # a display of the test configuration: only those count as connected
+    r = await denv.client.post("/api/v1/displays", json={"name": name}, headers=denv.hdr())
+    assert r.status in (200, 201)
+    denv.registry.add(name, cols=80, rows=24)
+
+
+async def test_displays_page_renders_with_any_report_key_missing(denv):
+    await _connected(denv)
+    cases = [("empty", {}, {}), ("empty net", HELLO, {**STATUS, "net": {}})]
+    cases += [(f"net.{k}", HELLO, {**STATUS, "net": _without(NET, k)}) for k in NET]
+    cases += [(f"net.{k} only", HELLO, {**STATUS, "net": {k: NET[k]}}) for k in NET]
+    cases += [(f"status.{k}", HELLO, _without(STATUS, k)) for k in STATUS]
+    cases += [(f"hello.{k}", _without(HELLO, k), STATUS) for k in HELLO if k not in ("cols", "rows")]
+    cases += [("hello.size", _without(_without(HELLO, "cols"), "rows"), STATUS)]
+    for name, hello, status in cases:
+        denv.ctx.displays.record_seen("desk-1", "192.0.2.7", hello=hello, status=status)
+        r = await denv.client.get("/displays")
+        assert r.status == 200, name
+        assert ('class="sub net"' in await r.text()) == bool(status.get("net")), name
+
+
+async def test_displays_page_net_line_without_a_link(denv):
+    await _connected(denv)
+    denv.ctx.displays.record_seen("desk-1", "192.0.2.7", status={"net": {"gateway": True, "dns": False}})
+    page = await (await denv.client.get("/displays")).text()
+    line = page.split('class="sub net"', 1)[1].split(">", 1)[1].split("\n", 1)[0]
+    assert line.startswith('<span class="nw">gateway ok</span> &middot; <span class="nw warn-text">dns FAILED')
