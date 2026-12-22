@@ -38,7 +38,7 @@ DOMAIN_OK_SUFFIX = (
     "pixabay.com", "pexels.com", "wikimedia.org", "gnu.org", "apache.org", "opensource.org", "shields.io",
     "tailscale.com", "talos.dev", "cert-manager.io", "icinga.com", "librenms.org", "ui.com", "ubnt.com", "ntp.org", "pool.ntp.org",
     "debian.org", "ubuntu.com", "alpinelinux.org", "kernel.org", "freedesktop.org", "systemd.io", "openssl.org",
-    "cloudflare.com", "letsencrypt.org", "traefik.io", "nginx.org", "caddyserver.com", "anthropic.com", "claude.com",
+    "cloudflare.com", "amazonaws.com", "letsencrypt.org", "traefik.io", "nginx.org", "caddyserver.com", "anthropic.com", "claude.com",
     "claude.ai", "dejavu-fonts.org", "gitlab.com", "readthedocs.io", "stackoverflow.com", "mqtt.org", "json.org",
     "yaml.org", "pydantic.dev", "aiohttp.org", "palletsprojects.com", "jinja.palletsprojects.com", "diun.net",
     "grafana.com", "prometheus.io", "docs.docker.com", "ghcr.io", "quay.io", "gcr.io", "k8s.io", "x-k8s.io",
