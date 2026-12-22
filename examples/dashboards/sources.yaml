@@ -10,6 +10,8 @@ plugins:
   - {id: unifi, type: unifi, url: "https://unifi.example.com", enabled: false}
   - {id: librenms, type: librenms, url: "https://librenms.example.com", enabled: false}
   - {id: ntp, type: ntp, targets: ["router=192.0.2.1", "lab=ntp2.example.net"], interval: 64s, enabled: false}
+  - {id: dns, type: dns, resolvers: ["192.0.2.53", "198.51.100.53"], names: ["example.com"], enabled: false}
+  - {id: rt, type: mikrotik, url: "https://router1.example.net", username: ttywall, enabled: false}
   - {id: ups, type: nut, host: nut.example.net, enabled: false}
   - {id: glances, type: glances, url: "http://node1.example.net:61208", enabled: false}
   - {id: hc, type: healthchecks, url: "https://healthchecks.io", tags: [backup], enabled: false}

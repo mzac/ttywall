@@ -1,16 +1,20 @@
-# Example: network page (docs/architecture.md 7.3): UniFi summary and devices, Tailscale devices, time servers,
-# LibreNMS alerts and the problem list. Sources: unifi, ts, ntp, librenms.
+# Example: network page (docs/architecture.md 7.3): UniFi summary, WAN uplinks and devices, Tailscale devices,
+# DNS resolver times, time servers, a router's BGP sessions, LibreNMS alerts and the problem list.
+# Sources: unifi, ts, dns, ntp, rt (mikrotik), librenms.
 pages:
   example-network:
     grid: {cols: 24, rows: 12}
     boxes:
       - {widget: unifi.summary, at: [0, 0, 8, 4]}
-      - {widget: unifi.devices, at: [0, 4, 8, 8]}
+      - {widget: unifi.wan, at: [0, 4, 8, 2]}
+      - {widget: unifi.devices, at: [0, 6, 8, 6]}
       - {widget: ts.summary, at: [8, 0, 8, 3]}
-      - {widget: ts.devices, at: [8, 3, 8, 9]}
+      - {widget: ts.devices, at: [8, 3, 8, 6]}
+      - {widget: dns.times, at: [8, 9, 8, 3]}
       - {widget: ntp.list, at: [16, 0, 8, 3]}
-      - {widget: librenms.alerts, at: [16, 3, 8, 5]}
-      - {widget: problems, at: [16, 8, 8, 4]}
+      - {widget: rt.bgp, at: [16, 3, 8, 3]}
+      - {widget: librenms.alerts, at: [16, 6, 8, 3]}
+      - {widget: problems, at: [16, 9, 8, 3]}
 
 dashboards:
   example-network:

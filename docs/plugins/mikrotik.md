@@ -90,6 +90,7 @@ Notes:
 | `health` | CPU meter (coloured by `cpu_warn`/`cpu_crit`), memory meter (amber from 90 %), temperature and voltage, counts of interfaces, BGP sessions, OSPF neighbours and DHCP leases, then board, version and uptime. Renders from 40x8 |
 | `interfaces` | The watched interfaces, worst first, with the interface comment and the receive/transmit rate in bit/s (`RX`, `TX`). Option `max` |
 | `routing` | BGP sessions and OSPF neighbours, worst first. Option `max` |
+| `bgp` | BGP sessions only, down first: state, peer address and AS, then how many are established. Option `max` |
 | `problems` | The problems of this source |
 
 ## Request rate
