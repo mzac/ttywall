@@ -20,8 +20,9 @@ Passes need to know where you are. The write-only secret `location` holds your p
 decimal degrees (for example `47.5,8.2`) or as a Maidenhead grid square (locator) of 4, 6 or 8 characters (for example
 `JJ00aa`, upper or lower case), which means the centre of the square. Either may be followed by the altitude in metres
 (`47.5,8.2,430`, `JJ00aa,430`). 4 characters cover about 2 by 1 degrees: they are accepted, but 6 or more are better
-for passes. It is used for the look angles only and
-is **never published, logged, returned by the API, exported or shown**: facts, rows and widgets carry azimuth, elevation
+for passes. It is used for the look angles and, only when a [graphics page](#graphics-page-and-picture-box) asks for it
+(`show_position`), for a mark on that page's map. It is **never published, logged, returned by the API or exported**:
+facts, rows and widgets carry azimuth, elevation
 and range of a satellite as seen from you, and the sub-satellite point (latitude/longitude of the satellite itself,
 public information, rounded to 0.1 degree), nothing else. A malformed value makes the source fail with a message that
 does not quote it. Without the secret there are no passes and no sky plot, only the positions (`tiles`).
@@ -93,7 +94,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Your position as 'lat,lon' or a grid square (locator, such as JJ00aa; 6 or more characters are better for passes), optionally followed by ',altitude_m'. Used only to compute passes and look angles (never published, logged or shown). Without it there are no passes, only positions | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | Your position as 'lat,lon' or a grid square (locator, such as JJ00aa; 6 or more characters are better for passes), optionally followed by ',altitude_m'. Used only to compute passes and look angles (never published or logged; drawn only on a page with 'show_position'). Without it there are no passes, only positions | `location_file: /path` or `location_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What counts as a problem
@@ -143,6 +144,7 @@ pages:
       source: orbit          # the id of a satellites source
       title: Satellites      # optional heading
       hours: 12              # optional: the time lane of the pass table (6, 12, 24 or 48)
+      show_position: false   # optional: true marks where you are on the world map
 ```
 
 Further options: `hour_format` (`inherit`, `24h`, `12h`), `tz`, and `alerts: false` (no coloured border while there is
@@ -154,7 +156,10 @@ a problem).
 - **Passes**: one row per satellite, soonest first, up to six; the bar height is the peak elevation, a yellow bar a
   visible pass. With element sets older than `stale_days` a banner says so and the times carry a `~`.
 - **Map**: where the satellites are, the next orbit of the one the page is about, the area that can see it now (a circle
-  around the satellite, from its altitude) and day, twilight and night from the clock. **Your position is never drawn.**
+  around the satellite, from its altitude) and day, twilight and night from the clock. Your position is
+  drawn only with `show_position: true` (a green mark "You", and the map has your
+  longitude in the middle): anybody who sees the display then sees roughly where you
+  are. It goes from the source to the picture in memory and is still in no fact, API answer, log or text version.
   The map and the orbit path use public data only (element sets and the time). The sky plot and the pass times are as
   seen from you, so they tell the area you are in ([location](#your-location-secret)): think of who can see the screen.
 

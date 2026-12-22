@@ -73,7 +73,8 @@ until the next one rises).
 | Map: dashed circle "area that can see it now", "420 km up, 7.7 km/s" | `sats[]`: `alt`, `speed` (the circle's radius follows from the altitude) |
 | Map: path of the next orbit and the dotted path behind | **needs new data** |
 
-The observer's position is never drawn: it is a write-only secret in the plugin, and the map card says so. The sky
+The observer's position is drawn only when the page asks for it (`show_position`, #775, off by default): it is a
+write-only secret in the plugin, and the map card says when it is not shown. The sky
 plot is from the observer's point of view by nature, as the text `sky` widget is.
 
 ### What moves, and how often

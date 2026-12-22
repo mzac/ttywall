@@ -7,7 +7,7 @@
   var SCENES = {
     starlink: { name: 'Starlink page', widgets: ['status', 'outages'], title: 'Starlink' },
     hfprop: { name: 'HF propagation page', widgets: ['bands', 'solar'], title: 'HF propagation' },
-    satellites: { name: 'satellites page', widgets: ['sky', 'passes', 'tiles'], title: 'Satellites' },
+    satellites: { name: 'satellites page', widgets: ['sky', 'passes', 'tiles'], title: 'Satellites', check: ['show_position', 'show your position on the world map (anybody who sees the display then sees roughly where you are)'] },
     transit: { name: 'departure board', widgets: ['board', 'alerts'], title: 'Departures', list: ['stops', 'Stops (stop ids, comma separated; empty: all)'] },
     energy: { name: 'energy', widgets: ['flow', 'today', 'power'], title: 'Energy', number: ['px_per_kw', 'Ribbon width in pixels per kW (empty: fitted to the installation)', 1, 200] },
   };
@@ -33,11 +33,13 @@
       dom.title = el('input', { type: 'text', maxlength: '40', 'aria-label': 'heading', placeholder: spec.title, 'data-nodirty': true });
       dom.list = spec.list ? el('input', { type: 'text', 'aria-label': spec.list[0], 'data-nodirty': true }) : null;
       dom.number = spec.number ? el('input', { type: 'number', min: String(spec.number[2]), max: String(spec.number[3]), step: 'any', 'aria-label': spec.number[0], 'data-nodirty': true }) : null;
+      dom.check = spec.check ? el('input', { type: 'checkbox', 'aria-label': spec.check[0], 'data-nodirty': true }) : null;
       dom.alerts = el('input', { type: 'checkbox', 'aria-label': 'alert border', 'data-nodirty': true });
-      [dom.source, dom.title, dom.list, dom.number, dom.alerts].forEach(function (n) { if (n) n.addEventListener('change', o.onChange); });
+      [dom.source, dom.title, dom.list, dom.number, dom.check, dom.alerts].forEach(function (n) { if (n) n.addEventListener('change', o.onChange); });
       root.appendChild(el('p', { class: 'actions' }, [field('Source', dom.source), field('Heading', dom.title)]));
       if (dom.list) root.appendChild(el('p', {}, [field(spec.list[1], dom.list)]));
       if (dom.number) root.appendChild(el('p', {}, [field(spec.number[1], dom.number)]));
+      if (dom.check) root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.check, ' ' + spec.check[1]])]));
       root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.alerts, ' coloured border while there is a problem'])]));
       dom.note = el('p', { class: 'dim' });
       root.appendChild(dom.note);
@@ -58,10 +60,11 @@
         dom.title.value = g.title || '';
         if (dom.list) dom.list.value = (g[spec.list[0]] || []).join(', ');
         if (dom.number) dom.number.value = typeof g[spec.number[0]] === 'number' ? g[spec.number[0]] : '';
+        if (dom.check) dom.check.checked = g[spec.check[0]] === true;
         dom.alerts.checked = g.alerts !== false;
         dom.note.textContent = (ids.length ? '' : 'There is no source for this page yet: add one under Sources first. ') +
           'A picture on graphics displays; text displays and the preview show the source\'s own boxes.';
-        [dom.source, dom.title, dom.list, dom.number, dom.alerts].forEach(function (n) { if (n) n.disabled = locked; });
+        [dom.source, dom.title, dom.list, dom.number, dom.check, dom.alerts].forEach(function (n) { if (n) n.disabled = locked; });
       },
       collect: function () {
         var out = JSON.parse(JSON.stringify(g)), spec = SCENES[scene];
@@ -77,6 +80,7 @@
           var v = dom.number.value.trim();
           if (v) out[spec.number[0]] = Number(v); else delete out[spec.number[0]];
         }
+        if (dom.check) { if (dom.check.checked) out[spec.check[0]] = true; else delete out[spec.check[0]]; }
         if (dom.alerts.checked && !('alerts' in g)) delete out.alerts; else out.alerts = dom.alerts.checked;
         return out;
       },

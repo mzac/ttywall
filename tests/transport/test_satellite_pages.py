@@ -83,3 +83,25 @@ def test_sky_box_is_a_picture_on_graphics_displays():
     assert SkyWidget({"pixels": False}).pixel_state(store.view("sky"), env, NOW) is None
     store.pages = cfg(boxes=[{"widget": "sky.sky", "at": [0, 0, 12, 12]}]).pages
     assert render_page(store, "sat", 120, 34, LINUX_BLOCKS, 0, info(page_name="sat"), pixels=PixelEnv()).pixel_marks
+
+
+def test_the_position_is_drawn_only_when_the_page_asks():
+    """#775: from process memory to the picture; it is in no fact and not in the pump's key."""
+    from ttywall.plugins._adsb import remember_home
+
+    home = (12.3456, -45.6789)
+    try:
+        for show in (False, True):
+            remember_home("sky", home)
+            clock = FakeClock(NOW)
+            r = CamRig(clock, cfg({"show_position": show}))
+            publish(r.store)
+            r.reg.add(r.v)
+            r.go("sat")
+            sc = r.pumps[0].scene
+            assert sc._home == (home if show else None)
+            assert "12.34" not in repr(r.v.gfx_key) + repr(dict(r.store.view("sky").facts))
+    finally:
+        remember_home("sky", None)
+    with pytest.raises(ConfigError, match="show_position"):
+        cfg({"show_position": "yes"})

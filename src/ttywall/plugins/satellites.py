@@ -23,6 +23,7 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Canvas, Context, Item, PixelCanvas, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 import ttywall.plugins._orbit as orb
+from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, Column, LocationError,
                                      ProblemsWidget, Tile, draw_table, draw_tiles, fmt_age, notice, parse_position,
                                      read_capped, zone)
@@ -73,7 +74,8 @@ class SatellitesPlugin(Plugin):
     default_interval = 10.0
     secrets = {"location": "Your position as 'lat,lon' or a grid square (locator, such as JJ00aa; 6 or more characters are "
                            "better for passes), optionally followed by ',altitude_m'. Used only to compute passes and look angles "
-                           "(never published, logged or shown). Without it there are no passes, only positions"}
+                           "(never published or logged; drawn only on a page with 'show_position'). Without it there are no passes, "
+                           "only positions"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
@@ -259,6 +261,7 @@ class SatellitesPlugin(Plugin):
         if not self._loaded:
             self._load(ctx)
         obs = self._observer(ctx)
+        remember_home(ctx.id, (obs.lat, obs.lon) if obs is not None else None)   # memory only, for the page's map (#775)
         err = await self._refresh(ctx)
         if not self._sats:
             raise ValueError("no element sets: set 'groups', 'catnr' or 'tle'")
