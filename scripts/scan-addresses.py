@@ -47,7 +47,7 @@ DOMAIN_OK_SUFFIX = (
     "docker.io", "sigstore.dev", "healthchecks.io", "status.io", "coreos.com", "openstreetmap.fr", "victoriametrics.com", "longhorn.io",
     "cnpg.io", "argoproj.io", "example.edu", "example.xyz", "tailnet-synthetic.ts.net", "a.b.ts.net",
     "json-schema.org", "iana.org", "crazymax.dev", "naturalearthdata.com", "ourairports.com", "naciscdn.org",
-    "llmstxt.org", "overpass-api.de", "kumi.systems", "private.coffee", "mictronics.de",
+    "llmstxt.org", "codeberg.org", "overpass-api.de", "kumi.systems", "private.coffee", "mictronics.de",
     # Public services that source plugins read (their docs pages name them); a tenant domain only as "example.".
     "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
     "gatech.edu",
