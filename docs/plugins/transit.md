@@ -101,7 +101,7 @@ can be read from across a room. Text displays stay as they are.
 
 ![Departure board](../design/transit-page.png)
 
-In the web interface: **Displays > Pages > New departure board**. In YAML:
+In the web interface: **Pages > New departure board**. In YAML:
 
 ```yaml
 pages:

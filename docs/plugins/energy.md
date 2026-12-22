@@ -54,7 +54,7 @@ day's curve with yesterday's solar as a dashed line. It works for `energy`, [`en
 
 ![Energy page](../design/energy-page.png)
 
-In the web interface: **Displays > Pages > New energy page**. In YAML:
+In the web interface: **Pages > New energy page**. In YAML:
 
 ```yaml
 pages:

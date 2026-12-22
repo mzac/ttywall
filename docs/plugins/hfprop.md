@@ -59,7 +59,7 @@ left out (no fact), never shown as zero. Text from the feed is untrusted and red
 A page with `graphics: {scene: hfprop}` shows the source full screen on graphics displays: the band conditions by day
 and night, the K index with the G scale, the X-ray class with the R scale, solar flux, sunspots and A index, solar wind
 and Bz, geomagnetic field, noise, MUF and foF2, the VHF phenomena, and a world map with day, twilight (the grey line)
-and night. In the web interface: Displays > Pages > New HF propagation page.
+and night. In the web interface: Pages > New HF propagation page.
 
 ![HF propagation page](../design/hfprop-page.png)
 

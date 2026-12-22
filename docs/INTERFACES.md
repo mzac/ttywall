@@ -943,7 +943,7 @@ Design: architecture.md sections 9 (M11) and 17.
   `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `GET /view?dashboard=NAME|page=NAME&index=&cols=&rows=&theme=` (any signed-in
   user, issue #10) renders one page of a stored dashboard like the text mirror and adds `pages`, `index`, `dwell` (seconds per page, 0 = not rotating) for the
   browser to rotate; the header names the page, the status line says `display browser`. The HTML page `/view?dashboard=|page=&size=COLSxROWS` (`web/static/view.js`;
-  Open links on Displays > Dashboards and Pages and on Displays (the display's dashboard, else its page, at its size); architecture D25) polls it every 2 s and picks cols/rows that
+  Open links on Pages (its Pages and Dashboards) and on Displays (the display's dashboard, else its page, at its size); architecture D25) polls it every 2 s and picks cols/rows that
   fit the window (a text-size zoom changes how many) or scales the font so a fixed size fits. Light/dark mode (issue #9):
   CSS variables in `app.css`, `theme.js` (no inline script: CSP) sets `data-theme` on `<html>` from `localStorage['ttywall-theme']` (`light`/`dark`; absent = auto,
   follow `prefers-color-scheme`); the header button cycles auto -> light -> dark -> auto. `api_displays` adds the commands `dashboard`, `theme`,
@@ -955,7 +955,7 @@ Design: architecture.md sections 9 (M11) and 17.
   #85: `jitter` (setting `displays.<id>.jitter`, default false): `ViewerRegistry.render_pass` moves the finished text grid by
   `render.jitter.jitter_offset(now)` (one cell, cycle (0,0) (1,0) (1,1) (0,1) by epoch hour) with `shift_grid` just before the differ;
   never on graphics pictures or pages with pixel boxes; the offset is part of the render-skip key, not of the shared grid cache key.
-- **Page editor** (issues #6, #15): `Displays > Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
+- **Page editor** (issues #6, #15): `Pages > Edit` opens in the shared modal (`modal-editor`, large; a full-screen sheet
   on phones) with the server-rendered preview beside the controls. `static/config.js` keeps the boxes as a model; the *Advanced* table
   (x, y, width, height, options JSON, min size) is the same data as text. The preview is scaled to the room it has (largest font that fits,
   no scroll bars, `ResizeObserver`) and a transparent overlay of one element per box sits over it, positioned with the renderer's own

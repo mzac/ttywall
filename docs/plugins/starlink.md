@@ -96,7 +96,7 @@ Text displays stay as they are.
 
 ![Starlink page](../images/starlink-page.png)
 
-In the web interface: **Displays > Pages > New Starlink page**. In YAML:
+In the web interface: **Pages > New Starlink page**. In YAML:
 
 ```yaml
 pages:

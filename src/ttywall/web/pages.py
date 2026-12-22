@@ -168,11 +168,14 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     proxy_user = p is not None and p.kind == "session" and p.session_hash is None and not ingress
     mode = ctx.auth.reauth_mode(p) if p is not None and not ingress and not proxy_user else None
     allowed = {h for _, entries in groups for h, _ in entries} | {p for m in menus for _, p, _, _ in SIDE_MENUS[m["entry"]]}
+    helps = [(kw.get("title", ""), help_for(page, allowed))]
+    if page == "displays":   # also the Pages entry: app.js shows the text of the one the URL hash says
+        helps.append(("Pages", help_for("pages", allowed)))
     body = request.app[JINJA].get_template(template).render(
         user=p, csrf=p.csrf if p else None, groups=groups, entry=entry, menus=menus, admin=admin,
         counts=ctx.store.counts() if ready else None, warn_count=len(warn) if admin else 0,
         version=__version__, asset=ASSET_VERSION, setup_pending=ctx.auth.setup_pending, readonly=ctx.readonly,
-        help=help_for(page, allowed) if ready else None, ingress=ingress, proxy_user=proxy_user,
+        helps=[(t, h) for t, h in helps if h] if ready else [], ingress=ingress, proxy_user=proxy_user,
         sso=mode == "oidc", own_password=mode == "password", **kw)
     return web.Response(text=body, status=status, content_type="text/html")
 

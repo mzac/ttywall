@@ -1,4 +1,4 @@
-// "New from template" on Displays > Pages (#144): pick a built-in template, say which source fills each role, and the
+// "New from template" on Pages (#144): pick a built-in template, say which source fills each role, and the
 // server creates normal, editable pages and a dashboard (POST /api/v1/templates/{id}/instantiate). Text through textContent only.
 (function () {
   'use strict';

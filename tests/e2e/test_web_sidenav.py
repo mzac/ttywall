@@ -164,6 +164,12 @@ def test_displays_and_pages(base, size, request):  # noqa: F811
             pg.click("nav.mainnav a[data-entry=Pages]")
             pg.wait_for_timeout(150)
             assert menu(pg) == (PAGES, "Pages") and pg.title() == "Pages - ttywall" and pg.is_visible("#tab-pages")
+            # the page help follows the entry
+            if size["width"] >= 760:
+                pg.click("#help-toggle")
+                assert pg.inner_text("#help-title") == "Help: Pages"
+                assert pg.locator("[data-help]:visible").evaluate_all("l => l.map(e => e.dataset.help)") == ["Pages"]
+                pg.click("#help-close")
             pg.focus("#tabl-pages")
             pg.keyboard.press("ArrowDown"); assert shown(pg) == ["dashboards"]
             pg.keyboard.press("ArrowDown"); assert shown(pg) == ["pages"]   # never into the Displays menu

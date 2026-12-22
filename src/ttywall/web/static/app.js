@@ -145,6 +145,8 @@
       [].forEach.call(document.querySelectorAll('nav.sidemenu'), function (n) { n.hidden = n.dataset.menu !== entry; });
       document.querySelector('main > h1').textContent = entry;
       document.title = entry + ' - ttywall';
+      [].forEach.call(document.querySelectorAll('[data-help]'), function (h) { h.hidden = h.dataset.help !== entry; });
+      if ($('help-title')) $('help-title').textContent = 'Help: ' + entry;
     };
     window.addEventListener('hashchange', markEntry);
     markEntry();
