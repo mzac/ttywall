@@ -1,6 +1,6 @@
-# observatory
+# Observatory plugin (`observatory`)
 
-The state of a telescope setup as its own software reports it: mount, guiding, camera, focuser, filter wheel,
+Shows the state of a telescope setup as its own software reports it: mount, guiding, camera, focuser, filter wheel,
 rotator, dome or roof, safety monitor, weather sensors and switches. Two adapters: **ASCOM Alpaca** (HTTP) and the
 **PHD2 event server** (guiding). **Watch only**: Alpaca is asked with `GET` and nothing else (in Alpaca every action
 and every set is a `PUT`), and ttywall never writes a byte to PHD2. No command can be sent to any device.
