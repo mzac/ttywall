@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
-SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
+SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock", "fireworks", "snow", "boids")  # the savers that exist (savers.REGISTRY); "random" picks one each time a saver starts
 STYLES = ("off",) + SAVERS + ("random",)
 DEFAULT_AFTER = 10.0  # minutes without a problem or a key before a configured saver starts
 FORCED_AFTER = 30.0  # seconds without a problem or a key before a saver started by command or schedule shows
