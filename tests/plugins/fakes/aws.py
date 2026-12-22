@@ -37,6 +37,15 @@ class FakeAws(FakeBase):
         self.raw: tuple[int, str, str] | None = None  # (status, content type, body) for every request
         self.health_error: tuple[int, str, str] | None = None
         self.page = 100
+        self.tags: dict[str, dict[str, str]] = {}  # alarm name -> tags
+        self.tag_error: tuple[int, str] | None = None  # (status, code) for ListTagsForResource
+        self.web_token = "synthetic.web-identity.token-1"
+        self.role = "arn:aws:iam::123456789012:role/ttywall-read"
+        self.sts_forms: list[dict[str, str]] = []
+        self.sts_error: str | None = None
+        self.sts_expires = "2036-01-01T00:00:00Z"
+        self.issued: dict[str, tuple[str, str]] = {}  # temporary access key -> (secret, session token)
+        self.signed_regions: list[str] = []
 
     def allowed(self, method: str, path: str) -> bool:  # GET for CloudWatch, the one read POST for Health
         return method in ("GET", "POST") and path == "/"
@@ -44,9 +53,9 @@ class FakeAws(FakeBase):
     # -- test controls --
     def alarm(self, name: str, state: str = "ALARM", reason: str = "Threshold Crossed", updated: str =
               "2026-12-21T10:00:00.000Z", actions: bool = True, composite: bool = False, namespace: str = "AWS/EC2",
-              metric: str = "CPUUtilization") -> None:
+              metric: str = "CPUUtilization", region: str = "eu-west-1") -> None:
         self.alarms.append({"name": name, "state": state, "reason": reason, "updated": updated, "actions": actions,
-                            "composite": composite, "namespace": namespace, "metric": metric})
+                            "composite": composite, "namespace": namespace, "metric": metric, "region": region})
 
     def clear_alarm(self, name: str) -> None:
         self.alarms = [a for a in self.alarms if a["name"] != name]
@@ -65,14 +74,15 @@ class FakeAws(FakeBase):
         if not m:
             return "no signature"
         key, day, region, service, signed, sig = m.groups()
-        if key != self.access:
+        secret, token = self.issued.get(key, (self.secret, self.token))
+        if key != self.access and key not in self.issued:
             return "InvalidClientTokenId"
         names = signed.split(";")
         if "host" not in names or "x-amz-date" not in names:
             return "host and x-amz-date must be signed"
-        if self.token is not None and request.headers.get("X-Amz-Security-Token") != self.token:
+        if token is not None and request.headers.get("X-Amz-Security-Token") != token:
             return "ExpiredToken"
-        if self.token is not None and "x-amz-security-token" not in names:
+        if token is not None and "x-amz-security-token" not in names:
             return "token not signed"
         # Strict, like AWS: the raw query as sent must already be the canonical one (sorted, RFC 3986 encoded).
         raw_q = request.rel_url.raw_query_string
@@ -84,7 +94,7 @@ class FakeAws(FakeBase):
         amz = request.headers.get("X-Amz-Date", "")
         sts = "\n".join(["AWS4-HMAC-SHA256", amz, f"{day}/{region}/{service}/aws4_request",
                          hashlib.sha256(canon.encode()).hexdigest()])
-        k = ("AWS4" + self.secret).encode()
+        k = ("AWS4" + secret).encode()
         for part in (day, region, service, "aws4_request"):
             k = hmac.new(k, part.encode(), hashlib.sha256).digest()
         want = hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
@@ -96,11 +106,33 @@ class FakeAws(FakeBase):
             f'<ErrorResponse xmlns="http://monitoring.amazonaws.com/doc/2010-08-01/"><Error><Type>Sender</Type>'
             f"<Code>{code}</Code><Message>synthetic {code}</Message></Error><RequestId>r1</RequestId></ErrorResponse>"))
 
+    def _sts(self, form: dict[str, str]) -> web.Response:
+        self.sts_forms.append(form)
+        self.actions.append(form.get("Action", ""))
+        code = self.sts_error
+        if form.get("WebIdentityToken") != self.web_token:
+            code = code or "InvalidIdentityToken"
+        if form.get("RoleArn") != self.role or form.get("Action") != "AssumeRoleWithWebIdentity":
+            code = code or "AccessDenied"
+        if code:
+            return self._xml_error(code, 400)
+        n = len(self.issued) + 1
+        key, secret, token = f"ASIASYNTHETIC{n:07d}", f"synthetic-temp-secret-{n}", f"synthetic-temp-token-{n}"
+        self.issued[key] = (secret, token)
+        return web.Response(content_type="text/xml", text=(
+            '<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">'
+            f"<AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>{key}</AccessKeyId>"
+            f"<SecretAccessKey>{secret}</SecretAccessKey><SessionToken>{token}</SessionToken>"
+            f"<Expiration>{self.sts_expires}</Expiration></Credentials></AssumeRoleWithWebIdentityResult>"
+            "</AssumeRoleWithWebIdentityResponse>"))
+
     async def handle(self, request: web.Request) -> web.StreamResponse:
         body = await request.read()
         if self.raw is not None:
             st, ct, text = self.raw
             return web.Response(status=st, content_type=ct, text=text)
+        if request.method == "POST" and request.content_type == "application/x-www-form-urlencoded":
+            return self._sts(dict(parse_qsl(body.decode(), keep_blank_values=True)))
         bad = self.verify(request, body)
         if request.method == "POST":
             target = request.headers.get("X-Amz-Target", "")
@@ -129,15 +161,27 @@ class FakeAws(FakeBase):
         self.actions.append(q.get("Action", ""))
         if bad:
             return self._xml_error(bad)
+        region = self.last_scope[0]
+        self.signed_regions.append(region)
+        if q.get("Action") == "ListTagsForResource":
+            if self.tag_error:
+                return self._xml_error(self.tag_error[1], self.tag_error[0])
+            tags = self.tags.get(q.get("ResourceARN", "").partition(":alarm:")[2], {})
+            members = "".join(f"<member><Key>{escape(k)}</Key><Value>{escape(v)}</Value></member>"
+                              for k, v in tags.items())
+            return web.Response(content_type="text/xml", text=(
+                f"<ListTagsForResourceResponse><ListTagsForResourceResult><Tags>{members}</Tags>"
+                "</ListTagsForResourceResult></ListTagsForResourceResponse>"))
         if q.get("Action") != "DescribeAlarms":
             return self._xml_error("InvalidAction", 400)
         rows = [a for a in self.alarms if a["state"] == q.get("StateValue", a["state"])
-                and a["name"].startswith(q.get("AlarmNamePrefix", ""))]
+                and a["region"] == region and a["name"].startswith(q.get("AlarmNamePrefix", ""))]
         start = int((q.get("NextToken") or "0").rpartition("=")[2])  # tokens look like base64: '+', '/', '='
         n = min(int(q.get("MaxRecords", 100)), self.page)
         page = rows[start:start + n]
         def member(a: dict[str, Any]) -> str:
-            return (f"<member><AlarmName>{escape(a['name'])}</AlarmName><StateValue>{a['state']}</StateValue>"
+            arn = f"arn:aws:cloudwatch:{a['region']}:123456789012:alarm:{a['name']}"
+            return (f"<member><AlarmArn>{escape(arn)}</AlarmArn><AlarmName>{escape(a['name'])}</AlarmName><StateValue>{a['state']}</StateValue>"
                     f"<StateReason>{escape(a['reason'])}</StateReason>"
                     f"<StateUpdatedTimestamp>{a['updated']}</StateUpdatedTimestamp>"
                     f"<ActionsEnabled>{'true' if a['actions'] else 'false'}</ActionsEnabled>"

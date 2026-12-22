@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 
 import jsonschema
 import pytest
@@ -14,7 +15,7 @@ from tests.plugins.s2_helpers import Clock, scheduled, wait_state
 from ttywall.core.state import SourceState
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins._sigv4 import canonical_query, sign
-from ttywall.plugins.aws import ALLOWED_TARGETS, AwsPlugin, parse_rules
+from ttywall.plugins.aws import ALLOWED_ACTIONS, ALLOWED_TARGETS, STS_HOST, AwsPlugin, parse_rules
 from ttywall.plugins.base import validate_options
 
 NOW = 1797847200.0 + 3600
@@ -252,6 +253,165 @@ async def test_test_method(aws):
 async def test_untrusted_text_is_capped(aws):
     aws.alarm("x", reason="<b>red</b> & " + "y" * 500)
     assert len(by_key(await poll(aws))["alarm/x"].detail) <= 120
+
+
+# ---- several regions --------------------------------------------------------------------------------------------
+
+
+async def test_several_regions(aws):
+    aws.alarm("cpu")
+    aws.alarm("cpu", region="us-west-2")
+    aws.alarm("disk", region="us-west-2")
+    aws.alarm("elsewhere", region="ap-south-1")
+    snap = await poll(aws, extra_regions=["us-west-2", "eu-west-1"], alarm_severity=["disk=warn"])
+    k = by_key(snap)
+    assert set(k) == {"alarm/eu-west-1/cpu", "alarm/us-west-2/cpu", "alarm/us-west-2/disk"}
+    assert k["alarm/us-west-2/cpu"].title == "cpu (us-west-2)" and k["alarm/us-west-2/disk"].severity is Severity.WARN
+    assert snap.facts["alarms_alarm"] == 3 and aws.signed_regions == ["eu-west-1", "us-west-2"]
+    assert aws.violations == []
+
+
+async def test_region_in_the_endpoint_and_one_failing_region_fails_the_poll(aws):
+    p = AwsPlugin()
+    h = Harness(p, {"region": "eu-west-1"}, SECRETS)
+    assert p._cw_url(h.ctx, "us-west-2") == "https://monitoring.us-west-2.amazonaws.com/"
+    await h.sessions.close()
+    assert p._cw_url(Harness(p, {"region": "x", "endpoint": "https://vpce.{region}.example.com"}).ctx,
+                     "eu-west-1") == "https://vpce.eu-west-1.example.com/"
+    aws.raw = (503, "text/html", "no")
+    with pytest.raises(ConnectionError, match="DescribeAlarms in eu-west-1"):
+        await poll(aws, extra_regions=["us-west-2"])
+
+
+# ---- severity from tags ----------------------------------------------------------------------------------------
+
+
+def tag_calls(aws):
+    return aws.actions.count("ListTagsForResource")
+
+
+async def test_severity_tag_is_off_by_default(aws):
+    aws.alarm("a")
+    aws.tags["a"] = {"severity": "info"}
+    assert by_key(await poll(aws))["alarm/a"].severity is Severity.CRIT and tag_calls(aws) == 0
+
+
+async def test_severity_from_a_tag_is_cached(aws):
+    for n in ("tagged", "named", "other", "odd"):
+        aws.alarm(n)
+    aws.tags.update({"tagged": {"severity": "Warn"}, "named": {"severity": "info"}, "odd": {"severity": "loud"}})
+    clock = [NOW]
+    h = Harness(AwsPlugin(now=lambda: clock[0]),
+                cfg(aws, severity_tag="severity", alarm_severity=["named=ok"]), SECRETS)
+    try:
+        k = by_key(await h.plugin.poll(h.ctx))
+        assert [k[f"alarm/{n}"].severity for n in ("tagged", "named", "other", "odd")] == [
+            Severity.WARN, Severity.OK, Severity.CRIT, Severity.CRIT]
+        assert tag_calls(aws) == 3  # none for the alarm a name line decides
+        aws.tags["tagged"] = {"severity": "info"}
+        await h.plugin.poll(h.ctx)
+        assert tag_calls(aws) == 3
+        clock[0] += 601
+        aws.tag_error = (400, "Throttling")
+        k = by_key(await h.plugin.poll(h.ctx))
+        assert k["alarm/tagged"].severity is Severity.WARN and tag_calls(aws) == 4  # last value, no more asking
+        aws.tag_error = None
+        assert by_key(await h.plugin.poll(h.ctx))["alarm/tagged"].severity is Severity.INFO
+    finally:
+        await h.sessions.close()
+    assert aws.violations == []
+
+
+async def test_severity_tag_lookups_are_limited_and_need_the_permission(aws, monkeypatch):
+    monkeypatch.setattr("ttywall.plugins.aws.TAG_LOOKUPS", 2)
+    for n in range(3):
+        aws.alarm(f"a{n}")
+        aws.tags[f"a{n}"] = {"sev": "info"}
+    snap = await poll(aws, severity_tag="sev")
+    assert sorted(int(i.severity) for i in snap.items).count(int(Severity.CRIT)) == 1 and tag_calls(aws) == 2
+    aws.tag_error = (403, "AccessDenied")
+    with pytest.raises(AuthError, match="ListTagsForResource"):
+        await poll(aws, severity_tag="sev")
+    assert ALLOWED_ACTIONS == {"DescribeAlarms", "ListTagsForResource"}
+
+
+# ---- web identity ----------------------------------------------------------------------------------------------
+
+
+def wi(aws, tmp_path, token=None, **kw):
+    f = tmp_path / "token"
+    f.write_text((token or aws.web_token) + "\n")
+    return {"sign_in": "web_identity", "role_arn": aws.role, "web_identity_path": str(f), "sts_endpoint": aws.url,
+            **kw}
+
+
+async def test_web_identity_signs_with_temporary_credentials(aws, tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    aws.alarm("a1")
+    clock = [NOW]
+    aws.sts_expires = "2026-12-21T12:00:00Z"
+    h = Harness(AwsPlugin(now=lambda: clock[0]), cfg(aws, health=True, **wi(aws, tmp_path)), {})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+        await h.plugin.poll(h.ctx)
+        assert "alarm/a1" in by_key(snap) and len(aws.sts_forms) == 1  # cached
+        assert aws.sts_forms[0]["WebIdentityToken"] == aws.web_token
+        clock[0] = h.plugin._temp[3] - 200  # about to expire: new ones
+        aws.sts_expires = "2026-12-21T14:00:00Z"
+        await h.plugin.poll(h.ctx)
+        assert len(aws.sts_forms) == 2
+    finally:
+        await h.sessions.close()
+    assert aws.violations == []
+    assert aws.web_token not in caplog.text and "synthetic-temp" not in caplog.text
+
+
+async def test_web_identity_defaults_from_the_environment(aws, tmp_path, monkeypatch):
+    c = wi(aws, tmp_path)
+    monkeypatch.setenv("AWS_ROLE_ARN", c.pop("role_arn"))
+    monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", c.pop("web_identity_path"))
+    assert (await poll(aws, secrets={}, **c)).facts["alarms_alarm"] == 0
+
+
+async def test_web_identity_errors(aws, tmp_path, monkeypatch):
+    monkeypatch.delenv("AWS_ROLE_ARN", raising=False)
+    monkeypatch.delenv("AWS_WEB_IDENTITY_TOKEN_FILE", raising=False)
+    with pytest.raises(AuthError, match="role_arn"):
+        await poll(aws, sign_in="web_identity")
+    with pytest.raises(AuthError, match="cannot read"):
+        await poll(aws, **{**wi(aws, tmp_path), "web_identity_path": str(tmp_path / "none")})
+    with pytest.raises(AuthError, match="regular file"):
+        await poll(aws, **{**wi(aws, tmp_path), "web_identity_path": str(tmp_path)})
+    os.mkfifo(tmp_path / "pipe")  # must not hang
+    with pytest.raises(AuthError, match="regular file"):
+        await poll(aws, **{**wi(aws, tmp_path), "web_identity_path": str(tmp_path / "pipe")})
+    # a file that is no token is never sent
+    with pytest.raises(AuthError, match="JWT") as e:
+        await poll(aws, **wi(aws, tmp_path, token="master-key-material"))
+    assert "master-key-material" not in str(e.value) and aws.sts_forms == []
+    with pytest.raises(AuthError, match="InvalidIdentityToken") as e:
+        await poll(aws, **wi(aws, tmp_path, token="other.synthetic.token"))
+    assert "other.synthetic.token" not in str(e.value)
+    aws.sts_error = "IDPCommunicationError"
+    with pytest.raises(ConnectionError):
+        await poll(aws, **wi(aws, tmp_path))
+
+
+async def test_web_configured_source_sends_the_token_only_to_aws(aws, tmp_path):
+    h = Harness(AwsPlugin(), cfg(aws, **wi(aws, tmp_path)), {})
+    h.ctx.origin = "ui"
+    try:
+        with pytest.raises(ValueError, match="sts_endpoint"):
+            await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert aws.requests == []
+    for ok in ("sts.amazonaws.com", "sts.eu-west-1.amazonaws.com", "sts-fips.us-east-1.amazonaws.com",
+               "sts.cn-north-1.amazonaws.com.cn", "vpce-0abc-def.sts.eu-west-1.vpce.amazonaws.com"):
+        assert STS_HOST.fullmatch(ok), ok
+    for bad in ("example.com", "x.execute-api.eu-west-1.amazonaws.com", "sts.s3.example.com",
+                "sts.eu-west-1.amazonaws.com.example.com"):
+        assert not STS_HOST.fullmatch(bad), bad
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------
