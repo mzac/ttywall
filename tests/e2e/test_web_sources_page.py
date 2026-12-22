@@ -185,7 +185,7 @@ def test_delete_of_used_source_lists_pages(base, size, request):
             pg.wait_for_selector("#in-use-list")
             txt = pg.inner_text("#in-use-list")
             assert 'page "Home"' in txt and 'box "Time"' in txt and "zulu.clock" in txt
-            assert pg.get_attribute("#in-use-list a", "href") == "/displays?page=home&box=1#pages"
+            assert pg.get_attribute("#in-use-list a", "href") == "displays?page=home&box=1#pages"
             shot(pg, f"sources-in-use-{tag}")
             pg.click(".modal button.primary")
             pg.wait_for_selector(".modal", state="detached")
@@ -250,7 +250,7 @@ def test_box_with_missing_source_is_marked_in_editor_and_about(base, size, reque
             txt = pg.inner_text("main") if pg.locator("main").count() else pg.inner_text("body")
             assert "1 box points at missing sources" in txt and "ghost" in txt
             shot(pg, f"about-list-{tag}")
-            pg.click("a[href^='/displays?page=broken']")
+            pg.click("a[href^='displays?page=broken']")
             pg.wait_for_selector("#page-box:visible")
             shot(pg, f"about-missing-{tag}")
             assert pg.errors == []
@@ -349,6 +349,36 @@ def test_source_test_marks_refused_option(base, size, request):
             pg.fill("#f-url", "http://192.0.2.10")
             assert pg.locator("#source-form .field-msg").count() == 0
             assert pg.get_attribute("#f-url", "aria-invalid") is None
+            assert pg.errors == []
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_used_by_links_stay_under_an_ingress_path_prefix(base, size, request):
+    """#754: the links of the "Source in use" dialog and of About's missing sources are relative, so a click stays under
+    the path prefix (a browser route strips it like the Home Assistant Supervisor does)."""
+    tag = request.node.callspec.id
+    prefix = "api/hassio_ingress/tok/"
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            ctx.route(f"**/{prefix}**", lambda route: route.fulfill(
+                response=route.fetch(url=route.request.url.replace(prefix, ""))))
+            pg.goto(base + prefix + "sources")
+            pg.click("#sources-body tr[data-id=zulu] button[data-act=delete]")
+            pg.click("#in-use-list a")
+            pg.wait_for_selector("#page-box:visible")
+            assert pg.url.startswith(base + prefix + "displays?page=home&box=1")
+            assert pg.input_value("#page-id") == "home"
+            shot(pg, f"ingress-in-use-link-{tag}")
+            pg.goto(base + prefix + "about")
+            pg.click("a[href^='displays?page=broken']")
+            pg.wait_for_selector("#page-box:visible")
+            assert pg.url.startswith(base + prefix + "displays?page=broken&box=1")
+            assert pg.input_value("#page-id") == "broken"
             assert pg.errors == []
             ctx.close()
         finally:

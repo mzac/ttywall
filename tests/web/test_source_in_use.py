@@ -29,7 +29,9 @@ async def test_delete_refused_with_references_then_allowed(wenv):  # noqa: F811
     assert page["id"] == "home" and page["box"] == "Time" and page["widget"] == "clk.clock"
     assert 'box "Time"' in err["message"] or "Time" in page["text"]
     r = await e.client.get("/api/v1/plugins/clk/references", headers=e.hdr())
-    assert r.status == 200 and len((await r.json())["references"]) == 3
+    refs = (await r.json())["references"]
+    assert r.status == 200 and len(refs) == 3
+    assert sorted(x["link"] for x in refs) == ["alerts#rules", "displays#dashboards", "displays?page=home&box=1#pages"]
     assert e.settings.get_object("plugins", "clk") is not None
     e.settings.set_section("rules", [], actor="t")
     e.settings.put_object("pages", "home", {"title": "Home", "grid": {"cols": 12, "rows": 12}, "boxes": []}, actor="t")
@@ -77,7 +79,7 @@ def test_refs_graphics_default_source_and_alert_overrides():
     r = source_refs(st, "planes")  # the radar page draws the first adsb source when it names none
     assert [x["kind"] for x in r] == ["page"] and "first ADS-B source" in r[0]["text"]
     r = source_refs(st, "planes2")  # not the default; a glob rule is not a reference to one source
-    assert [(x["kind"], x["link"]) for x in r] == [("alert", "/alerts#overrides")]
+    assert [(x["kind"], x["link"]) for x in r] == [("alert", "alerts#overrides")]
 
 
 # ---- remove_boxes (second choice of the delete dialog) ---------------------------------------------
@@ -101,7 +103,7 @@ async def test_remove_boxes_is_one_transaction_audited_and_in_history(wenv):  # 
     d = await r.json()
     assert d["boxes"] == 2 and d["can_remove_boxes"] is True
     assert all(x["removable"] for x in d["references"])
-    assert any(x["link"] == "/displays?page=home&box=1#pages" for x in d["references"])
+    assert any(x["link"] == "displays?page=home&box=1#pages" for x in d["references"])
     rev = e.settings.revision
     r = await e.client.delete("/api/v1/plugins/clk?remove_boxes=1", headers=e.hdr())
     assert r.status == 200
@@ -195,7 +197,7 @@ async def test_missing_sources_listed_in_system_info_and_about(wenv):  # noqa: F
     assert [(m["id"], m["source"], m["box_index"]) for m in d["missing_sources"]] == [("p1", "gone", 0)]
     html = await (await e.client.get("/about")).text()
     assert "1 box points at missing sources" in html
-    assert 'href="/displays?page=p1&amp;box=1#pages"' in html
+    assert 'href="displays?page=p1&amp;box=1#pages"' in html
     assert (await e.client.get("/readyz")).status == ready  # a broken box is not a readiness problem
     e.settings.put_object("plugins", "gone", {"id": "gone", "type": "clock"}, actor="t")
     d = await (await e.client.get("/api/v1/system/info", headers=e.hdr())).json()
