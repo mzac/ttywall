@@ -33,6 +33,9 @@ def compact(hours: int = 72, overlap: bool = False) -> dict[str, Any]:
     return {"type": "Feature", "properties": {"meta": {"units": {}}, "timeseries": rows}}
 
 
+REDIRECT_TARGET = "/weatherapi/locationforecast/2.0/compact?lat=12.3456&lon=65.4321"
+
+
 class FakeMetNo(FakeBase):
     def __init__(self) -> None:
         super().__init__()
@@ -49,7 +52,9 @@ class FakeMetNo(FakeBase):
         if request.path != "/weatherapi/locationforecast/2.0/compact":
             return web.json_response({"error": "not found"}, status=404)
         if self.redirect:
-            raise web.HTTPFound(request.path_qs)
+            # A fixed target (not the request's own URL, code scanning 41) that still carries a place,
+            # so the redirect-loop test can check the place does not leak into the error.
+            raise web.HTTPFound(REDIRECT_TARGET)
         if self.status_override:
             return web.Response(status=self.status_override)
         if self.raw is not None:
