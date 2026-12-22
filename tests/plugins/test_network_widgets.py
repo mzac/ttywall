@@ -59,3 +59,11 @@ def test_overflow_and_no_bgp():
     assert "BGP is not read" in render(bgp({}), view_of(Snapshot(facts={"has_bgp": False})), 60, 8, LINUX)
     assert "no BGP sessions" in render(bgp({}), view_of(Snapshot(facts={"has_bgp": True})), 60, 8, LINUX)
     assert "+2 more" in render(DnsPlugin.widgets["times"]({}), view_of(DNS), 40, 2, LINUX)
+
+
+def test_dns_down_is_red_before_the_probe_is_a_problem():
+    row = {"resolver": "192.0.2.53", "probes": 1, "answered": 0, "ok": 0, "ms": None}
+    snap = Snapshot(items=(_probe("192.0.2.53", Severity.INFO),), facts={"resolvers": [row]})
+    text, colours = render(DnsPlugin.widgets["times"]({}), view_of(snap), 40, 1, LINUX).split("--- fg")
+    assert "DOWN" in text
+    assert colours.strip().endswith("1111")

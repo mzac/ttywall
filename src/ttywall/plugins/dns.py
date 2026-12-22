@@ -16,8 +16,8 @@ from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (SEV_FG, meter_row, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget, draw_table,
-                                     notice)
+from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, Cell, ProblemsWidget,
+                                     draw_table, meter_row, notice)
 
 SEVERITY_DEFAULTS = {"no_answer": "crit", "error": "warn", "slow": "info"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
@@ -376,8 +376,10 @@ class TimesWidget:
         shown = rows if len(rows) <= canvas.h else rows[: max(0, canvas.h - 1)]
         name_w = max(len(r["resolver"]) for r in rows)
         for y, r in enumerate(shown):
-            fg = SEV_FG.get(worst.get(r["resolver"], Severity.OK), C_GREEN)
-            text = "DOWN" if not r["answered"] else f"{r['ms']:g} ms"
+            if r["answered"]:
+                fg, text = SEV_FG.get(worst.get(r["resolver"], Severity.OK), C_GREEN), f"{r['ms']:g} ms"
+            else:  # red from the first silent poll, like the summary (the item is only info until fail_after)
+                fg, text = C_RED, "DOWN"
             if stale:
                 fg, text = C_GREY, "STALE" if not r["answered"] else text
             meter_row(canvas, y, r["resolver"], 0.0 if r["ms"] is None else r["ms"] / top, text, fg, name_w, 8)
