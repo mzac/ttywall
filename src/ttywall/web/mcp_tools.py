@@ -26,7 +26,7 @@ from aiohttp import web
 from ttywall.control.http import build_problems
 from ttywall.web import api_config, api_displays, api_layout, api_messages, api_status, api_timers, api_write
 from ttywall.web.auth import PRINCIPAL, ApiError, Principal
-from ttywall.web.context import CTX, redact_urls, visible
+from ttywall.web.context import CTX, redact, redact_urls, visible
 from ttywall.web.openapi_schemas import REQUESTS
 from ttywall.web.pending import PENDING, PendingSecrets
 
@@ -100,9 +100,9 @@ def _run_now(coro: Any) -> Any:
 class Confirmations:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
-        self._items: dict[str, tuple[str, int, dict, float]] = {}
+        self._items: dict[str, tuple[int | None, int, dict, float]] = {}
 
-    def add(self, who: str, revision: int, change: dict) -> str:
+    def add(self, who: int | None, revision: int, change: dict) -> str:
         now = self.clock()
         for k in [k for k, v in self._items.items() if v[3] < now]:
             del self._items[k]
@@ -112,7 +112,7 @@ class Confirmations:
         self._items[token] = (who, revision, change, now + CONFIRM_TTL)
         return token
 
-    def take(self, token: str, who: str, revision: int) -> dict:
+    def take(self, token: str, who: int | None, revision: int) -> dict:
         item = self._items.get(token)
         if item is None or item[0] != who or item[3] < self.clock():
             raise ApiError(409, "no_preview", "unknown or expired confirmation: call preview_config_change again")
@@ -232,7 +232,8 @@ async def _problems(c: Call) -> Any:
 async def _sources(c: Call) -> Any:
     types = {s.id: s.type for s in c.ctx.config_getter().plugins}
     state = await c.invoke(api_status.state)
-    return {"sources": [{**s, "type": types.get(s["id"])} for s in state["sources"]]}
+    return {"sources": [{**s, "type": types.get(s["id"], "self" if s["id"] == "self" else None)}
+                        for s in state["sources"]]}  # the built-in source is not in the configuration
 
 
 @tool("list_displays", "read", "Displays: connected, size, page, dashboard, screen on or off.")
@@ -434,23 +435,39 @@ async def _export(c: Call) -> Any:
     return yaml.safe_dump(redact_urls(part), sort_keys=False, default_flow_style=False, allow_unicode=True)
 
 
+_REF_MASKS = ("(from file)", "(from environment)")
+
+
 def _unmask(new: Any, old: Any) -> Any:
-    """Values a read showed as "(hidden)" and the model sent back unchanged are the stored ones."""
+    """Values a read showed masked and the model sent back unchanged are the stored ones; a mask that cannot be matched
+    with a stored value is refused, never stored. ``old`` is the stored document (None: there is none)."""
     if isinstance(new, dict):
         old = old if isinstance(old, Mapping) else {}
-        # "(from file)" / "(from environment)" stand for a reference: left out, the stored one is kept
-        return {k: _unmask(v, old.get(k)) for k, v in new.items() if v not in ("(from file)", "(from environment)")}
+        return {k: _unmask(v, old.get(k)) for k, v in new.items()}
     if isinstance(new, list):
-        return [_unmask(v, None) for v in new]
-    if isinstance(new, str) and "(hidden)" in new:
-        if old is not None and new in ("(hidden)", redact_urls(old)):
+        # by position, only while the list has the same length and the boxes of a page are the same kind of box
+        pairs = old if isinstance(old, list) and len(old) == len(new) else [None] * len(new)
+        return [_unmask(v, o if _same_box(v, o) else None) for v, o in zip(new, pairs)]
+    if isinstance(new, str) and (new in _REF_MASKS or "(hidden)" in new):
+        if old is not None and (new in ("(hidden)", *_REF_MASKS) or new == redact_urls(old)):
             return old
-        raise ApiError(422, "invalid", "'(hidden)' is a masked value, not one to store: give the value or leave it out")
+        raise ApiError(422, "invalid", f"{new[:20]!r} is a masked value, not one to store: export_config shows "
+                                       "values that are not secret; else leave it out or use the web interface")
     return new
+
+
+def _same_box(a: Any, b: Any) -> bool:
+    return not (isinstance(a, Mapping) and isinstance(b, Mapping)) or a.get("widget") == b.get("widget")
 
 
 def _refuse(message: str) -> ApiError:
     return ApiError(403, "not_over_mcp", message + " Do it in the web interface.")
+
+
+def _masks_something(doc: Mapping[str, Any], legit: set[str]) -> bool:
+    """Does a read hide a value of this source (a secret-looking option or a password in a URL)?"""
+    plain = {k: v for k, v in doc.items() if not (k in legit and str(k).endswith(("_file", "_env")))}
+    return redact(plain) != plain
 
 
 def _source_call(ctx: Any, oid: str, action: str, doc: dict, row: Any) -> tuple[Callable, dict, dict | None, dict]:
@@ -468,6 +485,8 @@ def _source_call(ctx: Any, oid: str, action: str, doc: dict, row: Any) -> tuple[
         return api_write.plugin_patch, {"id": oid}, {"enabled": doc.get("enabled")}, {}
     if set(doc) - {"type", "config", "enabled"} or not isinstance(config, dict):
         raise ApiError(422, "invalid", "a source document is {type, config, enabled}; secrets cannot be set here")
+    if row is None:
+        config = _unmask(config, None)
     body: dict[str, Any] = {"config": config}
     if "enabled" in doc:
         body["enabled"] = doc["enabled"]
@@ -478,7 +497,7 @@ def _source_call(ctx: Any, oid: str, action: str, doc: dict, row: Any) -> tuple[
     cls = ctx.settings.plugin_class(ptype)
     legit = api_write._plugin_legit(cls)
     held = bool(ctx.settings.secret_names("plugins", oid)) or bool(api_write._ref_keys(row.doc, legit)) \
-        or bool(cls is not None and set(cls.secrets) & set(row.doc))
+        or bool(cls is not None and set(cls.secrets) & set(row.doc)) or _masks_something(old, legit)
     if held:
         free = {"interval", "timeout"}
         kept = api_write._keep_refs(old, dict(config))
@@ -507,8 +526,8 @@ def _settings_call(ctx: Any, name: str, action: str, doc: Any) -> tuple[Callable
         if changed:
             raise _refuse("Sign-in and MCP settings (" + ", ".join(changed) + ") cannot be changed here.")
         doc = {**doc, **{k: old[k] for k in PROTECTED_GENERAL if k in old}}
-    elif name != "rules":
-        doc = _unmask(doc, old)
+    else:
+        doc = _unmask(doc, cur[0] if cur else None)
     return api_write.section_put, {"section": name}, {"settings": doc}, {}
 
 
@@ -528,11 +547,13 @@ def _plan(ctx: Any, change: Mapping[str, Any]) -> tuple[Callable, dict, dict | N
     if kind == "display":
         if action == "delete":
             raise _refuse("A display cannot be deleted here.")
-        return api_write.display_assign, {"id": oid}, doc, {}
+        cur = ctx.settings.get_object("display_configs", oid)
+        return api_write.display_assign, {"id": oid}, _unmask(doc, cur.doc if cur else None), {}
     plural = _EXPORT_KEY[kind]
     if action == "delete":
         return api_layout._delete(plural), {"id": oid}, None, {}
-    return api_layout._put(plural), {"id": oid}, doc, {}
+    cur = ctx.settings.get_object(plural, oid)
+    return api_layout._put(plural), {"id": oid}, _unmask(doc, cur.doc if cur else None), {}
 
 
 def _dump(doc: Any) -> list[str]:
@@ -580,7 +601,8 @@ _CHANGE = _schema({
     "document": {"type": ["object", "array"], "description":
                  "The whole new object. source: {type, config, enabled}; page, dashboard, theme, schedule: the object "
                  "as get_config shows it under 'doc' or 'page'; settings: the whole section (rules is a list); "
-                 "display: the assignment (dashboard, pages, theme, ...)."}}, ("kind", "id", "action"))
+                 "display: the assignment (dashboard, pages, theme, ...). A page box is {widget, at: [column, row, width, "
+                 "height], options} with a widget name of get_config_schema, on a 12 x 12 grid unless the page has 'grid'."}}, ("kind", "id", "action"))
 
 
 @tool("preview_config_change", "admin", "Check one configuration change and show its diff without saving. Returns "
@@ -591,14 +613,14 @@ async def _preview(c: Call) -> Any:
     diff = preview_change(c, c.args)
     if not diff:
         return {"diff": "", "note": "nothing would change"}
-    token = c.confirms.add(c.p.name, revision, json.loads(json.dumps(c.args)))
+    token = c.confirms.add(c.p.token_id, revision, json.loads(json.dumps(c.args)))
     return {"diff": diff, "confirm": token, "expires_in": int(CONFIRM_TTL)}
 
 
 @tool("apply_config_change", "admin", "Save the change of a preview_config_change: give its 'confirm'.",
       _schema({"confirm": STR}, ("confirm",)))
 async def _apply(c: Call) -> Any:
-    change = c.confirms.take(c.args["confirm"], c.p.name, c.ctx.settings.revision)
+    change = c.confirms.take(c.args["confirm"], c.p.token_id, c.ctx.settings.revision)
     handler, match, body, query = _plan(c.ctx, change)
     await c.invoke(handler, match=match, query=query, body=body)
     return {"applied": True, "kind": change["kind"], "id": change["id"], "action": change["action"],

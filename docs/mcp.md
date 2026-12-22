@@ -51,6 +51,9 @@ action `set` or `delete`) checks the change exactly as the web interface would, 
 difference with a `confirm` value. `apply_config_change` with that value saves it. A confirmation works once, for the
 same token, for 10 minutes, and only while nobody else has changed the configuration.
 
+`get_config` masks secret-looking values as `(hidden)`. Sent back unchanged in the same place they keep the stored value;
+anywhere else the change is refused, so a mask is never saved as a value.
+
 ## Security
 
 - **Sign-in**: API tokens only. A session cookie, the Home Assistant ingress identity and proxy headers are not
@@ -65,7 +68,7 @@ same token, for 10 minutes, and only while nobody else has changed the configura
 - **Secrets** are never returned and cannot be set: enter them in the web interface.
 - **Refused over MCP** (do them in the web interface): sources of type `exec`; the MQTT settings (the broker may command
   the wall); sign-in, proxy, OpenID Connect, plain-HTTP-display and MCP settings; and, for a source that holds a
-  secret, every option except `interval`, `timeout` and `enabled` (the options decide where the secret is sent).
+  secret (or another option that reads as `(hidden)`), every option except `interval`, `timeout` and `enabled` (the options decide where the secret is sent).
 - **Untrusted text**: titles, details, messages and screen text come from monitored systems and users. Results say so
   and control characters are made visible, but no server can stop a model from being talked into something by what it
   reads. Give an assistant that reads the wall a `read` token unless it needs more, and let it ask before it acts.

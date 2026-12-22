@@ -89,7 +89,10 @@ def _token_principal(request: web.Request) -> Principal:
     if head[:7].lower() == "bearer " and (p is None or p.kind != "token"):
         # None: the middleware already tried this token (and counted the failure); else another identity
         # (cookie, ingress) came first and is not accepted here
-        p = auth.token_principal(head[7:].strip()) if p is not None else None
+        if p is not None:
+            p = auth.token_principal(head[7:].strip())
+            if p is None:
+                auth.count_failure("token")
     if p is None or p.kind != "token":
         raise ApiError(401, "unauthenticated", "send an API token: Authorization: Bearer <token>",
                        headers={"WWW-Authenticate": "Bearer"})
@@ -170,9 +173,9 @@ async def _dispatch(request: web.Request, p: Principal, method: str, params: dic
             raise RpcError(-32602, "arguments must be an object")
         state = request.app[STATE]
         now = time.monotonic()
-        state.limiter.check("call:" + p.name, RATE_CALLS, now)
+        state.limiter.check(f"call:{p.token_id}", RATE_CALLS, now)
         if tool.level != "read":
-            state.limiter.check("write:" + p.name, RATE_WRITES, now)
+            state.limiter.check(f"write:{p.token_id}", RATE_WRITES, now)
         return await T.call(tool, args, request, p, state.confirms)
     raise RpcError(-32601, "Method not found", 404 if modern else 200)
 

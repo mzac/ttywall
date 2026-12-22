@@ -261,3 +261,69 @@ async def test_preview_of_rules_dashboards_and_displays(m):
     assert (await preview(m, "dashboard", "main", {"pages": ["p1"]}))["confirm"]
     assert m.settings.get_object("dashboards", "main") is None
     assert m.settings.get_section("rules") is None
+
+
+async def test_round_trip_of_a_page_with_masked_values(m):
+    page = {"boxes": [{"widget": "qr", "at": [0, 0, 4, 6], "options": {"ssid": "example", "password_secret": "qr_abcd1"}}]}
+    m.settings.put_object("pages", "wifi", page)
+    m.settings.set_secret("pages", "wifi", "qr_abcd1", "very-secret-value")
+    seen = (await tool(m, m.admin, "get_config", {"kind": "page", "id": "wifi"}))["page"]
+    assert "qr_abcd1" not in json.dumps(seen)
+    seen["boxes"][0]["at"] = [0, 0, 6, 6]
+    p = await preview(m, "page", "wifi", seen)
+    assert m.settings.get_secret("pages", "wifi", "qr_abcd1")  # the preview pruned nothing
+    await tool(m, m.admin, "apply_config_change", {"confirm": p["confirm"]})
+    box = m.settings.get_object("pages", "wifi").doc["boxes"][0]
+    assert box["options"]["password_secret"] == "qr_abcd1" and box["at"] == [0, 0, 6, 6]
+    assert m.settings.get_secret("pages", "wifi", "qr_abcd1") == "very-secret-value"
+    seen["boxes"].insert(0, PAGE["boxes"][0])  # which box the mask belongs to is not known any more: refused, not stored
+    r = await preview(m, "page", "wifi", seen, ok=False)
+    assert "masked value" in r["error"]["message"]
+    r = await preview(m, "page", "copy", seen, ok=False)
+    assert "masked value" in r["error"]["message"]
+
+
+async def test_a_masked_plain_option_is_not_sent_to_a_new_address(m):
+    """A secret-looking option stored in the clear is masked by get_config: "(hidden)" must not follow a new URL."""
+    from ttywall.web.context import redact
+    old = {"id": "h1", "type": "http_snapshot", "url": "http://node1.example.com/s"}
+    m.settings.put_object("plugins", "h1", old)
+    m.settings.db.execute("UPDATE plugins SET json=? WHERE id='h1'", (json.dumps({**old, "api_key": "plain-value"}),))
+    assert redact({"api_key": "plain-value"}) == {"api_key": "(hidden)"}
+    moved = {"type": "http_snapshot", "config": {"url": "http://198.51.100.7/s", "api_key": "(hidden)"}}
+    r = await preview(m, "source", "h1", moved, ok=False)
+    assert r["error"]["code"] == "not_over_mcp", r
+
+
+async def test_two_tokens_of_the_same_name_do_not_share_a_confirmation(m):
+    import hashlib
+    p = await preview(m, "page", "p1", PAGE)
+    m.settings.db.execute("INSERT INTO api_tokens (name, token_hash, scope, created) VALUES ('admin',?,'admin',1)",
+                          (hashlib.sha256(b"ttwa_9_other").hexdigest(),))
+    r = await tool(m, "ttwa_9_other", "apply_config_change", {"confirm": p["confirm"]}, ok=False)
+    assert r["error"]["code"] == "no_preview"
+    assert (await tool(m, m.admin, "apply_config_change", {"confirm": p["confirm"]}))["applied"]
+
+
+async def test_display_screen_text_and_assignment(m):
+    from ttywall.render.cells import Grid
+    row, _key = m.ctx.displays.create("wall-a", actor="t")
+    g = Grid(12, 3)
+    g.set(0, 0, "H", 10, 0, True)
+    m.registry.add(row.id, last_grid=g, page="net")
+    text = await tool(m, m.read, "get_screen_text", {"display": row.id})
+    assert text.splitlines()[:2] == ["page: net, size: 12x3", "H"]
+    m.settings.put_object("pages", "p1", PAGE)
+    p = await preview(m, "display", row.id, {"pages": ["p1"], "lock_vt": True})
+    assert m.settings.get_object("display_configs", row.id) is None
+    await tool(m, m.admin, "apply_config_change", {"confirm": p["confirm"]})
+    assert m.settings.get_object("display_configs", row.id).doc["pages"] == ["p1"]
+
+
+async def test_masked_rule_keys_survive_a_round_trip(m):
+    m.settings.set_section("rules", [{"match": {"key": "s1/x/a"}, "cap": "info"}])
+    seen = (await tool(m, m.admin, "get_config", {"kind": "settings", "id": "rules"}))["settings"]
+    r = await preview(m, "settings", "rules", [*seen, {"match": {"source": "s2"}, "action": "ignore"}], ok=False)
+    assert "export_config" in r["error"]["message"]
+    assert "s1/x/a" in await tool(m, m.admin, "export_config", {"kind": "settings", "id": "rules"})
+    assert (await preview(m, "settings", "rules", [{**seen[0], "cap": "warn"}]))["confirm"]

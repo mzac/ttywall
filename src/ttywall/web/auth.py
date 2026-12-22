@@ -103,6 +103,7 @@ class Principal:
     must_change: bool = False
     session_hash: str | None = None
     csrf: str | None = None
+    token_id: int | None = None  # of an API token (names are not unique)
 
     def allows(self, level: str) -> bool:
         return level in self.scopes
@@ -573,7 +574,7 @@ class AuthService:
             scopes = scopes & ROLE_SCOPES.get(r["role"], frozenset({"read"}))
         if not scopes:
             return None
-        return Principal("token", r["name"], "admin" if "admin" in scopes else "viewer", scopes)
+        return Principal("token", r["name"], "admin" if "admin" in scopes else "viewer", scopes, token_id=r["id"])
 
     def principal(self, request: web.Request) -> Principal | None:
         """Session cookie first, then ``Authorization: Bearer <api token>``. Tokens are refused while the
