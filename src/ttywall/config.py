@@ -555,7 +555,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory"]},
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
@@ -640,6 +640,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "wind_alarm": {"type": "number", "minimum": 1, "maximum": 500},
                             "hours": {"enum": [6, 12, 24, 48]},
                             "show_position": {"type": "boolean"},  # satellites: mark the observer on the map (#775)
+                            # #802: scene observatory (core/obsopts.py)
+                            "east": {"enum": ["left", "right"]},
+                            "stars": {"type": "boolean"},
                         },
                         "required": ["scene"],
                         "if": {"properties": {"scene": {"const": "cameras"}}},

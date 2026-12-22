@@ -1728,6 +1728,16 @@ plugin state (at most once a minute and on a new bucket; a source's own saved va
 `p1` for the day's start of the meter totals); facts `source_type` and `outage_since` (epoch). Local
 midnight, the time zone and clock changes are applied when the picture is drawn.
 
+Scene `observatory` (#802: `core/obsopts.py`, `render/gfx/observatory.py`, model `render/obsmodel.py`, sky
+`render/obssky.py`): options `source`, `title`, `east` (`left`|`right`), `stars`, `tz`, `hour_format`, `alerts`. It
+reads the facts of `docs/plugins/observatory.md` (`adapters.*` tells which cards exist) and the items `adapter/*`,
+`safety/monitor`, `guiding/*`, `mount/tracking`, `<device>/cooler|temperature|roof` for the levels. Read when a source
+publishes them (the Alpaca and PHD2 adapters do not): `target.name`, `target.note`; `sequence.name`, `.exposure`,
+`.total`, `.filter`, `.elapsed_s`, `.exposure_s`, `.ends_at` (epoch) and the parallel lists `.filters`, `.done`,
+`.planned`, `.seconds`; `frame.hfr`, `.stars`, `.background`, `.filter`, `.exposure_s`, `.at` (epoch), `.hfr_history`.
+The sky chart has no position to go by: `obssky.tilt` derives the tilt of the sky from hour angle, declination,
+altitude and azimuth of the tracking mount; the scene keeps it and the sidereal time in memory only.
+
 Scene `satellites` (`core/satopts.py`, `render/gfx/satellites.py`, model `render/satmodel.py`, also used by the
 `satellites.sky` pixel box in `plugins/_satellites_pixels.py`): options `source`, `title`, `hours` (6|12|24|48, the
 pass lane), `tz`, `hour_format`, `alerts`. It reads the facts `tracked`, `sats`, `passes`, `tracks`

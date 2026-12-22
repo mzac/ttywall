@@ -128,6 +128,49 @@ Alpaca: the telescope every `interval` (default 5 s: 10 `GET`s, one after the ot
 `GET` per value). PHD2: one TCP connection, listening; it is opened again after 5 minutes of silence (90 s while
 guiding).
 
+## Graphics page
+
+A page with `graphics: {scene: observatory}` is a full-screen picture for graphics displays; text displays, the mirror
+and `/view` show the `status`, `guiding` and `equipment` boxes instead (when the page has no `boxes` of its own). It is
+**read only**: nothing on it, and no key, acts on any equipment.
+
+![Observatory page](../design/observatory-page.png)
+
+In the web interface: **Displays > Pages > New observatory page**. In YAML:
+
+```yaml
+pages:
+  scope:
+    boxes: []
+    graphics:
+      scene: observatory
+      source: obs        # the id of an observatory source
+      title: "Dome"      # optional
+      east: left         # left: the sky as you look up; right: as the satellites page
+      stars: true        # bright stars on the sky chart
+      alerts: true       # coloured border while there is a problem
+      # tz and hour_format as on the other pages
+```
+
+- **Telescope**: altitude (or the target's name when a source publishes one), azimuth, RA and Dec, the time to the
+  meridian, and a sky chart with the spot the telescope points at. While the mount tracks, the chart also gets bright
+  stars, the path behind (dim) and the path ahead (dashed) with a mark on the meridian.
+- **Guiding**: total, RA and Dec RMS and the graph of the last minutes at a fixed scale of plus or minus 2. RA is a
+  thick line, Dec a thin one. Without PHD2 the card says that no guider is connected.
+- **Equipment**: a tile for each thing the source has, nothing for what it does not have.
+- A card or tile is coloured only for an item of the source, so set the limits under
+  [What counts as a problem](#what-counts-as-a-problem) to be warned.
+
+**The chart and your position.** No position is configured or read. The chart's stars are placed from one pointing of
+the tracking mount (hour angle, declination, altitude, azimuth), which tells how the sky is tilted where the telescope
+stands; this is kept in memory only. The picture therefore shows the sky of roughly your latitude, as the coordinates
+and the clock already do. `stars: false` leaves the stars out; the path of the target still shows its shape.
+
+**Sequence and last frame.** Alpaca and PHD2 know neither, so those cards are not there and the others are larger. The
+page shows them when a source publishes `sequence.*` and `frame.*` facts (a later N.I.N.A. adapter):
+
+![Observatory page with sequence and frame numbers](../design/observatory-page-full.png)
+
 ## A manual check with the simulator
 
 Not part of CI. The official [ASCOM Alpaca Simulators](https://github.com/ASCOMInitiative/ASCOM.Alpaca.Simulators)
