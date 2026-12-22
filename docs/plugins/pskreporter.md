@@ -87,8 +87,9 @@ Facts (for value widgets and rules; distances in km): `heard_by` and `heard` (st
 `best_band` (most stations hear you), `farthest_km` and `farthest_call` (who hears you), `farthest_km_heard` and
 `farthest_call_heard` (whom you hear), `heard_by_<band>` and `heard_<band>` (such as `heard_by_20m`), `window_minutes`.
 
-The newest 150 reports are kept as rows. The service is asked for at most 1000 records, so on a very busy station the
-counts over a long `window` can be low.
+The newest 150 reports are kept as rows; the counts use all of the answer. The service is asked for about 1000 records
+(it may send more or fewer), so on a very busy station the counts over a long `window` can be low. An answer over 8 MB
+is refused: use a shorter `window` then.
 
 ## Not built yet
 

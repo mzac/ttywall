@@ -239,3 +239,11 @@ def test_a_full_table_keeps_the_credit_and_keys_are_unique():
     for w, h in ((40, 8), (160, 45), (240, 67)):
         text = render(PskReporterPlugin.widgets["spots"]({}), view_of(snap), w, h, LINUX)
         assert "PSK Reporter" in text and (h > 60 or " more" in text)
+
+
+async def test_more_records_than_asked_for_keep_the_newest_wherever_they_are(hq):
+    """The service may ignore ``rptlimit``, and its order is not documented."""
+    old = [report(ME, "X1TEST", ago=3000, hz=14_074_000)] * (P.ASK_REPORTS + 500)
+    hq.xml = document(*old, report(ME, "X2TEST", ago=5, hz=14_074_000))
+    snap = await poll(hq)
+    assert [i.title for i in snap.items if i.labels["kind"] == "spot"] == ["X2TEST", "X1TEST"]

@@ -26,8 +26,9 @@ from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_WHITE, C_
                                      distance_bearing, draw_table, fmt_age, locator_to_position, notice,
                                      parse_location, read_capped)
 
-MAX_BYTES = 4_000_000
-MAX_REPORTS = 1000          # asked of the service (rptlimit) and the most kept from one answer
+MAX_BYTES = 8_000_000
+ASK_REPORTS = 1000          # asked of the service (rptlimit), which may send more
+MAX_REPORTS = 25_000        # the most read from one answer: about what fits in MAX_BYTES, in no assumed order
 MAX_SPOTS = 150             # newest spot items published
 MIN_QUERY = 900.0           # seconds between two requests for one callsign (the service asks for 300 or more)
 MIN_GAP = 360.0             # seconds between any two requests to one server, whatever the callsign
@@ -46,6 +47,8 @@ BANDS = (  # name, low Hz, high Hz (the widest of the IARU regions)
     ("70cm", 420_000_000, 450_000_000), ("23cm", 1_240_000_000, 1_300_000_000),
 )
 BAND_ORDER = {name: n for n, (name, _, _) in enumerate(BANDS)}
+FIELDS = ("senderCallsign", "senderLocator", "receiverCallsign", "receiverLocator", "frequency", "flowStartSeconds",
+          "mode", "sNR")  # all that is kept of a report
 BY, RX = "heard_by", "heard"  # who hears the station / whom the station hears
 
 
@@ -87,7 +90,7 @@ def parse_reports(raw: bytes) -> list[dict[str, str]]:
         if not root:
             root.append(name)
         elif name == "receptionReport" and len(reports) < MAX_REPORTS:
-            reports.append(attrs)
+            reports.append({k: attrs[k] for k in FIELDS if k in attrs})
 
     p = expat.ParserCreate()
     p.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
@@ -274,7 +277,7 @@ class PskReporterPlugin(Plugin):
         self._gate.asked(url, call, now)
         ctx.save_state({"next": now + MIN_QUERY})
         params = {"callsign": call, "flowStartSeconds": str(-60 * int(ctx.config.get("window") or 60)),
-                  "rronly": "1", "rptlimit": str(MAX_REPORTS), "appcontact": CONTACT}
+                  "rronly": "1", "rptlimit": str(ASK_REPORTS), "appcontact": CONTACT}
         try:
             async with ctx.http().get(url, params=params, allow_redirects=False,
                                       headers={"Accept": "application/xml", "User-Agent": USER_AGENT}) as r:
@@ -286,7 +289,7 @@ class PskReporterPlugin(Plugin):
                 raw = await read_capped(r, MAX_BYTES, "the PSK Reporter answer")
         except (aiohttp.ClientError, TimeoutError) as e:  # its text can quote the URL, and so the callsign
             raise ConnectionError(f"PSK Reporter request failed ({type(e).__name__})") from None
-        reports = parse_reports(raw)
+        reports = await asyncio.to_thread(parse_reports, raw)  # megabytes for a busy station
         self._gate.cache[url, call] = (now, reports)
         return reports
 
