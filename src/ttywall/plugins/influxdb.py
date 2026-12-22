@@ -11,8 +11,9 @@ import csv
 import io
 import json
 import math
+import time
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import AuthError, Context, GraphWidget, Item, Plugin, Series, Snapshot
 from ttywall.plugins._common import ProblemsWidget, read_capped
@@ -43,7 +44,10 @@ def _time(text: str) -> float:
 def _number(v: Any) -> float | None:
     if isinstance(v, bool) or v is None or v == "":
         return None
-    f = float(v)
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise _Rejected("the values are not numbers") from None
     return f if math.isfinite(f) else None
 
 
@@ -150,6 +154,9 @@ class InfluxdbPlugin(Plugin):
         },
     }
 
+    def __init__(self, now: Callable[[], float] = time.time) -> None:
+        self._now = now
+
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *,
                      interval: float | None = None) -> tuple[list[str | int], str] | None:
@@ -230,7 +237,7 @@ class InfluxdbPlugin(Plugin):
                 errors += 1
                 items.append(error_item(g, str(e)))
                 continue
-            emit(g, points, items, facts, series, always_item=True)
+            emit(g, points, items, facts, series, always_item=True, now=self._now())
         facts["queries"] = len(graphs)
         facts["queries_failed"] = errors
         return Snapshot(items=tuple(items), facts=facts, series=tuple(series))

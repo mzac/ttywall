@@ -124,6 +124,7 @@ class PromqlPlugin(Plugin):
         except ValueError:
             return ["graphs"], "line"
         names = {str(line).split("|", 1)[0].strip() for line in options.get("queries") or []}
+        names |= {n + suffix for n in names for suffix in FACT_SUFFIXES}
         if any(g["name"] in names for g in graphs):
             return ["graphs"], "name also used by a query"
         if graphs and float(options.get("range_hours", 24)) * 3600 / int(options.get("step", 300)) >= MAX_POINTS:
@@ -195,7 +196,8 @@ class PromqlPlugin(Plugin):
         """Each graph line as one range query: ``(items, facts, series, failed)``."""
         step = int(ctx.config.get("step", 300))
         end = int(self._now() // step) * step
-        start = end - int(float(ctx.config.get("range_hours", 24)) * 3600)
+        # whole steps, so the last point is at ``end`` whatever the range
+        start = end - max(1, int(float(ctx.config.get("range_hours", 24)) * 3600 // step)) * step
         if (end - start) // step >= MAX_POINTS:
             raise ValueError("graphs: range / step is at most 1999 points")
         items: list[Item] = []
@@ -224,7 +226,7 @@ class PromqlPlugin(Plugin):
                 points = [(float(t), float(v)) for t, v in result[0]["values"]] if result else []
             except (KeyError, TypeError, ValueError, IndexError, AttributeError) as e:
                 raise ValueError(f"unexpected answer from the endpoint ({type(e).__name__})") from None
-            emit(g, points, items, facts, series, always_item=False)
+            emit(g, points, items, facts, series, always_item=False, now=self._now())
         return items, facts, series, errors
 
     @staticmethod

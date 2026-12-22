@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -48,7 +50,7 @@ async def poll(fake, version="2", graphs=None, secrets=None, **extra):
     if version == "1":
         cfg.setdefault("username", "reader")
     sec = secrets if secrets is not None else {"token": TOKEN, "password": TOKEN}
-    h = Harness(InfluxdbPlugin(), cfg, sec)
+    h = Harness(InfluxdbPlugin(now=lambda: NOW), cfg, sec)
     if version == "1":
         fake.token = ""  # basic authentication: checked by the test
     try:
@@ -129,29 +131,63 @@ async def test_a_writing_query_is_never_sent(fake):
     assert all("refused" in i.detail for i in snap.items)
 
 
+async def test_a_series_that_stopped_has_no_current_value(fake):
+    fake.set(FLUX, [(NOW - 7200 + 300 * i, 5) for i in range(12)])
+    snap = await poll(fake, "2", [f"a | warn=1 empty=crit | {FLUX}"])
+    (item,) = snap.items
+    assert item.detail == "no recent data" and item.severity is Severity.CRIT
+    assert "a" not in snap.facts and len(snap.series[0].points) == 12
+
+
+async def test_text_values_fail_only_their_query(fake):
+    fake.set(TX, [(NOW, "up")])
+    fake.set(RX, [(NOW, 1)])
+    snap = await poll(fake, "1", [f"a | | {TX}", f"b | | {RX}"])
+    assert snap.facts["b"] == 1 and {i.key for i in snap.items} == {"g/a/error", "g/b"}
+
+
 GOOD = {
     "influxql": [RX, TX + ";", "SHOW MEASUREMENTS", 'SELECT "set", "delete" FROM m WHERE h =~ /drop;\'/ -- into x',
                  "SELECT a / 2, b / 4 FROM m", "SELECT a FROM /into.*/", "SELECT a FROM m WHERE h = 'x;DROP \\' y'"],
     "sql": ["select 1", "SELECT 'a;''delete' AS x /* drop */ FROM t", "show tables"],
     "flux": [FLUX + ' |> filter(fn: (r) => r.host =~ /to\\/delete/ and r._field == "to") // |> to(bucket: "x")',
+             FLUX + ' |> map(fn: (r) => ({r with _value: r["used"] / r["total"] * 100.0 / 5.0}))',
+             'from(bucket: "a") |> range(start: 2026-01-01T00:00:00.5Z, stop: -1h30m) x = 4 / 2',
              'import "strings" import j "join" from(bucket: "a") |> map(fn: (r) => ({r with v: r._value / 2.0}))'],
 }
 BAD = {
     "influxql": ["DROP DATABASE x", "delete from m", "SELECT * INTO n FROM m", "SELECT 1; DROP MEASUREMENT m",
                  "SELECT a / 2 INTO b FROM m", "CREATE USER x WITH PASSWORD 'y'", "SELECT 'open", "/* x */ GRANT ALL TO a",
-                 "SELECT 1 /* open"],
+                 "SELECT 1 /* open",
+                 "SELECT a FROM d.r./'/; DROP MEASUREMENT m -- '",
+                 r"SELECT a FROM m WHERE h =~ /\\/ '/; DROP MEASUREMENT m -- '", "SELECT a FROM m WHERE t > 5sinto"],
     "sql": ["INSERT INTO t VALUES (1)", "select 1; select 2", "COPY t TO '/tmp/x'", "SELECT E'\\'' INTO x",
             "SELECT 'a\\' INTO x FROM t", "WITH a AS (SELECT 1) DELETE FROM t", "SELECT $$x$$"],
     "flux": [FLUX + ' |> to(bucket: "x")', FLUX + " |> to (bucket: \"x\")", 'x = to ' + FLUX,
              'import "experimental" ' + FLUX + ' |> experimental.to(bucket: "x")', 'import "http" http.post(url: "x")',
              'import s "sql" s.to()', 'import "influxdata/influxdb" influxdb.wideTo()', 'x = "${ 1 }"',
-             'import "influxdata/influxdb/secrets" secrets.get(key: "k")', FLUX + " // x\n |> to()"],
+             'import "influxdata/influxdb/secrets" secrets.get(key: "k")', FLUX + " // x\n |> to()",
+             'x = 1dto(bucket: "x")', 'x = 2026-01-01T00:00:00Zto(bucket: "x")',
+             'f = () => /"/ from(bucket: "a") |> to(bucket: "x")', 'import "math" /"/ from(bucket: "a") |> to(bucket: "x")',
+             'f = () => { return 1 } /"/ from(bucket: "a") |> to(bucket: "x")',
+             'x = a =~ /\\\\/ "/ |> to(bucket: "x")', 'x = true and /"/ |> to(bucket: "x")'],
 }
 
 
 @pytest.mark.parametrize("lang,query", [(k, q) for k, v in GOOD.items() for q in v])
 def test_reads_pass(lang, query):
     check(query, lang)
+
+
+def test_the_queries_in_the_docs_pass():
+    text = (Path(__file__).parents[2] / "docs/plugins/influxdb.md").read_text()
+    flux = re.findall(r"^ +- '\S+ \|[^|]*\| (from\(.*)'$", text, re.M)
+    influxql, sql = re.findall(r"```sql\n(.*?)```", text, re.S)
+    assert len(flux) == 2
+    for q in flux:
+        check(q, "flux")
+    check(influxql, "influxql")
+    check(sql, "sql")
 
 
 @pytest.mark.parametrize("lang,query", [(k, q) for k, v in BAD.items() for q in v])

@@ -71,7 +71,8 @@ graphs:
 ```
 
 The newest value of a series is the fact `<name>`. A line with `warn` or `crit` is also a row `g/<name>`, judged by the
-newest value; a rejected query or one with several series is unknown. A graph may not share a name with a query.
+newest value. A series without points, or whose newest point is older than 15 minutes and than three times its usual
+spacing, has no current value: no fact, and `empty` decides the severity. A rejected query or one with several series is unknown. A graph may not share a name with a query or one of its facts (`<name>_max`, ...).
 `queries` may be left out when there are graphs.
 
 ## What counts as a problem

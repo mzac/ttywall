@@ -17,14 +17,30 @@ FLUX_IMPORTS = frozenset({"array", "date", "dict", "interpolate", "join", "math"
 _WORD = re.compile(r"[^\W\d]\w*")
 _REGEX = re.compile(r"/(?:\\.|[^/\\\n])+/")
 _PUNCT = ("=~", "!~", "|>", "=>")
-# a "/" after one of these (or at the start) opens a regular expression, anywhere else it divides
-_BEFORE_REGEX = {"influxql": {"", "=~", "!~", "(", ",", "from", "select", "by"},
-                 "flux": {"", "=~", "!~", "(", ",", ":", "=", "[", "return"},
-                 "sql": set()}
+# What a "/" means depends on what stands before it. A wrong guess could hide a writing word behind a quote, so
+# anything that is not certainly a regular expression or certainly a division is refused.
+_REGEX_AFTER = {"influxql": {"", "=~", "!~", "(", ",", "from", "select", "by"},
+                "flux": {"", "=~", "!~", "(", ",", ":", "=", "=>", "[", "{", "+", "-", "*", "%", "<", ">",
+                         "return", "and", "or", "not", "if", "then", "else", "exists"}}
+_NEVER_BEFORE_SLASH = {"influxql": {"distinct", "into", "where", "and", "or"},
+                       "flux": {"import", "package", "option", "builtin", "testcase", "with", "in", "empty",
+                                "startswith"},
+                       "sql": set()}
+# letters directly after a digit: "5m" is one token, but "1dto" is read as "1d" and "to" by the database
+_UNIT = r"(?:ns|us|\u00b5s|\u03bcs|ms|mo|s|m|h|d|w|y|u|\u00b5)"
+_AFTER_DIGIT = {"influxql": re.compile(rf"{_UNIT}(?:\d+{_UNIT})*"),
+                "flux": re.compile(rf"{_UNIT}(?:\d+{_UNIT})*|T\d+|Z"), "sql": re.compile(r"[eE]\d*")}
 
 
 class Refused(ValueError):
     pass
+
+
+def _maybe_regex(q: str, i: int) -> bool:
+    """Would reading the "/" at ``i`` as the start of a regular expression change what is seen after it? At the top
+    level of a Flux script it can be one (``import "math" /x/`` are two statements)."""
+    end = q.find("/", i + 1)
+    return end >= 0 and ('"' in q[i:end] or "\\" in q[i:end] or q[end + 1:end + 2] == "/")
 
 
 def tokens(q: str, lang: str) -> list[tuple[str, str]]:
@@ -34,6 +50,7 @@ def tokens(q: str, lang: str) -> list[tuple[str, str]]:
     line_comment = "//" if lang == "flux" else "--"
     quotes = '"' if lang == "flux" else "'\""
     prev = ""
+    depth = 0  # open "(": inside them a new statement cannot begin
     while i < n:
         c = q[i]
         if c.isspace():
@@ -41,7 +58,10 @@ def tokens(q: str, lang: str) -> list[tuple[str, str]]:
             continue
         if q.startswith(line_comment, i):
             end = q.find("\n", i)
-            i = n if end < 0 else end + 1
+            end = n if end < 0 else end
+            if "\r" in q[i:end].rstrip("\r"):
+                raise Refused("a line break inside a comment")
+            i = end + 1
             continue
         if lang != "flux" and q.startswith("/*", i):
             end = q.find("*/", i + 2)
@@ -61,25 +81,34 @@ def tokens(q: str, lang: str) -> list[tuple[str, str]]:
             out.append(("string", text))
             prev, i = "string", j + 1
             continue
-        if c == "/" and prev in _BEFORE_REGEX[lang]:
-            m = _REGEX.match(q, i)
-            if not m:
-                raise Refused("unterminated regular expression")
-            prev, i = "regex", m.end()
-            continue
+        if c == "/" and lang != "sql":
+            if prev in _REGEX_AFTER[lang]:
+                m = _REGEX.match(q, i)
+                if not m or "\\\\" in m.group():  # the databases disagree about where /\\\\/ ends
+                    raise Refused("unreadable regular expression")
+                prev, i = "regex", m.end()
+                continue
+            operand = prev in ("string", "word", "digit", ")", "]")
+            if not operand or (lang == "flux" and depth <= 0 and _maybe_regex(q, i)):
+                raise Refused("unclear if / divides or starts a regular expression, put the division in parentheses")
         if c == "`" or (lang == "sql" and c == "$"):
             raise Refused(f"{c} is not allowed")
         m = _WORD.match(q, i)
         if m:
             word = m.group()
-            if lang == "sql" and word.lower() == "e" and q.startswith("'", m.end()):
-                raise Refused("escape strings are not allowed")
+            if lang == "sql" and q[m.end():m.end() + 1] in ("'", '"'):
+                raise Refused("strings with a prefix (E'...') are not allowed")
+            if i and q[i - 1].isdigit() and not _AFTER_DIGIT[lang].fullmatch(word):
+                raise Refused("a word directly after a number")
             out.append(("word", word))
-            prev, i = word.lower(), m.end()
+            key = word if lang == "flux" else word.lower()
+            special = key in _REGEX_AFTER.get(lang, ()) or key in _NEVER_BEFORE_SLASH[lang]
+            prev, i = key if special else "word", m.end()
             continue
         p = next((p for p in _PUNCT if q.startswith(p, i)), c)
         out.append(("punct", p))
-        prev, i = p, i + len(p)
+        depth += (p == "(") - (p == ")")
+        prev, i = "digit" if c.isdigit() else p, i + len(p)
     return out
 
 

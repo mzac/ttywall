@@ -251,11 +251,25 @@ async def test_a_graph_with_several_series_or_a_bad_query_is_unknown(prom):
         await h.sessions.close()
 
 
+async def test_the_range_ends_at_the_last_step_and_a_stopped_series_has_no_value(prom):
+    prom.set_range("old", [(NOW - 7200, 1), (NOW - 6900, 1)])
+    h = graph_harness(prom, [NOW], ["a | warn=1 | old"], range_hours=0.75, step=1200)
+    try:
+        snap = await h.plugin.poll(h.ctx)
+        r = prom.ranges[0]
+        assert int(r["end"]) - int(r["start"]) == 2400
+        assert snap.items[0].detail == "no recent data" and snap.items[0].severity is Severity.OK
+        assert "a" not in snap.facts and snap.series
+    finally:
+        await h.sessions.close()
+
+
 def test_graph_options_are_checked_when_saved():
     base = {"id": "p", "type": "promql", "url": "http://prom.example.net:9090"}
     validate_options(PromqlPlugin, {**base, "graphs": ["wan.rx | | up"]})
     for bad in (base, {**base, "graphs": ["x | bogus=1 | up"]},
                 {**base, "graphs": ["x | | up"], "queries": ["x | | up"]},
+                {**base, "graphs": ["x_max | | up"], "queries": ["x | | up"]},
                 {**base, "graphs": ["x | | up"], "range_hours": 168, "step": 60},
                 {**base, "graphs": [f"s{i} | | up" for i in range(17)]}):
         with pytest.raises(jsonschema.ValidationError):

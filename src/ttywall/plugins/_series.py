@@ -4,6 +4,7 @@ the ``name | options | query`` lines, and what one series becomes (a ``Series``,
 from __future__ import annotations
 
 import re
+from statistics import median
 from typing import Any, Iterable
 
 from ttywall.plugin_api import Item, Series, Severity
@@ -48,26 +49,37 @@ def fmt_value(v: float, unit: str) -> str:
     return fmt_num(v, unit)
 
 
+def outdated(points: tuple[tuple[float, float], ...], now: float) -> bool:
+    """Did the series stop? Its newest point is older than three times its usual spacing (and than 15 minutes). One
+    point alone has no spacing and counts as current."""
+    if len(points) < 2:
+        return False
+    gap = median(b[0] - a[0] for a, b in zip(points, points[1:]))
+    return now - points[-1][0] > max(900.0, 3 * gap)
+
+
 def error_item(g: dict[str, Any], why: str) -> Item:
     return Item(f"g/{g['name']}/error", g.get("title") or g["name"], Severity.UNKNOWN, why,
                 labels={"kind": "query", "query": g["name"], "error": "1"})
 
 
 def emit(g: dict[str, Any], points: Iterable[tuple[float, float]], items: list[Item], facts: dict[str, Any],
-         series: list[Series], *, always_item: bool) -> None:
+         series: list[Series], *, always_item: bool, now: float) -> None:
     """Add the series of one line: the ``Series``, its newest value as the fact ``<name>``, and an item when the line
-    has thresholds (or ``always_item``). No points: ``empty`` decides the severity."""
+    has thresholds (or ``always_item``). No points, or none lately (:func:`outdated`): there is no current value and
+    ``empty`` decides the severity."""
     scale = float(g["scale"])
     s = Series(g["name"], g["unit"], tuple((t, v * scale) for t, v in points))
     want = always_item or g["warn"] is not None or g["crit"] is not None
     title = g.get("title") or g["name"]
-    if not s.points:
+    if s.points:
+        series.append(s)
+    if not s.points or outdated(s.points, now):
         sev = Severity.parse(g["on_empty"])
         if want or sev > Severity.OK:
-            items.append(Item(f"g/{g['name']}", title, sev, "no data",
+            items.append(Item(f"g/{g['name']}", title, sev, "no recent data" if s.points else "no data",
                               labels={"kind": "query", "query": g["name"], "empty": "1"}))
         return
-    series.append(s)
     v = s.points[-1][1]
     facts[g["name"]] = v
     if not want:

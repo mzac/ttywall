@@ -64,6 +64,8 @@ Checked when the settings are saved and again before each request:
   strings and comments. A column with such a name must be quoted (`"set"`). `WITH` queries are not accepted.
 - Flux: `to`, `wideTo` and `delete` may not be named, only the packages `array`, `date`, `dict`, `interpolate`, `join`,
   `math`, `regexp`, `strings`, `timezone` and `types` may be imported, and `${...}` in strings is refused.
+- When it is not clear whether a `/` divides or starts a regular expression, the query is refused: put the division in
+  parentheses. `\\` inside a regular expression is refused too.
 
 1.x and 3.x are asked with `GET`. 2.x has no `GET` query API, so Flux is sent as `POST /api/v2/query`, which runs the
 script and nothing else.
@@ -143,8 +145,8 @@ are what the widget draws by default.
 | Object | Condition | Severity |
 |---|---|---|
 | Series | newest value >= `crit` or >= `warn` (`dir=below`: <=) | crit, warn |
-| Series | no points | `empty` (default ok) |
-| Query | rejected by the server (HTTP 400/422), more than one series, or refused as not read-only | unknown, the others still work |
+| Series | no points, or none lately (older than 15 minutes and than three times the usual spacing): no fact, "no recent data" | `empty` (default ok) |
+| Query | rejected by the server (HTTP 400/422), more than one series, values that are not numbers, or refused as not read-only | unknown, the others still work |
 
 Unreachable, any other HTTP status or an answer that is not understood fails the source; wrong credentials are
 `auth failed`. Server error texts are never shown. Facts: `<name>` (newest value), `queries`, `queries_failed`.
