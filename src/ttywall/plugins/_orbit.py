@@ -224,6 +224,36 @@ def fix(sat: Sat, t: float, obs: Observer | None) -> Fix | None:
     return Fix(lat, lon, alt, math.sqrt(sum(c * c for c in v)), sunlit(r, t), az, el, rng)
 
 
+TRACK_BACK_S = 1500.0      # the ground track starts this long before "now"
+TRACK_POINTS = 90          # points per orbit (about one a minute for a low orbit)
+
+
+def period_s(sat: Sat) -> float | None:
+    """Orbit period in seconds from the element set's mean motion."""
+    n = float(getattr(sat.satrec, "no_kozai", 0.0) or 0.0)      # radians per minute
+    return 2 * math.pi / n * 60.0 if n > 0 else None
+
+
+def ground_track(sat: Sat, t0: float, ahead_s: float) -> tuple[int, float, list[list[float]]] | None:
+    """Sub-satellite points ``[lat, lon]`` (rounded to 0.1 degree) from ``t0 - TRACK_BACK_S`` to
+    ``t0 + one orbit + ahead_s``: ``(first time, step seconds, points)``. It depends on the element set and the time
+    only, never on an observer."""
+    period = period_s(sat)
+    if period is None:
+        return None
+    step = max(30.0, round(period / TRACK_POINTS))
+    start = int(t0 - TRACK_BACK_S)
+    out: list[list[float]] = []
+    for i in range(int((TRACK_BACK_S + period + ahead_s) // step) + 2):
+        t = start + i * step
+        pv = sat.teme(t)
+        if pv is None:
+            break
+        lat, lon, _ = geodetic(*teme_to_ecef(pv[0], t))
+        out.append([round(lat, 1), round(lon, 1)])
+    return start, float(step), out
+
+
 def elevation(sat: Sat, t: float, obs: Observer) -> float | None:
     pv = sat.teme(t)
     return None if pv is None else obs.look(teme_to_ecef(pv[0], t))[1]

@@ -24,6 +24,7 @@ from ttywall.plugin_api import Canvas, Context, Item, PixelCanvas, Plugin, Sever
 import ttywall.plugins._orbit as orb
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, Column, ProblemsWidget,
                                      Tile, draw_table, draw_tiles, fmt_age, notice, read_capped, zone)
+from ttywall.plugins._satellites_pixels import PixelSky
 
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 MAX_BYTES = 12_000_000
@@ -31,6 +32,8 @@ MIN_REFRESH_H = 2.0  # CelesTrak: element sets change a few times a day, do not 
 RETRY_S = 3600.0
 EMPTY_RETRY_S = 600.0  # nothing on hand yet: try again sooner (the runtime's back-off spaces the polls in between)
 PASS_RECOMPUTE_S = 900.0
+TRACK_RECOMPUTE_S = 600.0   # the ground tracks are extended this often
+TRACK_MAX = 100             # satellites with a ground track (in element set order; those of a listed pass always have one)
 STATE_VERSION = 1
 GROUP_RE = r"^[a-z0-9][a-z0-9-]{0,40}$"
 
@@ -134,6 +137,8 @@ class SatellitesPlugin(Plugin):
         self._passes: list[orb.Pass] = []
         self._passes_at = -1e18
         self._passes_sig: Any = None
+        self._tracks: list[dict[str, Any]] = []
+        self._tracks_sig: Any = None
 
     # ---- element sets -------------------------------------------------------------------------------------------
 
@@ -292,24 +297,51 @@ class SatellitesPlugin(Plugin):
                 **({"az": f"{f.az:.0f}", "el": f"{f.el:.0f}", "range_km": f"{f.range_km:.0f}",
                     "above": "1" if above else ""} if f.az is not None else {})}))
         facts["sats"] = sats_fact
+        facts["min_elevation"] = min_el
+        facts["hours"] = hours
+        facts["max_passes"] = int(cfg.get("max_passes") or 12)
+        facts["stale_days"] = float(cfg.get("stale_days") or 7)
         facts["above"] = sum(1 for r in sats_fact if r.get("above"))
         facts["no_location"] = obs is None
         age_days = (now - min(s.epoch for s in self._sats)) / 86400.0
         newest = (now - max(s.epoch for s in self._sats)) / 86400.0
         facts["elements_age_days"] = round(age_days, 1)
         facts["elements_fetched"] = int(self._fetched) if self._fetched else 0
-        stale_days = float(cfg.get("stale_days") or 7)
+        stale_days = facts["stale_days"]
         if newest > stale_days:
             items.append(Item("elements/stale", "Element sets", Severity.WARN,
                               f"newest element set is {newest:.0f} days old: predictions are drifting",
                               labels={"kind": "elements", "age_days": f"{newest:.1f}"}))
         if err:
             facts["refresh_error"] = err
+            facts["refresh_tried"] = int(self._tried)
+            facts["refresh_retry_s"] = int(RETRY_S)
         if obs is not None:
             await self._update_passes(obs, now, hours, min_el, per, int(cfg.get("max_passes") or 12))
             facts["passes"] = [self._pass_fact(p) for p in self._passes if p.set > now]
             items += self._announce(cfg, now)
+        facts["tracks"] = await self._update_tracks(now, {p["norad"] for p in facts.get("passes", ())})
         return Snapshot(items=tuple(items), facts=facts)
+
+    async def _update_tracks(self, now: float, wanted: set[int]) -> list[dict[str, Any]]:
+        """The ground track of each satellite, for the world map: from the element sets and the time only. ``wanted``:
+        satellites of the listed passes, included beyond ``TRACK_MAX`` (the map follows one of them)."""
+        t0 = now - now % TRACK_RECOMPUTE_S
+        sats = [s for i, s in enumerate(self._sats) if i < TRACK_MAX or s.norad in wanted]
+        sig = (t0, tuple((s.norad, s.epoch) for s in sats))
+        if sig != self._tracks_sig:
+            def build() -> list[dict[str, Any]]:
+                out = []
+                for s in sats:
+                    tr = orb.ground_track(s, t0, TRACK_RECOMPUTE_S)
+                    if tr and len(tr[2]) > 1:
+                        out.append({"norad": s.norad, "period": round(orb.period_s(s) or 0), "t0": tr[0],
+                                    "step": tr[1], "points": tr[2]})
+                return out
+
+            self._tracks = await asyncio.get_running_loop().run_in_executor(None, build)
+            self._tracks_sig = sig
+        return self._tracks
 
     async def _update_passes(self, obs: orb.Observer, now: float, hours: float, min_el: float, per: int, maxn: int) -> None:
         sig = (obs, len(self._sats), self._fetched, hours, min_el, per, maxn)
@@ -486,16 +518,21 @@ class TilesWidget:
 P_RING, P_ARC, P_SAT = 0, 1, 2
 
 
-class SkyWidget:
+class SkyWidget(PixelSky):
     """A polar sky plot, north up: the horizon, rings at 30 and 60 degrees, the satellites above the horizon with their
-    names, and the path of the pass now in progress or the next one. Options: ``labels``."""
+    names, and the path of the pass now in progress or the next one. On a graphics display whose client shows pixel boxes
+    it is a picture (``plugins/_satellites_pixels.py``). Options: ``labels``, ``pixels``, ``hour_format``."""
 
     size_hints = SizeHints((24, 11), (60, 33), None, "both")
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
-        "labels": {"type": "boolean", "default": True, "title": "Name the satellites"}}}
+        "labels": {"type": "boolean", "default": True, "title": "Name the satellites"},
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"},
+        "hour_format": {"enum": ["24h", "12h"], "default": "24h", "title": "Hours (picture)"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.labels = bool((options or {}).get("labels", True))
+        self.init_pixels(options or {})
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         f = view.facts

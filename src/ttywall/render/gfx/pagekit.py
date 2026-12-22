@@ -11,6 +11,7 @@ and ``gfx.make_scene``."""
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Hashable, Iterable, Sequence
 
 from PIL import Image, ImageDraw
@@ -59,6 +60,33 @@ def strike(c: wx.C, x: float, y: float, w: float, size: float, col: RGB) -> None
     """Strike-through for text of ``size`` and width ``w`` whose baseline is ``y``."""
     c.line([(x - size * 0.08, y - size * 0.34), (x + w + size * 0.08, y - size * 0.34)], col,
            width=max(2, size * 0.075), round_cap=False)
+
+
+# ---------------------------------------------------------------- line helpers
+def dashed(c: wx.C, pts: Sequence, col: RGB, width: float = 1.5, dash: float = 8, gap: float = 6) -> None:
+    """Dashed polyline through ``pts``."""
+    carry, on = 0.0, True
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        seg = math.hypot(x1 - x0, y1 - y0)
+        if seg <= 0:
+            continue
+        pos = 0.0
+        while pos < seg:
+            step = min((dash if on else gap) - carry, seg - pos)
+            if on:
+                a, b = pos / seg, (pos + step) / seg
+                c.line([(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a), (x0 + (x1 - x0) * b, y0 + (y1 - y0) * b)], col,
+                       width=width, round_cap=False)
+            pos += step
+            carry += step
+            if carry >= (dash if on else gap) - 1e-9:
+                carry, on = 0.0, not on
+
+
+def arrow_head(c: wx.C, x: float, y: float, bearing: float, s: float, col: RGB) -> None:
+    """Filled arrow head with its tip at (x, y), pointing along the compass bearing."""
+    c.poly([(x, y), wx.pol(x, y, s, bearing + 154), wx.pol(x, y, s * 0.72, bearing + 180),
+            wx.pol(x, y, s, bearing + 206)], col)
 
 
 # ---------------------------------------------------------------- state marks: colour + shape + word
