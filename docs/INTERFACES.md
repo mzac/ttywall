@@ -1705,5 +1705,14 @@ Scene `transit` (`core/transitopts.py`, `render/gfx/transit.py`, model `render/t
 `alerts`. It reads the source's items and the facts `stops` (`[{id, name}]`), `look_ahead_minutes`, `feed_age`,
 `static_names`, `cancelled`, `alerts`; the departure label `late` (`delay_warn_minutes`).
 
+Scene `energy` (#743: `core/energyopts.py`, `render/gfx/energy.py`, model `render/energymodel.py`, also used by the
+`energy.flow` pixel box of the `energy`, `enphase`, `fronius` and `shelly_em` sources in `plugins/_energy_box.py`):
+options `source`, `title`, `tz`, `hour_format`, `px_per_kw` (`auto`: fitted to the installation), `alerts`. It reads
+the facts `<key>_kw`, `battery_pct`, `grid_ok`, `*_today_kwh`, the two shares, the items `grid`, `battery` and `data`,
+and the day history those sources keep (`plugins/_energy_day.py`): series `day.pv`, `day.load`, `day.grid`,
+`day.battery` (W) and `day.outage` (1 = grid down), one point per 5-minute epoch bucket (mean), 50 hours, saved in the
+plugin state (at most once a minute and on a new bucket); facts `source_type` and `outage_since` (epoch). Local
+midnight, the time zone and clock changes are applied when the picture is drawn.
+
 `PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
 its source, so hold-on-problem works without `boxes`.

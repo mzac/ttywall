@@ -419,6 +419,11 @@ source (same framebuffer requirement as the camera pages; any other client shows
 picture only when a minute, a delay or an alert changes. What to check on the device: the minutes are readable from
 across the room. Options: `docs/plugins/transit.md`.
 
+**Energy page (#743).** A page with `graphics: {scene: energy}` shows the power flow, today's energy and the day's curve
+of an `energy`, `enphase`, `fronius` or `shelly_em` source (same framebuffer requirement; any other client shows the text
+boxes), and the `flow` box is a pixel box. Both are still. What to check on the device: the ribbons' arrow gaps are
+visible from across the room. Options: `docs/plugins/energy.md`.
+
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
 framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
 ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds

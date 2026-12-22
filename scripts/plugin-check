@@ -56,6 +56,8 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._chat",
     "ttywall.plugins._common",
     "ttywall.plugins._dnsblock",
+    "ttywall.plugins._energy_box",
+    "ttywall.plugins._energy_day",
     "ttywall.plugins._energy_direct",
     "ttywall.plugins._ffmpeg",
     "ttywall.plugins._fr24",

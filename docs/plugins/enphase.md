@@ -48,6 +48,11 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | `token` | Access token of the gateway (JWT from Enlighten, valid for a year); leave empty on old firmware without a token | `token_file: /path` or `token_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
+## Graphics page
+
+This source can also fill a full-screen [energy page](energy.md#graphics-page) on graphics displays, and its `flow`
+box is drawn as a picture there. It keeps 5-minute means of its power values for today and yesterday.
+
 ## What counts as a problem
 
 No threshold problems. An unreachable gateway, an HTTP error or an answer without power values fails the source

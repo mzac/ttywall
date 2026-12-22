@@ -43,6 +43,37 @@ sources:
     export_today: sensor.example_grid_export_today
 ```
 
+## Graphics page
+
+Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a full-screen page with
+the power flow (a ribbon's width is its power, chevrons and a pointed end give the direction), today's energy and the
+day's curve with yesterday's solar as a dashed line. It works for `energy`, [`enphase`](enphase.md),
+[`fronius`](fronius.md) and [`shelly_em`](shelly_em.md) sources. Text displays, the web mirror and `/view` show the
+`flow`, `today` and `power` widgets instead.
+
+![Energy page](../design/energy-page.png)
+
+In the web interface: **Displays > Pages > New energy page**. In YAML:
+
+```yaml
+pages:
+  power:
+    graphics:
+      scene: energy
+      source: energy1          # an energy, enphase, fronius or shelly_em source
+      title: Energy            # optional heading
+      # px_per_kw: 20          # optional: ribbon width per kW (default auto: fitted to the installation)
+```
+
+Further options: `tz`, `hour_format` (`inherit`, `24h`, `12h`) and `alerts: false` (no coloured border while there is a
+problem). What a source does not have (no solar, no battery, no grid, no daily counters) is left out. A source that is
+not current says so instead of showing old values; the curve keeps what was recorded.
+
+The curve is made of 5-minute means for today and yesterday. The source keeps them in ttywall's runtime state, so a
+restart does not empty it; a new source starts with an empty curve, and yesterday's line appears the next day.
+
+The `energy.flow` box on a mixed page is also drawn as a picture on graphics displays (`pixels: off` keeps the text).
+
 ## The account to create
 
 None: there is no login at the source. The Home Assistant source's own token (read-only use) is the only credential involved,

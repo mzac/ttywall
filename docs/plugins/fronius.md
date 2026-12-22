@@ -44,6 +44,11 @@ sources:
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
 
+## Graphics page
+
+This source can also fill a full-screen [energy page](energy.md#graphics-page) on graphics displays, and its `flow`
+box is drawn as a picture there. It keeps 5-minute means of its power values for today and yesterday.
+
 ## What counts as a problem
 
 | Condition | Severity (key in `severity`) |

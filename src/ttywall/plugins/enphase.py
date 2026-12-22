@@ -10,6 +10,7 @@ from typing import Any
 
 from ttywall.plugin_api import AuthError, Context, Plugin, Snapshot
 import ttywall.plugins._energy_direct as E
+from ttywall.plugins._energy_day import DayRecorder
 
 PATH = "/production.json?details=1"
 
@@ -37,8 +38,12 @@ class EnphasePlugin(Plugin):
 
     def __init__(self) -> None:
         self._keeper = E.SeriesKeeper()
+        self._day = DayRecorder()
 
     async def poll(self, ctx: Context) -> Snapshot:
+        return self._day.attach(ctx, await self._current(ctx), self.name)
+
+    async def _current(self, ctx: Context) -> Snapshot:
         url = str(ctx.config["url"]).rstrip("/") + PATH
         headers = {"Accept": "application/json"}
         tok = ctx.secret("token")
