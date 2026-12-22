@@ -324,3 +324,20 @@ def test_moving_frames_send_only_changed_tiles():
         x, y, rw, rh = struct.unpack_from("<HHHH", msgs[0], 8 + 8 * i)
         assert boxx <= x and x + rw <= boxx + boxw and boxy <= y and y + rh <= boxy + boxh
         assert rw * rh < boxw * boxh                                    # a bar moved: not the whole box
+
+
+async def test_close_colours_are_sent_in_drawn_boxes_but_not_as_camera_noise():
+    """#774: a change below the tolerance stayed on the display for good."""
+    for noise, sent in ((False, True), (True, False)):
+        s, p, widgets, scenes = layer_pump()
+        widgets[0].pixel_noise = noise
+        widgets[0].img = Image.new("RGB", (96, 64), (16, 24, 30))
+        p.start()
+        p._task.cancel()
+        await p.tick()
+        p.ack(struct.unpack_from("<I", s.frames[-1][1])[0], 1)
+        n = len(s.frames)
+        widgets[0].img = Image.new("RGB", (96, 64), (10, 18, 24))
+        scenes[0].set([(widgets[0], None, None, "a2"), (widgets[1], None, None, "b")])
+        await p.tick()
+        assert (len(s.frames) > n) is sent, noise

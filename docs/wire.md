@@ -468,7 +468,8 @@ Extra client checks (protocol errors like the others): `G.enc` not a name the cl
 `enc` of the last `G on`; inflated data not equal to the sum of the rectangles times `Bpp`.
 
 The server's differ compares **4x4 block means** with a tolerance (display setting of the page: `tolerance`, default 8 of
-255 per channel): sensor noise sends nothing, a small object or a brightness step does. What the client holds is tracked
+255 per channel) for pages and boxes with camera pictures; drawn scenes (`exact`) are compared pixel by pixel. With the
+tolerance sensor noise sends nothing, a small object or a brightness step does. What the client holds is tracked
 exactly (a delta only updates the rectangles it sent), so slow drift adds up until it passes the tolerance. Costs (a
 synthetic noisy 1080p picture, worst case): 3.6 MB per key picture at 1080p, 0.9 MB at 960x540, 0.4 MB at 640x360; the
 client needs about 13 ms per full 1080p frame on a desktop CPU (about 65 ms estimated on a Raspberry Pi 4, owner

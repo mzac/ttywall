@@ -117,6 +117,8 @@ class CameraWidget:
     Options: ``camera`` (id), ``fit`` (``fit`` letterbox | ``fill`` crop), ``interval`` (seconds between pictures,
     default 5), ``caption`` (name and time on the picture), ``sharpen``."""
 
+    pixel_noise = True          # a camera picture: small changes are sensor noise, not worth sending (LayerScene.exact)
+
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "camera": {"type": "string", "title": "Camera", "minLength": 1, "maxLength": 80,
                    "description": "The camera's id: its name (camera source), a camera.* entity (Home Assistant) or the "

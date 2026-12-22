@@ -103,6 +103,10 @@ def sky(c: wx.C, cx: float, cy: float, r: float, m: SM.Model, labels: bool = Tru
         c.text(px, py, lab, max(12, 15 * k), wx.DIM, anchor="mm", bold=True)
 
     solid: list[Box] = []          # text and markers: never covered
+    big = "Nothing above the horizon"
+    half = c.tw(big, 26 * k) / 2 + 14 * k
+    if not any(s.above for s in m.sats):        # its place is taken before any label is put down
+        solid.append((cx - half, cy - 52 * k, cx + half, cy + 30 * k))
     lines: list[Box] = []          # paths: avoided while there is another place
     if k >= 0.9:
         for el in (30, 60):
@@ -242,8 +246,6 @@ def sky(c: wx.C, cx: float, cy: float, r: float, m: SM.Model, labels: bool = Tru
             return out
         small_label(P.fit(c, f"next: {nxt.name} {tilde}{nxt.rise}", 15 * k, r * 1.2), 15 * k, wx.LABEL, beside, strict=True)
     if not ups:
-        big = "Nothing above the horizon"
-        half = c.tw(big, 26 * k) / 2 + 14 * k
         c.rect(cx - half, cy - 52 * k, 2 * half, 82 * k, PLOT_BG, r=10 * k)
         c.text(cx, cy - 20 * k, big, 26 * k, wx.LABEL, anchor="ms")
         if nxt:

@@ -103,6 +103,7 @@ class GfxPump:
             name = truecolour_format(caps["fmt"])
             if name is None or name not in caps.get("enc", ()):
                 raise ValueError("the display offers no true-colour encoding")
+            self._tolerance = tolerance      # for camera pictures; a drawn scene is compared exactly (``exact``, #774)
             self._enc = TrueColourEncoder(caps["fmt"], tolerance, clip=self.layer)
             self._g_enc: str | None = name
         else:
@@ -312,6 +313,7 @@ class GfxPump:
         if key:
             msgs = self._enc.key(img)
         elif self.truecolour:
+            self._enc.tol = 0 if getattr(self.scene, "exact", False) else self._tolerance
             msgs = self._enc.delta(img)
         else:
             # a server short of CPU trades bandwidth for time: level 1 is about 2.3 times faster than 6 (#174)
