@@ -23,6 +23,8 @@ PAGE_SCENES: dict[str, PageScene] = {
     "hfprop": PageScene("ttywall.core.hfpropopts", (("bands", 0, 0, 12, 6), ("solar", 0, 6, 8, 6),
                                                    ("problems", 8, 6, 4, 6))),
     "transit": PageScene("ttywall.core.transitopts", (("board", 0, 0, 12, 9), ("alerts", 0, 9, 12, 3))),
+    "observatory": PageScene("ttywall.core.obsopts", (("status", 0, 0, 5, 7), ("guiding", 5, 0, 7, 7),
+                                                        ("equipment", 0, 7, 12, 5))),
     "energy": PageScene("ttywall.core.energyopts", (("flow", 0, 0, 12, 6), ("today", 0, 6, 12, 3), ("power", 0, 9, 12, 3))),
 }
 
