@@ -518,6 +518,19 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /system/restore` returns 202: `created`, `kind`, `app_version`, `schema`, `instance_id`, `includes_keys`, `key_note`, `dry_run`, `safety_backup`, `restart`
 
+## templates
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/templates` | admin | Built-in templates with their roles and the sources that can fill them |
+| POST | `/templates/{id}/instantiate` | admin | Create the pages and dashboard of a template for the chosen sources (dry run supported) |
+
+`GET /templates` returns 200: `templates`
+
+`POST /templates/{id}/instantiate` body: `roles`, `name`, `dry_run`
+
+`POST /templates/{id}/instantiate` returns 201: `dry_run`, `pages`, `dashboards`, `added`
+
 ## themes
 
 | Method | Path | Role | Summary |
