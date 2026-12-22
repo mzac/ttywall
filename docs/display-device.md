@@ -678,7 +678,8 @@ size and font) or 1920x1080, 1280x720 or 800x480 with the 8x16 font. Choosing a 
 to Graphics. Boxes are dragged and resized on the picture as on the text preview. The picture is still (no animation,
 no alert flashing over time) and is redrawn after a change or with **Refresh preview**. Camera pictures are placeholders
 unless **Live camera pictures** is ticked (administrators only, never stored). Characters of a console font the server
-does not have are approximated (see below). A radar map may appear only on a later refresh, once it has been fetched.
+does not have are approximated (see below). Map tiles of a radar page are waited for up to 3 s; what comes later shows on the
+next refresh.
 
 ## Console font preview
 

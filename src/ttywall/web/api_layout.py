@@ -650,7 +650,7 @@ def _screen_arg(ctx, body: dict[str, Any]):
     if did is None:
         w, h = body.get("width", 1920), body.get("height", 1080)
         cell = grid = None
-        font = ""
+        font, caps = "", {}
     else:
         v = ctx.registry.get(str(did)) if ctx.registry is not None else None
         row = ctx.displays.get(str(did))
@@ -667,11 +667,13 @@ def _screen_arg(ctx, body: dict[str, Any]):
             cols, rows, font = hello.get("cols"), hello.get("rows"), hello.get("font") or ""
         cell = tuple(gfx["cell"]) if gfx.get("cell") else None
         grid = (cols, rows) if cols and rows else None
+        # what its client can show: a rotated console has no pixel boxes, an old client no true-colour scenes
+        caps = {"layer": bool(gfx.get("layer")), "truecolour": bool(gfx.get("tc")) or len(gfx.get("enc", ())) > 1}
     (mw, mh), (xw, xh) = G.MIN_SIZE, G.MAX_SIZE
     if isinstance(w, bool) or isinstance(h, bool) or not isinstance(w, int) or not isinstance(h, int) \
             or not (mw <= w <= xw and mh <= h <= xh):
         raise ApiError(422, "invalid", f"size: width {mw}-{xw}, height {mh}-{xh} pixels")
-    return G.screen_of(w, h, cell, grid, font)
+    return G.screen_of(w, h, cell, grid, font, **caps)
 
 
 def _graphics_options(ctx, page: dict[str, Any]) -> None:

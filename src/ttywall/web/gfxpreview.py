@@ -37,11 +37,12 @@ from ttywall.transport.viewers import Viewer, ViewerRegistry
 log = logging.getLogger("ttywall.web")
 
 PREVIEW_PAGE = "preview"
-DISPLAY_ID = "preview"
+DISPLAY_ID = "~preview"                            # not an id a display can have: no runtime state of a real one applies
 MIN_SIZE, MAX_SIZE = (320, 200), (3840, 2160)     # pixels; a 4K panel is the largest
 DEFAULT_CELL = (8, 16)
 CACHE_TTL, CACHE_MAX = 5.0, 8                     # seconds, pictures
 CAMERA_WAIT = 3.0                                 # seconds a live preview waits for the first camera pictures
+MAP_WAIT = 3.0                                    # seconds a picture waits for the map tiles of a radar page
 CAMERA_HEADROOM = 2                               # hub streams a preview always leaves to the real displays
 
 _WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gfx-preview")
@@ -119,7 +120,8 @@ class _Registry(ViewerRegistry):
 
 @dataclasses.dataclass(frozen=True)
 class Screen:
-    """The made-up display: framebuffer pixels, cell size, text grid and console font."""
+    """The made-up display: framebuffer pixels, cell size, text grid, console font, and whether its client can show
+    pixel boxes over text (not on a rotated console) and true-colour scenes."""
 
     w: int
     h: int
@@ -128,15 +130,22 @@ class Screen:
     cols: int
     rows: int
     font: str = ""
+    layer: bool = True
+    truecolour: bool = True
 
 
 def screen_of(w: int, h: int, cell: tuple[int, int] | None = None, grid: tuple[int, int] | None = None,
-              font: str = "") -> Screen:
-    """A screen of w x h pixels. ``cell``/``grid`` are what a display reported; without them the default 8x16 font."""
-    cw, ch = cell or (font_cell(font) if font and FONT_NAME.match(font) else None) or DEFAULT_CELL
+              font: str = "", *, layer: bool = True, truecolour: bool = True) -> Screen:
+    """A screen of w x h pixels. ``cell``/``grid`` are what a display reported; a grid without a cell size gives the
+    cell of its font, or the largest one that fits; without both the default 8x16 font."""
+    if cell is None and font and FONT_NAME.match(font):
+        cell = font_cell(font)
+    if cell is None and grid is not None:
+        cell = (max(4, min(64, w // grid[0])), max(4, min(64, h // grid[1])))
+    cw, ch = cell or DEFAULT_CELL
     cols, rows = grid or (w // cw, h // ch)
     cols, rows = max(1, min(cols, w // cw)), max(3, min(rows, h // ch))
-    return Screen(w, h, cw, ch, cols, rows, font)
+    return Screen(w, h, cw, ch, cols, rows, font, layer, truecolour)
 
 
 def _font_name(screen: Screen) -> str:
@@ -154,7 +163,7 @@ def _font_name(screen: Screen) -> str:
 
 
 def _info(store: Any, cfg: Any, messages: tuple) -> HeaderInfo:
-    return HeaderInfo(display_id=DISPLAY_ID, page_name=PREVIEW_PAGE, page_index=0, page_count=1,
+    return HeaderInfo(display_id="preview", page_name=PREVIEW_PAGE, page_index=0, page_count=1,
                       now=float(int(store.clock())), timezone=cfg.timezone, time_format=cfg.time_format,
                       header_clock=cfg.header_clock, header_date=cfg.header_date, header_seconds=cfg.header_seconds,
                       header_spinner=cfg.header_spinner, connected_since=None, rotating=False, camera_tiles=True,
@@ -171,6 +180,20 @@ def _rgb_picture(scene: Any, img: Any) -> Any:
     return img.convert("RGB")
 
 
+def _scene_picture(scene: Any, now: float) -> Any:
+    """(worker thread) The scene's picture. A radar page fetches its map tiles in the background and a display shows
+    them some pictures later; this scene draws only once, so wait a little for them and draw again."""
+    img = scene.render(now)
+    jobs = list(getattr(scene, "_jobs", {}).values())
+    if jobs:
+        end = time.monotonic() + MAP_WAIT
+        for job in jobs:
+            if not job.done.wait(max(0.0, end - time.monotonic())):
+                job.cancel()           # the tiles fetched so far stay in the cache for the next try
+        img = scene.render(now)
+    return _rgb_picture(scene, img)
+
+
 def _compose(screen: Screen, scene: Any, boxes: list, grid: Grid | None, palette: tuple[str, ...],
              now: float, fmt: str) -> bytes:
     """(worker thread) the whole picture, encoded."""
@@ -179,14 +202,14 @@ def _compose(screen: Screen, scene: Any, boxes: list, grid: Grid | None, palette
     from ttywall.render import fontpreview as FP
 
     if grid is None:
-        img = _rgb_picture(scene, scene.render(now))
+        img = _scene_picture(scene, now)
         if img.size != (screen.w, screen.h):
             img = img.resize((screen.w, screen.h), Image.Resampling.NEAREST)
     else:
         img = Image.new("RGB", (screen.w, screen.h), (0, 0, 0))
         img.paste(FP.draw_grid(grid, _font_name(screen), (screen.cw, screen.ch), palette), (0, 0))
         if scene is not None and boxes:
-            layer = _rgb_picture(scene, scene.render(now))
+            layer = _scene_picture(scene, now)
             for x, y, w, h in boxes:
                 img.paste(layer.crop((x, y, x + w, y + h)), (x, y))
     buf = io.BytesIO()
@@ -275,8 +298,8 @@ async def render(store: Any, config: Any, page: dict, screen: Screen, theme: T.T
     profile = T.apply_profile(LINUX, theme)
     v = Viewer(display_id=DISPLAY_ID, cols=screen.cols, rows=screen.rows, profile=profile, page=PREVIEW_PAGE,
                send=lambda b: None, framed=True,
-               gfx={"w": screen.w, "h": screen.h, "bpp": 32, "fmt": "xrgb8888", "scale": [1], "layer": True,
-                    "cell": [screen.cw, screen.ch], "enc": ["idx8z", truecolour_format("xrgb8888")]},
+               gfx={"w": screen.w, "h": screen.h, "bpp": 32, "fmt": "xrgb8888", "scale": [1], "layer": screen.layer,
+                    "cell": [screen.cw, screen.ch], "enc": ["idx8z", *([truecolour_format("xrgb8888")] if screen.truecolour else [])]},
                gfx_start=start, gfx_stop=lambda: None)
     now = clock()
     info = _info(store, cfg, tuple(store.messages.active()))

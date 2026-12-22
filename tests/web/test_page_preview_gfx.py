@@ -154,3 +154,63 @@ async def test_one_render_per_session_and_an_older_wait_is_dropped():
     with pytest.raises(gfxpreview.Superseded):
         await b
     assert not s._locks and not s._latest
+
+
+def reported(e, name, gfx, **hello):
+    """A paired display that is offline: only what its client last reported."""
+    row, _ = e.ctx.displays.create(name)
+    e.ctx.displays.record_seen(row.id, "192.0.2.9", hello={"client": "t", "gfx": gfx, **hello})
+    return row.id
+
+
+CLOCK_BOX = {"grid": {"cols": 12, "rows": 12}, "boxes": [{"widget": "clk.clock", "at": [0, 0, 6, 6]}]}
+
+
+def clock_source(e):
+    from ttywall.plugins.clock import ClockWidget
+
+    from ttywall.core.state import Snapshot
+
+    e.store.register_source("clk", widgets={"clock": ClockWidget})
+    e.store.publish("clk", Snapshot(facts={"time": "12:34:56", "time_24": "12:34:56", "date": "2026-01-02",
+                                             "weekday": "Friday", "tz_abbr": "UTC"}))
+
+
+async def test_a_reported_display_is_drawn_with_its_own_cells_and_abilities(wenv):  # noqa: F811
+    clock_source(wenv)
+    fb = {"w": 1920, "h": 1080, "bpp": 32, "fmt": "xrgb8888", "tc": True, "layer": True}
+    # the stored hello has no cell size: it follows from the grid (or the font), never the 8x16 default
+    did = reported(wenv, "rack", fb, cols=120, rows=33)
+    st, d = await call(wenv, "post", "pages/preview", {"page": CLOCK_BOX, "mode": "graphics", "display": did})
+    assert st == 200 and (d["cols"], d["rows"], d["cell"], d["scene"]) == (120, 33, [16, 32], "boxes"), d
+    # a console turned on its side: the picture is upright, and its client has no pixel boxes
+    did = reported(wenv, "side", {**fb, "layer": False, "rotate": 1}, cols=135, rows=120)
+    st, d = await call(wenv, "post", "pages/preview", {"page": CLOCK_BOX, "mode": "graphics", "display": did})
+    assert st == 200 and (d["width"], d["height"], d["cell"], d["scene"]) == (1080, 1920, [8, 16], "text"), d
+    # no true colour: a clock scene shows as text on that display
+    did = reported(wenv, "old", {**fb, "layer": False, "tc": False}, cols=240, rows=67)
+    page = {"grid": {"cols": 1, "rows": 1}, "boxes": [], "graphics": {"scene": "clock"}}
+    st, d = await call(wenv, "post", "pages/preview", {"page": page, "mode": "graphics", "display": did})
+    assert st == 200 and d["scene"] == "text", d
+
+
+async def test_a_real_display_called_preview_does_not_change_the_preview(wenv):  # noqa: F811
+    wenv.store.set_display_state("preview", mode="text")
+    page = {"grid": {"cols": 1, "rows": 1}, "boxes": [], "graphics": {"scene": "clock"}}
+    st, d = await call(wenv, "post", "pages/preview", {"page": page, "mode": "graphics", "width": 800, "height": 480})
+    assert st == 200 and d["scene"] == "clock"
+    assert "~preview" not in wenv.store.display_ids()
+
+
+def test_a_radar_page_waits_for_its_map_tiles(tmp_path):
+    from tests.render.gfx.test_map import EGLL, Fake
+    from ttywall.render.gfx.radar import RadarScene
+
+    f = Fake()
+    try:
+        sc = RadarScene(640, 360, range_km=60, map="tiles", map_tiles=f.url, tile_cache=str(tmp_path))
+        sc.set_home(EGLL)
+        gfxpreview._scene_picture(sc, 1.0)
+        assert f.hits and sc.map_drawn
+    finally:
+        f.close()

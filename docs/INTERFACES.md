@@ -941,7 +941,7 @@ Design: architecture.md sections 9 (M11) and 17.
   bootstrap file; 409 `managed_by_file`/read-only as in M10; a theme palette is stored as bare `rrggbb`), `GET /dashboards|schedules|themes`, `GET /widgets` (read scope),
   `GET /schedules/status` (the "why" table; per display `timeline`: `from`/`to` of the local day, `now`, `hours` (`[h, ts]` axis marks for 00/06/12/18/24, so a 23 or 25 hour day is drawn true), and per applicable schedule a lane of today's windows clipped to the day with `starts`/`ends`/`cut_before`/`cut_after`, drawn as a 24 hour bar above the table; also drawn in a display's settings on the Displays page from the same data, and a bar opens that schedule: in the editor on the Schedules page, `schedules#schedule=<id>` from the Displays page), `POST /pages/layout` (see Page editor below), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
   `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `POST /pages/preview` with `"mode": "graphics"` (#243) takes the
-  screen as `display` (what its client reported: framebuffer, cell, grid, font; 404 without one) or `width`+`height` pixels
+  screen as `display` (what its client reported: framebuffer, cell, grid, font, pixel boxes and true colour or not; 404 without one) or `width`+`height` pixels
   (320x200 to 3840x2160, default 1920x1080, 8x16 cells) and `cameras: "placeholder"|"live"` (default placeholder), and adds `image` (data
   URL; PNG, JPEG with live pictures), `width`, `height`, `cell` `[cw, ch]`, `scene` (a scene name, `boxes` or `text`), `region` (pixels of
   the page's grid; the camera scene's picture area) and `cameras` (`live|placeholder|null`). `web/gfxpreview.py` runs the
