@@ -322,3 +322,11 @@ async def test_skipped_stop_without_a_time_outside_the_window_is_not_shown(agenc
     agency.trips = ft.feed(NOW, [ft.entity("e1", ft.trip_update("T1", "R1", [
         ft.stop_update("S1", rel=rt.SKIPPED), ft.stop_update("S2", NOW + 300)]))])
     assert deps(await poll(agency))[0].labels["cancelled"] == "1"
+
+
+async def test_late_label_and_stop_facts_follow_the_options(agency):
+    """#742: the departure board marks LATE by ``delay_warn_minutes`` and keeps a card for a stop without departures."""
+    snap = await poll(agency, stops=["S1", "S9"], delay_warn_minutes=3, static_url=agency.url + "/static")
+    assert [i.labels["late"] for i in deps(snap)] == ["", "1", ""]
+    assert [s["id"] for s in snap.facts["stops"]] == ["S1", "S9"] and snap.facts["look_ahead_minutes"] == 60
+    assert [i.labels["late"] for i in deps(await poll(agency))] == ["", "", ""]

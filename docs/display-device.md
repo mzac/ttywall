@@ -414,6 +414,11 @@ requirement as the camera pages; any other client shows the page's text boxes): 
 What to check on the device: the whole picture fits (it keeps 16:9 and is centred), the windsock sways without tearing and stands
 still with `motion: off`, the frames between data changes cost nothing. Options and data: `docs/weather.md`.
 
+**Departure board (#742).** A page with `graphics: {scene: transit}` is a full-screen departure board of a `transit`
+source (same framebuffer requirement as the camera pages; any other client shows the text boxes). It is still: a new
+picture only when a minute, a delay or an alert changes. What to check on the device: the minutes are readable from
+across the room. Options: `docs/plugins/transit.md`.
+
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
 framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
 ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds

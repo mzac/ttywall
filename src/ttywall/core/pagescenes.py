@@ -1,0 +1,40 @@
+"""Full-screen source pages (#742-#746): graphics scenes that show one source, ``graphics: {scene: <name>, source: ...}``.
+One entry per scene, used by the configuration check, the viewers and the text version, so a new page adds an entry,
+its options module (``normalise(graphics, default_tz, where)``) and its scene (``render/gfx``). Pure Python."""
+from __future__ import annotations
+
+import importlib
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+
+@dataclass(frozen=True)
+class PageScene:
+    options: str                                    # module with ``normalise``
+    # the text version of a page without boxes: the source's own widgets as ``(widget, x, y, w, h)`` on a 12x12 grid
+    text_boxes: tuple[tuple[str, int, int, int, int], ...]
+
+
+PAGE_SCENES: dict[str, PageScene] = {
+    "transit": PageScene("ttywall.core.transitopts", (("board", 0, 0, 12, 9), ("alerts", 0, 9, 12, 3))),
+}
+
+
+def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graphics") -> dict[str, Any]:
+    """The options of the page's scene, defaults filled in (hashable values; ``source`` is the source id).
+    ``ValueError`` with the option's path on a bad value."""
+    mod = importlib.import_module(PAGE_SCENES[str(g.get("scene"))].options)
+    return mod.normalise(g, default_tz, where)
+
+
+def text_boxes(g: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The boxes that stand in for the picture on text displays ([] when the options are bad or name no source).
+    The widgets get the page's own narrowing options (the module's ``widget_options``)."""
+    try:
+        o = normalise(g)
+    except (ValueError, KeyError):
+        return []
+    entry = PAGE_SCENES[str(g.get("scene"))]
+    mod = importlib.import_module(entry.options)
+    return [{"widget": f"{o['source']}.{w}", "at": [x, y, cw, ch], "options": mod.widget_options(w, o)}
+            for w, x, y, cw, ch in entry.text_boxes]

@@ -74,6 +74,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._tempest",
     "ttywall.plugins._tempest_api",
     "ttywall.plugins._tickets",
+    "ttywall.plugins._transit_board",
     "ttywall.plugins._uptime",
     "ttywall.plugins._weather",
     "ttywall.plugins._weather_pro",

@@ -1685,3 +1685,25 @@ key. Keys: `core.keyboard.game_action(key, state)`; the client is asked for `GAM
 hints `core.keyboard.game_hints`; `_rotate_due` skips a viewer with `game_active`. The drawing is `render/gamewidget.py` (called from
 `render_page` with `HeaderInfo.game`); no wire change. Best score: `Store.game_high`/`set_game_high`, runtime state
 `displays.<id>.games.<name>`.
+
+## 30. Source pages (#742-#746; design notes in `docs/design/new-graphics.md`)
+
+Graphics scenes that show one source: `graphics: {scene: <name>, source, ...}`. `core/pagescenes.py` `PAGE_SCENES` maps
+a scene to its options module (`normalise(g, default_tz, where)` -> hashable dict with at least `source`, checked in
+`build_config`; `widget_options(widget, options)`) and to the boxes of its text version (the source's own widgets on a
+12x12 grid; used by `render_page` when the page has no `boxes`). `ViewerRegistry._graphics_page` runs the pump (key
+`("page", scene, source, options, fps, kbs)`, keyboard class `clock`) and feeds the scene `set_alert`, `set_banner`,
+`set_hints`, `set_help` and `set_data(SourceView | None)`. `render/gfx/pagekit.py` holds the shared parts: levels
+`ok|info|warn|crit|unknown`, `sev_glyph`, `badge`, `card`, `header`, `footer`, `fit`, `strike`, and `PageScene`, whose
+subclass implements `model(view, t)` (hashable; the picture is drawn again only when it changes) and `draw(canvas,
+model)`. The page editor's form is `web/static/boardpage.js` (one entry per scene). A new page adds: the `PAGE_SCENES`
+entry and options module, the scene in `gfx.make_scene`, the `scene` enum (and any new option) in `config.py`, the form
+entry, button and kind in `displays.html`/`config.js`/`app.css`.
+
+Scene `transit` (`core/transitopts.py`, `render/gfx/transit.py`, model `render/transitmodel.py`, also used by the
+`transit.board` pixel box in `plugins/_transit_board.py`): options `source`, `title`, `stops`, `tz`, `hour_format`,
+`alerts`. It reads the source's items and the facts `stops` (`[{id, name}]`), `look_ahead_minutes`, `feed_age`,
+`static_names`, `cancelled`, `alerts`; the departure label `late` (`delay_warn_minutes`).
+
+`PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
+its source, so hold-on-problem works without `boxes`.

@@ -87,5 +87,40 @@ not mention are not listed: the board is what the agency predicts, not the timet
 | `board` | Stop (when more than one), route, destination, minutes (`now`, `CANC`) and delay, in the order of your stops then time. Renders from 32x5; narrow widths drop the delay and stop columns. Options `max` (rows), `stop` (one stop_id) |
 | `alerts` | The service alerts, worst first, with their routes. Option `max` |
 
-Facts: `departures`, `alerts`, `cancelled`, `feed_age` (seconds), `static_names`, and `stop/<stop_id>/next_minutes`.
+The `board` box also takes `stops` (several stop_ids), `pixels` and `hour_format` (of the picture).
+
+Facts: `departures`, `alerts`, `cancelled`, `feed_age` (seconds), `static_names`, `stops` (the configured stops with
+their names), `look_ahead_minutes` and `stop/<stop_id>/next_minutes`. A departure item delayed by `delay_warn_minutes`
+or more has the label `late`.
 Rows come from the items (kind `departure`, `cancellation`, `alert`); the core `problems` widget lists the warn rows.
+
+## Graphics page and picture box
+
+Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a departure board that
+can be read from across a room. Text displays stay as they are.
+
+![Departure board](../design/transit-page.png)
+
+In the web interface: **Displays > Pages > New departure board**. In YAML:
+
+```yaml
+pages:
+  departures:
+    graphics:
+      scene: transit
+      source: bus              # the id of a transit source
+      title: Departures        # optional heading
+      stops: ["1042", "2210"]  # optional: only these stop_ids, in this order (default: all)
+```
+
+Further options: `hour_format` (`inherit`, `24h`, `12h`), `tz`, and `alerts: false` (no coloured border while there is a
+problem). One card per stop (up to six), the minutes to the next departure as the main number, and a band with the two
+worst service alerts. **LATE** follows `delay_warn_minutes`; the colour and mark of **CANCELLED** follow the severity of
+the item (`severity.cancelled`: a stop's next departure warn, later ones info, by default). When the feed cannot be read
+or is stale, no departures are shown and the page says why. A page without `boxes` shows the `board` and `alerts`
+widgets as its text version (text displays, the mirror, `/view`); a page with `boxes` shows those.
+
+A `transit.board` box on a mixed page is drawn as a picture too (option `pixels: off` keeps the text). With several
+stops and no `stop` option, the box lists all their departures by time and names the stop on each.
+
+![Departure box](../design/transit-box.png)
