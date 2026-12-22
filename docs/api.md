@@ -79,6 +79,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/dashboards` | admin | Dashboards |
 | PUT | `/dashboards/{id}` | admin | Create or replace a dashboard |
 | DELETE | `/dashboards/{id}` | admin | Delete a dashboard |
+| POST | `/dashboards/{id}/rename` | admin | Rename a dashboard and every reference to it (dry_run: only list them) |
 
 `GET /dashboards` returns 200: `dashboards`
 
@@ -89,6 +90,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `PUT /dashboards/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
 
 `DELETE /dashboards/{id}` returns 200: `deleted`
+
+`POST /dashboards/{id}/rename` body: `to` (required), `dry_run`
+
+`POST /dashboards/{id}/rename` returns 200: `id`, `updated`, `warnings`, `dry_run`
 
 ## display
 
@@ -346,6 +351,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/plugins/{id}/choices` | admin | Read-only lookup for a form field |
 | GET | `/plugins/{id}/data` | read | What one source publishes now: state, items, facts, series (read-only) |
 | GET | `/plugins/{id}/references` | admin | Where a source is used (pages, rules) |
+| POST | `/plugins/{id}/rename` | admin | Rename a source and every reference to it (dry_run: only list them) |
 | PUT | `/plugins/{id}/secrets/{name}` | admin | Set a write-only secret of a source |
 | DELETE | `/plugins/{id}/secrets/{name}` | admin | Delete a secret of a source |
 | POST | `/plugins/{id}/test` | admin | Run the source's test once with the stored configuration |
@@ -375,6 +381,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `GET /plugins/{id}/data` returns 200: `id`, `type`, `state`, `last_ok`, `age`, `last_error`, `interval`, `since`, `now`, `muted_until`, `items_total`, `facts_total`, `items`, `facts`, `series`, `pages`
 
 `GET /plugins/{id}/references` returns 200: `id`, `references`, `boxes`, `can_remove_boxes`
+
+`POST /plugins/{id}/rename` body: `to` (required), `dry_run`
+
+`POST /plugins/{id}/rename` returns 200: `id`, `updated`, `warnings`, `dry_run`
 
 `PUT /plugins/{id}/secrets/{name}` body: `value` (required)
 
@@ -407,6 +417,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/schedules/status` | admin | What each schedule does now |
 | PUT | `/schedules/{id}` | admin | Create or replace a schedule |
 | DELETE | `/schedules/{id}` | admin | Delete a schedule |
+| POST | `/schedules/{id}/rename` | admin | Rename a schedule and every reference to it (dry_run: only list them) |
 
 `GET /schedules` returns 200: `schedules`
 
@@ -419,6 +430,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `PUT /schedules/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
 
 `DELETE /schedules/{id}` returns 200: `deleted`
+
+`POST /schedules/{id}/rename` body: `to` (required), `dry_run`
+
+`POST /schedules/{id}/rename` returns 200: `id`, `updated`, `warnings`, `dry_run`
 
 ## screensaver
 
@@ -539,6 +554,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/themes/preview` | admin | Preview a theme on a sample dashboard |
 | PUT | `/themes/{id}` | admin | Create or replace a custom theme |
 | DELETE | `/themes/{id}` | admin | Delete a custom theme |
+| POST | `/themes/{id}/rename` | admin | Rename a theme and every reference to it (dry_run: only list them) |
 
 `GET /themes` returns 200: `themes`, `roles`, `lines`
 
@@ -553,6 +569,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `PUT /themes/{id}` returns 201: `id`, `origin`, `locked`, `doc`, `used_by`
 
 `DELETE /themes/{id}` returns 200: `deleted`
+
+`POST /themes/{id}/rename` body: `to` (required), `dry_run`
+
+`POST /themes/{id}/rename` returns 200: `id`, `updated`, `warnings`, `dry_run`
 
 ## timers
 

@@ -39,6 +39,18 @@
     return el('span', { 'class': 'info-wrap' }, [el('button', { type: 'button', 'class': 'info', 'aria-label': 'About ' + label, 'aria-describedby': id, text: 'i' }), body]);
   }
   var M = window.TTYModal;
+  // #230: rename a source, dashboard, theme or schedule; the server says what would change before anything does
+  function renameObj(kind, id, what) {
+    var path = kind + '/' + encodeURIComponent(id) + '/rename';
+    M.prompt({ title: 'Rename ' + what, label: 'New name (everything that uses it follows)', value: id, confirmText: 'Next', maxlength: kind === 'plugins' ? 64 : 40 }).then(function (n) {
+      n = (n || '').trim(); if (!n || n === id) return;
+      return api('POST', path, { to: n, dry_run: true }).then(function (d) {
+        var msg = [visible(id) + ' becomes ' + visible(n) + '.', d.updated.length ? 'Also changed: ' + d.updated.map(visible).join(', ') + '.' : 'Nothing else names it.']
+          .concat(d.warnings.map(visible));
+        return M.confirm({ title: 'Rename ' + what, message: msg, confirmText: 'Rename' }).then(function (yes) { if (yes) return api('POST', path, { to: n }).then(reload); });
+      });
+    }).catch(err);
+  }
   // a destructive step asks in a modal (never the browser's confirm()); fn runs only on "yes"
   function ask(title, message, confirmText, fn) {
     return M.confirm({ title: title, message: message, confirmText: confirmText || 'Delete', danger: true }).then(function (yes) { if (yes) return fn(); });
@@ -910,6 +922,7 @@
       else if (act === 'edit') api('GET', 'plugins/' + eid).then(function (d) { open('edit', d.type, d); }, err);
       else if (act === 'test') { note('test-result', 'testing ' + id + '...'); api('POST', 'plugins/' + eid + '/test', {}).then(function (d) { note('test-result', id + ': ' + (d.ok ? 'OK: ' : 'failed: ') + d.message); }, err); }
       else if (act === 'enable' || act === 'disable') api('PATCH', 'plugins/' + eid, { enabled: act === 'enable' }).then(reload, err);
+      else if (act === 'rename') renameObj('plugins', id, 'source');
       else if (act === 'delete') api('GET', 'plugins/' + eid + '/references').then(function (d) {
         if (!d.references.length) return ask('Delete source', 'Delete the source ' + id + ' and its stored secrets?', 'Delete source', function () { return api('DELETE', 'plugins/' + eid).then(reload, err); });
         return inUse(id, d, eid);
@@ -1604,7 +1617,7 @@
         var d = o.doc;
         tb.appendChild(mark(tr([o.id + lockNote(o), (d.pages || []).join(', '), d.every ? d.every + ' s' : 'no rotation',
           d.hold_on_problem === false ? 'no' : 'yes', d.theme || '-',
-          el('span', {}, [openLink('dashboard', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]),
+          el('span', {}, [openLink('dashboard', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renameObj('dashboards', o.id, 'dashboard'); }, 'act'), btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]),
           o, { pages: (d.pages || []).length, every: d.every || 0, hold: d.hold_on_problem === false ? 'no' : 'yes', theme: d.theme || '' }));
       });
       if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
@@ -2848,7 +2861,7 @@
       layout.themes.forEach(function (o) {
         var sw = el('span', {}, (o.doc.palette || []).map(function (c) { var s = el('span', { 'class': 'swatch', title: c }); s.style.background = '#' + c; return s; }));
         tb.appendChild(mark(tr([o.id + (o.builtin ? ' (built in)' : '') + lockNote(o.builtin ? {} : o), sw, o.doc.lines || 'default',
-          el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Delete', function () { delTheme(o); }, 'act')]))]),
+          el('span', {}, [btn('Preview', function () { editTheme(o, true); }, 'act'), btn(o.builtin || o.locked || layout.readonly ? 'Copy' : 'Edit', function () { editTheme(o, false); }, 'act')].concat(o.builtin || o.locked || layout.readonly ? [] : [btn('Rename', function () { renameObj('themes', o.id, 'theme'); }, 'act'), btn('Delete', function () { delTheme(o); }, 'act')]))]),
           o, { lines: o.doc.lines || 'default' }));
       });
       sortList('themes', $('themes'), { filter: true, visible: rowText });
@@ -2939,7 +2952,7 @@
       layout.schedules.forEach(function (o) {
         var d = o.doc;
         tb.appendChild(mark(tr([o.id + lockNote(o), (d.displays || []).join(', ') || 'all', (d.days || DAYS).join(' '), d.start, d.end, setSummary(d.set),
-          el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Delete', function () { ask('Delete schedule', 'Delete ' + o.id + '?', 'Delete schedule', function () { return api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }); }, 'act')]))]),
+          el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Rename', function () { renameObj('schedules', o.id, 'schedule'); }, 'act'), btn('Delete', function () { ask('Delete schedule', 'Delete ' + o.id + '?', 'Delete schedule', function () { return api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }); }, 'act')]))]),
           o, { displays: (d.displays || []).join(', ') || 'all', start: d.start || '', end: d.end || '' }));
       });
       if (!layout.schedules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no schedules yet' })]));

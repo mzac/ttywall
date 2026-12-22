@@ -38,6 +38,7 @@
 {% else %}<button type="button" class="src" data-act="edit">Edit</button>
 <button type="button" class="src" data-act="test">Test</button>
 <button type="button" class="src" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>
+<button type="button" class="src" data-act="rename">Rename</button>
 <button type="button" class="src" data-act="delete">Delete</button>{% endif %}</td></tr>
 {% else %}{% if not builtin %}<tr><td colspan="10" class="empty">no sources yet: add one above</td></tr>{% endif %}{% endfor %}</tbody></table>
 <p id="src-none" class="empty" hidden>no sources match <button type="button" id="src-clear">Clear</button></p>

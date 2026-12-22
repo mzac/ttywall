@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Callable, Iterable, Mapping
 
+from ttywall.config import ConfigError
 from ttywall.core.severity import Severity
 
 MAX_EXPR = 300       # characters of one placeholder
@@ -537,6 +538,53 @@ def referenced_sources(text: str) -> set[str]:
             elif isinstance(n, Call) and n.name in ("fact", "item") and n.args and isinstance(n.args[0], Str):
                 out.add(n.args[0].v)
     return out
+
+
+def _rename_in(src: str, old: str, new: str) -> str:
+    """One expression with the source ``old`` renamed: path heads, ``fact``/``item`` first arguments and ``source=``."""
+    toks: list[tuple[str, str, int, int]] = []  # (kind, text, start, end)
+    pos = 0
+    while src[pos:].strip():
+        seg = len(toks) >= 2 and toks[-1][:2] == ("op", ".") and toks[-2][0] in ("name", "seg")
+        m = (_SEGMENT if seg else _TOKEN).match(src, pos)
+        if not m:
+            return src  # not an expression (it shows as an error anyway): left alone
+        kind = "seg" if seg else m.lastgroup or ""
+        g = 1 if seg else kind
+        toks.append((kind, m.group(g), m.start(g), m.end(g)))
+        pos = m.end()
+    edits: list[tuple[int, int, str]] = []
+    for i, (kind, text, a, b) in enumerate(toks):
+        prev = toks[i - 1][1] if i else ""
+        before = toks[i - 2][1] if i > 1 else ""
+        nxt = toks[i + 1][1] if i + 1 < len(toks) else ""
+        if kind == "name" and text == old and prev != "|" and nxt not in ("(", "="):
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*", new) or new in _KEYWORDS | {"problems"}:
+                raise ConfigError(f"a template box writes {old!r} as a path, which {new!r} cannot be written as: "
+                                  "pick a name that starts with a letter")
+            edits.append((a, b, new))
+        elif kind == "str" and text[1:-1] == old and ((prev == "(" and before in ("fact", "item"))
+                                                      or (prev == "=" and before == "source")):
+            edits.append((a, b, text[0] + new + text[0]))
+    for a, b, text in reversed(edits):
+        src = src[:a] + text + src[b:]
+    return src
+
+
+def rename_source(text: str, old: str, new: str) -> str:
+    """The template with every reference to source ``old`` pointing at ``new`` (literal text is not touched)."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        spans = [s for s in (_next(text, "{{", "}}", pos), _next(text, "{%", "%}", pos)) if s[0] >= 0]
+        if not spans:
+            return "".join(out) + text[pos:]
+        a, b = min(spans)
+        inner = text[a + 2:b - 2]
+        tag = re.match(r"\s*(?:if|elif|else|endif)\b", inner) if text[a + 1] == "%" else None
+        head = tag.group(0) if tag else ""
+        out.append(text[pos:a + 2] + head + _rename_in(inner[len(head):], old, new) + text[b - 2:b])
+        pos = b
 
 
 # ---- values ----------------------------------------------------------------------------------------------------

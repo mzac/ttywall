@@ -88,6 +88,8 @@ on the page itself.
 
 ## Home Assistant over MQTT
 
+Renaming a `timer` source (Sources > Rename) keeps the running timers, but the Home Assistant entities carry the source id: Home Assistant sees new entities and the old ones are removed, so update automations and dashboards that use them.
+
 With MQTT on, every configured timer gets a device (via the ttywall server) with stable `unique_id`s
 `<instance>_timer_<source>_<id>_<entity>`:
 

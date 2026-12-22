@@ -101,6 +101,7 @@ Built and tested:
   `admin` / `admin`, then a forced password change), Overview, Problems with acknowledge and mute, and configuration of
   everything:
   - **Sources** with forms generated from each plugin's schema, write-only secrets and a Test button;
+  - **Rename** for sources, pages, dashboards, themes and schedules that rewrites every reference, with a preview;
   - **Displays**: pairing, assignment, rename, identify, key rotation and revocation, and a live text mirror;
   - **Dashboards and pages** with a page editor and a server-rendered preview at any screen size, page rotation
     with dwell times that pauses on a page holding an unacknowledged critical problem;

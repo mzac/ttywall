@@ -397,6 +397,9 @@ table.cards tr.fresh td { background:var(--warn-bg); }
 table.cards .row-acts { max-width:none; flex-wrap:nowrap; }
 td.acts-cell { white-space:nowrap; }
 @media (max-width:1100px) { table.cards .row-acts { flex-wrap:wrap; max-width:11rem; } td.acts-cell { white-space:normal; } }
+/* #230: five actions (Edit, Test, Disable, Rename, Delete) wrap instead of widening the table */
+table#sources-admin.cards td.acts-cell { white-space:normal; min-width:14rem; }
+table#sources-admin.cards td.acts-cell button { margin-bottom:.25rem; }
 @media (max-width:640px) {
   table.cards, table.cards tbody { display:block; overflow:visible; border:0; background:none; }
   table.cards tr[data-id] { display:grid; grid-template-columns:1fr 1fr; }

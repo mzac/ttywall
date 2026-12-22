@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ttywall.config import Config, ConfigError, get_secret, validate_dict
 from ttywall.settings.refs import SourceInUse, source_refs
+from ttywall.settings.rename import move_row, move_secrets
 from ttywall.settings.db import Database
 from ttywall.settings.process import ProcessSettings
 from ttywall.settings.secrets import MasterKeyError, NeedsReentry, SecretBox
@@ -26,6 +27,7 @@ from ttywall.settings.secrets import MasterKeyError, NeedsReentry, SecretBox
 log = logging.getLogger(__name__)
 
 HISTORY_KEEP = 20
+RENAMES_META = "renames"  # meta key: [[revision, kind, old, new], ...] of the revisions in the history (#230)
 DB_FILE = "ttywall.db"
 
 # bootstrap top-level key -> storage. Sections are one JSON row each.
@@ -90,6 +92,7 @@ class ImportReport:
     overridden: list[str] = field(default_factory=list)  # a ui object the file took over (file wins)
     skipped: list[str] = field(default_factory=list)  # (non-file import) locked objects left alone
     diff: str = ""  # dry run: unified diff of the exported configuration, before -> after
+    renamed: list[tuple[str, str, str]] = field(default_factory=list)  # revert: (kind, name now, name restored)
 
     @property
     def changed(self) -> bool:
@@ -398,21 +401,13 @@ class SettingsStore:
             self.db.execute("UPDATE pages SET id=?, updated=? WHERE id=?", (new, time.time(), old))
             if wall_ids:
                 self._put_section("walls", _norm(wall_doc), "ui")
-            for sname, _ in self.secret_names("pages", old):  # the owner is part of what a value is encrypted with
-                try:
-                    val = self.get_secret("pages", old, sname)
-                except NeedsReentry:
-                    val = None  # could not be read anyway: it has to be entered again
-                self.db.execute("DELETE FROM secrets WHERE kind='pages' AND owner=? AND name=?", (old, sname))
-                if val:
-                    nonce, ct = self.box.encrypt("pages", new, sname, val)
-                    self.db.execute("INSERT INTO secrets (kind, owner, name, nonce, ciphertext, key_id, updated) "
-                                    "VALUES ('pages',?,?,?,?,?,?)", (new, sname, nonce, ct, self.box.key_id, time.time()))
+            move_secrets(self, "pages", old, new)
             for kind, o, d in changed:
                 self.db.execute(f"UPDATE {self._table(kind)} SET json=?, updated=? WHERE id=?",
                                 (_dumps(_norm(d)), time.time(), o.id))
             self._check()
             rev = self._committed(f"rename pages/{old} to {new}", actor)
+            self._record_renames(rev, [("pages", old, new)])
         self._notify(rev)
         return [f"{k}/{o.id}" for k, o, _ in changed] + [f"walls/{w}" for w in wall_ids]
 
@@ -515,7 +510,35 @@ class SettingsStore:
         if snap is None:
             raise KeyError(revision)
         return self.import_document(snap, replace=True, actor=actor, dry_run=dry_run,
-                                    summary=f"revert to revision {revision}")
+                                    summary=f"revert to revision {revision}", renames=self._undo_renames(revision, snap))
+
+    def renames_since(self, revision: int) -> list[tuple[str, str, str]]:
+        """(kind, old name, new name) of every rename after ``revision``, oldest first (also those a revert did). The
+        running server moves its runtime state by this list when it applies a configuration (#230)."""
+        try:
+            log_ = json.loads(self.meta(RENAMES_META) or "[]")
+        except ValueError:
+            return []
+        return [(k, old, new) for rev, k, old, new in log_ if rev > revision]
+
+    def _record_renames(self, rev: int, renames: Iterable[tuple[str, str, str]]) -> None:
+        """Inside the transaction that did them; kept as long as the history is."""
+        kept = [e for e in json.loads(self.meta(RENAMES_META) or "[]") if e[0] > rev - HISTORY_KEEP]
+        self._set_meta(RENAMES_META, json.dumps(kept + [[rev, *r] for r in renames]))
+
+    def _undo_renames(self, revision: int, snap: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+        """The renames that take the objects of ``snap`` (the configuration of ``revision``) back to the names they
+        had then, newest first: one step at a time, so that names two objects swapped come back right too."""
+        _, objects = self._declared(snap)
+        known = {(kind, oid) for kind, rows in objects.items() for oid, _ in rows}
+        first: dict[tuple[str, str], tuple[str, str]] = {}  # (kind, name now) -> (kind, name at ``revision``)
+        steps = []
+        for kind, old, new in self.renames_since(revision):
+            origin = first.pop((kind, old), (kind, old))
+            first[(kind, new)] = origin
+            if origin in known:
+                steps.append((kind, new, old))
+        return steps[::-1]
 
     # ---- secrets -------------------------------------------------------------------
 
@@ -729,7 +752,8 @@ class SettingsStore:
         return rep
 
     def import_document(self, data: Mapping[str, Any], *, replace: bool = False, actor: str = "system",
-                        dry_run: bool = False, summary: str = "import") -> ImportReport:
+                        dry_run: bool = False, summary: str = "import",
+                        renames: Sequence[tuple[str, str, str]] = ()) -> ImportReport:
         """``ttywall config import``: load a YAML document as ``ui`` objects. Objects
         the file manages are left alone (reported in ``skipped``). ``replace``
         also deletes ``ui`` objects the document does not declare. ``dry_run`` applies the document inside a
@@ -739,14 +763,19 @@ class SettingsStore:
         sections, objects = self._declared(data)
         rep = ImportReport()
         try:
-            return self._import_document(rep, sections, objects, replace, actor, dry_run, summary)
+            return self._import_document(rep, sections, objects, replace, actor, dry_run, summary, renames)
         except _DryRun:
             return rep
 
     def _import_document(self, rep: ImportReport, sections: dict, objects: dict, replace: bool, actor: str,
-                         dry_run: bool, summary: str) -> ImportReport:
+                         dry_run: bool, summary: str, renames: Sequence[tuple[str, str, str]]) -> ImportReport:
         with self.db.transaction():
             before = self._export(False) if dry_run else None
+            for kind, name, then in renames:
+                cur = self.get_object(kind, name)
+                if cur and not cur.locked and self.get_object(kind, then) is None:
+                    move_row(self, kind, name, then)
+                    rep.renamed.append((kind, name, then))
             for s, doc in sections.items():
                 cur = self.get_section(s)
                 if cur and cur[1] == "file":
@@ -802,8 +831,11 @@ class SettingsStore:
                 rep.diff = "\n".join(difflib.unified_diff(dump(before), dump(self._export(False)), "current",
                                                           "after import", lineterm="", n=2))
                 raise _DryRun
-            rev = self._committed(summary + ": " + (", ".join(rep.added + rep.updated + rep.removed) or "no change"),
-                                  actor) if rep.changed else None
+            back = [f"{k}/{name} -> {then}" for k, name, then in rep.renamed]
+            rev = self._committed(summary + ": " + (", ".join(rep.added + rep.updated + rep.removed + back) or "no change"),
+                                  actor) if rep.changed or back else None
+            if rev is not None and rep.renamed:
+                self._record_renames(rev, rep.renamed)
         if rev is not None:
             self._notify(rev)
         return rep

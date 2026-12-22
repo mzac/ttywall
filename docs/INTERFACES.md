@@ -1785,3 +1785,31 @@ Accuracy against U.S. Naval Observatory values (`tests/core/test_astro.py`): pha
 fraction within 1 %, sunrise, sunset, solar noon, civil twilight, moonrise and moonset within 2 minutes (places up to
 80 degrees of latitude). On a day when the sun or moon only skims the horizon a time can be many minutes off, or an
 event appear or vanish. Not for navigation or safety decisions.
+
+## 32. Rename (#230)
+
+Names are the ids, so a rename rewrites every place that names the object. `settings/rename.py`
+`rename(store, kind, old, new, actor=, dry_run=) -> RenameResult(updated, warnings)` for `plugins` (sources),
+`dashboards`, `themes` and `schedules` (pages keep `SettingsStore.rename_page`): one transaction, one history revision
+(`rename <kind>/<old> to <new>`), the whole configuration checked before it commits, position and `enabled` kept, the
+secrets of a source re-encrypted under the new owner. `REFERENCES` lists every schema path that can hold a name;
+`tests/settings/test_rename.py` fails for a new property that looks like one and is listed in neither `REFERENCES` nor
+`NOT_REFERENCES`. A plugin of an external directory that names another source in its options is not known and not
+rewritten.
+
+- Refused: an object of origin `file` (409 `managed_by_file`); a dashboard or theme that a file object (or
+  `server.theme`) names; a taken name (409 `exists`), for sources also the built-in ids `self` and `webhooks`.
+- A file object that names a renamed **source** is left alone and reported in `warnings`, as is an alert rule whose
+  source pattern (`ha*`) matched the old name and not the new one.
+- Runtime state (`core/renamestate.py`; `app.reapply` moves it under its lock just before it applies the configuration,
+  by `SettingsStore.renames_since(<revision it runs on>)`, the list in the meta key `renames`): items, facts,
+  freshness, acknowledgements, incident history, the plugin's saved state and running timers of a source; dashboard and
+  theme overrides of displays, message targets and pending webhook returns; the "set by schedule" note. The mute is
+  global. A `for:` hold of a rule starts again (problems may flash again, never the other way).
+- API: `POST /api/v1/{plugins,dashboards,themes,schedules}/{id}/rename` `{"to", "dry_run"?}` -> `{"id", "updated",
+  "warnings", "dry_run"}` (admin).
+- History revert across renames undoes them first, newest first (reverts are recorded as renames too), so the secrets
+  and runtime state return with the old name.
+- MQTT: display and server entities keep their `unique_id`s (select options change). The entities of a `timer`
+  source's timers carry the source id, so Home Assistant sees **new** entities after renaming it; the old discovery
+  topics are cleared.

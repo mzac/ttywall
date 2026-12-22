@@ -19,6 +19,7 @@ from ttywall import __version__
 from ttywall.config import Config, ConfigError, load_config_or_exit, plugins_with_builtin
 from ttywall.control.controller import StoreController
 from ttywall.control.metrics import Metrics
+from ttywall.core.renamestate import move_renamed
 from ttywall.core.state import Store
 
 log = logging.getLogger("ttywall")
@@ -322,6 +323,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         loop.add_signal_handler(sig, stop.set)
 
     current = {"config": config}
+    moved = {"rev": config.revision}  # runtime state follows the renames up to this revision (#230)
     failed_rev: dict[str, Any] = {"rev": None}  # last revision whose snapshot was invalid (log once)
     reloading: dict[str, asyncio.Task | None] = {"task": None}
     apply_lock = asyncio.Lock()
@@ -332,13 +334,18 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         async with apply_lock:
             rev = (settings.revision, settings.displays_revision)
             try:
-                new = settings.snapshot()
+                with settings.db.read():  # one view: a rename and the configuration that has it belong together
+                    new = settings.snapshot()
+                    renames = settings.renames_since(moved["rev"])
             except ConfigError as e:
                 if failed_rev["rev"] != rev:
                     log.error("%s: stored configuration is invalid, keeping the old one: %s", origin, e)
                 failed_rev["rev"] = rev
                 return
             try:
+                # acks, history, timers ... move first: applying drops what belongs to a source that is gone (#230)
+                move_renamed(renames, store=store, webhooks=web_ctx.webhooks if web_ctx is not None else None)
+                moved["rev"] = new.revision  # once only, also when applying fails: a repeated swap would undo itself
                 applied, restart = await apply_config(new, current["config"], store=store, registry=registry,
                                                       scheduler=scheduler, ssh_ctx=ssh_ctx, bridge=bridge)
             except Exception:

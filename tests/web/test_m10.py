@@ -15,6 +15,7 @@ from ttywall import admin_cli
 from ttywall.app import apply_config
 from ttywall.control.metrics import Metrics
 from ttywall.core.httpclient import HttpSessions
+from ttywall.core.renamestate import move_renamed
 from ttywall.core.rules import RuleSet
 from ttywall.core.scheduler import Scheduler
 from ttywall.core.severity import Severity
@@ -52,6 +53,7 @@ async def wire(env, **kw):
 
     async def reapply(origin):
         new = env.settings.snapshot()
+        move_renamed(env.settings.renames_since(cur["config"].revision), store=env.store, webhooks=env.ctx.webhooks)
         await apply_config(new, cur["config"], store=env.store, registry=Reg(), scheduler=sch)
         cur["config"] = new
 

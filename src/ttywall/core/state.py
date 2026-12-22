@@ -407,6 +407,47 @@ class Store:
             self._bump()
         return known
 
+    def rename_source(self, old: str, new: str) -> None:
+        """Everything kept under a source id moves to ``new`` (#230): items, facts, series, freshness, acks, incident
+        history, the plugin's saved state. The mute is global and stays."""
+        for table in (self._items, self._facts, self._facts_ro, self._series, self._series_ro, self._status,
+                      self._widgets, self.plugin_state, self._src_version):
+            if old in table:
+                table[new] = table.pop(old)
+        self._facts_up.pop(old, None)
+        self._backups_cache = None
+        for key, ack in list(self._acks.items()):
+            if ack.source_id == old:
+                del self._acks[key]
+                ack.source_id = new
+                self._acks[new + key[len(old):]] = ack
+        from ttywall.core.timeline import object_key, objects_of
+
+        self.timeline.rename(old, new)
+        for k in objects_of(self.object_timeline, old):
+            self.object_timeline.rename(object_key(old, k), object_key(new, k))
+        self.annotations.rename_source(old, new)
+        self._bump()
+        self._dirty_save()
+
+    def rename_display_value(self, prop: str, old: str, new: str) -> None:
+        """A command's or schedule's override of ``prop`` (``dashboard``, ``theme``) that names ``old``."""
+        for state in self._display.values():
+            if state.get(prop) == old:
+                state[prop] = new
+        self._bump()
+        self._dirty_save()
+
+    def rename_schedule(self, old: str, new: str) -> None:
+        """Who set a display property: ``schedule <id>`` (``ended``)."""
+        for prov in self._prov.values():
+            for entry in prov.values():
+                by = entry.get("by")
+                if by in (f"schedule {old}", f"schedule {old} ended"):
+                    entry["by"] = f"schedule {new}" + by[len(f"schedule {old}"):]
+        self._bump()
+        self._dirty_save()
+
     def fact(self, source_id: str, key: str, default: Any = None) -> Any:
         """One fact of a source without copying them all (cheap enough to call every second)."""
         return self._facts.get(source_id, {}).get(key, default)

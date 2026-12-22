@@ -259,6 +259,8 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
     "DELETE /schedules/{id}": (200, obj("deleted", deleted=STR)),
     "DELETE /themes/{id}": (200, obj("deleted", deleted=STR)),
     "POST /pages/delete": (200, obj("deleted skipped", deleted=arr(STR), skipped=_Y)),
+    **{f"POST /{k}/{{id}}/rename": (200, obj("id updated warnings dry_run", id=STR, updated=arr(STR), warnings=arr(STR),
+                                             dry_run=BOOL)) for k in ("plugins", "dashboards", "themes", "schedules")},
     "POST /pages/{id}/rename": (200, obj("id updated", id=STR, updated=arr({}))),
     # #151: inbound webhooks (the URL secret is returned once, by the create and regenerate answers only)
     "POST /hooks/{id}/{secret}": (200, obj("ok matched", ok=BOOL, matched=INT)),
@@ -419,6 +421,7 @@ REQUESTS: dict[str, Schema] = {
     "PUT /pages/{id}": _Y, "PUT /dashboards/{id}": _Y, "PUT /schedules/{id}": _Y, "PUT /themes/{id}": _Y,
     "POST /pages/delete": obj("ids", ids=arr(STR)),
     "POST /pages/{id}/rename": obj("to", to=STR),
+    **{f"POST /{k}/{{id}}/rename": obj("to", to=STR, dry_run=BOOL) for k in ("plugins", "dashboards", "themes", "schedules")},
     "POST /pages/{id}/pending-secrets/move": obj("to", to=STR),
     "PUT /pages/{id}/secrets/{name}": _VALUE,
     "POST /pages/preview": obj("page", page={"description": "A page document, or the name of a stored page"},

@@ -15,7 +15,7 @@ import re
 import secrets
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
@@ -257,6 +257,14 @@ class MessageBoard:
         if gone and self.on_change:
             self.on_change()
         return len(gone)
+
+    def retarget(self, old: str, new: str) -> None:
+        """Messages addressed to ``old`` (``dashboard:<id>``) now go to ``new`` (a renamed dashboard)."""
+        hit = [k for k, m in self._items.items() if m.target == old]
+        for k in hit:
+            self._items[k] = replace(self._items[k], target=new)
+        if hit and self.on_change:
+            self.on_change()
 
     # ---- persistence -----------------------------------------------------------------------------------------------
     def to_doc(self) -> list[dict[str, Any]]:
