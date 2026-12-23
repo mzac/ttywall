@@ -36,7 +36,7 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             pg.fill("#new-name", name); pg.click("#create-key")
             pg.wait_for_selector("#new-key:has-text('ttw_')")
             _open_settings(pg, base, name, phone)
-            pg.click("#asec-tab-alerts")
+            pg.click("#asec-tab-messages")
             assert pg.input_value("#assign-bell") == "off"  # off by default
             pg.select_option("#assign-bell", "repeat")
             pg.fill("#assign-bq-from", "22:00"); pg.fill("#assign-bq-to", "07:00")  # #256 quiet hours
@@ -58,8 +58,12 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             assert pg.input_value("#assign-bq-mode") == "once"
             assert pg.input_value("#assign-bp-count") == "2" and pg.input_value("#assign-bp-every") == "30"
             assert pg.input_value("#assign-bp-max") == ""  # the default stays empty
-            assert not pg.is_visible("#assign-bq-drop")  # #464: no override, no button
             assert "22:00 to 07:00" in pg.inner_text("#assign-bq-info")
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+            pg.click(f"#displays button[data-control='{name}']")
+            pg.wait_for_selector(".modal .ctl:not(.loading)")
+            assert not pg.get_by_role("button", name="Drop override").is_visible()  # #464: no override, no button
         finally:
             br.close()
 
@@ -97,15 +101,29 @@ def test_quiet_override_shows_and_drops(server, size):  # noqa: F811
 
             pg.route(base + "displays", rewrite)
             _open_settings(pg, base, name, phone)
-            pg.click("#asec-tab-alerts")
-            assert pg.is_visible("#assign-bq-drop")
+            pg.click("#asec-tab-messages")
             assert "Overridden by a command" in pg.inner_text("#assign-bq-info")
-            pg.locator("#assign-bq-drop").scroll_into_view_if_needed()
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+
+            def add_override(route):  # what GET /displays/{id} says while an MQTT override is in force
+                if route.request.method != "GET":
+                    return route.continue_()
+                resp = route.fetch()
+                doc = resp.json()
+                doc["effective"]["bell_quiet_override"] = ["from"]
+                route.fulfill(response=resp, json=doc)
+
+            pg.route(f"**/api/v1/displays/{name}", add_override)
+            pg.click(f"#displays button[data-control='{name}']")
+            drop = pg.get_by_role("button", name="Drop override")
+            drop.wait_for()
+            drop.scroll_into_view_if_needed()
             shot(pg, f"bell-quiet-override-{tag}")
             assert pg.evaluate(UNLABELLED) == []
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             with pg.expect_request(lambda r: r.url.endswith("/command") and r.method == "POST") as req:
-                pg.click("#assign-bq-drop")
+                drop.click()
             assert json.loads(req.value.post_data) == {"command": "bell_quiet_clear"}
         finally:
             br.close()

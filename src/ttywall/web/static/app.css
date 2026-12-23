@@ -105,7 +105,7 @@ button.ack { background:var(--panel); color:var(--green); border:1px solid var(-
 pre.doc { background:var(--panel); border:1px solid var(--line); padding:.7rem; overflow:auto; margin:0; }
 code { color:var(--green); }
 @media (max-width:640px) { th:nth-child(n+4), td:nth-child(n+4) { font-size:.85rem; } }
-button.act, button.req { background:var(--panel); color:var(--green); border:1px solid var(--green); padding:.1rem .5rem; margin:.1rem; }
+button.act, button.req, button.ctl { background:var(--panel); color:var(--green); border:1px solid var(--green); padding:.1rem .5rem; margin:.1rem; }
 #new-name { width:16rem; }
 td.code { color:var(--cyan); font-weight:bold; letter-spacing:.1em; }
 /* M10: configuration forms */
@@ -517,7 +517,6 @@ table.cards tr[hidden], table.cards tr[data-id][hidden] { display:none; }
 .now-row select { width:100%; }
 .now-row > select { width:auto; flex:0 1 auto; margin:0; }
 .now-row button { margin-bottom:.1rem; white-space:nowrap; }
-.now-box .grid2 { margin:.3rem 0 .5rem; }
 dl.kv { display:grid; grid-template-columns:max-content 1fr; gap:.25rem 1rem; margin:.3rem 0; }
 dl.kv dt { color:var(--dim, #888); }
 dl.kv dd { margin:0; }
@@ -774,3 +773,22 @@ button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; 
 .pe-whelp-opts dt { font-family: monospace; margin-top: .3rem; }
 .pe-whelp-opts dd { margin: 0 0 0 1rem; }
 .pe-whelp-pre { max-width: 100%; overflow-x: auto; }
+
+/* #759: the Control dialog of a display */
+.ctl fieldset { min-width:0; }
+.ctl-now { margin:.2rem 0 .4rem; overflow-wrap:anywhere; }
+.ctl-why { margin:.2rem 0 .4rem; color:var(--amber); }
+.ctl-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:flex-end; margin:.45rem 0; }
+.ctl-row label { flex:0 1 20rem; min-width:0; margin:0; }
+.ctl-row label select, .ctl-row label input { width:100%; }
+.ctl-row button { margin:0; white-space:nowrap; }
+.ctl button[aria-pressed=true] { background:var(--green); border-color:var(--green); color:var(--on-accent); }
+.ctl button:disabled, .ctl button[aria-disabled=true], .ctl select:disabled, .ctl input:disabled { opacity:.5; cursor:not-allowed; }
+.ctl.loading fieldset, .ctl.loading details { visibility:hidden; }
+.ctl summary { cursor:pointer; }
+.ctl-foot { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+.ctl-result { min-width:0; overflow-wrap:anywhere; }
+.ctl-result p { margin:0; }
+.ctl-result p:empty { display:none; }
+@media (max-width:640px) { .ctl-row label { flex:1 1 10rem; } .ctl-row button { padding:.55rem .8rem; } }
+.modal p a { color:var(--green); }   /* dialogs sit outside main: keep their links readable in both themes */

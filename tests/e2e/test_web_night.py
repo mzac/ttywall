@@ -1,5 +1,5 @@
 """The night look and brightness in the web interface (#799), in a real browser at 1280x800 and 390x844: the display's
-settings and "Right now", and a schedule that sets both. ``TTYWALL_E2E_SCREENS=<dir>`` keeps the screenshots."""
+settings and Control dialog, and a schedule that sets both. ``TTYWALL_E2E_SCREENS=<dir>`` keeps the screenshots."""
 
 from __future__ import annotations
 
@@ -47,13 +47,22 @@ def test_night_look_controls(server, size):  # noqa: F811
             pg.click("#asec-tab-screen")
             assert pg.input_value("#assign-night") == "red" and pg.input_value("#assign-bright") == "40"
 
-            pg.click("#asec-tab-now")
-            pg.select_option("#now-night", "off")
-            shot(pg, f"night-now-{tag}")
-            with pg.expect_event("load"):
+            def now(label, fill, value):
+                pg.click(f"#displays button[data-control='{name}']")
+                box = pg.locator(f".ctl [aria-label='{label}']")
+                box.wait_for()
+                (box.select_option if fill == "select" else box.fill)(value)
                 with pg.expect_response(lambda r: "/command" in r.url) as resp:
-                    pg.click("#now-night-set")
-            assert resp.value.status == 200
+                    pg.click(f".ctl button[aria-label='Use: {label}']")
+                assert resp.value.status == 200
+                pg.wait_for_selector(".ctl-ok:has-text('done')")
+                shot(pg, f"night-control-{tag}")
+                pg.keyboard.press("Escape")
+                pg.wait_for_selector(".modal", state="detached")
+
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+            now("night look now", "select", "off")
             _open_settings(pg, base, name, phone)              # the command holds when another setting is saved
             pg.click("#asec-tab-screen")
             assert "Now night look off" in pg.inner_text("#assign-look-info")
@@ -64,12 +73,9 @@ def test_night_look_controls(server, size):  # noqa: F811
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-screen")
             assert pg.input_value("#assign-night") == "red" and "Now night look off" in pg.inner_text("#assign-look-info")
-            pg.click("#asec-tab-now")
-            pg.fill("#now-bright", "70")
-            with pg.expect_event("load"):
-                with pg.expect_response(lambda r: "/command" in r.url) as resp:
-                    pg.click("#now-bright-set")
-            assert resp.value.status == 200
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+            now("brightness now", "fill", "70")
 
             pg.goto(base + "schedules")
             pg.click("#sched-new")

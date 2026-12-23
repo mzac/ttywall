@@ -315,12 +315,11 @@ def _run(br, server) -> None:
             raise AssertionError(pg.inner_text("#view-info"))
         assert "TTYWALL" in pg.inner_text("#view-screen")
         pg.goto(base + "displays")
-        # "right now": a theme command that does not change the assignment
-        pg.locator("#displays tbody tr", has_text="e2e-wall").locator("button[data-act=assign]").click()
-        pg.click("#asec-tab-now")
-        pg.select_option("#now-theme", "amber")
-        with pg.expect_event("load"):
-            pg.click("#now-theme-set")
+        # Control: a theme command that does not change the assignment
+        pg.locator("#displays tbody tr", has_text="e2e-wall").locator("button[data-control]").click()
+        pg.select_option("select[aria-label='theme now']", "amber")
+        pg.click("button[aria-label='Use: theme now']")
+        pg.wait_for_selector(".ctl-ok:has-text('done')")
         d = pg.request.get(base + f"api/v1/displays/{did}").json()
         assert d["theme"] == "mine" and d["effective"]["theme"] == "amber"
     finally:

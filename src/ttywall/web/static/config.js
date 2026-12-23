@@ -3273,7 +3273,6 @@
         });
       } else if (act === 'assign') {
         assignFor = id; var box = $('assign-pages'); box.textContent = '';
-        fillHealth(info.health || {});
         dd.pages.forEach(function (p) {
           var cb = el('input', { type: 'checkbox', value: p }); cb.checked = (info.pages || []).indexOf(p) >= 0;
           box.appendChild(el('label', {}, [cb, p]));
@@ -3332,10 +3331,9 @@
         var bq = info.bell_quiet || {};
         $('assign-bq-from').value = bq.from || ''; $('assign-bq-to').value = bq.to || ''; $('assign-bq-mode').value = bq.mode || 'off';
         var eq = (info.effective && info.effective.bell_quiet) || null, ov = (info.effective && info.effective.bell_quiet_override) || [];
-        $('assign-bq-drop').hidden = !ov.length; $('assign-bq-drop').dataset.id = info.id;
         $('assign-bq-info').textContent = visible(ov.length
           ? 'Quiet hours in force now: ' + (eq ? eq.from + ' to ' + eq.to + ', ' + (eq.mode === 'once' ? 'once only' : 'no bell') : 'none')
-            + '. Overridden by a command (MQTT): ' + ov.join(', ') + '. Saving a change here replaces it.'
+            + '. Overridden by a command (MQTT): ' + ov.join(', ') + '. Drop the override under Control, or save a change here to replace it.'
           : (eq ? 'Quiet hours in force: ' + eq.from + ' to ' + eq.to + ' (server time zone).' : ''));
         var lockNow = !!(info.effective && info.effective.lock_vt !== undefined ? info.effective.lock_vt : info.lock_vt);
         $('assign-lockvt').checked = lockNow; $('assign-lockvt').dataset.was = lockNow ? '1' : '';
@@ -3372,10 +3370,7 @@
         $('kb-info').textContent = visible(
           (kb.client_known ? (kb.capable ? 'This display\'s client can send keys.' : 'Client too old for keyboard support: update the client on the device.') : 'The display has not connected yet.')
           + (kb.last_key ? ' Last key received ' + new Date(kb.last_key * 1000).toLocaleString() + '.' : ' No key received in this session.'));
-        $('now-mode').value = ''; $('now-night').value = ''; $('now-bright').value = '';
-        fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
-        fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
-        $('assign-title').textContent = visible('Settings - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
+        $('assign-title').textContent = visible((info.name || id) + ': settings' + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
         dlgOpen(id);
         M.openBox($('assign-box'), { wide: true, onClose: dlgClosed });
         dlgBase();
@@ -3387,11 +3382,6 @@
       $('assign-own').classList.toggle('muted', dash); $('assign-own-note').hidden = !dash;
     }
     $('assign-dashboard').addEventListener('change', ownPagesState);
-    function nowCmd(cmd, field, id) {
-      var body = { command: cmd }; body[field] = $(id).value || null;
-      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', body).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
-    }
-    $('now-dashboard-set').addEventListener('click', function () { nowCmd('dashboard', 'dashboard', 'now-dashboard'); });
     var ssPixelNote = function () {     // which styles a graphics display draws in pixels (#793)
       var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow'];
       $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws these in pixels: digital rain, starfield, wireframe, bouncing logo, clock, fireworks, snow; the others stay text.' :
@@ -3409,16 +3399,6 @@
       });
     });
     $('assign-ss-pstyle').addEventListener('change', function () { this.dataset.touched = '1'; });
-    $('assign-bq-drop').addEventListener('click', function () {
-      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', { command: 'bell_quiet_clear' }).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
-    });
-    $('now-night-set').addEventListener('click', function () { nowCmd('night', 'night', 'now-night'); });
-    $('now-bright-set').addEventListener('click', function () {
-      var v = $('now-bright').value.trim();
-      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', { command: 'brightness', brightness: v === '' ? null : Number(v) }).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
-    });
-    $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
-    $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
     var kbKeys = null;
     // the key that opens the page list here: this display's own, else its dashboard's
     function kbGotoWarn() {
@@ -3454,26 +3434,7 @@
       return kb;
     }
     // ---- sections of the settings dialog (issue #298): one form, one Save, a left menu; marks for unsaved changes and errors
-    var SECS = ['content', 'screen', 'alerts', 'keyboard', 'health', 'now'], SEC_LABEL = { content: 'Content', screen: 'Screen', alerts: 'Alerts and messages', keyboard: 'Keyboard', health: 'Health', now: 'Right now' };
-    function fillHealth(h) {
-      var dl = $('health-list'); dl.textContent = '';
-      function row(k, v) { if (v === undefined || v === null || v === '') return; dl.appendChild(el('dt', { text: k })); dl.appendChild(el('dd', { text: String(v) })); }
-      function mb(u, t) { return u === undefined ? undefined : (u >= 1024 ? (u / 1024).toFixed(1) + ' GB' : u + ' MB') + (t ? ' of ' + (t >= 1024 ? (t / 1024).toFixed(1) + ' GB' : t + ' MB') : ''); }
-      function pct(v) { return v === undefined ? undefined : Math.round(v) + ' %'; }
-      function dur(s) { if (s === undefined) return undefined; var d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + ' d ' : '') + hh + ' h ' + m + ' min'; }
-      row('Temperature', h.temp_c === undefined ? undefined : h.temp_c + ' \u00b0C');
-      row('CPU', pct(h.cpu_pct)); row('Load (1/5/15 min)', h.load1 === undefined ? undefined : [h.load1, h.load5, h.load15].filter(function (x) { return x !== undefined; }).join(' / ') + (h.cores ? ' on ' + h.cores + ' cores' : ''));
-      row('CPU clock', h.arm_mhz === undefined ? undefined : h.arm_mhz + ' MHz');
-      row('Memory', h.mem_pct === undefined ? undefined : pct(h.mem_pct) + (h.mem_used_mb !== undefined ? ' (' + mb(h.mem_used_mb, h.mem_total_mb) + ')' : ''));
-      row('Swap', h.swap_total_mb ? mb(h.swap_used_mb, h.swap_total_mb) : undefined);
-      row('Disk', h.disk_pct === undefined ? undefined : pct(h.disk_pct) + (h.disk_used_mb !== undefined ? ' (' + mb(h.disk_used_mb, h.disk_total_mb) + ')' : ''));
-      row('State directory disk', pct(h.state_disk_pct));
-      row('Device uptime', dur(h.host_uptime));
-      if (h.throttled !== undefined) row('Power', (h.throttled & 1) ? 'under-voltage now' : (h.throttled & 4) ? 'throttled now' : (h.under_voltage_seen || (h.throttled & 0x10000)) ? 'under-voltage since boot' : 'ok');
-      row('Network', [h.iface, h.ip, h.wifi_dbm !== undefined ? h.wifi_dbm + ' dBm' : ''].filter(Boolean).join(', '));
-      row('Model', h.model); row('System', [h.os, h.kernel].filter(Boolean).join(', ')); row('Client version', h.version);
-      if (!dl.firstChild) dl.appendChild(el('dd', { text: 'Nothing reported yet (not connected, or report_health = no on the device).' }));
-    }
+    var SECS = ['content', 'screen', 'header', 'screensaver', 'messages', 'keyboard'];
     var secBase = {}, secBad = {}, secCur = 'content', secWant = null;
     function secPanel(n) { return $('asec-' + n); }
     function secFinger(n) {
@@ -3485,7 +3446,7 @@
     }
     function secMarks() {
       SECS.forEach(function (n) {
-        var a = $('asec-tab-' + n), dirty = n !== 'now' && n !== 'health' && secBase[n] !== undefined && secFinger(n) !== secBase[n], bad = !!secBad[n];
+        var a = $('asec-tab-' + n), dirty = secBase[n] !== undefined && secFinger(n) !== secBase[n], bad = !!secBad[n];
         a.classList.toggle('dirty', dirty); a.classList.toggle('bad', bad);
         var m = a.querySelector('.sec-mark'); if (m) m.remove();
         if (dirty || bad) { m = el('span', { class: 'sec-mark', text: bad ? ' (has an error)' : ' (unsaved changes)' }); a.appendChild(m); }
@@ -3512,6 +3473,7 @@
       dlgPrevHash = /^#display=/.test(h) || !h ? '#displays' : h;
       var s = secWant; secWant = null;
       if (!s) { try { s = localStorage.getItem('ttywall.displaySection'); } catch (e) { s = null; } }
+      if (s === 'alerts') s = 'messages';   // the section's name before #759
       history.replaceState(null, '', '#display=' + encodeURIComponent(id) + '&section=' + (SECS.indexOf(s) >= 0 ? s : 'content'));
       secShow(SECS.indexOf(s) >= 0 ? s : 'content');
     }
@@ -3534,13 +3496,14 @@
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
     // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
     // message are only the fallback for an answer without one
-    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_pattern: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', header: 'screen', night: 'screen', brightness: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'messages', bell: 'messages', bell_pattern: 'messages', bell_quiet: 'messages', mode: 'screen', screensaver: 'screensaver', motion: 'screen', jitter: 'screen', header: 'header', night: 'screen', brightness: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'content' };
     function secOfError(e) {
       var f = e && e.field;
       if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
       var msg = String((e && e.message) || e || '').toLowerCase();
       if (/keyboard|\bkeys?\b|hint|idle|hold|wake|lock_vt|console switching/.test(msg)) return 'keyboard';
-      if (/messages|bell/.test(msg)) return 'alerts';
+      if (/screensaver/.test(msg)) return 'screensaver';
+      if (/messages|bell/.test(msg)) return 'messages';
       if (/\bfps\b|bandwidth|font|\bmode\b|graphics/.test(msg)) return 'screen';
       return 'content';
     }
@@ -3562,6 +3525,11 @@
       var m = /^#display=([^&]+)(?:&section=(\w+))?/.exec(location.hash || ''); if (!m) return;
       var id; try { id = decodeURIComponent(m[1]); } catch (e) { return; }   // a malformed link opens nothing
       var tr = Array.prototype.filter.call(document.querySelectorAll('#displays tr[data-id]'), function (r) { return r.dataset.id === id; })[0];
+      if (m[2] === 'now' || m[2] === 'health') {   // what used to be settings sections is the Control dialog (#759)
+        history.replaceState(null, '', '#displays');
+        var c = tr && tr.querySelector('button[data-control]'); if (c) { c.focus(); c.click(); }
+        return;
+      }
       var b = tr && tr.querySelector('button[data-act=assign]');
       if (b && !b.disabled) { secWant = m[2]; b.click(); }
     }

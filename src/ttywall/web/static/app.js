@@ -368,6 +368,15 @@
       setText(td[2], visible(showing.join(' \u00b7 ') || '-'));
       setText(td[3], x.screen_on ? 'on' : 'off');
       td[4].firstElementChild.setAttribute('aria-label', 'Open ' + visible(x.name));
+      var ctl = td[4].querySelector('button.ctl');   // Control (#759): administrators, paired displays
+      if (x.paired && document.body.dataset.role === 'admin') {
+        if (!ctl) {
+          ctl = document.createElement('button'); ctl.type = 'button'; ctl.className = 'ctl'; ctl.dataset.control = x.id;
+          ctl.setAttribute('aria-haspopup', 'dialog'); ctl.textContent = 'Control';
+          td[4].appendChild(document.createTextNode(' ')); td[4].appendChild(ctl);
+        }
+        ctl.setAttribute('aria-label', 'Control ' + visible(x.name));
+      } else if (ctl) ctl.remove();
     }, 5, 'no displays');
   }
 

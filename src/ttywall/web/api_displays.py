@@ -237,6 +237,22 @@ def _server_urls(ctx, request: web.Request) -> dict[str, Any]:
     return out
 
 
+def control_doc(ctx, did: str) -> dict[str, Any]:
+    """#759: what the Control dialog of one display needs beyond its row: the values that came by command (or a
+    schedule) and have not been taken back, what can be chosen, and the camera shown. Names only."""
+    from ttywall.core import camctl
+
+    cfg = ctx.config_getter()
+    state = ctx.store.display_state(did)
+    note = getattr(ctx.registry, "camera_note", None)
+    return {"commanded": {k: state[k] for k in ("dashboard", "theme", "mode", "night", "brightness", "screensaver")
+                          if state.get(k) is not None},
+            "pages": cfg.page_names_for(did, dashboard=state.get("dashboard")),
+            "dashboards": list(cfg.dashboards), "themes": list(cfg.theme_names()), "screensavers": list(SS_STYLES),
+            "cameras": [c.name for c in camctl.choices(cfg, ctx.store, did)],
+            "camera": note(did) if note is not None else None}
+
+
 @require("admin")
 async def displays(request: web.Request) -> web.Response:
     return web.json_response({"displays": display_docs(request.app[CTX])})
@@ -264,7 +280,7 @@ async def display_one(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     row = _row(ctx, request)
     doc = next((d for d in display_docs(ctx) if d["id"] == row.id), row.public())
-    return web.json_response(doc)
+    return web.json_response({**doc, "control": control_doc(ctx, row.id)})
 
 
 @require("admin")

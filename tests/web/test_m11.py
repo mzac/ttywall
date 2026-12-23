@@ -410,7 +410,7 @@ async def test_the_new_pages_render_and_the_old_pages_and_dashboards_urls_lead_t
     await seed(e)
     await call(e, "put", "schedules/night", {"start": "23:00", "end": "07:00", "set": {"screen": "off"}})
     for path, needle in (("/displays", "New dashboard"), ("/displays", "New page"), ("/themes", "New theme"), ("/schedules", "New schedule"),
-                         ("/displays", "Right now")):
+                         ("/displays", "static/control.js")):
         r = await e.client.get(path)
         text = await r.text()
         assert r.status == 200 and needle in text, path

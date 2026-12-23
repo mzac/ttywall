@@ -16,7 +16,7 @@ from tests.e2e.test_web_m10 import CHROMIUM, UNLABELLED, shot
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
-SECS = ["content", "screen", "alerts", "keyboard", "health", "now"]
+SECS = ["content", "screen", "header", "screensaver", "messages", "keyboard"]
 
 
 @pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
@@ -45,11 +45,11 @@ def test_display_settings_sections(server, size):  # noqa: F811
             pg.keyboard.press("ArrowDown" if not phone else "ArrowRight")
             assert pg.is_visible("#asec-screen")
             pg.keyboard.press("End")
-            assert pg.is_visible("#asec-now")
+            assert pg.is_visible("#asec-keyboard")
             # Save from a section that is not the first; the changed section is marked, the others are not
-            pg.click("#asec-tab-alerts")
+            pg.click("#asec-tab-messages")
             pg.select_option("#assign-bell", "once")
-            assert "dirty" in pg.get_attribute("#asec-tab-alerts", "class")
+            assert "dirty" in pg.get_attribute("#asec-tab-messages", "class")
             assert "dirty" not in pg.get_attribute("#asec-tab-content", "class")
             shot(pg, f"display-sections-dirty-{tag}")
             # an error is marked on its section and Save jumps there
@@ -76,9 +76,9 @@ def test_display_settings_sections(server, size):  # noqa: F811
             assert "display=" not in pg.url  # closing gives the page its own hash back
             # a deep link followed on the page (hashchange) and one loaded fresh both open the display at the section
             pg.goto(base + "displays#displays")
-            pg.goto(base + f"displays#display={name}&section=alerts")
+            pg.goto(base + f"displays#display={name}&section=messages")
             pg.wait_for_selector("#assign-box:not([hidden])")
-            assert pg.is_visible("#asec-alerts") and pg.input_value("#assign-bell") == "once"
+            assert pg.is_visible("#asec-messages") and pg.input_value("#assign-bell") == "once"
             pg.click("#assign-cancel")
             pg.wait_for_selector("#assign-box", state="hidden")
             # the Displays table shows the keyboard state as plain text, not a link
