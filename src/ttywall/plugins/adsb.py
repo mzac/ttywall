@@ -1,4 +1,5 @@
-"""adsb plugin: aircraft from a local ADS-B decoder or a Flightradar24 receiver box (docs/plugins/adsb.md).
+"""adsb plugin: aircraft from a local ADS-B decoder or a Flightradar24 receiver box, or, opt-in, from a public feed
+(docs/plugins/adsb.md; ``_adsb_public``).
 
 Read-only. Input ``sbs`` (and ``fr24_receiver`` with a stream port, the default): a TCP connection that only reads the
 SBS-1 / BaseStation lines (port 30003); nothing is ever written to the socket. For the FR24 receiver box over HTTP only ``GET /flights.js``, ``/stats.json`` and ``/`` (HTTP Digest). Otherwise only ``GET <url>/data/aircraft.json`` (and, beside it, ``receiver.json`` and optionally ``stats.json``;
@@ -27,6 +28,9 @@ from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EME
                                    F_MIL, F_NOPOS, F_STALE, F_WATCH, FT_M, MAX_AIRCRAFT, NM_KM, STALE_POSITION_S, AutoRange,
                                    ListWidget, StatsWidget, fmt_dist, dist_unit, from_dist, offset_km, polar_km,
                                    range_steps_km, remember_home)
+from ttywall.plugins._adsb_public import (BACKOFF_CAP, BACKOFF_FIRST, DEFAULT_RADIUS_NM, MAX_RADIUS_NM, MIN_ROUNDING, PUBLIC,
+                                          Limited, block, blocked_for, gate_wait)
+from ttywall.plugins._adsb_public import fetch as public_fetch, period as public_period
 from ttywall.plugins._adsb_scope import RadarWidget
 from ttywall.plugins._aircraftdb import DEFAULT_URL as AIRCRAFT_DB_URL, AircraftDb, get_db
 from ttywall.plugins._common import parse_location, read_capped  # noqa: F401 (parse_location re-exported)
@@ -105,12 +109,15 @@ class AdsbPlugin(Plugin):
     title = "ADS-B aircraft"
     category = "transport"
     page_scenes = ("radar",)
-    summary = "Aircraft near you from a local ADS-B receiver."
+    summary = "Aircraft near you from your own ADS-B receiver, or (opt-in) a public feed."
     keywords = ('aircraft', 'radar', 'planes', 'sdr', 'flights')
     default_interval = 2.0
     secrets = {"location": "Receiver position as 'lat,lon' or a grid square (locator) of 6 or 8 characters, such as JJ00aa "
                            "(wins over the decoder's receiver.json and the FR24 box's GPS; "
-                           "it never leaves ttywall: positions are converted to km from it on arrival)",
+                           "it is converted to km on arrival and not sent anywhere, except with the input adsb_fi "
+                           "or adsb_lol, where a rounded position is sent to that third party)",
+               "token": "adsb.lol API key (input adsb_lol only, optional: without one at most one request every "
+                        "3 minutes)",
                "password": "Password for HTTP Digest authentication, or Basic over https (FR24 receiver box, or a decoder behind "
                            "a login)"}
     config_schema = {
@@ -118,18 +125,31 @@ class AdsbPlugin(Plugin):
         "additionalProperties": False,
         "properties": {
             "url": {"type": "string", "format": "uri", "title": "Receiver URL",
-                    "description": "Required except for the sbs input. aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. "
+                    "description": "Required for the aircraft_json and fr24_receiver inputs. aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. "
                                    "http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL "
                                    "already ends in .json). fr24_receiver: the box's web page without a port, "
                                    "e.g. http://192.0.2.10; aircraft are read live from the same host on the SBS "
                                    "stream port below (30003)",
                     "x-ttywall": {"order": 1}},
-            "input": {"enum": ["aircraft_json", "sbs", "fr24_receiver"], "default": "aircraft_json", "title": "Input",
+            "input": {"enum": ["aircraft_json", "sbs", "fr24_receiver", "adsb_fi", "adsb_lol"], "default": "aircraft_json", "title": "Input",
                       "description": "aircraft_json: a dump1090/readsb decoder over HTTP. sbs: the SBS-1 stream "
                                      "(TCP port 30003) of any receiver, live, no login. fr24_receiver: a Flightradar24 "
                                      "receiver box: aircraft from its SBS stream on port 30003 (no login), and, with a "
-                                     "username and password, its status and GPS position from port 80",
-                      "x-ttywall": {"order": 0.9}},
+                                     "username and password, its status and GPS position from port 80. adsb_fi, "
+                                     "adsb_lol: for people without a receiver, a public feed on the internet "
+                                     "(https://adsb.fi, personal non-commercial use; https://adsb.lol, ODbL data). "
+                                     "These send your position, rounded, to that third party",
+                      "x-ttywall": {"order": 0.9, "notice": {"values": sorted(PUBLIC), "text":
+                                    "A public feed is a third party on the internet: your position, rounded to about "
+                                    "11 km (or as set below), is sent to it with every request. Set the position as "
+                                    "the location secret. Data from https://adsb.fi (personal, non-commercial use) "
+                                    "or https://adsb.lol (ODbL)."}}},
+            "public_centre_rounding": {"type": "number", "minimum": MIN_ROUNDING, "maximum": 1,
+                                       "default": MIN_ROUNDING, "title": "Round the position to",
+                                       "description": "Public feeds (adsb_fi, adsb_lol) only: your position goes to "
+                                                      "that third party, rounded to this many degrees (0.1 is about "
+                                                      "11 km) with the radius enlarged to match",
+                                       "x-ttywall": {"order": 1.3}},
             "host": {"type": "string", "title": "Receiver host",
                      "description": "sbs input only: host name or address of the receiver, e.g. 192.0.2.10 "
                                     "(no http://, no port); the stream is read from the SBS port below (30003)",
@@ -158,7 +178,8 @@ class AdsbPlugin(Plugin):
                                             "health only",
                              "x-ttywall": {"order": 3}},
             "max_range": {"type": "number", "minimum": 0, "title": "Ignore aircraft beyond",
-                          "description": "Distance in nm (aviation) or km (metric); 0 keeps everything",
+                          "description": "Distance in nm (aviation) or km (metric); 0 keeps everything. For a public feed "
+                                         "it is the radius asked for (0 = 50 nm, at most 250 nm)",
                           "x-ttywall": {"order": 4}},
             "hide_ground": {"type": "boolean", "default": False, "title": "Ignore aircraft on the ground",
                             "x-ttywall": {"order": 5}},
@@ -245,6 +266,100 @@ class AdsbPlugin(Plugin):
         self._last_rx = -1e18  # loop time of the last bytes from the stream
         self._samples: deque[tuple[float, int]] = deque()
         self._status_err: str | None = None
+
+    # ---- public feeds (opt-in) ------------------------------------------------------------------------------
+
+    @staticmethod
+    def _public_period(ctx: Context) -> float:
+        cfg = ctx.config
+        configured = ctx.interval if "interval" in cfg else None  # the runtime parsed it
+        key = str(cfg.get("input"))
+        return public_period(key, configured, key == "adsb_lol" and bool(ctx.secret("token")))
+
+    def _public_query(self, ctx: Context) -> tuple[tuple[float, float], float]:
+        """(home, radius in km): the home only from the write-only location secret."""
+        home = self._secret_home(ctx)
+        if home is None:
+            raise ValueError("a public feed needs the location secret ('lat,lon' or a grid square)")
+        units = str(ctx.config.get("units") or "aviation")
+        km = from_dist(float(ctx.config.get("max_range") or 0), units) or DEFAULT_RADIUS_NM * NM_KM
+        return home, min(km, MAX_RADIUS_NM * NM_KM)
+
+    async def _poll_public(self, ctx: Context) -> Snapshot:
+        cfg = ctx.config
+        key = str(cfg.get("input"))
+        sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
+        units = str(cfg.get("units") or "aviation")
+        home, max_km = self._public_query(ctx)
+        raw = await public_fetch(ctx, key, home, max_km / NM_KM)
+        now = self._now()
+        remember_home(ctx.id, home)
+        recs = []
+        for a in raw[: MAX_AIRCRAFT * 4]:
+            if isinstance(a, dict):  # positions count from home, never from what the provider derived from the query
+                a = {k: v for k, v in a.items() if k not in ("r_dst", "r_dir", "rssi")}
+            r = self._read(a, home)
+            if r is None or (cfg.get("hide_ground") and r["ground"]):
+                continue
+            if r["pos"] is None or math.hypot(*r["pos"]) > max_km:  # the rounded query reaches further than asked
+                continue
+            recs.append(r)
+        recs.sort(key=lambda r: (math.hypot(*r["pos"]), r["hex"]))
+        recs = recs[:MAX_AIRCRAFT]
+        facts = self._facts(cfg, units, now, recs, None)
+        prov = PUBLIC[key]
+        facts.update(input=key, via=prov.via, fetched_at=round(now, 1), period_s=self._public_period(ctx))
+        items = [self._feed_item(cfg, sev, now, recs, units, f"{prov.name} feed")]
+        items += self._emergencies(cfg, sev, recs, units)
+        items += self._watch(cfg, sev, recs, units)
+        return Snapshot(items=tuple(items), facts=facts)
+
+    async def _idle(self, ctx: Context, seconds: float, fresh: bool) -> None:
+        """Wait between two requests; after a good one, keep the source fresh meanwhile (its stale limit is three
+        times the instance's ``interval``, which may be far shorter than the feed's floor)."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + seconds
+        while (left := end - loop.time()) > 0:
+            await asyncio.sleep(min(left, max(ctx.interval, 0.01)))
+            if fresh:
+                ctx.set_status("fresh")
+
+    async def _run_public(self, ctx: Context) -> None:
+        """Poll a public feed. Errors are handled here: the scheduler's restart back-off is shorter than the floor."""
+        key = str(ctx.config.get("input"))
+        self._public_query(ctx)  # a missing location fails at once
+        failures, ok = 0, False
+        while True:
+            wait = gate_wait(key)
+            if wait > 0:
+                if blocked_for(key) > 0:
+                    ok = False
+                    ctx.set_status("failed", f"{PUBLIC[key].name} asked to wait; next request in {int(wait) + 1} s")
+                await self._idle(ctx, wait, ok)
+                continue
+            period = self._public_period(ctx)
+            try:
+                ctx.publish(await self._poll_public(ctx))
+                failures, ok, delay = 0, True, period
+            except (ConnectionError, ValueError) as e:  # messages from _adsb_public name no URL
+                failures, ok = failures + 1, False
+                delay = min(period * 2 ** min(failures, 8), max(BACKOFF_CAP, period))
+                if isinstance(e, Limited):
+                    delay = max(e.after if e.after is not None else min(BACKOFF_FIRST * 2 ** min(failures - 1, 8),
+                                                                        BACKOFF_CAP), period)
+                    block(key, delay)
+                ctx.set_status("failed", str(e))
+            await self._idle(ctx, delay, ok)
+
+    async def _test_public(self, ctx: Context, key: str) -> str:
+        """One request (the provider's limit of one a second is kept; a back-off is not broken)."""
+        name = PUBLIC[key].name
+        if blocked_for(key) > 0:
+            raise ConnectionError(f"{name} asked to wait; try again in {int(blocked_for(key)) + 1} s")
+        await asyncio.sleep(gate_wait(key, 1.0))
+        snap = await self._poll_public(ctx)
+        return (f"{name}: {snap.facts['count']} aircraft around your rounded position (that position was sent to "
+                f"{name})")
 
     # ---- requests -------------------------------------------------------------------------------------------
 
@@ -509,7 +624,9 @@ class AdsbPlugin(Plugin):
         self._db_start(ctx)
         try:
             tgt = self._stream_target(ctx.config)
-            if tgt is None:
+            if ctx.config.get("input") in PUBLIC:
+                await self._run_public(ctx)
+            elif tgt is None:
                 await super().run(ctx)
             else:
                 await self._run_stream(ctx, *tgt)
@@ -683,6 +800,8 @@ class AdsbPlugin(Plugin):
         cfg = ctx.config
         if cfg.get("input") == "fr24_receiver":
             return await self._poll_fr24(ctx)
+        if cfg.get("input") in PUBLIC:
+            return await self._poll_public(ctx)
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
         now = self._now()
         units = str(cfg.get("units") or "aviation")
@@ -862,7 +981,7 @@ class AdsbPlugin(Plugin):
         return facts
 
     def _feed_item(self, cfg: Mapping[str, Any], sev: Mapping[str, str], now: float, recs: list[dict[str, Any]],
-                   units: str) -> Item:
+                   units: str, label: str = "ADS-B receiver") -> Item:
         n = len(recs)
         if n:
             self._empty_since = None
@@ -872,12 +991,12 @@ class AdsbPlugin(Plugin):
         low = float(cfg.get("min_message_rate") or 0)
         quiet = float(cfg.get("quiet_after") or 0)
         if low and self._rate is not None and self._rate < low:
-            return Item("receiver/feed", "ADS-B receiver", Severity.parse(sev["low_rate"]),
+            return Item("receiver/feed", label, Severity.parse(sev["low_rate"]),
                         f"message rate {self._rate:.0f}/s is below {low:g}/s", labels={"kind": "adsb"})
         if quiet and self._empty_since is not None and now - self._empty_since > quiet:
-            return Item("receiver/feed", "ADS-B receiver", Severity.parse(sev["low_rate"]),
+            return Item("receiver/feed", label, Severity.parse(sev["low_rate"]),
                         f"no aircraft for {int(now - self._empty_since)} s", labels={"kind": "adsb"})
-        return Item("receiver/feed", "ADS-B receiver", Severity.OK, detail, labels={"kind": "adsb"})
+        return Item("receiver/feed", label, Severity.OK, detail, labels={"kind": "adsb"})
 
     @staticmethod
     def _emergencies(cfg: Mapping[str, Any], sev: Mapping[str, str], recs: list[dict[str, Any]], units: str) -> list[Item]:
@@ -953,6 +1072,8 @@ class AdsbPlugin(Plugin):
         return f"FR24 receiver{ver}: {len(recs)} aircraft ({withpos} with position), feeding {feeding}"
 
     async def test(self, ctx: Context) -> str:
+        if ctx.config.get("input") in PUBLIC:
+            return await self._test_public(ctx, str(ctx.config["input"]))
         tgt = self._stream_target(ctx.config)
         if tgt is not None:
             out = await self._test_sbs(ctx, *tgt)

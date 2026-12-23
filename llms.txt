@@ -33,7 +33,7 @@
 
 - [Plugin template](https://github.com/mzac/ttywall/tree/main/examples/plugin-template): a working plugin with fake server, fixtures, golden frames and tests to copy.
 - [AdGuard Home plugin (adguard)](https://github.com/mzac/ttywall/blob/main/docs/plugins/adguard.md): Shows whether AdGuard Home is blocking and answering DNS, with query counts, the blocked share and the average processing time.
-- [ADS-B plugin (adsb)](https://github.com/mzac/ttywall/blob/main/docs/plugins/adsb.md): Shows the aircraft your own ADS-B receiver hears: a table of nearby traffic, a few statistics, and (see the radar widget) a radar scope.
+- [ADS-B plugin (adsb)](https://github.com/mzac/ttywall/blob/main/docs/plugins/adsb.md): Shows the aircraft your own ADS-B receiver hears (or, if you have none, a public feed you opt in to): a table of nearby traffic, a few statistics, and (see the radar widget) a radar scope.
 - [Security advisories plugin (advisories)](https://github.com/mzac/ttywall/blob/main/docs/plugins/advisories.md): Shows new security advisories for the software you run, from two public sources: the CISA catalog of known exploited vulnerabilities (KEV, one JSON file) and the GitHub security advisories list ...
 - [Alerts plugin (alerts)](https://github.com/mzac/ttywall/blob/main/docs/plugins/alerts.md): Shows the firing alerts of Alertmanager, Prometheus or VictoriaMetrics (vmalert) as ttywall problems.
 - [Argo CD plugin (argocd)](https://github.com/mzac/ttywall/blob/main/docs/plugins/argocd.md): Shows the Argo CD applications of a Kubernetes cluster: health, sync status and failed syncs.

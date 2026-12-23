@@ -221,7 +221,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
-| `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
+| `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from your own ADS-B receiver, or (opt-in) a public feed. |
 | `transit` | [Transit departures (GTFS-realtime)](plugins/transit.md) | Next departures, delays, cancellations and service alerts for your stops (GTFS-realtime). |
 
 **Space and radio**
@@ -519,6 +519,7 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `string_fields` | arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar) |
 | `row_secret` | arrays of rows: {prefix, first}: row i has its own write-only secret <prefix><first+i>, shown in the row and moved with it |
 | `fact_refs` | list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>) |
+| `notice` | a choice: {values, text}: the text stands visibly under the field while one of the values is chosen |
 <!-- END GENERATED:form-keywords -->
 
 An array whose `items` is an object of simple properties (each a string, number, integer, boolean or `enum`; or

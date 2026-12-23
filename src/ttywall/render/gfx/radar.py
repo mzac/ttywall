@@ -224,11 +224,12 @@ def _clip_circle(ax: float, ay: float, bx: float, by: float, cx: float, cy: floa
 
 class Track:
     """One aircraft as of its latest fix; positions at other times are dead-reckoned from it."""
-    __slots__ = ("ac", "t_fix", "key", "slot", "trail", "hit_cache")
+    __slots__ = ("ac", "t_fix", "key", "slot", "trail", "hit_cache", "hold")
 
     def __init__(self, ac: Aircraft, t_fix: float, key: str, slot: tuple[int, int, int] | None = None,
-                 trail: list[tuple[float, float]] | None = None) -> None:
+                 trail: list[tuple[float, float]] | None = None, hold: float = STALE_POSITION_S) -> None:
         self.ac, self.t_fix, self.key, self.slot = ac, t_fix, key, slot
+        self.hold = hold  # seconds a fix counts as current (longer for a source that polls slowly)
         self.trail = trail or []  # the source's past positions (east, north km), oldest first
         # beam crossings already solved: (view_de, view_dn, period) and {m: (tau, e, n)} (a new fix is a new Track)
         self.hit_cache: tuple[tuple[float, float, float], dict[int, tuple[float, float, float]]] | None = None
@@ -242,7 +243,7 @@ class Track:
         return a.e + d * math.sin(b), a.n + d * math.cos(b)
 
     def coasting(self, t: float) -> bool:
-        return self.ac.stale or t - self.t_fix > STALE_POSITION_S
+        return self.ac.stale or t - self.t_fix > self.hold
 
 
 def _hit(a: tuple, b: tuple, gx: float = 0, gy: float = 0) -> bool:
@@ -307,6 +308,7 @@ class RadarScene:
         self.emc = RED if not amber_tint else CYAN            # emergency accent: must differ from the theme colour
         self.hl = CYAN if lk.hl == "cyan" else AMBER           # header highlight (clock, key bar)
         self.sel_acc = {"cyan": CYAN, "white": WHITE}.get(lk.sel, self.emc if amber_tint else AMBER)   # the selected flight
+        self.watch_acc = WHITE if amber_tint else AMBER        # watch-list aircraft (emergency and selection win)
         self.sq_h = 7                                          # atc symbol: half the square (set with R below)
         self.key_box: tuple | None = None                      # where the altitude colour key is on a square scope
         self.cx, self.cy = self.SW // 2, self.SH // 2
@@ -365,6 +367,8 @@ class RadarScene:
         # data
         self.units = "aviation"
         self.tracks: list[Track] = []
+        self.hold_s = STALE_POSITION_S      # how long a fix is current (facts period_s)
+        self.via = ""                       # attribution of a public feed (facts via)
         self.facts: Mapping[str, Any] = {}
         self.no_data_since: float | None = None
         self._gen = 0
@@ -469,18 +473,28 @@ class RadarScene:
             return False
         return self.sweep_opt if self.view_sweep is None else self.view_sweep
 
+    def _coast_s(self, sweep_s: float) -> float:
+        """Seconds after its fix that an aircraft is dropped from the scope."""
+        slow = self.hold_s + sweep_s if self.hold_s > STALE_POSITION_S else 0.0
+        return max(COAST_SWEEPS * sweep_s, slow)
+
     def update(self, facts: Mapping[str, Any], at: float) -> None:
         """New ``adsb`` facts received at ``at`` (epoch s). Aircraft are keyed by hex; a fix is dated ``at - age``."""
         self.facts = facts
         self.units = "metric" if facts.get("units") == "metric" else "aviation"
         old = {tr.key: tr.slot for tr in self.tracks}
         trails = trails_of(facts)
+        every = facts.get("period_s")   # a public feed: one fix per poll, 10 to 180 s apart
+        self.hold_s = max(STALE_POSITION_S, 1.5 * every) if isinstance(every, (int, float)) else STALE_POSITION_S
+        via = sanitize(str(facts.get("via") or ""))[:40]
+        if via != self.via:
+            self.via, self._static_key = via, None
         out = []
         for ac in decode(facts):
             if not ac.has_pos or (self.hide_ground and ac.ground):
                 continue
             key = ac.hex or f"#{ac.index}"
-            out.append(Track(ac, at - max(0.0, ac.age), key, old.get(key), trails.get(ac.index)))
+            out.append(Track(ac, at - max(0.0, ac.age), key, old.get(key), trails.get(ac.index), self.hold_s))
         self.tracks = out
         self.no_data_since = None
         self._slow = None
@@ -565,7 +579,7 @@ class RadarScene:
         """(has data, callsign or None when the flight is not there): lets the keyboard notice a lost flight."""
         ready = bool(self.facts)
         for tr in self.tracks:
-            if tr.key == key and not (self._last_t is not None and self._last_t - tr.t_fix > COAST_SWEEPS * self.period):
+            if tr.key == key and not (self._last_t is not None and self._last_t - tr.t_fix > self._coast_s(self.period)):
                 return ready, sanitize(tr.ac.callsign)
         return ready, None
 
@@ -682,6 +696,11 @@ class RadarScene:
             self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
         if self.bands and sq:
             self._colour_key(ds)
+        if self.via:                        # a public feed's attribution, bottom right of the scope
+            xy = (self.SW - self.m, (SH if sq else S) - self.m)
+            ds.text(xy, self.via, font=self.f_small, fill=lv(Q['attr']), anchor="rd")
+            bb = ds.textbbox(xy, self.via, font=self.f_small, anchor="rd")
+            self.obst_static.append((bb[0] - 3, bb[1] - 3, bb[2] + 3, bb[3] + 3))
         self.static = st.point(self.canon) if self.canon else st
         self.ex_static = ex
         self._cheap_clamp = bool(self.canon) or ex.getextrema()[1] >= self.lk.ramp_n   # the slow path needs the clamp
@@ -1073,7 +1092,9 @@ class RadarScene:
         a = tr.ac
         cv = self.cv
         if tr.coasting(t):
-            col = cv(135)
+            col = self.watch_acc + 1 if a.watched else cv(135)
+        elif a.watched:
+            col = self.watch_acc + 3
         elif a.ground:
             col = cv(150)
         elif band is not None:
@@ -1187,6 +1208,10 @@ class RadarScene:
                 self._accent(im, (b[0], b[1]), l1, f1, self.emc, halo=True)
                 if lines == 2:
                     self._accent(im, (b[0], b[1] + lh1), l2, f2, self.emc, halo=True)
+            elif a.watched:
+                self._accent(im, (b[0], b[1]), l1, f1, self.watch_acc, halo=True)
+                if lines == 2:
+                    self._text(im, (b[0], b[1] + lh1), l2, f2, cv(175 * dm))
             else:
                 self._text(im, (b[0], b[1]), l1, f1, cv((150 if a.ground else 220) * dm))
                 if lines == 2:
@@ -1218,6 +1243,11 @@ class RadarScene:
             self._inverse(im, (b[0] + 4, b[1]), l1, f1, self.emc)
             for i, ln in enumerate(rest):
                 self._accent(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, self.emc, halo=True)
+            return
+        if a.watched and not is_sel:
+            self._accent(im, (b[0], b[1]), l1, f1, self.watch_acc, halo=True)
+            for i, ln in enumerate(rest):
+                self._text(im, (b[0], b[1] + lh1 + lh2 * i), ln, f2, cv(150 * dm))
             return
         if is_sel:
             self._accent(im, (b[0], b[1]), l1, f1, self.sel_acc, halo=True)
@@ -1265,7 +1295,7 @@ class RadarScene:
         shown = []
         if self.no_data_since is None:
             for tr in self.tracks:
-                if t - tr.t_fix > COAST_SWEEPS * P:
+                if t - tr.t_fix > self._coast_s(P):
                     continue                                 # coasted long enough: dropped with its block
                 m0, hits = self._hits(tr, t, P)
                 if self._visible(hits[0][1], hits[0][2]):
@@ -1360,7 +1390,7 @@ class RadarScene:
         shown: list[tuple[Track, list[tuple[float, float, float]]]] = []
         if self.no_data_since is None:
             for tr in self.tracks:
-                if t - tr.t_fix > COAST_SWEEPS * P:
+                if t - tr.t_fix > self._coast_s(P):
                     continue
                 if self._visible(tr.ac.e, tr.ac.n):
                     shown.append((tr, [(tr.t_fix, tr.ac.e, tr.ac.n)]))
@@ -1745,6 +1775,8 @@ class RadarScene:
                         self._accent(p, xy, v, fr, WHITE, anc)
                     elif tr.key == self.sel:
                         self._accent(p, xy, v, fr, sel_col, anc)
+                    elif ac.watched and name == cols[0][0]:     # the callsign column
+                        self._accent(p, xy, v, fr, self.watch_acc, anc)
                     else:
                         d.text(xy, v, font=fr, fill=cv((185 if name != "TYPE" else 135) * dm), anchor=anc)
                 y += step
@@ -1856,6 +1888,8 @@ class RadarScene:
                         d.text((x0 + f_ * wd, y), v, font=fr_, fill=0)
                     elif ac.emergency:
                         self._accent(p, (x0 + f_ * wd, y), v, fr_, self.emc)
+                    elif ac.watched and f_ == fr[0]:           # the callsign column
+                        self._accent(p, (x0 + f_ * wd, y), v, fr_, self.watch_acc)
                     else:
                         d.text((x0 + f_ * wd, y), v, font=fr_, fill=cv(185 * dm))
                 y += step

@@ -7,7 +7,8 @@ Positions are converted to east/north kilometres relative to the receiver on arr
 Facts (all optional except ``kind``): ``kind`` ("adsb"), ``units`` (``aviation`` | ``metric``, how widgets show
 numbers; every fact is stored in km, ft, kt), ``count``, ``with_position``, ``max_range_km`` (farthest now),
 ``max_range_today_km``, ``messages_per_s``, ``count_series``, ``rate_series``, ``rssi_best`` (dBFS),
-``range_auto_km`` (the auto range with hysteresis), ``tracks``, ``names``, ``trails``.
+``range_auto_km`` (the auto range with hysteresis), ``tracks``, ``names``, ``trails``; with a public feed also
+``via`` (its attribution line), ``fetched_at`` (epoch s of the answer) and ``period_s`` (seconds between answers).
 
 ``tracks`` is a flat list of ``STRIDE`` (10) numbers per aircraft, nearest first: east km, north km, altitude ft
 (``ALT_GROUND`` on the ground, ``ALT_UNKNOWN`` when not sent), ground speed kt (-1 unknown), track deg (-1
@@ -351,11 +352,21 @@ def list_rows(acs: Sequence[Aircraft], units: str, transition: int = 18000) -> l
     return rows
 
 
+def draw_via(canvas: Canvas, facts: Mapping[str, Any]) -> Canvas:
+    """The attribution of a public feed (fact ``via``) on the box's last row; returns the room left above it."""
+    via = str(facts.get("via") or "")
+    if not via or canvas.h < 3:
+        return canvas
+    canvas.text_ellipsis(max(0, canvas.w - len(via)), canvas.h - 1, via, canvas.w, C_DIM)
+    return canvas.sub(0, 0, canvas.w, canvas.h - 1)
+
+
 def draw_list(canvas: Canvas, view: SourceView, o: Mapping[str, Any]) -> None:
     f = view.facts
     if "tracks" not in f:
         notice(canvas, view, "no data")
         return
+    canvas = draw_via(canvas, f)
     units = str(f.get("units") or "aviation")
     acs = sort_aircraft(filtered(view, o), str(o.get("sort") or "distance"))
     if o.get("max"):
@@ -402,6 +413,7 @@ class StatsWidget:
         if "count" not in f:
             notice(canvas, view, "no data")
             return
+        canvas = draw_via(canvas, f)
         units = str(f.get("units") or "aviation")
         u = dist_unit(units)
         stale = view.status.state.value != "fresh"

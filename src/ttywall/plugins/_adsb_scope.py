@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, PixelCanvas, SourceView, TermProfile
-from ttywall.plugins._adsb import (ALT_GROUND, F_EMERG, NM_KM, Aircraft, AutoRange, decode, dist_unit, draw_list,
+from ttywall.plugins._adsb import (ALT_GROUND, F_EMERG, NM_KM, Aircraft, AutoRange, decode, dist_unit, draw_list, draw_via,
                                    filtered, fmt_dist, from_dist, label_data, range_steps_km, to_dist, trails_of,
                                    aircraft_fg)
 from ttywall.plugins._common import C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, fmt_age, notice
@@ -211,6 +211,8 @@ class RadarWidget:
                 draw_list(canvas, view, o)  # compact fallback
             return
         _draw_scope(canvas.sub(0, 0, sw, canvas.h), scope, view, o)
+        if not lw and f.get("via") and not f.get("no_home"):  # else the flight list carries it
+            draw_via(canvas.sub(0, 0, sw, canvas.h), f)
         if f.get("no_home"):
             canvas.text_ellipsis(0, canvas.h - 1, "set a location or use a receiver with GPS", sw, C_YELLOW)
         if lw:
