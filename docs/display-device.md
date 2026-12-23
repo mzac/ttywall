@@ -42,7 +42,7 @@ On the display, as root:
     sh install.sh --server https://SERVER:8443 --pin sha256:...
 
 A planned certificate change does not need pairing again: stage the new certificate on the server first
-(`POST /api/v1/tls/next` with `{}` for a new self-signed one, or `{"cert": "<PEM>", "key": "<PEM>"}`; About shows it as
+(`POST /api/v1/tls/next` with `{}` for a new self-signed one, or `{"cert": "<PEM>", "key": "<PEM>"}`; Settings > Display connection shows it as
 `tls_next` with the displays it was announced to). Connected displays store its pin as a second accepted pin, displays
 that connect later get it at attach (also after a server restart). Once every display you care about is listed,
 `POST /api/v1/tls/activate` switches without a restart (the old files stay as `tls/previous.*`). A certificate set with
@@ -51,7 +51,7 @@ that connect later get it at attach (also after a server restart). Once every di
 offline during the announcement must be paired again. The client keeps at most 2 extra pins and, after
 the first connection to the new certificate, trusts only that one.
 
-The pin is shown in the web interface (About, and the pairing dialog). Compare it before you trust it: `-k` above only
+The pin is shown in the web interface (Settings > Display connection, and the pairing dialog). Compare it before you trust it: `-k` above only
 fetches the script, and the script itself checks the certificate against the pin before anything else. The same file is a
 release asset (`ttywall-client-install.sh`, built by `scripts/build-installer.py`) with `SHA256SUMS`, attached automatically by the release workflow after it checked the bytes equal what the image serves.
 
@@ -109,7 +109,7 @@ Steps:
    [docker.md](docker.md). The defaults publish both ports on **127.0.0.1** only, which is exactly right here: the
    display connects locally and nothing is reachable from the network. To use the web interface from another computer,
    set `TTYWALL_WEB_BIND` to the Pi's address (or use an SSH tunnel, `ssh -L 8080:127.0.0.1:8080 pi`).
-2. Install the client on the same Pi against the local server, with the pin from About:
+2. Install the client on the same Pi against the local server, with the pin from Settings > Display connection:
 
        curl -fsSk https://127.0.0.1:8443/client/install.sh -o install.sh
        sh install.sh --server https://127.0.0.1:8443 --pin sha256:...
@@ -135,7 +135,7 @@ sudo sh ttywall-client-install.sh --upgrade
 
 `--upgrade` keeps the configuration, key and pin. The server never runs anything on a display: you run the command.
 `curl -k` does not check the certificate; the checksum line, copied from the page you trust, verifies the file (the pin
-on the About page identifies the server). `sh ttywall-client-install.sh --status` shows the installed build next to the
+under Settings > Display connection identifies the server). `sh ttywall-client-install.sh --status` shows the installed build next to the
 installer's. Home Assistant gets an "Update available" binary sensor per display and Prometheus the gauge
 `ttywall_display_client_outdated`. Signed releases (the way to update without a hand-run command) need M13 and are not
 built.

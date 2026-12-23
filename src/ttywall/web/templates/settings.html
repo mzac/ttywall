@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% macro general_lock() %}{% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> These settings are managed by the configuration file (its <code>general:</code> section or a top-level <code>timezone:</code> key). To edit them here, delete those from the file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the values again).</p>{% endif %}{% endmacro %}
+{#- Several forms save into the one "general" settings section (#757): each sends only its own keys (PATCH), config.js -#}
+{% set glocked = 'yes' if general_locked or readonly else 'no' %}
+{% macro savebar() %}<div class="savebar"><button type="submit" class="primary">Save</button><span class="savebar-state" role="status"></span><button type="button" class="link savebar-discard" hidden>Discard</button></div>{% endmacro %}
 <h1>Settings</h1>
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so settings are managed outside the web interface.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
@@ -11,8 +15,10 @@
 
 <section id="tab-general" data-tabpanel="general" role="tabpanel" aria-labelledby="tabl-general">
 <h2>General</h2>
-{% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> These settings are managed by the configuration file (its <code>general:</code> section or a top-level <code>timezone:</code> key). To edit them here, delete those from the file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the values again).</p>{% endif %}
-<form id="general-form" data-doc="{{ general|tojson|forceescape }}" data-locked="{{ 'yes' if general_locked or readonly else 'no' }}" data-secrets="{{ general_secrets|tojson|forceescape }}" data-metrics-from="{{ metrics_token_from or '' }}" novalidate>
+<p class="dim">The name of this installation and how it shows time.</p>
+{{ general_lock() }}
+<script type="application/json" id="general-data">{{ {"doc": general, "secrets": general_secrets}|tojson }}</script>
+<form id="general-form" data-locked="{{ glocked }}" novalidate>
 <label data-tip="A name for this installation. MQTT topics and Home Assistant device names use the Instance setting under MQTT.">Instance name <input id="g-instance" maxlength="40" placeholder="ttywall"></label>
 <label>Find a time zone <input id="g-tzfilter" type="search" placeholder="for example Europe or Toronto" autocomplete="off" aria-controls="g-timezone" aria-describedby="g-tzcount"></label>
 <label>Time zone (IANA name)
@@ -23,14 +29,44 @@
 <p class="note" id="g-tzcount" role="status"></p>
 <label>Time format (header clock and footer)
 <select id="g-time_format"><option value="">24 hours (default)</option><option value="24h">24 hours (14:05)</option><option value="12h">12 hours (2:05 PM)</option></select></label>
+{{ savebar() }}
+</form>
+</section>
+
+<section id="tab-display-defaults" data-tabpanel="display-defaults" role="tabpanel" aria-labelledby="tabl-display-defaults" hidden>
+<h2>Display defaults</h2>
+<p class="dim">The header of every display, unless a dashboard or a display sets its own. The time format is under <a href="#general">General</a>.</p>
+{{ general_lock() }}
+<form id="display-defaults-form" data-locked="{{ glocked }}" novalidate>
 <label>Header clock position
 <select id="g-header_clock"><option value="">Centre (default)</option><option value="left">Left, after the page name</option><option value="right">Right edge</option><option value="off">Off</option></select></label>
 <label class="inline"><input type="checkbox" id="g-header_date" checked> date before the time in the header</label>
 <label class="inline"><input type="checkbox" id="g-header_seconds" checked> seconds in the header clock</label>
 <label class="inline"><input type="checkbox" id="g-header_spinner"> activity spinner next to the clock (| / - \)</label>
-<label class="inline"><input type="checkbox" id="g-selfsource"> built-in source "self" (ttywall's own health and the collector table)</label>
-<label data-tip="Lets an AI assistant (MCP client) read the wall, act on it and configure it, with an API token whose scope decides how much. Address: the web address followed by /mcp." class="inline"><input type="checkbox" id="g-mcp"> MCP endpoint for AI assistants (/mcp)</label>
+{{ savebar() }}
+</form>
+</section>
+
+<section id="tab-display-connection" data-tabpanel="display-connection" role="tabpanel" aria-labelledby="tabl-display-connection" hidden>
+<h2>Display connection</h2>
+<p class="dim">How displays reach this server: the certificate they trust and whether TLS is required. New displays are paired under <a href="displays#add">Displays &gt; Add display</a>.</p>
+<h3>Display TLS certificate</h3>
+<table id="tls-info"><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>{% for k, v in tls_rows %}<tr><td>{{ k }}</td><td class="wrap">{{ v if v is not none else "-" }}</td></tr>{% endfor %}</tbody></table>
+{% if tls_on %}<h3>Change the certificate</h3>
+<div id="tls-panel" aria-live="polite"><p class="dim">loading</p></div>{% endif %}
+<h3>Plain HTTP</h3>
+{{ general_lock() }}
+<form id="connection-form" data-locked="{{ glocked }}" novalidate>
 <label data-tip="Only for a test on a trusted network: displays normally need TLS." class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
+{{ savebar() }}
+</form>
+</section>
+
+<section id="tab-sign-in" data-tabpanel="sign-in" role="tabpanel" aria-labelledby="tabl-sign-in" hidden>
+<h2>Sign-in</h2>
+<p class="dim">How long a sign-in lasts, and sign-in through a reverse proxy or an identity provider. Local accounts are under <a href="#users">Users</a>.</p>
+{{ general_lock() }}
+<form id="signin-form" data-locked="{{ glocked }}" novalidate>
 <label data-tip="A signed-in browser is signed out after this long without use.">Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
 <label data-tip="The longest a sign-in lasts, however often it is used.">Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>
 <fieldset><legend>Sign-in from a reverse proxy</legend>
@@ -58,9 +94,7 @@
 <label data-tip="Normally derived from the address bar; set it only behind a proxy that changes the address.">Redirect address (only if the one derived from the address bar is wrong) <input id="g-oidc_redirect_url" maxlength="512"></label>
 <label>Button text <input id="g-oidc_button_label" maxlength="60" placeholder="single sign-on"></label>
 </fieldset>
-<label data-tip="Prometheus sends it as a bearer token to /metrics. Empty: /metrics stays open to the network it is reachable on.">Token for /metrics (16 or more characters, no spaces) <input id="g-metrics_token" type="password" autocomplete="new-password" minlength="16" maxlength="512" placeholder="blank: unchanged"></label>
-<p class="note" id="g-metrics_token-state" role="status"></p>
-<p><button type="submit">Save general settings</button> <button type="button" id="g-metrics-clear">Remove the metrics token</button></p>
+{{ savebar() }}
 </form>
 </section>
 
@@ -153,6 +187,20 @@
   <p class="muted">Tokens are sent as <code>Authorization: Bearer ...</code>. Scope <code>read</code> changes nothing, <code>control</code> adds acknowledge, mute and display commands, <code>admin</code> everything. A token is shown once.</p>
   <p><button type="button" id="token-add">Create a token</button></p>
   <table id="tokens-table"><thead><tr><th data-sort="id">Name</th><th data-sort="prefix">Prefix</th><th data-sort="scope">Scope</th><th data-sort="created">Created</th><th data-sort="used">Last used</th><th data-sort="expires">Expires</th><th></th></tr></thead><tbody></tbody></table>
+<h3>AI assistants (MCP)</h3>
+{{ general_lock() }}
+<form id="mcp-form" data-locked="{{ glocked }}" novalidate>
+<label data-tip="Lets an AI assistant (MCP client) read the wall, act on it and configure it, with an API token whose scope decides how much. Address: the web address followed by /mcp." class="inline"><input type="checkbox" id="g-mcp"> MCP endpoint for AI assistants (/mcp)</label>
+{{ savebar() }}
+</form>
+<h3>Metrics</h3>
+{{ general_lock() }}
+<form id="metrics-form" data-locked="{{ glocked }}" data-metrics-from="{{ metrics_token_from or '' }}" novalidate>
+<label data-tip="Prometheus sends it as a bearer token to /metrics. Empty: /metrics stays open to the network it is reachable on.">Token for /metrics (16 or more characters, no spaces) <input id="g-metrics_token" type="password" autocomplete="new-password" minlength="16" maxlength="512" placeholder="blank: unchanged"></label>
+<p class="note" id="g-metrics_token-state" role="status"></p>
+<p><button type="button" id="g-metrics-clear">Remove the metrics token</button></p>
+{{ savebar() }}
+</form>
 </section>
 
 {% include "_webhooks_section.html" %}

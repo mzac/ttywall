@@ -11,18 +11,22 @@ def _row(page: str) -> bool:
 
 async def test_builtin_row_shown_readonly_off_and_replaced(env):
     page = await (await env.client.get("/sources")).text()
-    assert _row(page) and 'data-act="builtin-edit"' in page and 'href="settings#g-selfsource"' in page
+    assert _row(page) and 'data-act="builtin-edit"' in page and 'data-act="builtin-off"' in page
     assert "no sources yet" not in page
     # read-only configuration: the row stays, without the Make editable button
     env.ctx.readonly = True
     page = await (await env.client.get("/sources")).text()
     assert _row(page) and 'data-act="builtin-edit"' not in page
+    assert 'data-act="builtin-off"' not in page
     env.ctx.readonly = False
-    # turned off in Settings > General: no row
-    assert (await put(env, "settings/general", {"settings": {"self_source": False}}))[0] == 200
+    # turned off: the row stays, greyed, with Enable
+    assert (await put(env, "settings/general", {"settings": {"self_source": False}}, "patch"))[0] == 200
     page = await (await env.client.get("/sources")).text()
-    assert not _row(page) and "no sources yet" in page
-    assert (await put(env, "settings/general", {"settings": {}}))[0] == 200
+    assert _row(page) and 'data-act="builtin-on"' in page and 'data-act="builtin-off"' not in page
+    assert 'data-state="disabled"' in page
+    assert (await put(env, "settings/general", {"settings": {"self_source": None}}, "patch"))[0] == 200
+    page = await (await env.client.get("/sources")).text()
+    assert 'data-act="builtin-off"' in page and 'data-act="builtin-on"' not in page
     # Make editable = a stored self source: the built-in row gives way to the stored one
     assert (await put(env, "plugins", {"id": "self", "type": "self", "config": {"mqtt_alert": False}}, "post"))[0] in (200, 201)
     page = await (await env.client.get("/sources")).text()
@@ -31,6 +35,10 @@ async def test_builtin_row_shown_readonly_off_and_replaced(env):
     assert (await put(env, "plugins/self", {"enabled": False}, "patch"))[0] == 200
     page = await (await env.client.get("/sources")).text()
     assert _row(page) and 'data-act="builtin-edit"' not in page
+    # and turned off next to the disabled stored one, it can still be turned on again
+    assert (await put(env, "settings/general", {"settings": {"self_source": False}}, "patch"))[0] == 200
+    page = await (await env.client.get("/sources")).text()
+    assert _row(page) and 'data-act="builtin-on"' in page
 
 
 async def test_builtin_self_in_plugins_api(env):

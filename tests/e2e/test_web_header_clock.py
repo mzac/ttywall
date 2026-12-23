@@ -1,4 +1,4 @@
-"""#11: the header clock options in Settings > General are saved and shown again."""
+"""#11: the header clock options in Settings > Display defaults are saved and shown again."""
 
 from __future__ import annotations
 
@@ -23,24 +23,24 @@ def test_header_clock_options(base):  # noqa: F811
         try:
             for size, tag in zip(SIZES, IDS):
                 ctx, pg = login(br, base, size)
-                pg.goto(base + "settings#general")
-                section(pg, "general")
+                pg.goto(base + "settings#display-defaults")
+                section(pg, "display-defaults")
                 assert pg.input_value("#g-header_clock") == ""
                 assert pg.is_checked("#g-header_date") and pg.is_checked("#g-header_seconds")
                 assert not pg.is_checked("#g-header_spinner")
-                shot(pg, f"general-header-clock-{tag}")
+                shot(pg, f"display-defaults-{tag}")
                 ctx.close()
             ctx, pg = login(br, base, SIZES[0])
-            pg.goto(base + "settings#general")
-            section(pg, "general")
+            pg.goto(base + "settings#display-defaults")
+            section(pg, "display-defaults")
             pg.select_option("#g-header_clock", "right")
             pg.uncheck("#g-header_seconds")
             pg.check("#g-header_spinner")
             with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url and r.request.method != "GET") as resp:
-                pg.click("#general-form button[type=submit]")
+                pg.click("#display-defaults-form button[type=submit]")
             assert resp.value.ok, resp.value.text()
-            pg.goto(base + "settings#general")
-            section(pg, "general")
+            pg.goto(base + "settings#display-defaults")
+            section(pg, "display-defaults")
             assert pg.input_value("#g-header_clock") == "right"
             assert pg.is_checked("#g-header_date") and not pg.is_checked("#g-header_seconds")
             assert pg.is_checked("#g-header_spinner")
@@ -49,7 +49,7 @@ def test_header_clock_options(base):  # noqa: F811
             pg.check("#g-header_seconds")
             pg.uncheck("#g-header_spinner")
             with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url and r.request.method != "GET"):
-                pg.click("#general-form button[type=submit]")
+                pg.click("#display-defaults-form button[type=submit]")
             assert not pg.errors
             ctx.close()
         finally:

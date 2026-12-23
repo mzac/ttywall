@@ -14,7 +14,8 @@ sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
 SIZES = ({"width": 1280, "height": 800}, {"width": 1920, "height": 1080}, {"width": 390, "height": 844})
 IDS = ["desktop", "wide", "phone"]
-SETTINGS = ("general", "backup", "import-export", "mqtt", "users", "webhooks", "tokens", "viewer-keys")
+SETTINGS = ("general", "display-defaults", "display-connection", "users", "sign-in", "tokens", "viewer-keys", "mqtt",
+            "webhooks", "backup", "import-export")
 ALERTS = ("flashing", "ack-mute", "overrides", "rules")
 
 
@@ -33,7 +34,8 @@ def test_side_menu(base, size, request):  # noqa: F811
             ctx, pg = login(br, base, size)
             pg.goto(base + "settings")
             assert [a.get_attribute("data-tab") for a in pg.locator("#settings-tabs a[data-tab]").all()] == list(SETTINGS)
-            assert pg.locator("#settings-tabs a:not([data-tab])").all_text_contents() == ["History", "About"]
+            assert pg.locator("#settings-tabs a:not([data-tab])").all_text_contents() == ["History", "About and log"]
+            assert pg.locator("#settings-tabs .sidegrp").all_text_contents() == ["Server", "Access", "Integrations", "Data", "About"]
             nav = pg.locator("#settings-tabs")
             tablist = nav.locator("[role=tablist]")
             assert tablist.get_attribute("aria-orientation") == ("vertical" if vertical else "horizontal")
@@ -66,23 +68,23 @@ def test_side_menu(base, size, request):  # noqa: F811
                     assert abs(top - nav.bounding_box()["y"]) < 2, t
                 # the sticky menu stays in view while the panel scrolls: choosing an entry while scrolled down shows the panel's top
                 pg.goto(base + "settings#users"); shown(pg)
-                pg.evaluate("document.body.style.paddingBottom = '2000px'; window.scrollTo(0, 120)")
+                pg.evaluate("document.querySelector('#tab-users').style.minHeight = '2000px'; window.scrollTo(0, 120)")
                 assert pg.evaluate("scrollY") == 120 and nav.bounding_box()["y"] >= 0
                 pg.click("#tabl-tokens"); shown(pg)
                 assert pg.evaluate("scrollY") == 0
                 # keyboard: the arrows move between the sections; History and About are the next Tab stops
                 pg.goto(base + "settings#general"); pg.focus("#tabl-general")
-                pg.keyboard.press("ArrowDown"); assert shown(pg) == ["backup"]
-                pg.keyboard.press("End"); assert shown(pg) == ["viewer-keys"]
+                pg.keyboard.press("ArrowDown"); assert shown(pg) == ["display-defaults"]
+                pg.keyboard.press("End"); assert shown(pg) == ["import-export"]
                 pg.keyboard.press("ArrowDown"); assert shown(pg) == ["general"]
-                pg.keyboard.press("ArrowUp"); assert shown(pg) == ["viewer-keys"]
+                pg.keyboard.press("ArrowUp"); assert shown(pg) == ["import-export"]
                 pg.keyboard.press("Home"); assert shown(pg) == ["general"]
                 pg.keyboard.press("Tab")
                 assert pg.evaluate("document.activeElement.textContent") == "History"
                 pg.keyboard.press("Enter")
                 pg.wait_for_url(base + "history")
                 assert pg.inner_text("main > h1") == "Settings"
-            else:   # ten entries: a select, the page does not scroll sideways
+            else:   # thirteen entries: a select, the page does not scroll sideways
                 assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 pg.goto(base + "settings"); picker.select_option("#users")
                 assert shown(pg) == ["users"] and pg.url.endswith("#users")

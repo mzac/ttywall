@@ -1,4 +1,4 @@
-"""#63: the reverse-proxy sign-in options in Settings > General are saved and shown again."""
+"""#63: the reverse-proxy sign-in options in Settings > Sign-in are saved and shown again."""
 
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ def _general(pg):
 
 
 def _open(pg, base):  # noqa: F811
-    pg.goto(base + "settings#general")
-    section(pg, "general")
+    pg.goto(base + "settings#sign-in")
+    section(pg, "sign-in")
 
 
 def test_proxy_signin_form(base):  # noqa: F811
@@ -35,7 +35,7 @@ def test_proxy_signin_form(base):  # noqa: F811
             pg.fill("#g-pa_admin_groups", "ttywall-admins\n\n ops ")
             pg.fill("#g-pa_viewer_groups", "staff")
             with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url and r.request.method != "GET") as resp:
-                pg.click("#general-form button[type=submit]")
+                pg.click("#signin-form button[type=submit]")
             assert resp.value.ok, resp.value.text()
             g = _general(pg)
             pa = (g.get("settings") or g).get("proxy_signin")
@@ -48,7 +48,7 @@ def test_proxy_signin_form(base):  # noqa: F811
                 assert pg.is_checked("#g-pa_enabled")
                 assert pg.input_value("#g-pa_admin_groups") == "ttywall-admins\nops"
                 pg.locator("#g-pa_enabled").scroll_into_view_if_needed()
-                shot(pg, f"general-proxy-signin-{tag}")
+                shot(pg, f"sign-in-proxy-{tag}")
                 ctx.close()
             # back off: an emptied form leaves no proxy_signin behind
             ctx, pg = login(br, base, SIZES[0])
@@ -57,7 +57,7 @@ def test_proxy_signin_form(base):  # noqa: F811
             for k in ("user_header", "groups_header", "admin_groups", "viewer_groups"):
                 pg.fill(f"#g-pa_{k}", "")
             with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url and r.request.method != "GET"):
-                pg.click("#general-form button[type=submit]")
+                pg.click("#signin-form button[type=submit]")
             assert not pg.errors
             g = _general(pg)  # 404 when nothing else is set in general
             assert "proxy_signin" not in (g.get("settings") or g)

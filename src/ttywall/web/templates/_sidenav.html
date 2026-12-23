@@ -6,8 +6,9 @@
 {%- elif it.count is not none %} <span class="count" data-count="{{ it.key }}">{{ it.count }}</span>{% endif -%}
 {%- endmacro %}
 
-{%- macro items(rows, tabs) -%}
-{% for it in rows %}{% if it.group and (loop.first or loop.previtem.group != it.group) %}
+{#- "before" = the group of the item above the first row: the page links follow the tabs, so a group they share is not named twice -#}
+{%- macro items(rows, tabs, before="") -%}
+{% for it in rows %}{% if it.group and it.group != (before if loop.first else loop.previtem.group) %}
 <span class="sidegrp" role="presentation">{{ it.group }}</span>{% endif %}
 <a href="{{ it.href }}"{% if tabs %} role="tab" id="tabl-{{ it.tab }}" aria-controls="tab-{{ it.tab }}" data-tab="{{ it.tab }}"{% elif it.current %} class="on" aria-current="page"{% endif %}>{{ it.label }}{{ count(it) }}</a>{% endfor %}
 {%- endmacro %}
@@ -16,7 +17,7 @@
 {% for m in menus %}
 <nav class="subtabs sidemenu"{% if m.entry in ids %} id="{{ ids[m.entry] }}"{% endif %} data-menu="{{ m.entry }}" aria-label="{{ m.entry }} sections"{% if default and loop.first %} data-default="{{ default }}"{% endif %}{% if m.hidden %} hidden{% endif %}>
 {% if m.tabs %}<div class="tabs" role="tablist" aria-orientation="vertical" aria-label="{{ m.entry }} sections">{{ items(m.tabs, true) }}
-</div>{% endif %}{{ items(m.links, false) }}
+</div>{% endif %}{{ items(m.links, false, m.tabs[-1].group if m.tabs else "") }}
 </nav>
 {% if m["items"]|length > 4 %}<select class="sidenav-select" data-menu="{{ m.entry }}" aria-label="{{ m.entry }} sections" hidden>
 {% for it in m["items"] %}{% if it.group and (loop.first or loop.previtem.group != it.group) %}<optgroup label="{{ it.group }}">{% endif %}<option value="{{ it.href }}"{% if it.current %} selected{% endif %}>{{ it.label }}</option>{% if it.group and (loop.last or loop.nextitem.group != it.group) %}</optgroup>{% endif %}{% endfor %}

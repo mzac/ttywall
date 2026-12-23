@@ -9,7 +9,7 @@ Home Assistant calls add-ons "apps". The app is an entry in the app repository [
 1. Add the repository to Home Assistant (Settings > Apps > App store > menu > Repositories): `https://github.com/mzac/ha-apps`.
 2. Install **ttywall**, start it, open **ttywall** in the sidebar. You are signed in with your Home Assistant account.
 3. Displays connect to port **8443** of the Home Assistant host (published by default). The address and the
-   certificate pin are on the About page.
+   certificate pin are under Settings > Display connection (and under Displays > Add display).
 
 ## What differs from Docker
 

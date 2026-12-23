@@ -59,7 +59,11 @@ def test_about_page(tmp_path):
                     page.wait_for_url(lambda u: not u.endswith("/login"))
                     page.goto(base + "about")
                     text = page.inner_text("body")
-                    assert "Origin" in text and "built-in" in text and "Data directory" in text
+                    assert "Data directory" in text and "loaded" in page.inner_text("details.fold > summary")
+                    assert not page.is_visible("details.fold table")
+                    page.click("details.fold > summary")
+                    text = page.inner_text("details.fold")
+                    assert "Origin" in text and "built-in" in text
                     assert "INFO" in page.inner_text("#log-tail")
                     if shots:
                         os.makedirs(shots, exist_ok=True)

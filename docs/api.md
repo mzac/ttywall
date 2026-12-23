@@ -469,6 +469,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/settings/mqtt/test` | admin | Connect once to the MQTT broker of the form |
 | GET | `/settings/{section}` | admin | One settings section |
 | PUT | `/settings/{section}` | admin | Replace a settings section |
+| PATCH | `/settings/{section}` | admin | Change some keys of the general section (null removes one) |
 | DELETE | `/settings/{section}` | admin | Reset a settings section |
 | DELETE | `/settings/{section}/secrets/{name}` | admin | Delete a secret of a settings section |
 
@@ -483,6 +484,10 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `PUT /settings/{section}` body: `settings` (required), `secrets`
 
 `PUT /settings/{section}` returns 200: `section`, `origin`, `locked`, `settings`, `secrets`
+
+`PATCH /settings/{section}` body: `settings` (required), `secrets`
+
+`PATCH /settings/{section}` returns 200: `section`, `origin`, `locked`, `settings`, `secrets`
 
 `DELETE /settings/{section}` returns 200: `deleted`
 

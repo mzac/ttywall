@@ -5,7 +5,7 @@
 #   docker compose up -d
 #
 # Web interface http://127.0.0.1:8080 and displays https://<this host>:8443 (self-signed certificate made on first
-# start, its pin is on the About page). Both ports are published on 127.0.0.1 only; to let displays on the LAN
+# start, its pin is under Settings > Display connection). Both ports are published on 127.0.0.1 only; to let displays on the LAN
 # connect, set TTYWALL_DISPLAY_BIND=0.0.0.0 (and put a reverse proxy with TLS in front of the web interface rather
 # than publishing 8080). Data lives in the named volume ttywall-data (the database, the certificate, backups).
 #

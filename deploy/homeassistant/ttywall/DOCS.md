@@ -13,7 +13,7 @@ monitor writes what the server sends to its terminal. This app is the server.
 4. On a display device run the install command shown on the **Displays** page, then pair it there.
 
 Displays connect to **port 8443** of your Home Assistant host (the app publishes it by default). The
-address and the certificate pin to check are on the **About** page.
+address and the certificate pin to check are under **Settings > Display connection**.
 
 ## MQTT
 

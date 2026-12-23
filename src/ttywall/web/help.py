@@ -70,8 +70,8 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
                   "One Save button stores all tabs."],
         "links": [("Problems", "problems"), ("Sources", "sources")], "doc": "architecture.md"},
     "settings": {
-        "about": "General settings: server, MQTT, users, API tokens, viewer keys, import and export, backup.",
-        "steps": ["Change a setting and save.", "Export or import the configuration as YAML (a dry run shows the changes).",
+        "about": "How this server is set up, in groups: server, access, integrations, data and about.",
+        "steps": ["Change a setting and save: each section has its own Save.", "Export or import the configuration as YAML (a dry run shows the changes).",
                   "Make a backup before big changes."],
         "links": [("History", "history"), ("About", "about")], "doc": "docker.md"},
     "history": {
@@ -79,8 +79,8 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "steps": ["Each row shows what changed and who changed it.", "Restore puts the earlier value back."],
         "links": [("Settings", "settings")], "doc": "architecture.md"},
     "about": {
-        "about": "Version, platform, the display certificate pin and the server log (secrets removed).",
-        "steps": ["Copy the pin when pairing a display by hand.", "Check the log for source errors."],
+        "about": "Version, platform, the data directory, the server log (secrets removed) and the plugins.",
+        "steps": ["The certificate and pin of the displays are under Settings, Display connection.", "Check the log for source errors."],
         "links": [("Overview", "./")], "doc": "security.md"},
     "documentation": {
         "about": "The documentation that comes with this server: guides and one page per source plugin.",

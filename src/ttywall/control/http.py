@@ -182,7 +182,7 @@ def _general_token_file(web_ctx: Any) -> str:
 
 
 def metrics_token_source(web_ctx: Any) -> str | None:
-    """Where a token that wins over Settings > General comes from (the name of the variable or option), or None
+    """Where a token that wins over Settings > API tokens comes from (the name of the variable or option), or None
     when the stored secret (if any) is the one in use. Shown in the web interface; never the value."""
     env = os.environ.get("TTYWALL_METRICS_TOKEN")
     if env is not None and env.strip():
@@ -197,7 +197,7 @@ def metrics_token_source(web_ctx: Any) -> str | None:
 def metrics_token(web_ctx: Any) -> str | None:
     """The bearer token /metrics requires, or None (open). Order: ``TTYWALL_METRICS_TOKEN``,
     ``TTYWALL_METRICS_TOKEN_FILE``, ``general.metrics_token_file`` of the bootstrap file, then the secret stored
-    under Settings > General. A token that cannot be read or decrypted keeps /metrics closed (the string is never
+    under Settings > API tokens. A token that cannot be read or decrypted keeps /metrics closed (the string is never
     matched) rather than opening it. The value is never logged."""
     src = metrics_token_source(web_ctx)
     if src == "TTYWALL_METRICS_TOKEN":

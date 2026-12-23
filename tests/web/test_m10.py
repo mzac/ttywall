@@ -366,9 +366,9 @@ async def test_mqtt_settings_with_write_only_password(wenv):
     assert r.status == 422
     html = await (await e.client.get("/settings")).text()
     assert '<optgroup label="Europe">' in html and '<option value="Europe/Berlin">' in html
-    for tab in ("backup", "general", "import-export", "mqtt", "users", "tokens", "viewer-keys"):
+    for tab in ("backup", "general", "display-defaults", "display-connection", "sign-in", "import-export", "mqtt", "users", "tokens", "viewer-keys"):
         assert f'data-tab="{tab}"' in html
-    assert html.index('data-tab="general"') < html.index('data-tab="backup"') < html.index('data-tab="import-export"') < html.index('data-tab="mqtt"')
+    assert html.index('data-tab="general"') < html.index('data-tab="mqtt"') < html.index('data-tab="backup"') < html.index('data-tab="import-export"')
     assert (await put(e, "settings/nosuch", {"settings": {}}))[0] == 404
     # Home Assistant app: no stored section, the Supervisor's broker is named on the MQTT tab (never its password)
     await e.client.delete("/api/v1/settings/mqtt", headers=e.hdr())

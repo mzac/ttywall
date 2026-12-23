@@ -33,7 +33,7 @@ several it stops and asks for `--server URL`. Discovery uses Python's standard l
 a second for three seconds; servers answer it by unicast.
 
 Anyone on the network can answer an mDNS query. Without `--pin`, compare the certificate fingerprint the installer
-prints with the one in the web interface (About, or Displays > Add display) before approving the pairing. The
+prints with the one in the web interface (Settings > Display connection, or Displays > Add display) before approving the pairing. The
 installer writes the URL it found into `client.conf`, so later starts do not depend on discovery. With the
 installer's `--firewall` the device drops the answers, so `ttywall-tty --discover` finds nothing on such a device.
 
