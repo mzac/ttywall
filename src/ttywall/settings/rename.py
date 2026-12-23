@@ -65,7 +65,7 @@ NOT_REFERENCES = frozenset({
     "plugin:camera.cameras", "plugin:protect.cameras",  # camera names inside the source
     "plugin:frigate.severity.camera_offline", "plugin:protect.severity.camera_offline",
     "plugin:aws.health_severity.scheduledChange", "plugin:jsm_ops.schedules",  # schedules of Jira
-    "plugin:ntp.targets", "plugin:ping.targets", "plugin:timer.timers[].target",
+    "plugin:ntp.targets", "plugin:ping.targets", "plugin:sky.targets", "plugin:timer.timers[].target",
     "widget:camera.camera.camera", "widget:homeassistant.camera.camera", "widget:protect.camera.camera",
     "widget:sla.target", "widget:timeline.target",  # uptime percent
 })
