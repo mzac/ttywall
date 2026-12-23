@@ -30,4 +30,4 @@ labels:
     includeSelectors: false
 images:
   - name: ghcr.io/mzac/ttywall
-    newTag: "1.0.0"
+    newTag: "1.1.0"

@@ -46,7 +46,7 @@ from datetime import datetime
 from typing import Any, Awaitable
 from urllib.parse import urlsplit
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PROTO = 2
 BELL_MIN_GAP = 2.0  # seconds: the client never rings more often than this (#135)
 MAX_MESSAGE = 1 << 20
