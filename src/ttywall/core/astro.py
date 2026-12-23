@@ -92,10 +92,7 @@ def _zone(tz: str) -> ZoneInfo:
 
 
 def _solar_noon(lon: float, day: date, tz: str) -> float:
-    t = datetime(day.year, day.month, day.day, 12, tzinfo=_zone(tz)).timestamp()
-    for _ in range(3):
-        t += ((sun_point(t)[1] - lon + 180) % 360 - 180) * 240.0
-    return t
+    return solar_noon_near(lon, datetime(day.year, day.month, day.day, 12, tzinfo=_zone(tz)).timestamp())
 
 
 def _bisect(f, a: float, b: float) -> float:
@@ -252,18 +249,43 @@ def spring_neap(t: float) -> SpringNeap:
     return SpringNeap(state, days[True], days[False])
 
 
-def _moon_position(t: float, lat: float, lon: float) -> tuple[float, float]:
-    """(geocentric altitude, the altitude at which its upper limb is seen on the horizon)."""
+def gmst_degrees(t: float) -> float:
+    """Greenwich mean sidereal time in degrees at ``t``."""
+    return math.degrees(_gmst(t))
+
+
+def solar_noon_near(lon: float, t: float) -> float:
+    """The solar noon at ``lon`` that is nearest to ``t``."""
+    for _ in range(3):
+        t += ((sun_point(t)[1] - lon + 180) % 360 - 180) * 240.0
+    return t
+
+
+def moon_equatorial(t: float) -> tuple[float, float, float]:
+    """(right ascension and declination in degrees, equator of date; distance in km) of the moon, seen from the
+    Earth's centre."""
     elon, elat, dist = _moon(t)
     l, b = math.radians(elon), math.radians(elat)
     eps = _sun(t)[1]
     ra = math.atan2(math.sin(l) * math.cos(eps) - math.tan(b) * math.sin(eps), math.cos(l))
     dec = math.asin(math.sin(b) * math.cos(eps) + math.cos(b) * math.sin(eps) * math.sin(l))
-    ha = _gmst(t) + math.radians(lon) - ra
-    la = math.radians(lat)
-    s = math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha)
+    return math.degrees(ra) % 360, math.degrees(dec), dist
+
+
+def _moon_position(t: float, lat: float, lon: float) -> tuple[float, float]:
+    """(geocentric altitude, the altitude at which its upper limb is seen on the horizon)."""
+    ra, dec, dist = moon_equatorial(t)
+    ha = _gmst(t) + math.radians(lon - ra)
+    la, de = math.radians(lat), math.radians(dec)
+    s = math.sin(la) * math.sin(de) + math.cos(la) * math.cos(de) * math.cos(ha)
     parallax = math.degrees(math.asin(6378.14 / dist))
     return math.degrees(math.asin(max(-1.0, min(1.0, s)))), 0.7275 * parallax - 0.5667
+
+
+def moon_above_horizon(t: float, lat: float, lon: float) -> float:
+    """Degrees of the moon's upper limb above the horizon (parallax and refraction included): >= 0 means it is up."""
+    alt, horizon = _moon_position(t, lat, lon)
+    return alt - horizon
 
 
 def moon_altitude(t: float, lat: float, lon: float) -> float:

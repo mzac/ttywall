@@ -1806,6 +1806,27 @@ fraction within 1 %, sunrise, sunset, solar noon, civil twilight, moonrise and m
 80 degrees of latitude). On a day when the sun or moon only skims the horizon a time can be many minutes off, or an
 event appear or vanish. Not for navigation or safety decisions.
 
+### 31.1 The night sky (`core/skycalc.py`, `plugins/sky.py`, #797; user documentation in `docs/plugins/sky.md`)
+
+`core/skycalc.py` (stdlib, no I/O) extends it: `planet_j2000`/`planet_position` (JPL approximate elements,
+light time, IAU 1976 precession), `altaz`, `moon_altaz` (with parallax), `transit`, `windows(f, t0, t1)` (spans where
+`f(t) >= 0`), `intersect`, `jupiter_moons` (x in Jupiter radii, **west** positive). `core/astro.py` gained
+`gmst_degrees`, `solar_noon_near`, `moon_equatorial` and `moon_above_horizon`. `core/skycatalogue.py` is ttywall's own table
+(Messier and a few NGC, J2000; `find(id)`).
+
+Facts of a `sky` source (the contract for the full-screen pages, #800 and #802). Times are epoch seconds, angles whole
+degrees, no coordinate of the observer (all are for the position rounded to 0.1 degree):
+
+- the night: `night_start`/`night_end` (solar noon to solar noon), the eight twilight events (absent when they do not
+  happen), `sun_state` (`normal`, `polar_day`, `polar_night`), `dark_wanted`, `dark_kind`, `dark`/`moon_up`/`moonfree`
+  (lists of `[start, end]`), `dark_start`, `dark_end`, `dark_hours`, `moonfree_hours`, `moonrise`, `moonset`,
+  `moon_curve`;
+- now: `moon_lit`, `moon_waxing`, `moon_name`, `moon_age`, `moon_alt`, `moon_az`, `sky` (`{name, kind: moon|planet|
+  target, alt, az}` above the horizon), `jupiter_moons` (`{name, x, hidden}`);
+- `targets`: `{id, name, type, const, mag, suggested, curve: {t0, step, alt}, transit?, best, best_alt, hours, start?,
+  end?, moon_sep}`; `planets`: the same without `type`/`const`/`mag`, plus `rise?`, `set?`;
+- `name`, `tz` (empty: the server's), `hour_format`, `min_altitude`, `bortle?`, `sqm?`.
+
 ## 32. Rename (#230)
 
 Names are the ids, so a rename rewrites every place that names the object. `settings/rename.py`

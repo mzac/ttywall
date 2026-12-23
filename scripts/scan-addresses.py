@@ -52,6 +52,7 @@ DOMAIN_OK_SUFFIX = (
     "cisa.gov", "ripe.net", "usgs.gov", "noaa.gov", "weather.gov", "weather.gc.ca", "meteoalarm.org", "open-meteo.com", "weatherflow.com", "tempestwx.com", "pagerduty.com",
     "gatech.edu", "celestrak.org", "space-track.org",
     "usno.navy.mil",  # the reference almanac of tests/core/test_astro.py
+    "ssd.jpl.nasa.gov",  # planet elements and reference positions of core/skycalc.py and its test
     "fleetdm.com",
     "atlassian.com", "example.atlassian.net", "example.zendesk.com", "example.freshservice.com", "example.freshdesk.com",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two

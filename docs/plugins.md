@@ -182,6 +182,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `observatory` | [Observatory (ASCOM Alpaca, PHD2)](plugins/observatory.md) | Telescope mount, guiding, camera, roof and safety monitor. Watch only, no commands. |
 | `pskreporter` | [Digital-mode spots (PSK Reporter)](plugins/pskreporter.md) | Who hears your station and whom it hears (FT8 and other digital modes), from PSK Reporter. |
 | `satellites` | [Satellites (TLE tracking)](plugins/satellites.md) | ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4). |
+| `sky` | [Night sky (observing)](plugins/sky.md) | When it is dark tonight, where the Moon and planets are, which targets are well placed. No network. |
 | `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts. |
 
 **Built-in**
