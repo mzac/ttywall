@@ -37,6 +37,9 @@ def test_a_source_page_scene_is_named_by_the_types_that_feed_it():
     reg = PluginRegistry()
     reg.load_builtins()
     assert {n for n, s in d.items() if "cameras" in s} == {n for n in reg.names() if reg.get(n).has_frames()}
+    # the weather page takes the weather data contract; two generic types fill it only when an option says so
+    assert {n for n, s in d.items() if "weather" in s} == (
+        {n for n in reg.names() if "weather" in getattr(reg.get(n), "provides", ())} - {"mqtt_topic", "rtl433"})
 
 
 def test_pictures():
