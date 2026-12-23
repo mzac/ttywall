@@ -184,7 +184,7 @@ input:disabled, select:disabled, textarea:disabled { opacity:.45; cursor:not-all
 textarea.secret-text { font-family:ui-monospace,monospace; font-size:.85rem; white-space:pre; }
 button.read-contexts { margin-top:.4rem; margin-right:.5rem; }
 /* issue #50: the list picker of a source field (config.js showPicker) */
-button.pick-choices { margin-top:.4rem; }
+button.pick-choices, button.pick-source { margin-top:.4rem; }
 .pick-extra-row { display:block; margin-bottom:.6rem; }
 .pick [aria-invalid=true] { border-color:var(--red); outline-color:var(--red); }
 .pick-extra-err { color:var(--red); }

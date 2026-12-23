@@ -4,8 +4,8 @@
 ``GET`` only. Power: ``/rpc/EM.GetStatus?id=0`` (3-phase) or ``/rpc/EM1.GetStatus?id=0`` (one phase) on Generation 2+,
 ``/status`` on Generation 1. Today's energy is the share of the meter's lifetime counters since midnight:
 ``/rpc/EMData.GetStatus`` / ``/rpc/EM1Data.GetStatus`` on Generation 2+, the same ``/status`` answer on Generation 1.
-Login: digest (SHA-256, user ``admin``) on Generation 2+, basic on Generation 1. Nothing is switched or configured. The meter is the grid connection (``role: grid``,
-positive = import) or the solar feed (``role: pv``); the facts are those of the ``energy`` source.
+Login: digest (SHA-256, user ``admin``) on Generation 2+, basic on Generation 1. Nothing is
+switched or configured. The meter is the grid connection (``role: grid``, positive = import) or the solar feed (``role: pv``); the facts are those of the ``energy`` source.
 """
 
 from __future__ import annotations
@@ -119,6 +119,8 @@ class ShellyEmPlugin(Plugin):
                         continue
                 if r.status in (401, 403):
                     self._digest = None
+                    if pw and not gen1 and r.status == 401 and not fresh:
+                        raise AuthError("the meter does not offer SHA-256 digest login (HTTP 401); is it a Generation 1 meter?")
                     if pw:
                         raise AuthError(f"the meter rejected the login (HTTP {r.status}); check the password")
                     raise AuthError(f"the meter wants a login (HTTP {r.status}); enter its password")
@@ -179,4 +181,4 @@ def _sum(vals: list[Any]) -> float | None:
     return None if not nums or any(n is None for n in nums) else float(sum(n for n in nums if n is not None))
 
 
-ShellyEmPlugin.widgets = {"power": E.PowerWidget}
+ShellyEmPlugin.widgets = {"today": E.TodayWidget, "power": E.PowerWidget}

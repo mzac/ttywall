@@ -123,7 +123,7 @@ async def test_shelly_gen2_digest_login(sh, caplog):
 
 async def test_shelly_gen2_refuses_a_weaker_digest(sh):
     sh.password, sh.algorithm = "synthetic-shelly-digest-0005", "MD5"
-    with pytest.raises(AuthError):
+    with pytest.raises(AuthError, match="SHA-256"):
         await poll(ShellyEmPlugin(), sh, {"password": sh.password})
     assert sh.seen == []  # nothing derived from the password was sent
 
@@ -144,7 +144,9 @@ async def test_shelly_daily_energy(sh, cfg):
         at[0] += 120  # past midnight: the last reading of yesterday is the start
         sh.total += 2500
         sh.returned += 400
-        f = (await p.poll(h.ctx)).facts
+        snap = await p.poll(h.ctx)
+        f = snap.facts
+        check_golden("shelly_em_today", ShellyEmPlugin.widgets["today"](), view_of(snap))
         assert f["import_today_kwh"] == 2.5 and f["export_today_kwh"] == 0.4 and "pv_today_kwh" not in f
         sh.counters = False  # no counters: the power stays
         f = (await p.poll(h.ctx)).facts
