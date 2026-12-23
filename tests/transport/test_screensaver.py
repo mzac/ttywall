@@ -537,3 +537,16 @@ def test_settings_of_speed_and_pixel_fps(keys, clock):
             jsonschema.validate(bad, ss.SCHEMA)
     assert ss.parse({}).speed == "normal" and ss.parse({}).pixel_fps == 30
     assert set(ss.PIXEL_SAVERS) <= set(ss.SAVERS) and set(ss.SPEEDS) == {"slow", "normal", "fast"}
+
+
+def test_the_reason_names_what_keeps_the_saver_away(keys, clock, monkeypatch):
+    store, reg, v, out = setup(keys, clock)
+    v.identify_until = clock() + 1000
+    run(reg, clock, 70)
+    assert v.saver is None and reg.saver_state("d1")["reason"] == "other"
+    v.identify_until = 0.0
+    run(reg, clock, 1)
+    assert reg.saver_state("d1")["reason"] == "waiting"
+    monkeypatch.setattr(reg, "_saver_blocked", lambda *a: {"key"})
+    run(reg, clock, 70)
+    assert v.saver is None and reg.saver_state("d1")["reason"] == "key"

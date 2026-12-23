@@ -152,6 +152,7 @@ class Viewer:
     ss_sent: list = field(default_factory=list)
     ss_failed: bool = False
     ss_resume: bool = False  # the last saver was interrupted: the quiet time before the next is ``resume_after``
+    ss_block: str = ""  # what kept the saver away at the last look: problem, message, key or other
     ss_known: dict[str, int] = field(default_factory=dict)  # with_problems: the open problems already seen -> severity
     ss_started: float = 0.0  # when the showing saver started (the playlist)
 
@@ -1173,7 +1174,8 @@ class ViewerRegistry:
 
     def saver_state(self, display: str) -> dict[str, Any]:
         """What the screensaver of a display is doing, for the web interface: ``style`` in force, ``showing`` and
-        ``reason`` it is not (``off``, ``problem``, ``waiting``, ``not_connected``, ``failed``)."""
+        ``reason`` it is not (``off``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,
+        ``failed``)."""
         st = self.store.display_state(display)
         style, _ = ss.effective(self.config, st, display)
         v = self._viewers.get(display)
@@ -1185,7 +1187,7 @@ class ViewerRegistry:
         elif v.ss_failed:
             out["reason"] = "failed"
         elif v.saver is None:
-            out["reason"] = "problem" if v.ss_since is None else "waiting"
+            out["reason"] = v.ss_block if v.ss_since is None and v.ss_block else "waiting"
         return out
 
     def _saver_blocked(self, v: Viewer, now: float, msgs: tuple, dstate: dict) -> set[str]:
@@ -1244,6 +1246,7 @@ class ViewerRegistry:
         blocked = self._saver_blocked(v, now, msgs, dstate)
         if v.saver is not None:  # a showing saver ends only on what interrupt_on names (and on "other", always)
             blocked = {b for b in blocked if b == "other" or b in cfg.interrupt_on}
+        v.ss_block = next((b for b in ("problem", "message", "key", "other") if b in blocked), "")
         if blocked:
             v.ss_since = None
         elif v.ss_since is None:
