@@ -11,6 +11,9 @@ class Sparkle(Screensaver):
     api = 1
     name = "sparkle"
     title = "sparkle"
+    # options: a form in the web interface is made from this, the values arrive in ctx.options
+    options_schema = {"type": "object", "properties": {
+        "amount": {"type": "integer", "title": "stars per step", "default": 1, "minimum": 1, "maximum": 5}}}
 
     def start(self, ctx: SaverContext) -> None:
         self.ctx = ctx
@@ -21,7 +24,7 @@ class Sparkle(Screensaver):
         for star in self.stars:
             star[2] += 1
         self.stars = [s for s in self.stars if s[2] < 12]
-        for _ in range(max(1, int(self.ctx.cols * self.ctx.rows / 600 * self.ctx.density))):
+        for _ in range(max(1, int(self.ctx.cols * self.ctx.rows / 600 * self.ctx.density)) * self.ctx.options["amount"]):
             self.stars.append([r.randrange(self.ctx.cols), r.randrange(self.ctx.rows), 0])
 
     def draw(self, canvas: Canvas) -> None:

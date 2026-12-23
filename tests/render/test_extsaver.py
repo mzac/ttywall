@@ -84,7 +84,8 @@ def test_refused(attrs):
 
 def test_a_saver_is_handed_no_name_or_data():
     s = make(Dots)
-    assert set(vars(s.inner.ctx)) == {"cols", "rows", "glyphs", "ascii", "rng", "density"}
+    assert set(vars(s.inner.ctx)) == {"cols", "rows", "glyphs", "ascii", "rng", "density", "options"}
+    assert s.inner.ctx.options == {}
     assert "secret-name" not in repr(s.inner.ctx)
 
 
@@ -165,3 +166,38 @@ def test_random_takes_installed_savers_and_skips_heavy_ones():
     picked = {ss.pick(ss.ScreensaverConfig(style="random"), i, savers.heavy_names()) for i in range(100)}
     assert "x-dots" in picked and "x-hot" not in picked
     assert ss.pick(ss.ScreensaverConfig(style="random", playlist=("x-gone", "x-dots")), 5) == "x-dots"
+
+
+# ---- options (plugin API 1.17) -------------------------------------------------------------------
+
+
+class Optioned(Dots):
+    name = "optioned"
+    options_schema = {"type": "object", "properties": {
+        "count": {"type": "integer", "default": 2, "minimum": 1, "maximum": 5},
+        "glyph": {"type": "string", "enum": ["*", "+"], "default": "*"},
+        "fast": {"type": "boolean"}}}
+
+
+def test_options_reach_the_saver_and_wrong_values_are_left_out():
+    style = extsaver.register(Optioned, "test")
+    assert ss.option_schemas()[style]["properties"]["count"]["default"] == 2
+    values, wrong = ss.option_values(style, {"count": 4, "glyph": "x", "nope": 1, "fast": True})
+    assert values == {"count": 4, "glyph": "*", "fast": True} and len(wrong) == 2
+    for bad in (True, 2.5, 9, "3", float("nan")):
+        assert ss.option_values(style, {"count": bad})[1]
+    s = savers.make(style, 40, 8, LINUX_GLYPHS, options=values)
+    assert s.inner.ctx.options == values and s.options == values
+    assert savers.make(style, 40, 8, LINUX_GLYPHS).inner.ctx.options == {"count": 2, "glyph": "*"}
+    extsaver.unregister(style)
+    assert style not in ss.option_schemas()
+
+
+@pytest.mark.parametrize("schema", [
+    [], {"type": "array"}, {"properties": {"Bad Name": {"type": "string"}}}, {"properties": {"a": {"type": "object"}}},
+    {"properties": {"a": {"type": "string", "pattern": "x"}}}, {"properties": {"a": {"type": "integer", "default": "1"}}},
+    {"properties": {"a": {"type": "string", "enum": []}}}, {"properties": {"a": {"type": "number", "minimum": "0"}}},
+    {"properties": {f"a{i}": {"type": "boolean"} for i in range(17)}}])
+def test_a_wrong_options_schema_refuses_the_saver(schema):
+    assert extsaver.register(type("R", (Dots,), {"name": "wrong", "options_schema": schema}), "test") is None
+    assert "x-wrong" not in savers.EXTERNAL

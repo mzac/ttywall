@@ -17,7 +17,7 @@ PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "C
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 16)
+    assert api.API_VERSION == (1, 17)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)
@@ -43,7 +43,7 @@ def test_screensaver_surface():
     assert {n: str(inspect.signature(getattr(S, n))) for n in ("start", "step", "draw")} == {
         "start": "(self, ctx: 'SaverContext') -> 'None'", "step": "(self) -> 'None'",
         "draw": "(self, canvas: 'Canvas') -> 'None'"}
-    assert [f.name for f in dataclasses.fields(api.SaverContext)] == ["cols", "rows", "glyphs", "ascii", "rng", "density"]
+    assert [f.name for f in dataclasses.fields(api.SaverContext)] == ["cols", "rows", "glyphs", "ascii", "rng", "density", "options"]
 
 
 def test_context_surface():

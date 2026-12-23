@@ -666,7 +666,7 @@ def check_saver(name: str, file: str | None) -> None:
     else:
         extsaver.load_entry_points()
     if style not in savers.EXTERNAL:
-        report("FAIL", f"the saver {style} registers", "no Screensaver class of that name, or refused (name, api = 1)")
+        report("FAIL", f"the saver {style} registers", "no Screensaver class of that name, or refused (name, api = 1, options_schema; see the log)")
         return
     report("PASS", f"the saver {style} registers", "")
 

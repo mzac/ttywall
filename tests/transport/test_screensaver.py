@@ -463,13 +463,53 @@ def test_open_count_updates_and_a_problem_ends_it(keys, clock):
 
 
 def test_old_client_or_text_mode_or_style_gets_the_text_saver(keys, clock):
-    for kw in ({"pixel": False}, {"mode": "text"}, {"style": "maze"}):
+    for kw in ({"pixel": False}, {"mode": "text"}, {"style": "fire"}):
         store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, **kw)
         run(reg, clock, 70)
         assert v.saver is not None and v.saver_pixels is None and not orders(ctl), kw
         n = len(out)
         run(reg, clock, 5)
         assert len(out) > n, kw
+
+
+def test_a_client_of_the_first_seven_styles_keeps_the_text_version_of_the_others(keys, clock):
+    seven = frozenset(("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow"))
+    for style, pixels in (("life", False), ("snow", True)):
+        store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style=style)
+        v.pixel_savers = seven
+        run(reg, clock, 70)
+        assert v.saver is not None and (v.saver_pixels is not None) is pixels and bool(orders(ctl)) is pixels
+
+
+def test_new_options_start_the_saver_again(keys, clock):
+    from ttywall.plugin_api import Screensaver
+    from ttywall.render import extsaver
+
+    class Fill(Screensaver):
+        api = 1
+        name = "fill"
+        options_schema = {"properties": {"glyph": {"type": "string", "default": "*"}}}
+
+        def start(self, ctx):
+            self.glyph = ctx.options["glyph"]
+
+        def draw(self, canvas):
+            canvas.put(0, 0, self.glyph, 7)
+
+    style = extsaver.register(Fill, "test")
+    try:
+        store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style=style, mode="text")
+        run(reg, clock, 70)
+        first = v.saver
+        assert first.options == {"glyph": "*"}
+        run(reg, clock, 2)
+        assert v.saver is first
+        d = cfg.displays["d1"]
+        cfg.displays["d1"] = dataclasses.replace(d, screensaver=dataclasses.replace(d.screensaver, options={style: {"glyph": "+", "gone": 1}}))
+        run(reg, clock, 2)
+        assert v.saver is not first and v.saver.options == {"glyph": "+"}
+    finally:
+        extsaver.unregister(style)
 
 
 def test_mode_change_screen_off_and_a_client_that_cannot(keys, clock):
@@ -506,14 +546,14 @@ def test_screen_off_and_on_before_the_next_pass_starts_it_again(keys, clock):
 
 
 def test_random_moves_between_pixel_and_text_savers(keys, clock):
-    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style="random", every=1.0, playlist=("snow", "maze"))
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style="random", every=1.0, playlist=("snow", "plasma"), allow_heavy=True)
     seen = []
     for _ in range(400):
         clock.advance(1)
         reg.render_pass()
         if v.saver is not None:
             seen.append((v.saver.name, v.saver_pixels is not None))
-    assert set(seen) == {("snow", True), ("maze", False)}
+    assert set(seen) == {("snow", True), ("plasma", False)}
     assert None in orders(ctl)
 
 

@@ -36,6 +36,7 @@ class Saver:
     fills = True  # covers the whole area over time (False: a figure that moves in it)
     density = 1.0
     label = ""
+    options: dict = {}  # external savers only: the values of their options_schema
     clock_text = ""  # the time of day, set by the caller before ``draw`` (only ``clock`` shows it); empty: a demo time from the ticks
     date_text = ""  # the date, set the same way (only ``clock`` shows it); empty: no date
 
@@ -1195,8 +1196,12 @@ def density_for(max_kbytes: float, default: float = 32.0) -> float:
     return max(0.2, min(1.0, max_kbytes / default))
 
 
-def make(name: str, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1, density: float = 1.0, label: str = "") -> Saver:
-    return (REGISTRY.get(name) or EXTERNAL[name])(cols, rows, glyphs, seed, density, label)
+def make(name: str, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1, density: float = 1.0, label: str = "",
+         options: dict | None = None) -> Saver:
+    """``options`` only concern external savers (None: their defaults)."""
+    if name in REGISTRY:
+        return REGISTRY[name](cols, rows, glyphs, seed, density, label)
+    return EXTERNAL[name](cols, rows, glyphs, seed, density, label, options=options)
 
 
 def status_row(grid: Grid, y: int, x0: int, text: str, alert: bool = False) -> None:
