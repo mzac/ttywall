@@ -149,7 +149,11 @@ def test_live_view_and_no_trace(server, size, request):
             pg.locator("#f-rules").scroll_into_view_if_needed()
             shot(pg, f"syslog-form-{tag}")
 
-            state = ctx.request.get(url + "api/v1/state").text()
+            for _ in range(50):     # the source publishes twice a second
+                state = ctx.request.get(url + "api/v1/state").text()
+                if "rule/boom/host1" in state:
+                    break
+                time.sleep(0.1)
             assert "rule/boom/host1" in state
             metrics = ctx.request.get(url + "metrics").text()
             assert 'ttywall_syslog_received_total{source="logs",transport="udp"}' in metrics
