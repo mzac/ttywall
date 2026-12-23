@@ -146,7 +146,7 @@ class MikrotikPlugin(Plugin):
                 continue
             for direction, field in (("rx", "rx-byte"), ("tx", "tx-byte")):
                 v = _num(rows[found].get(field))
-                graphs.add(name, direction, now, None if v is None else int(v), R.max_gap(period))
+                graphs.add(name, direction, now, None if v is None else int(v), R.max_gap(period), counter=found)
         return graphs.series()
 
     async def _sample(self, ctx: Context) -> Snapshot | None:
@@ -181,16 +181,16 @@ class MikrotikPlugin(Plugin):
         res = await self._get(ctx, "/system/resource")
         health = await self._get(ctx, "/system/health", optional=True)
         ifaces = await self._get(ctx, "/interface")
+        read_at = self._now()     # the counters' own time: the requests below may take a while
         bgp = await self._get(ctx, "/routing/bgp/session", optional=True) if ctx.config.get("bgp", True) else None
         ospf = await self._get(ctx, "/routing/ospf/neighbor", optional=True) if ctx.config.get("ospf", True) else None
         # only the status column of each lease: a big lease table stays a small answer
         leases = (await self._get(ctx, "/ip/dhcp-server/lease", optional=True, params={".proplist": "status"})
                   if ctx.config.get("dhcp", True) else None)
         try:
-            now = self._now()
-            snap = self._build(ctx, now, res, health, ifaces, bgp, ospf, leases)
+            snap = self._build(ctx, self._now(), res, health, ifaces, bgp, ospf, leases)
             if ctx.config.get("graphs"):
-                snap = replace(snap, series=self._graph_feed(ctx, now, ifaces))
+                snap = replace(snap, series=self._graph_feed(ctx, read_at, ifaces))
             return snap
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from RouterOS ({type(e).__name__})") from None

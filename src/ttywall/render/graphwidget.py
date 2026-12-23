@@ -157,7 +157,7 @@ class GraphWidget:
             cols = [("DOWNLOAD now", num(s["down_now"]), unit, W.C_CYAN, f"peak {num(s['down_peak'])} avg {num(s['down_avg'])}"),
                     ("UPLOAD now", num(s["up_now"]), unit, W.C_AMBER, f"peak {num(s['up_peak'])} avg {num(s['up_avg'])}"),
                     ("LATENCY", "--" if s["lat_now"] is None else f"{float(s['lat_now']):.0f}", "ms", W.C_LIGHTGREEN,
-                     f"max {float(s['lat_max']):.0f} ms loss {float(s['loss_max']):.1f}%"),
+                     f"max {float(s['lat_max']):.0f} ms loss {float(s['loss_max']):.1f}%" if d.latency or d.loss else "not measured"),
                     (f"TRANSFERRED {d.span}", f"{float(s['gb_down']):.0f}", "GB", W.C_WHITE, f"{float(s['gb_up']):.1f} GB up")]
             cw = w // 4
             k, style = fit_best(max((c[1] for c in cols), key=len), max(1, cw - len(unit) - 2), 9, gl, 3)

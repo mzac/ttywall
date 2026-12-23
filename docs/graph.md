@@ -53,15 +53,17 @@ pages:
 ```
 
 There is no latency or packet loss in interface counters: `strip: false` leaves that panel out (the LATENCY number shows
-`--`). `rx` is what the device receives on that port, which on a WAN port is the download. For a port that faces your own
+`--`, "not measured"). `rx` is what the device receives on that port, which on a WAN port is the download. For a port that faces your own
 network it is the other way round: set `down: lan.tx, up: lan.rx` (and `down_peak: lan.tx_max, up_peak: lan.rx_max`).
 
 - The history is in memory only: a restart, or a change to the source's settings, starts it again. 2000 points are kept
   per series: 33 hours at 60 s, a week at 300 s (`graph_step`).
-- A stretch without a trustworthy rate is left empty, not bridged: a counter that went down (reset, reboot, wrap), a
-  failed poll or sample, or a 32-bit counter on a link fast enough to run through it twice between two readings.
-- `sample_interval` (5 to 300 s) reads only the counters of the graphed interfaces between polls: one SNMP GET, or one
-  `GET /rest/interface` on a MikroTik.
+- A stretch without a trustworthy rate is left empty, not bridged: a counter that went down (reset, reboot), a failed
+  poll or sample, another interface behind the same pattern, or a 32-bit counter on a link fast enough to run through it
+  more than once between two readings (a single wrap is corrected when the device reports the link speed).
+- `sample_interval` (5 to 300 s) reads only the counters of the graphed interfaces between polls: one SNMP GET per two
+  interfaces, or one `GET /rest/interface` on a MikroTik. Many switches refresh their counters only every few seconds;
+  sampling faster than that makes the peaks too high, so use 10 seconds or more there.
 
 ## Options
 
@@ -90,4 +92,3 @@ equal to its default is not written, other keys in the box options are kept.
 - **Text displays, the web mirror and `/view`**: the same structure in characters: big digits (from 26 rows and 56 columns,
   else one line of numbers), a half-block mirrored graph with a time label (HH:MM, local time) every 3 hours under it (from 8 graph rows), a latency
   line over the whole range (the highest value per column) with a red `!` where packets were lost ("! = loss"). It renders from 40x8 up.
-

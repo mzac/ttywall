@@ -199,7 +199,7 @@ def _stats(dr: ImageDraw.ImageDraw, w: int, k: float, m: int, d: GraphData, c_do
     _stat(dr, k, xs[1], "UPLOAD now", dash if s["up_now"] is None else fmt_num(float(s["up_now"])), unit, c_up,
           f"peak {d.span} {fmt_num(float(s['up_peak']))}  ·  avg {fmt_num(float(s['up_avg']))}")
     _stat(dr, k, xs[2], "LATENCY", dash if s["lat_now"] is None else f"{float(s['lat_now']):.0f}", "ms", c_lat,
-          f"max {d.span} {float(s['lat_max']):.0f} ms  ·  loss {float(s['loss_max']):.1f} %")
+          f"max {d.span} {float(s['lat_max']):.0f} ms  ·  loss {float(s['loss_max']):.1f} %" if d.latency or d.loss else "not measured")
     _stat(dr, k, xs[3], f"TRANSFERRED {d.span}", f"{float(s['gb_down']):.0f}", "GB", TXT, f"down  ·  {float(s['gb_up']):.1f} GB up")
 
 

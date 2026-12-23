@@ -28,7 +28,7 @@ One GET of the system group (name, description, uptime) per poll, plus the profi
 (20 rows per request), one column at a time: a 48-port switch with `if_mib` takes about 40 requests per poll, names,
 descriptions, aliases, types and speeds only every 10 minutes (those six walks are skipped in between). The default interval is 60
 seconds and never below 10 seconds; at most 200 interfaces and 4000 rows per column are read. Custom OIDs go ten to a request.
-With `graphs`, each poll adds one GET for their counters, and `sample_interval` adds one more every that many seconds.
+With `graphs`, each poll adds one GET per two graphed interfaces for their counters; `sample_interval` repeats those every that many seconds.
 Each poll opens one socket and closes it; a request is sent twice before the device counts as silent (`timeout`, default 2 s).
 
 ## Options
@@ -113,7 +113,7 @@ sample_interval: 10        # optional, at least 5 s; empty: once per poll
 graph_step: 60             # seconds per point of the graph (60 to 900)
 ```
 
-The 64-bit octet counters are read (32-bit ones when there are no others), with one GET per sample. Details, gaps and a
+The 64-bit octet counters are read (32-bit ones when there are no others), with one GET per two interfaces and sample. Details, gaps and a
 page example: [Graphs](../graph.md).
 
 ### Custom OIDs

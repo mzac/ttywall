@@ -69,6 +69,27 @@ def test_32_bit_counter_a_fast_link_could_wrap_twice_gives_no_rate():
     assert g.series()
 
 
+def test_a_single_wrap_is_corrected_only_when_the_link_could_have_done_it():
+    g = R.RateGraphs(["wan=x"])
+    g.add("wan", "rx", T, 2 ** 32 - 3_750_000, 500, wrap_bits=32, speed_bps=1e8)
+    g.add("wan", "rx", T + 60, 3_750_000, 500, wrap_bits=32, speed_bps=1e8)
+    assert g.series()[0].points == ((T, 1_000_000.0),)
+    for old, speed in ((1000, 1e8), (3 * 2 ** 30, 1e8), (2 ** 32 - 3_750_000, None)):    # a reset, or speed unknown
+        g = R.RateGraphs(["wan=x"])
+        g.add("wan", "rx", T, old, 500, wrap_bits=32, speed_bps=speed)
+        g.add("wan", "rx", T + 60, 0, 500, wrap_bits=32, speed_bps=speed)
+        assert g.series() == ()
+
+
+def test_another_interface_behind_the_pattern_is_no_traffic():
+    g = R.RateGraphs(["wan=ether*"])
+    g.add("wan", "rx", T, 1000, 500, counter="ether1")
+    g.add("wan", "rx", T + 60, 900_000_000_000, 500, counter="ether2")
+    assert g.series() == ()
+    g.add("wan", "rx", T + 120, 900_007_500_000, 500, counter="ether2")
+    assert g.series()[0].points == ((T + 60, 1_000_000.0),)
+
+
 def test_options():
     base = {"id": "s", "type": "snmp", "host": "sw1.example.net"}
     validate_options(SnmpPlugin, {**base, "graphs": ["wan=Gi1/0/1"], "graph_step": 300, "sample_interval": 10})
@@ -154,6 +175,11 @@ def test_mikrotik_series():
     series = p._graph_feed(h.ctx, T + 30, [{**ROUTER[0], "rx-byte": "3750000", "tx-byte": "375000"}])
     assert [(s.name, s.points) for s in series if not s.name.endswith("max")] == [
         ("wan.rx", ((T, 1_000_000.0),)), ("wan.tx", ((T, 100_000.0),))]
+    off = [{**ROUTER[0], "disabled": "true"}, {"name": "ether2", "rx-byte": "900000000000", "tx-byte": "0"}]
+    p2 = MikrotikPlugin(now=clock)
+    h2 = Harness(p2, {"url": "https://192.0.2.1", "username": "u", "graphs": ["wan=ether*"]}, {"password": "x"}, interval=30.0)
+    p2._graph_feed(h2.ctx, T, ROUTER)
+    assert p2._graph_feed(h2.ctx, T + 30, off) == ()                  # ether1 switched off: the next match takes over
 
 
 def test_nothing_is_drawn_across_a_gap():
@@ -179,4 +205,8 @@ def test_graph_widget_golden_with_a_gap(plugin):
     series = {s.name: s for s in g.series()}
     view = SourceView("t1", (), {}, SourceStatus(state=SourceState.FRESH, last_ok=NOW), NOW, "UTC", series)
     widget = plugin.widgets["graph"]({"hours": 2, "strip": False})
+    grid = Grid(160, 45)
+    widget.render(view, Canvas(grid, 0, 0, 160, 45, XTERM.glyphs), XTERM)
+    text = "\n".join(grid.text_lines())
+    assert "not measured" in text and "0.0%" not in text              # no latency series: no invented zeros
     check_golden(f"{plugin.name}_graph", widget, view)

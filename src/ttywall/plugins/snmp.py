@@ -308,7 +308,8 @@ class SnmpPlugin(Plugin):
                 wide = got.get(high + idx)
                 value = wide if isinstance(wide, int) else got.get(low + idx)
                 graphs.add(name, direction, now, value if isinstance(value, int) else None, R.max_gap(period),
-                           wrap_bits=None if isinstance(wide, int) else 32, speed_bps=speed)
+                           wrap_bits=None if isinstance(wide, int) else 32, speed_bps=speed,
+                           counter=(idx, isinstance(wide, int)))
 
     async def _sample(self, ctx: Context) -> Snapshot | None:
         if not self._graph_if:

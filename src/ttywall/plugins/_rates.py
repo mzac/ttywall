@@ -3,8 +3,9 @@
 The user opts interfaces in with ``graphs`` lines (``name=pattern``). Each sample is two octet counters; the rate is
 their difference over the time between two samples and counts for that stretch of time. The stretches are averaged
 into ``graph_step`` buckets (``<name>.rx``, ``<name>.tx``) with the highest sample kept as ``<name>.rx_max`` /
-``<name>.tx_max``, all in bit/s, in memory only. A counter that goes down (reset, reboot or wrap), a failed poll or
-a pause much longer than the sampling period gives no rate: the bucket stays empty and the graph shows a gap.
+``<name>.tx_max``, all in bit/s, in memory only. A counter that goes down (reset or reboot; a single wrap of a 32-bit
+counter is corrected when the link speed is known), another interface behind the same line, a failed poll or a pause much
+longer than the sampling period gives no rate: the bucket stays empty and the graph shows a gap.
 """
 
 from __future__ import annotations
@@ -79,7 +80,7 @@ class RateGraphs:
     def __init__(self, lines: Sequence[Any] | None, step: int = DEFAULT_STEP) -> None:
         self.graphs = parse_graphs(lines)
         self.step = int(min(MAX_STEP, max(MIN_STEP, step)))
-        self._last: dict[tuple[str, str], tuple[float, int]] = {}             # (name, rx|tx) -> (time, octets)
+        self._last: dict[tuple[str, str], tuple[float, int, Any]] = {}        # (name, rx|tx) -> (time, octets, counter)
         self._buckets: dict[tuple[str, str], dict[float, list[float]]] = {}   # -> start -> [bits, seconds, max]
 
     def reset(self) -> None:
@@ -87,23 +88,30 @@ class RateGraphs:
         self._last.clear()
 
     def add(self, name: str, direction: str, now: float, octets: int | None, max_dt: float,
-            wrap_bits: int | None = None, speed_bps: float | None = None) -> None:
-        """One counter reading. ``wrap_bits`` and ``speed_bps``: a counter the link could run through more than once
-        between two readings cannot be told apart, so it gives no rate."""
+            wrap_bits: int | None = None, speed_bps: float | None = None, counter: Any = None) -> None:
+        """One counter reading. ``counter`` says which counter it is (the interface behind a pattern can change): two
+        readings of different ones give no rate. ``wrap_bits`` and ``speed_bps``: a counter that wrapped once is
+        corrected; one the link could run through more than once between two readings gives no rate."""
         key = (name, direction)
         if octets is None:
             self._last.pop(key, None)
             return
         prev = self._last.get(key)
-        self._last[key] = (now, int(octets))
-        if prev is None:
+        self._last[key] = (now, int(octets), counter)
+        if prev is None or prev[2] != counter:
             return
-        t0, old = prev
+        t0, old, _counter = prev
         dt = now - t0
         d = int(octets) - old
-        if dt <= 0 or dt > max_dt or d < 0:
+        if dt <= 0 or dt > max_dt:
             return
-        if wrap_bits and speed_bps and speed_bps * dt / 8 >= 2 ** wrap_bits:
+        if wrap_bits and speed_bps:
+            most = speed_bps * dt / 8                # octets the link can carry in that time
+            if most >= 2 ** wrap_bits:
+                return
+            if d < 0 and old >= 2 ** (wrap_bits - 1) and d + 2 ** wrap_bits <= most:
+                d += 2 ** wrap_bits
+        if d < 0:
             return
         rate = d * 8.0 / dt
         buckets = self._buckets.setdefault(key, {})
