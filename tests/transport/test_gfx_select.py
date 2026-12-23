@@ -394,6 +394,26 @@ def test_f_key_again_releases_and_another_switches_the_target(clock):
     assert r.v.keys.gfx.range_km is None           # the view from before the first follow, not from between
 
 
+@pytest.mark.parametrize("control", [False, True])
+def test_the_same_f_key_releases_although_the_zoom_moved_the_list(clock, control):
+    r = _plain_rig(clock)
+    sc = _scene(r)
+    if control:
+        _press(r, clock, "enter")
+    row = len(sc.list_order()[:9])
+    key = ("f2", "f3", "f4", "f6", "f7", "f8", "f9", "f10", "f11")[row - 1]
+    want = sc.list_order()[row - 1][0]
+    _press(r, clock, key)
+    sc.render(clock())
+    g = r.v.keys.gfx
+    assert g.follow and g.sel == want
+    assert [k for k, _ in sc.list_order()].index(want) != row - 1      # the close range: fewer flights, another row
+    _press(r, clock, key)
+    g = r.v.keys.gfx
+    assert not g.follow and g.range_km is None and g.control is control
+    assert g.sel == (want if control else "")
+
+
 def test_f_key_beyond_the_list_says_so(clock):
     r = _plain_rig(clock, n=2)
     _press(r, clock, "f9")

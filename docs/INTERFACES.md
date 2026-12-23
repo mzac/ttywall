@@ -1184,7 +1184,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   display; on a camera page F2-F4, F6-F11 pick camera 1-9 of the page (a second press of the picked camera's key shows it
   full screen, a camera without a grid tile goes straight to full screen; no such camera answers in the footer; not while a camera command is showing one). On a radar picture the same keys
   follow flight 1-9 (`radar_pick_N`, #443) of `RadarScene.list_order()` (the rows as drawn; `flight_order()` without a
-  list), with or without radar control; the followed flight's key releases it, as does Esc outside control
+  list), with or without radar control; the key that started the follow (`GfxView.pick`) or the followed flight's row releases it, as does Esc outside control
   (`resolve(selected=True)` -> `gfx_release`: the view before the follow, nothing selected). Screen and rotation have no
   default F-key (`b` and Space exist; custom keys cover F-keys). A custom key on the same F-key
   wins (display > dashboard > default), the go-to key too. The client is always asked for these names in `navigate`/`operate` (of the 64 names, custom keys come first, the default F-keys last).

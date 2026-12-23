@@ -100,6 +100,7 @@ class GfxView:
     focus: str = "map"  # in radar control: "map" (all arrows pan) or "list" (Up/Down select); Tab switches (#185)
     follow: bool = False  # the view's centre is the selected flight (the scene moves it)
     pre: tuple[float | None, float, float] | None = None  # (range, de, dn) before the follow, back on Esc
+    pick: int = 0  # the F-key number that started this follow (#443), 0 = Enter did: pressed again it releases
 
     def view(self) -> tuple[float | None, float, float, bool | None]:
         return (self.range_km, self.de, self.dn, self.sweep)
@@ -1016,26 +1017,29 @@ class Keyboard:
         g.pre = (g.range_km, g.de, g.dn)
         new = min(cur, close)
         g.range_km = None if abs(new - base) < 1e-6 * base else new
-        g.follow = True
+        g.follow, g.pick = True, 0
 
     def _radar_pick(self, v, ks, now, n: int) -> None:
-        """F-key ``n`` (#443): follow the flight in row ``n`` of the list on screen; the followed one is released."""
+        """F-key ``n`` (#443): follow the flight in row ``n`` of the list on screen. The key that started the follow
+        releases it, whatever its row holds now (the follow zooms in, so the list gets shorter and moves up), and so
+        does the key of the row the followed flight is in."""
+        g = self._gfx_touch(v, ks, now)
         pump = getattr(v, "gfx_pump", None)
         order = pump.with_scene(lambda sc: sc.list_order()) if pump is not None else []
-        if n > len(order):
-            self._say(ks, f"no flight {n} in the list" if order else "no flights", now)
-            return
-        g = self._gfx_touch(v, ks, now)
-        key, cs = order[n - 1]
-        if g.follow and g.sel == key:
+        key, cs = order[n - 1] if n <= len(order) else ("", "")
+        if g.follow and (g.pick == n or g.sel == key):
             if g.control:  # as Enter does: the selection stays
                 self._end_follow(v, g, restore=True)
             else:
                 self._do_gfx_release(v, ks, now, "")
             return
+        if not key:
+            self._say(ks, f"no flight {n} in the list" if order else "no flights", now)
+            return
         self._end_follow(v, g, restore=True)  # from the view before the previous follow
         g.sel, g.sel_cs = key, cs
         self._do_gfx_follow(v, ks, now, "")
+        g.pick = n
 
     def _do_gfx_release(self, v, ks, now, a) -> None:
         """Esc outside radar control with a flight picked by F-key: the view from before, nothing selected."""

@@ -617,7 +617,7 @@ the follow (the view returns to where it was), then the selection, then leaves r
 `RADAR CONTROL`, or `FOLLOW <callsign>` while following (a selection and a follow also end after 2 minutes without a
 key, or when the aircraft disappears, with a short `lost <callsign>` note). **F2-F4 and F6-F11** follow flight 1-9 of the list without taking radar control (F5 stays repaint): the number is the
 row as the list shows it now (emergencies first, then nearest; a scrolled list counts from its top row, a scope too
-small for a list counts in the same order). The same key again releases it, and so does **Esc** (the view returns to
+small for a list counts in the same order). Following zooms in, so the list then holds the flights near the followed one. The same key again releases it (also when its row now holds another flight), and so does **Esc** (the view returns to
 where it was; in radar control Esc steps back as above). The footer reads `FOLLOW <callsign>`, the 2 minute idle time
 applies, and on a video wall the wall follows as one. A custom key on the same F-key wins. `<` and `>` (or `p`, `n`)
 change page
