@@ -76,7 +76,7 @@ class EnergyPlugin(Plugin):
             "source": {"type": "string", "pattern": r"^[A-Za-z0-9_-]+$", "title": "Home Assistant source",
                        "description": "Id of a homeassistant source of yours; the entities below must be selected there "
                                       "(its entities or aux_entities option) so that it publishes them",
-                       "x-ttywall": {"order": 1}},
+                       "x-ttywall": {"order": 1, "source_types": ["homeassistant"]}},
             **{k: {"type": "string", "pattern": ENTITY_RE, "title": t,
                    "description": "Home Assistant entity id, e.g. sensor.example_" + k,
                    "x-ttywall": {"order": 2 + n, "group": "Entities"}}

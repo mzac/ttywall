@@ -140,9 +140,10 @@ finished" triggers on the Finished event entity.
 
 The `homeassistant` source (read-only) turns the selected `timer.*` entities, `input_datetime` helpers with date and
 time and sensors with the timestamp device class into countdown rows (a `timers` fact; select them like any entity in
-its `entities` option). The timer widgets show them with the option `from: [<homeassistant source id>]` (and `own:
-false` to leave out ttywall's own). They are read-only: no start or pause reaches Home Assistant. A `timer` source must
-exist to draw the widget and to keep the page ticking.
+its `entities` option). The timer widgets show them with the option `from: [<homeassistant source id>]`
+(in the page editor: **Choose a configured source...**) and `own: false` to leave out ttywall's own. They are
+read-only: no start or pause reaches Home Assistant. A `timer` source must exist to draw the widget and to keep the
+page ticking.
 
 ## Widgets
 

@@ -7,14 +7,16 @@ API, or the Generation 1 EM / 3EM through `/status`. The meter is either the **g
 positive = import, publishes `grid_w`) or the **solar feed** (`role: pv`, publishes `pv_w`). The facts are those of
 the [energy](energy.md) source; the widget is `power` (a sparkline with the current value).
 
-Read-only: one `GET` per poll (`/rpc/EM.GetStatus?id=N`, `/rpc/EM1.GetStatus?id=N` or `/status`). It never switches,
-resets counters or changes the meter's configuration.
+Read-only: `GET` only. Per poll the power (`/rpc/EM.GetStatus?id=N`, `/rpc/EM1.GetStatus?id=N` or `/status`) and, on
+Generation 2/3, the lifetime counters (`/rpc/EMData.GetStatus?id=N` or `/rpc/EM1Data.GetStatus?id=N`; Generation 1 has
+them in `/status`). It never switches, resets counters or changes the meter's configuration.
 
 ## The account to create
 
-Usually none: the local API of a meter has no login unless you set one. Generation 1 supports HTTP basic login: set
-`username` and the `password` secret. Generation 2 uses digest login, which is **not supported**: leave the login off
-on a trusted network (or the source fails with an authentication error).
+None to create: the local API of a meter has no login unless you set one. When you have, enter it as the `password`
+secret. Generation 2/3 uses HTTP digest login with SHA-256 (the user is always `admin`; a meter offering a weaker
+digest is refused). Generation 1 uses HTTP basic login with `username` and `password`; basic sends the password in
+clear over http, so use it on a trusted network only.
 
 ```yaml
 sources:
@@ -31,7 +33,11 @@ sources:
 - `model: em` sums all phases (Pro 3EM, Generation 1 3EM). A meter with independent channels (Pro EM-50, Generation 1
   EM, whose two clamps often measure different things) needs `model: em1` and the `channel` to read.
 - Turn the sign with `invert` when a clamp is fitted the other way round.
-- Daily energy is not built: the meter reports lifetime counters, not a day total.
+- Daily energy is today's share of the meter's lifetime counters: `import_today_kwh` and `export_today_kwh` for
+  `role: grid`, `pv_today_kwh` for `role: pv` (`invert` swaps the two counters). It is shown only when the last reading
+  of the day before is known, so after adding the source (or changing its URL, channel, model, role or sign) it starts
+  at the next midnight. A meter without the counters, or a poll where they cannot be read, still shows the power. A
+  meter that sums three phases adds up each phase's counters; it does not net one phase against another.
 - The sparkline series are kept in memory (one sample per 30 s, 120 samples) and start empty after a restart.
 
 ## Options
@@ -45,7 +51,7 @@ sources:
 | `channel` | integer | `0` | **Channel.** Meter id (Generation 2) or emeter index (Generation 1 with model em1) |
 | `role` | `grid` / `pv` | `"grid"` | **What it measures.** grid: positive = import from the grid; pv: solar production |
 | `invert` | boolean | `false` | **Turn the sign.** For a clamp fitted the other way round |
-| `username` | string | `"admin"` | **User name (Generation 1).** Only used with a password *Advanced.* |
+| `username` | string | `"admin"` | **User name (Generation 1).** Only used with a password; Generation 2+ always signs in as admin *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -53,7 +59,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `password` | Password of the meter's login, Generation 1 only (HTTP basic); leave empty without a login | `password_file: /path` or `password_env: VARIABLE` |
+| `password` | Password of the meter's login (digest on Generation 2+, basic on Generation 1); leave empty without a login | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## Graphics page

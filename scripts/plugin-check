@@ -46,6 +46,7 @@ FORM_X_KEYS = {"order": "field order in the form", "group": "form section the fi
                "string_fields": "arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar)",
                "row_secret": "arrays of rows: {prefix, first}: row i has its own write-only secret <prefix><first+i>, shown in the row and moved with it",
                "fact_refs": "list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>)",
+               "source_types": "text or list of lines: plugin types (homeassistant, ...); a Choose a configured source button lists those sources, typing an id stays possible",
                "notice": "a choice: {values, text}: the text stands visibly under the field while one of the values is chosen"}
 ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 # built-ins may use these (yaml: a core dependency); one per line, sorted, so plugin PRs do not conflict
@@ -67,6 +68,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._energy_day",
     "ttywall.plugins._energy_direct",
     "ttywall.plugins._ffmpeg",
+    "ttywall.plugins._digest",
     "ttywall.plugins._fr24",
     "ttywall.plugins._grpcweb",
     "ttywall.plugins._gtfsrt",

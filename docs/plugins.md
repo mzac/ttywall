@@ -523,6 +523,7 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `string_fields` | arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar) |
 | `row_secret` | arrays of rows: {prefix, first}: row i has its own write-only secret <prefix><first+i>, shown in the row and moved with it |
 | `fact_refs` | list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>) |
+| `source_types` | text or list of lines: plugin types (homeassistant, ...); a Choose a configured source button lists those sources, typing an id stays possible |
 | `notice` | a choice: {values, text}: the text stands visibly under the field while one of the values is chosen |
 <!-- END GENERATED:form-keywords -->
 
