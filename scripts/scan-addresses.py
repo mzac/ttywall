@@ -54,7 +54,7 @@ DOMAIN_OK_SUFFIX = (
     "usno.navy.mil",  # the reference almanac of tests/core/test_astro.py
     "ssd.jpl.nasa.gov",  # planet elements and reference positions of core/skycalc.py and its test
     "fleetdm.com",
-    "atlassian.com", "example.atlassian.net", "example.zendesk.com", "example.freshservice.com", "example.freshdesk.com",
+    "atlassian.com", "dev.azure.com", "example.atlassian.net", "example.zendesk.com", "example.freshservice.com", "example.freshdesk.com",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
     # Public references cited by the research in docs/design/weather-graphics.md (standards bodies, met services,
     # manufacturers' manuals, papers).
