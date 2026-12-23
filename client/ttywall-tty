@@ -2540,7 +2540,7 @@ class Graphics:
              "scale": GFX_SCALES, "fps": self.fps}
         rot = console_rotation(self.rotate_path)
         if rot:
-            h["rotate"] = rot     # the picture is rotated on the server (#147); no pixel boxes then
+            h["rotate"] = rot     # the picture is rotated on the server (#147), pixel boxes too (#543)
         cell = self.layer_cell(cols, rows) if cols and rows else None
         if cell is not None:
             h["cell"], h["layer"] = list(cell), 1

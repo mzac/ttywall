@@ -133,3 +133,37 @@ def test_display_control(server, size):  # noqa: F811
         finally:
             stop.set()
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_turning_a_display_that_supports_it(server, size):  # noqa: F811
+    """#543: the select starts at how the console lies now, "Turn" sends quarter turns clockwise."""
+    base, tag = server["base"], f"{size['width']}"
+    name = f"turnwall{tag}"
+    stop = threading.Event()
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            _ctx, pg = _login(br, base, size)
+            pg.goto(base + "displays#add")
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            key = next(w for w in pg.inner_text("#new-key").split() if w.startswith("ttw_"))
+            fake_display(server["https"], key, stop, hello={"caps": ["rotate"], "rotate": 1})
+            sent = []
+            pg.on("request", lambda r: sent.append(r.post_data) if r.url.endswith("/command") else None)
+            pg.goto(base + "displays")
+            pg.click(f"#displays tr[data-id='{name}'] button[data-control]")
+            pg.wait_for_selector(".modal .ctl-now:has-text('turned 90')", timeout=10000)
+            sel = pg.locator(".modal [aria-label='screen rotation']")
+            go = pg.locator(".modal").get_by_role("button", name="Turn: screen rotation", exact=True)
+            assert sel.input_value() == "1" and sel.is_enabled() and go.is_enabled()
+            sel.select_option("3")
+            go.click()
+            pg.wait_for_selector(".ctl-ok:has-text('Screen rotation 270\u00b0: done')")
+            assert sent == ['{"command":"console_rotate","console_rotate":3}']
+            sel.scroll_into_view_if_needed()
+            shot(pg, f"display-control-turn-{tag}")
+        finally:
+            stop.set()
+            br.close()
