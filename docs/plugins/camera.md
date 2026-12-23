@@ -278,7 +278,7 @@ per cell in the 16 console colours:
 ```
 
 - Only where the display's font has half blocks: the client's patched console font (`glyphs: blocks`) or an xterm-like
-  viewer. A stock console font keeps the lines.
+  viewer. A stock console font keeps the lines. A video wall that shows text draws them across the wall.
 - With it a text display **fetches** the pictures (every 5 seconds at most, or the camera's longer `interval`).
 - It is coarse (at most 64x18 cells per camera): enough to see that a car is in the drive, not who is in it. Colours
   follow the theme's palette.

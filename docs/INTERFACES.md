@@ -1254,7 +1254,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 
 **Uploaded pictures and text thumbnails (#283)**
 
-- `core/pictures.py`: table `pictures (name, data, width, height, updated)` (schema 4), so backups hold it; YAML export does
+- `core/pictures.py`: table `pictures (name, width, height, updated, data)` (schema 4), so backups hold it; YAML export does
   not. `process` decodes a JPEG or PNG (8 MiB, 40 MP), applies the EXIF turn and writes the pixels only (at most
   1920x1080; a PNG over 2 MiB becomes JPEG); at most 20. `PICTURE_SOURCE = "ttywall.picture"` (no plugin id may hold a
   "."): `pictures.provider` answers it for the `CameraHub` and leaves every other id to the scheduler. Its frames are

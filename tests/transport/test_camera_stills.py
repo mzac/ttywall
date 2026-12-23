@@ -106,3 +106,26 @@ def test_a_thumbnail_is_bounded():
     draw(Canvas(g, glyphs=XTERM.glyphs), CameraFrame(img, NOW, img.size, 1))
     n = sum(1 for a in g.attrs if a & ATTR_PICTURE)
     assert 0 < n <= MAX_W * MAX_H
+
+
+def test_full_screen_on_a_slow_video_page_still_refreshes_every_second(rig):
+    r = rig(cfg(cams=["cams/Gate", "cams/Rack"], g={"video": True, "interval": 3}))
+    r.key("down", "enter")
+    assert r.hub.wanted[-1][2] == 1.0
+
+
+def test_a_wall_in_text_draws_the_thumbnails_too_and_its_mirror_leaves_them_out():
+    from tests.transport.test_walls import BASE, Rig
+    from ttywall.config import build_config
+
+    for on in (True, False):
+        page = {"graphics": {"scene": "cameras", "cameras": ["nas/Gate", "nas/Rack"], "thumbnail": on}}
+        r = Rig(build_config({**BASE, "pages": {**BASE["pages"], "p1": page},
+                              "walls": {"w": {"grid": [["d1", "d2"]]}}}), ["d1", "d2"], size=(80, 30))
+        hub = r.store.cameras = Hub()
+        r.pass_(1.0)
+        for d in ("d1", "d2"):
+            grid = r.v[d].last_grid
+            assert any(a & ATTR_PICTURE for a in grid.attrs) is on
+            assert not any("▀" in run[0] or "▄" in run[0] or run[2] == 1 for row in grid_runs(grid) for run in row)
+        assert bool(hub.wanted) is on

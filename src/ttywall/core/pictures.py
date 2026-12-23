@@ -51,6 +51,8 @@ def process(data: bytes) -> tuple[bytes, int, int]:
         if img.size[0] * img.size[1] > MAX_PIXELS:
             raise PictureError("too_large", "the picture has more than 40 megapixels", 413)
         img = ImageOps.exif_transpose(img)
+        if img.mode.startswith("I"):          # 16-bit grey: Pillow's own conversion clips it to white
+            img = img.convert("I").point(lambda v: v * (1 / 256)).convert("L")
         if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
             img = img.convert("RGBA")
             flat = Image.new("RGB", img.size, (0, 0, 0))

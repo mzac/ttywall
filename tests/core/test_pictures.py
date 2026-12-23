@@ -119,3 +119,16 @@ async def test_hub_shows_a_picture_that_never_goes_stale_and_forgets_it():
     finally:
         await hub.close()
         db.close()
+
+
+def test_a_16_bit_grey_picture_keeps_its_tones():
+    buf = io.BytesIO()
+    Image.new("I;16", (8, 8), 30000).save(buf, "PNG")
+    assert Image.open(io.BytesIO(P.process(buf.getvalue())[0])).getpixel((1, 1)) == (117, 117, 117)
+
+
+def test_the_list_does_not_walk_the_pictures():
+    """Columns behind a blob cost a walk over all its pages: the blob is the last column."""
+    db = Database(":memory:")
+    assert [r["name"] for r in db.query("PRAGMA table_info(pictures)")][-1] == "data"
+    db.close()

@@ -98,7 +98,7 @@
       });
     }
     // ---- uploaded still pictures (#283): upload and delete; the server keeps the pixels only, no picture comes back ----
-    function picStatus(t) { dom.picMsg.textContent = t; if (t) o.say(t); }
+    function picStatus(t) { dom.picMsg.textContent = t; }
     function loadCameras() {
       return o.api('GET', 'cameras').then(function (d) { listed = d.cameras || []; now = d.now || now; loaded = true; drawAll(); drawPictures(); },
         function (e) { loaded = true; listed = []; dom.avail.textContent = ''; dom.avail.appendChild(el('p', { 'class': 'dim', text: 'Cannot list cameras: ' + e.message })); });
@@ -107,10 +107,13 @@
       var ul = dom.picList; ul.textContent = '';
       listed.filter(function (c) { return c.source === PICTURES; }).forEach(function (c) {
         var rm = el('button', { type: 'button', 'aria-label': 'delete picture ' + c.label, text: 'Delete' });
+        rm.disabled = locked;
         rm.addEventListener('click', function () {
           o.confirm('Delete picture', 'Delete the picture "' + c.label + '"? Camera pages that show it show "no picture" instead.', function () {
             return o.api('DELETE', 'pictures/' + encodeURIComponent(c.camera)).then(function () {
-              sel = sel.filter(function (s) { return key(s) !== key(c); }); csel = -1; picStatus('deleted ' + c.label); changed(); return loadCameras();
+              var left = sel.filter(function (s) { return key(s) !== key(c); });
+              if (left.length !== sel.length) { sel = left; csel = -1; changed(); }     // else the page did not change
+              picStatus('deleted ' + c.label); return loadCameras();
             }, function (e) { picStatus('could not delete it: ' + e.message); });
           });
         });

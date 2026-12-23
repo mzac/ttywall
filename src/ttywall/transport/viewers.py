@@ -1036,7 +1036,7 @@ class ViewerRegistry:
                 if gfx_on and (now >= v.mirror_wanted_until or (v.mirror_grid is not None and now < v.mirror_at + 1.0)):
                     v.last_grid = None  # nobody looks at the text mirror (or it is current): no render for it
                     continue
-                if not gfx_on and (dash.page_graphics(self.config, v.page) or {}).get("thumbnail") is True:
+                if not gfx_on and self._thumbnails(v.page):
                     info = replace(info, thumbnails=True)   # half-block camera pictures, for a display only (#283)
                 penv = None if gfx_on else self._layer_env(v, now, self.pixel_theme_for(v.display_id))     # pixel boxes over the text (#149)
                 if penv is None and self._is_layer(v):    # S2: G off first, then the text paints over the old boxes
@@ -1093,6 +1093,10 @@ class ViewerRegistry:
         self._m_render.observe(time.perf_counter() - t0)
         self.passes += 1
         self.last_pass_at = time.monotonic()
+
+    def _thumbnails(self, page: str) -> bool:
+        """The page asks for half-block camera pictures on text displays (#283)."""
+        return (dash.page_graphics(self.config, page) or {}).get("thumbnail") is True
 
     def _jitter_on(self, display_id: str) -> bool:
         d = self.config.displays.get(display_id)
@@ -1310,6 +1314,7 @@ class ViewerRegistry:
             screen_on=True, rotating=host.rotating and not wall.page, no_flash=no_flash,
             screen_signal=self.store.policy.screen_signal, banner=banner, messages=msgs,
             hints=hints, message=kmsg, hold=khold, game=game,
+            thumbnails=not mirror and self._thumbnails(page),
             kpi=self._dashboard_kpi(wall.lead))  # #11: the lead's strip, across the combined width
         key = ("wall", wall.id, page, lay.cols, lay.rows, v.profile.name, phase, info, theme.key, scroll)
         stamp = self.store.page_stamp(self._stamp_sources(page, info.kpi))
@@ -1980,8 +1985,8 @@ class ViewerRegistry:
                 continue
             if not full and i >= v.cam_tiles:
                 continue
-            own = e.interval if e.interval is not None else (None if full and not opts.get("video") else interval)
-            states[i] = self.cameras.want(e.source, e.camera, own if own is not None else FULL_INTERVAL)
+            page_iv = interval if not full else min(interval, FULL_INTERVAL) if opts.get("video") else FULL_INTERVAL
+            states[i] = self.cameras.want(e.source, e.camera, e.interval if e.interval is not None else page_iv)
         self._gfx_feed_cameras(v, states, now, no_flash, sel, full)
         self._gfx_export(v)
         return True

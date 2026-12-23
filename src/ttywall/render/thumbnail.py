@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ttywall.render.cells import ATTR_BOLD, ATTR_PICTURE, Canvas
+from ttywall.render.cells import Canvas
 from ttywall.render.term import DARK16_PALETTE
 
 MAX_W, MAX_H = 64, 18          # cells: a thumbnail, not the whole screen (and at most about 10 kB to redraw)
