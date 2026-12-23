@@ -1,8 +1,11 @@
-"""tailscale plugin: infrastructure devices of a tailnet from the Tailscale cloud API (docs/plugins/tailscale.md).
+"""tailscale plugin: infrastructure devices of a tailnet (docs/plugins/tailscale.md).
 
-OAuth client credentials (read-only device scope); the 1 hour access token is cached and refreshed here.
-Only devices the configuration marks as infrastructure (tag or name) can be problems. Read-only: ``GET`` on the
-devices list; the only other request is the OAuth token exchange (a ``POST`` that changes nothing at Tailscale).
+Two ways to read them. The Tailscale cloud API with OAuth client credentials (read-only device scope; the 1 hour access
+token is cached and refreshed here), or, with ``socket_path``, the LocalAPI of a ``tailscaled`` on its Unix socket.
+Only devices the configuration marks as infrastructure (tag or name) can be problems.
+
+Read-only: cloud mode does ``GET`` on the devices list, and the only other request is the OAuth token exchange (a
+``POST`` that changes nothing at Tailscale). LocalAPI mode can only ``GET`` a path on the allow-list of ``_tailscaled``.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin,
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice)
+from ttywall.plugins._tailscaled import local_devices, local_get
 
 SEVERITY_DEFAULTS = {"offline": "crit", "key_expiring": "warn", "key_expired": "crit", "route_unapproved": "warn",
                      "no_router": "crit", "update": "info"}
@@ -40,16 +44,16 @@ class TailscalePlugin(Plugin):
     title = "Tailscale"
     category = "network"
     summary = "Devices and keys of a tailnet."
-    keywords = ('vpn', 'tailnet', 'mesh')
+    keywords = ('vpn', 'tailnet', 'mesh', 'tailscaled', 'localapi')
     default_interval = 60.0
     secrets = {"client_secret": "Secret of an OAuth client with the read-only scope devices:core:read"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["client_id"],
         "properties": {
             "client_id": {"type": "string", "title": "OAuth client ID",
-                          "description": "ID of the OAuth client (the client secret is a secret option)",
+                          "description": "ID of the OAuth client (the client secret is a secret option). Needed "
+                                         "unless a tailscaled socket is given",
                           "x-ttywall": {"order": 1, "group": "Connection"}},
             "tailnet": {"type": "string", "default": "-", "title": "Tailnet",
                         "description": "Tailnet name, or - for the one the OAuth client belongs to",
@@ -57,6 +61,10 @@ class TailscalePlugin(Plugin):
             "api_base": {"type": "string", "format": "uri", "default": "https://api.tailscale.com",
                          "title": "API base URL", "description": "Only changes for a self-hosted control server or a test",
                          "x-ttywall": {"order": 3, "group": "Connection", "advanced": True}},
+            "socket_path": {"type": "string", "pattern": "^/", "title": "tailscaled socket",
+                            "description": "Path of a tailscaled Unix socket, e.g. /var/run/tailscale/tailscaled.sock."
+                                           " Set: read this node's LocalAPI, not the cloud API (no OAuth client)",
+                            "x-ttywall": {"order": 3.5, "group": "Connection"}},
             "infra_tags": {"type": "array", "items": {"type": "string"}, "title": "Infrastructure tags",
                            "description": "One per line, e.g. tag:infra. Devices with one of these tags are watched",
                            "x-ttywall": {"order": 4, "group": "Which devices"}},
@@ -79,6 +87,12 @@ class TailscalePlugin(Plugin):
                          "x-ttywall": {"order": 9, "group": "Problems", "advanced": True}},
         },
     }
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any]) -> tuple[tuple[str, ...], str] | None:
+        if not options.get("socket_path") and not options.get("client_id"):
+            return ("client_id",), "required"
+        return None
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
@@ -110,7 +124,12 @@ class TailscalePlugin(Plugin):
         self._token, self._token_exp = token, self._now() + ttl
         return token
 
+    # -- cloud API -----------------------------------------------------------------------------------------
+
     async def _devices(self, ctx: Context) -> list[Mapping[str, Any]]:
+        if ctx.config.get("socket_path"):
+            timeout = float(ctx.config.get("timeout") or 10)
+            return local_devices(await local_get(str(ctx.config["socket_path"]), "/localapi/v0/status", timeout))
         base = str(ctx.config.get("api_base") or "https://api.tailscale.com").rstrip("/")
         tailnet = quote(str(ctx.config.get("tailnet") or "-"), safe="")
         for attempt in (0, 1):
@@ -196,8 +215,8 @@ class TailscalePlugin(Plugin):
                 age = "" if seen is None else f" for {fmt_age(now - seen)}"
                 items.append(Item(f"device/{host}", host, Severity.parse(sev["offline"]), f"offline{age}",
                                   since=seen, labels=labels))
-            if expires is not None:
-                left = (expires - now) / 86400
+            if expires is not None or d.get("expired"):
+                left = -1.0 if d.get("expired") else (expires - now) / 86400
                 if left < 0:
                     items.append(Item(f"key/{host}", f"{host} key", Severity.parse(sev["key_expired"]),
                                       "node key expired", since=expires, labels={**labels, "kind": "key"}))
@@ -221,6 +240,8 @@ class TailscalePlugin(Plugin):
 
     async def test(self, ctx: Context) -> str:
         devices = await self._devices(ctx)
+        if ctx.config.get("socket_path"):
+            return f"connected to tailscaled; {len(devices)} devices visible to this node"
         return f"connected; {len(devices)} devices in the tailnet"
 
 
