@@ -47,6 +47,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "satellites": ("Satellites", "A sky plot, a world map and the next passes."),
     "hfprop": ("HF propagation", "Band conditions by day and night, and the solar numbers."),
     "observatory": ("Observatory", "Where the telescope points, guiding and the equipment."),
+    "tonight": ("Tonight", "When it is dark, the forecast hour by hour and the targets that are well placed."),
 }
 
 

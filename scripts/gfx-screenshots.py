@@ -144,17 +144,23 @@ def _page_image(scene: str):
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
     from tests.render.gfx import (energy_data, hfprop_data, observatory_data, satellites_data, starlink_data,
-                                  transit_data, weather_data)
+                                  tonight_data, transit_data, weather_data)
 
     if scene == "weather":
         sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style="dashboard", title="Northfield", tz="UTC")
         sc.set_data(weather_data.full(), None)
         return sc.render(weather_data.T)
     data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
-            "hfprop": hfprop_data, "observatory": observatory_data}[scene]
+            "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data}[scene]
     view = data.view(full=True) if scene == "observatory" else data.view()
-    sc = gfx.make_scene(scene, 1920, 1080, fmt="xrgb8888", source=scene)
+    extra, companions = {}, None
+    if scene == "tonight":  # the forecast, the passes and the space weather come from companion sources
+        companions = {"conditions": data.cond_view(), "satellites": data.sats_view(), "space": data.space_view()}
+        extra = {"pinned": data.PINNED, **{k: k for k in companions}}
+    sc = gfx.make_scene(scene, 1920, 1080, fmt="xrgb8888", source=scene, **extra)
     sc.set_data(view)
+    if companions:
+        sc.set_companions(companions)
     return sc.render(data.NOW)
 
 

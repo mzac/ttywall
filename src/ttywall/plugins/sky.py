@@ -275,6 +275,7 @@ class SkyPlugin(Plugin):
     name = "sky"
     title = "Night sky (observing)"
     category = "space"
+    page_scenes = ("tonight",)
     summary = "When it is dark tonight, where the Moon and planets are, which targets are well placed. No network."
     keywords = ("astronomy", "observing", "telescope", "moon", "planets", "twilight", "messier", "stargazing", "night")
     default_interval = 60.0
