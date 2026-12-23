@@ -100,7 +100,7 @@ def test_time_not_frames_drives_the_movement(tt, tmp_path):
     assert a.saver.t == pytest.approx(b.saver.t)
     fast, *_ = run(tt, tmp_path / "a", "wireframe", frames=10 + 1, dt=0.2, speed="fast")
     slow, *_ = run(tt, tmp_path / "b", "wireframe", frames=10 + 1, dt=0.2, speed="slow")
-    assert fast.saver.t - slow.saver.t == pytest.approx(2.0 * (2.0 - 0.5))
+    assert fast.saver.t - slow.saver.t == pytest.approx(2.0 * (2.0 - 0.5) * fast.saver.PACE)
 
 
 def test_status_line_text_and_band(tt, tmp_path):
