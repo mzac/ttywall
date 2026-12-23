@@ -465,3 +465,23 @@ def test_a_framebuffer_offset_stays_untouched_outside(tt, tmp_path, style, kind)
         if 3 <= y < H + 3:
             row = row[:4 * B] + row[(4 + W) * B:]
         assert not any(row), y
+
+
+@pytest.mark.parametrize("rotate", [0, 1])
+def test_a_filled_solid_has_no_dark_seams_beside_its_edges(tt, tmp_path, rotate):
+    """A solid is convex: along a row nothing is black between its two sides. An edge smoothed over black on top of
+    the filled sides would be."""
+    saver, fb, path, now = run(tt, tmp_path, "wireframe", frames=1, w=640, h=360, rotate=rotate)
+    saver.saver.turns = 3       # filled
+    holed = total = 0
+    for _ in range(60):
+        now[0] += 0.4
+        saver.frame()
+        rows = pixels(fb, path)
+        if rotate:
+            rows = [list(column) for column in zip(*rows)]      # along the framebuffer's columns: the upright rows
+        for row in rows[20:-20]:       # without the status line
+            lit = [x for x, p in enumerate(row) if any(p)]
+            total += bool(lit)
+            holed += bool(lit) and len(lit) != lit[-1] - lit[0] + 1
+    assert total > 5000 and holed < total / 100        # a pixel where two strokes of the outline meet at a corner

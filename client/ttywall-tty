@@ -3040,9 +3040,9 @@ class _Kit:
             px[k::B] = row.translate(tables[k])
         return bytes(px)
 
-    def table(self, rgb: tuple, full: int = 64) -> list[bytes]:
-        """Coverage 0..``full`` of ``rgb`` over black -> the tables for ``tint`` and ``block``."""
-        pix = [self.cv.colour(tuple(c * i // full for c in rgb)) for i in range(full + 1)]
+    def table(self, rgb: tuple, full: int = 64, ground: tuple = (0, 0, 0)) -> list[bytes]:
+        """Coverage 0..``full`` of ``rgb`` over ``ground`` -> the tables for ``tint`` and ``block``."""
+        pix = [self.cv.colour(tuple(g + (c - g) * i // full for c, g in zip(rgb, ground))) for i in range(full + 1)]
         return [bytes(p[k] for p in pix).ljust(256, pix[-1][k:k + 1]) for k in range(self.B)]
 
     def ramp(self, colours: list) -> list[bytes]:
@@ -3335,7 +3335,8 @@ class _Stage:
 
 
 class _Lines:
-    """Smooth lines: for every framebuffer row a line crosses, one run of pixels (already mixed over black). Steep
+    """Smooth lines: for every framebuffer row a line crosses, one run of pixels (already mixed over black, or over
+    the ground colour of the table). Steep
     lines take the run from a small table (by slope and by eighth of a pixel); flat lines cut their long soft edges
     out of one 64 kB ramp with a stepped slice, so no pixel is worked out in Python."""
 
@@ -3347,8 +3348,8 @@ class _Lines:
         self.down = self.up[::-1]
         self.steep: dict = {}
 
-    def shade(self, rgb: tuple) -> list[bytes]:
-        return self.kit.table(rgb, 255)
+    def shade(self, rgb: tuple, ground: tuple = (0, 0, 0)) -> list[bytes]:
+        return self.kit.table(rgb, 255, ground)
 
     def _steep(self, q: int, t: float, tab: list) -> tuple:
         g = q / 16
@@ -3821,8 +3822,9 @@ class WireframeSaver(PixelSaver):
         self.solids = _solids()
         self.faces = [_faces(*solid) for solid in self.solids]
         self.lines = _Lines(self.cv, self.kit, self.top, self.bottom)
-        self.fills = [[memoryview(self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.12 + 0.09 * i)) * self.cv.fb.w)
-                       for i in range(6)] for c in (14, 10, 13, 11, 12)]
+        self.sides = [[_mix((0, 0, 0), self.rgb(c), 0.12 + 0.09 * i) for i in range(6)] for c in (14, 10, 13, 11, 12)]
+        self.fills = [[memoryview(self.cv.colour(c) * self.cv.fb.w) for c in sides] for sides in self.sides]
+        self.seams: dict = {}       # an edge between two filled sides: smoothed over their colours, not over black
         self.tabs = [[self.lines.shade(_mix((0, 0, 0), self.rgb(c), 0.3 + 0.14 * i)) for i in range(6)]
                      for c in (14, 10, 13, 11, 12)]
         self.invalidate()
@@ -3851,7 +3853,7 @@ class WireframeSaver(PixelSaver):
                     first[y] = x
                 else:
                     a, e = (other, x) if other < x else (x, other)
-                    a, e = max(lines.x0, int(a)), min(lines.x1, int(e) + 1)
+                    a, e = max(lines.x0, math.ceil(a - 0.5)), min(lines.x1, math.ceil(e - 0.5))     # pixel centres
                     if e > a:
                         base = origin + y * stride
                         out.append((base + a * B, base + e * B, solid[:(e - a) * B]))
@@ -3875,25 +3877,54 @@ class WireframeSaver(PixelSaver):
             pts.append((cx + x * k, self.h / 2 + y * k, z))
             turned.append((x, y, z))
         out: list = []
-        filled = (self.turns // 3) % 2 == 1
-        if filled:      # filled: only the sides that face us, and their edges
-            seen: set = set()
-            fills = self.fills[self.n % len(self.fills)]
-            screen = [self.cv.point(p[0], p[1] + self.top) for p in pts]
-            for face in self.faces[self.n % 3]:
-                mx, my, mz = (sum(turned[i][a] for i in face) / len(face) for a in range(3))
-                r2 = mx * mx + my * my + mz * mz
-                if r2 + 3 * mz >= 0:    # turned away from the eye at z = -3
-                    continue
-                self.face(out, [screen[i] for i in face], fills[min(5, int(-mz / r2 ** 0.5 * 6))])
-                seen.update(frozenset(e) for e in zip(face, face[1:] + face[:1]))
-            edges = [e for e in edges if frozenset(e) in seen]
         tabs, line, u = self.tabs[self.n % len(self.tabs)], self.lines.line, self.u
-        for i, j in sorted(edges, key=lambda e: -(pts[e[0]][2] + pts[e[1]][2])):
-            p, q = pts[i], pts[j]
-            near = max(4 if filled else 0, min(5, int((1 - (p[2] + q[2]) / 2) * 3)))     # brighter than the faces
-            line(out, p[0], p[1], q[0], q[1], u * (1.0 if near > 2 else 0.7), tabs[near])
+        depth = sorted(edges, key=lambda e: -(pts[e[0]][2] + pts[e[1]][2]))
+        if (self.turns // 3) % 2 == 1:
+            self.solid(out, pts, turned, depth)
+        else:
+            for i, j in depth:
+                p, q = pts[i], pts[j]
+                near = max(0, min(5, int((1 - (p[2] + q[2]) / 2) * 3)))
+                line(out, p[0], p[1], q[0], q[1], u * (1.0 if near > 2 else 0.7), tabs[near])
         self.present(out)
+
+    def solid(self, out: list, pts: list, turned: list, edges: list) -> None:
+        """Filled: only the sides that face us, and their edges. The outline comes first and twice as wide, so that
+        the sides cover its inner half and leave the smooth outer one; the edges between two sides come last,
+        smoothed over the sides' own colour (over black they would have a dark seam on both sides)."""
+        n, line, u = self.n % len(self.fills), self.lines.line, self.u
+        screen = [self.cv.point(p[0], p[1] + self.top) for p in pts]
+        front, seen = [], {}
+        for face in self.faces[self.n % 3]:
+            mx, my, mz = (sum(turned[i][a] for i in face) / len(face) for a in range(3))
+            r2 = mx * mx + my * my + mz * mz
+            if r2 + 3 * mz >= 0:    # turned away from the eye at z = -3
+                continue
+            shade = min(5, int(-mz / r2 ** 0.5 * 6))
+            front.append((face, shade))
+            for e in zip(face, face[1:] + face[:1]):
+                seen.setdefault(frozenset(e), []).append(shade)
+        inner = []
+        for i, j in edges:
+            shades = seen.get(frozenset((i, j)))
+            if not shades:
+                continue
+            p, q = pts[i], pts[j]
+            near = max(4, min(5, int((1 - (p[2] + q[2]) / 2) * 3)))      # brighter than the faces
+            if len(shades) == 1:
+                line(out, p[0], p[1], q[0], q[1], u * 2, self.tabs[n][near])
+                continue
+            key = (n, near, min(shades), max(shades))
+            tab = self.seams.get(key)
+            if tab is None:
+                ground = _mix(self.sides[n][key[2]], self.sides[n][key[3]], 0.5)
+                tab = self.seams[key] = self.lines.shade(_mix((0, 0, 0), self.rgb((14, 10, 13, 11, 12)[n]),
+                                                              0.3 + 0.14 * near), ground)
+            inner.append((p, q, tab))
+        for face, shade in front:
+            self.face(out, [screen[i] for i in face], self.fills[n][shade])
+        for p, q, tab in inner:
+            line(out, p[0], p[1], q[0], q[1], u, tab)
 
     def present(self, out: list) -> None:
         """Put the frame together behind the screen; then every line of the screen is written once."""

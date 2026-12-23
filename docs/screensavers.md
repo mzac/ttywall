@@ -82,7 +82,7 @@ Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a disp
 | Style | Mean | Slowest 1 % | Share of one core at 30 fps |
 |---|---|---|---|
 | `starfield` | 3.5 ms | 5.2 ms | 10.4 % |
-| `wireframe` | 2.2 ms | 5.1 ms | 6.4 % |
+| `wireframe` | 2.3 ms | 5.6 ms | 7.0 % |
 | `rain` | 0.4 ms | 0.8 ms | 1.3 % |
 | `bounce` | 0.1 ms | 1.0 ms | 0.3 % |
 | `clock` | 0.1 ms | 0.8 ms | 0.2 % |
