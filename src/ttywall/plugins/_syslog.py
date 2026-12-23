@@ -128,57 +128,58 @@ class Pattern:
         self._window = 0.0
         self._spent = 0.0
 
-    def _account(self, t0: float) -> None:
-        t1 = time.perf_counter()
-        if t1 - self._window >= 1.0:
-            self._window, self._spent = t1, 0.0
-        self._spent += t1 - t0
-        if self._spent > BUDGET:
-            self.disabled = True
-
     def _strike(self) -> None:
         self._strikes += 1
         if self._strikes >= STRIKES:
             self.disabled = True
 
-    def search(self, text: str) -> bool | None:
-        """True or False; None when it could not be decided (switched off, or too slow on this line)."""
-        if self.disabled:
-            return None
-        t0 = time.perf_counter()
+    def _apply(self, call: Callable[[], Any]) -> Any:
+        """``call`` with the limits; raises TimeoutError. The time limit is wall-clock time, so on a busy machine a
+        quick match runs into it when the process is not scheduled for a moment: one more try before a line counts as
+        too slow (a rule would miss it). The budget counts processor time."""
+        c0 = time.thread_time()
         try:
-            return self.rx.search(text, timeout=MATCH_TIMEOUT) is not None
+            try:
+                return call()
+            except TimeoutError:
+                return call()
         except TimeoutError:
             self._strike()
-            return None
+            raise
         finally:
-            self._account(t0)
+            now = time.perf_counter()
+            if now - self._window >= 1.0:
+                self._window, self._spent = now, 0.0
+            self._spent += time.thread_time() - c0
+            if self._spent > BUDGET:
+                self.disabled = True
 
     def match(self, text: str) -> Any:
         """The match object (for named groups); None for no match, switched off or too slow."""
         if self.disabled:
             return None
-        t0 = time.perf_counter()
         try:
-            return self.rx.search(text, timeout=MATCH_TIMEOUT)
+            return self._apply(lambda: self.rx.search(text, timeout=MATCH_TIMEOUT))
         except TimeoutError:
-            self._strike()
             return None
-        finally:
-            self._account(t0)
+
+    def search(self, text: str) -> bool | None:
+        """True or False; None when it could not be decided (switched off, or too slow on this line)."""
+        if self.disabled:
+            return None
+        try:
+            return self._apply(lambda: self.rx.search(text, timeout=MATCH_TIMEOUT)) is not None
+        except TimeoutError:
+            return None
 
     def redact(self, text: str) -> str:
         """Fails closed: when the pattern cannot be applied, the whole text is redacted."""
         if self.disabled:
             return REDACTED
-        t0 = time.perf_counter()
         try:
-            return self.rx.sub(REDACTED, text, timeout=MATCH_TIMEOUT)
+            return self._apply(lambda: self.rx.sub(REDACTED, text, timeout=MATCH_TIMEOUT))
         except TimeoutError:
-            self._strike()
             return REDACTED
-        finally:
-            self._account(t0)
 
 
 class Redactor:

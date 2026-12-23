@@ -445,3 +445,21 @@ def test_metrics_take_numbers_of_a_syslog_source_only():
     _syslog_metrics(store, metrics)
     text = metrics.exposition()
     assert 'reason="tls"' in text and "other" not in text and "evil" not in text
+
+
+def test_a_moment_without_the_processor_does_not_lose_a_match():
+    class Rx:
+        def __init__(self, fail):
+            self.fail = fail
+
+        def search(self, text, timeout):
+            self.fail -= 1
+            if self.fail >= 0:
+                raise TimeoutError
+            return text
+
+    p = sl.Pattern("x", "p")
+    p.rx = Rx(1)
+    assert p.search("x") is True and p._strikes == 0
+    p.rx = Rx(2)
+    assert p.match("x") is None and p._strikes == 1

@@ -508,6 +508,12 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | GET | `/syslog/{id}/lines` | admin | Live view of a syslog source: redacted lines from memory (after=), senders; audited |
 | POST | `/syslog/{id}/regex` | admin | Test a regular expression against a syslog source's newest lines; nothing is stored |
 
+`GET /syslog/{id}/lines` returns 200: `lines`, `seq`, `buffered`, `senders`, `now`
+
+`POST /syslog/{id}/regex` body: `pattern` (required)
+
+`POST /syslog/{id}/regex` returns 200: `checked`, `matched`, `too_slow`, `lines`
+
 ## system
 
 | Method | Path | Role | Summary |
