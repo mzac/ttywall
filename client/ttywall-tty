@@ -40,6 +40,7 @@ import struct
 import sys
 import termios
 import time
+from itertools import accumulate
 import tty as _tty
 import zlib
 from collections.abc import Callable
@@ -2758,8 +2759,8 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
 
 # ---------------------------------------------------------------- screensavers drawn here (#793, docs/wire.md 2.5a)
 # The server says when a saver runs, which one and with what (C {"saver": {...}}); the client only animates it on the
-# framebuffer. All drawing is filled rectangles and prepared bitmaps written straight into the mapping: what moved is
-# erased, nothing else is touched. Time, not frames, drives the movement.
+# framebuffer. Drawing is filled rectangles and prepared bitmaps written into the mapping (shapes over each other are put
+# together behind the screen first): what moved is erased, nothing else is touched. Time, not frames, drives the movement.
 SAVER_STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
                 "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma")
 SAVER_SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
@@ -2817,28 +2818,652 @@ def _mix(a: tuple, b: tuple, k: float) -> tuple[int, int, int]:
     return tuple(int(x + (y - x) * k) for x, y in zip(a, b))  # type: ignore[return-value]
 
 
-def _text_bits(text: str, s: int) -> tuple[int, int, bytes]:
-    """``text`` in the 5x7 glyphs at scale ``s``, one column between two: (width, height, a byte 0/1 per pixel)."""
-    on, off = b"\x01" * s, b"\x00" * s
-    glyphs = [bytes.fromhex(_SAVER_FONT.get(ch, _SAVER_FONT[" "])) for ch in text.upper()]
-    rows = []
-    for r in range(7):
-        line = off.join(b"".join(on if g[r] >> (4 - i) & 1 else off for i in range(5)) for g in glyphs)
-        rows += [line] * s
-    return len(rows[0]), len(rows), b"".join(rows)
+# ---------------------------------------------------------------- smooth drawing for the savers (#879)
+# Shapes are outlines of a few points. They are turned into pixels once, at the size they are shown, with smoothed
+# edges; the ground under a saver is black, so an edge pixel is simply a darker colour and goes through
+# ``bytes.translate`` into finished framebuffer bytes. A frame only copies rows. What takes long to prepare is a
+# generator that yields its cost now and then, so that it can be spread over frames (``_Prep``).
+_SUB = 4     # sub-rows per pixel row
+_RUNS = re.compile(rb"[^\0]+(?:\0{1,3}[^\0]+)*")     # what is in a row; four or more empty pixels split it
 
 
-def _line(out: list, x0: int, y0: int, x1: int, y1: int, t: int, pix: bytes) -> None:
-    """A line of thickness ``t`` as rectangles: one run per row (flat lines) or per column (steep ones)."""
-    steep = abs(y1 - y0) > abs(x1 - x0)
-    if steep:
-        x0, y0, x1, y1 = y0, x0, y1, x1
-    if x0 > x1:
-        x0, y0, x1, y1 = x1, y1, x0, y0
-    n, length, up = abs(y1 - y0) + 1, x1 - x0 + 1, 1 if y1 >= y0 else -1
-    for i in range(n):
-        a, b = x0 + length * i // n, x0 + length * (i + 1) // n
-        out.append((y0 + up * i, a, t, b - a, pix) if steep else (a, y0 + up * i, b - a, t, pix))
+def _unit(rgb: tuple) -> tuple:
+    return tuple(c / 255 for c in rgb)
+
+
+def _now(job: Any) -> Any:
+    """A preparation at once: run the generator to its end, return its result."""
+    try:
+        while True:
+            next(job)
+    except StopIteration as done:
+        return done.value
+
+
+def _cover(polys: list, w: int, h: int, full: int = 64, union: bool = False) -> Any:
+    """Generator: rows of ``w`` bytes 0..``full``, how much of each pixel the polygons cover (exact across, four
+    sub-rows down). The cost follows the outline: a row is one ``accumulate`` of the numbers its edges changed.
+    ``union``: take the true union per sub-row; otherwise coverages of overlapping shapes add up (to ``full``), which
+    is cheaper and shows where two edges lie on each other (bumps on rounded strokes)."""
+    step = full // _SUB
+    edges = []
+    for pts in polys:
+        nxt = pts[1:] + pts[:1]
+        turn = 1 if sum(ax * by - bx * ay for (ax, ay), (bx, by) in zip(pts, nxt)) > 0 else -1
+        for (ax, ay), (bx, by) in zip(pts, nxt):
+            if ay == by:
+                continue
+            sign = turn if by < ay else -turn
+            if ay > by:
+                ax, ay, bx, by = bx, by, ax, ay
+            edges.append((ay, by, ax, (bx - ax) / (by - ay), sign))
+    clamp = bytes(min(full, v) for v in range(256))
+    zero = bytes(w)
+    rows, cost = [], len(edges) * 4
+    for y in range(h):
+        live = [e for e in edges if e[0] < y + 1 and e[1] > y]
+        if not live:
+            rows.append(zero)
+            continue
+        d = [0] * (w + 2)
+        for k in range(_SUB):
+            ys = y + (k + 0.5) / _SUB
+            cross = [(ax + (ys - ay) * m, s) for ay, by, ax, m, s in live if ay <= ys < by]
+            if union:
+                cross.sort()
+                ends, n = [], 0
+                for x, s in cross:
+                    if not n:
+                        ends.append((x, step))
+                    n += s
+                    if not n:
+                        ends.append((x, -step))
+            else:
+                ends = [(x, s * step) for x, s in cross]
+            for x, s in ends:
+                if x <= 0:
+                    d[0] += s
+                elif x < w:
+                    i = int(x)
+                    f = int((x - i) * step) * (1 if s > 0 else -1)
+                    d[i] += s - f
+                    d[i + 1] += f
+        try:
+            row = bytes(accumulate(d))
+        except ValueError:      # an outline that crosses itself, or too many shapes on one spot
+            row = bytes(max(0, min(255, v)) for v in accumulate(d))
+        rows.append(row[:w].translate(clamp))
+        cost += w // 4 + 60 * len(live)
+        if cost >= 4000:
+            yield cost
+            cost = 0
+    return rows
+
+
+def _rounded(pts: list, n: int = 3) -> list:
+    """A closed outline rounded by corner cutting (a quadratic B-spline); a point given twice stays a sharp corner."""
+    for _ in range(n):
+        pts = [p for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1])
+               for p in ((0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by), (0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by))]
+    return pts
+
+
+def _curve(pts: list, n: int = 3) -> list:
+    """The same for an open line: the ends stay."""
+    for _ in range(n):
+        out = [pts[0]]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            out += [(0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by), (0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by)]
+        pts = out + [pts[-1]]
+    return pts
+
+
+def _disc(cx: float, cy: float, r: float, n: int = 0) -> list:
+    n = n or max(8, int(r * 3) + 8)
+    return [(cx + r * math.cos(6.2832 * i / n), cy + r * math.sin(6.2832 * i / n)) for i in range(n)]
+
+
+def _oval(cx: float, cy: float, rx: float, ry: float, turn: float, n: int = 20) -> list:
+    c, s = math.cos(turn), math.sin(turn)
+    return [(cx + rx * math.cos(a) * c - ry * math.sin(a) * s, cy + rx * math.cos(a) * s + ry * math.sin(a) * c)
+            for a in (6.2832 * i / n for i in range(n))]
+
+
+def _rect(x: float, y: float, w: float, h: float) -> list:
+    return [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+
+
+def _rrect(x: float, y: float, w: float, h: float, r: float) -> list:
+    r = min(r, w / 2, h / 2)
+    out, n = [], max(3, int(r / 3))
+    for cx, cy, a0 in ((x + w - r, y + r, -90), (x + w - r, y + h - r, 0), (x + r, y + h - r, 90), (x + r, y + r, 180)):
+        out += [(cx + r * math.cos(math.radians(a0 + 90 * i / n)), cy + r * math.sin(math.radians(a0 + 90 * i / n)))
+                for i in range(n + 1)]
+    return out
+
+
+def _stroke(pts: list, t: float, closed: bool = False) -> list:
+    """A line of thickness ``t`` through the points: a disc per point and a quad per piece."""
+    out = [_disc(x, y, t / 2, 12) for x, y in pts]
+    for (ax, ay), (bx, by) in zip(pts, pts[1:] + (pts[:1] if closed else [])):
+        n = math.hypot(bx - ax, by - ay)
+        if n > 1e-6:
+            px, py = -(by - ay) / n * t / 2, (bx - ax) / n * t / 2
+            out.append([(ax + px, ay + py), (bx + px, by + py), (bx - px, by - py), (ax - px, ay - py)])
+    return out
+
+
+def _scaled(polys: list, s: float) -> list:
+    return [[(x * s, y * s) for x, y in p] for p in polys]
+
+
+class _Paint:
+    """A small picture in ``n`` channels of 0..1 (two inks, or red/green/blue), black to start with."""
+
+    def __init__(self, w: int, h: int, n: int) -> None:
+        self.w, self.h, self.n = w, h, n
+        self.ch = [[[0.0] * w for _ in range(h)] for _ in range(n)]
+        self.lo, self.hi = [w] * h, [0] * h      # per row: where anything was painted
+        self.any = [bytearray(w) for _ in range(h)]     # and how much of each pixel, at most
+
+    def steps(self, polys: list, colour: tuple, alpha: float = 1.0, bottom: "tuple | None" = None,
+              clip: "list | None" = None, union: bool = False) -> Any:
+        """Generator: the polygons in ``colour`` (from ``colour`` at the top of their box to ``bottom`` at its foot,
+        if given); ``clip``: coverage rows of another shape to stay inside. Returns the coverage rows."""
+        w, h = self.w, self.h
+        xs, ys = [x for p in polys for x, _ in p], [y for p in polys for _, y in p]
+        y0, y1 = max(0, int(min(ys))), min(h, int(max(ys)) + 1)
+        x0, x1 = max(0, int(min(xs))), min(w, int(max(xs)) + 2)
+        if y1 <= y0 or x1 <= x0:
+            return []
+        left, right = bytes(x0), bytes(w - x1)      # only the shape's own box is worked out
+        moved = [[(x - x0, y - y0) for x, y in p] for p in polys]
+        cov = [left + r + right for r in (yield from _cover(moved, x1 - x0, y1 - y0, 64, union))]
+        cost = 0
+        for y in range(y0, y1):
+            c = cov[y - y0]
+            if clip is not None:
+                c = bytes(map(min, c, clip[y]))
+            a = w - len(c.lstrip(b"\0"))
+            b = len(c.rstrip(b"\0"))
+            if b <= a:
+                continue
+            self.lo[y], self.hi[y] = min(self.lo[y], a), max(self.hi[y], b)
+            k = alpha / 64
+            t = (y - y0) / max(1, y1 - y0 - 1)
+            part = c[a:b]
+            self.any[y][a:b] = bytes(map(max, self.any[y][a:b], part))
+            for i in range(self.n):
+                v = colour[i] if bottom is None else colour[i] + (bottom[i] - colour[i]) * t
+                row = self.ch[i][y]
+                row[a:b] = [p + (v - p) * q * k for p, q in zip(row[a:b], part)]
+            cost += (b - a) * self.n
+            if cost >= 4000:
+                yield cost
+                cost = 0
+        return [bytes(w)] * y0 + cov + [bytes(w)] * (h - y1)
+
+    def fill(self, polys: list, colour: tuple, alpha: float = 1.0, bottom: "tuple | None" = None,
+             union: bool = False) -> None:
+        _now(self.steps(polys, colour, alpha, bottom, None, union))
+
+    def plane(self, i: int) -> list[bytes]:
+        return [bytes([int(v * 255 + 0.5) for v in row]) for row in self.ch[i]]
+
+
+def _turned(rows: list, rot: int) -> list:
+    """Rows of one byte per pixel as they lie on a console turned ``rot`` quarter turns."""
+    if not rot:
+        return rows
+    if rot == 2:
+        return [r[::-1] for r in reversed(rows)]
+    w, bits = len(rows[0]), b"".join(rows)
+    if rot == 1:
+        return [bits[i::w][::-1] for i in range(w)]
+    return [bits[w - 1 - i::w] for i in range(w)]
+
+
+class _Kit:
+    """Coverage and paint -> framebuffer rows for the canvas ``cv`` (any of the client's pixel formats, any
+    rotation). A *block* is opaque, for ``cv.put``. A *sprite* is (width, height, runs) with the black left out; a
+    run is (first byte, last byte, pixels) counted from the sprite's top left corner as it lies in the framebuffer."""
+
+    def __init__(self, cv: "SaverCanvas") -> None:
+        self.cv, self.B = cv, cv.fb.Bpp
+        self.chan: "list | None" = None
+        self.glyphs: dict = {}      # (character, cell size) -> coverage rows
+
+    def _px(self, row: bytes, tables: list) -> bytes:
+        B = self.B
+        px = bytearray(len(row) * B)
+        for k in range(B):
+            px[k::B] = row.translate(tables[k])
+        return bytes(px)
+
+    def table(self, rgb: tuple, full: int = 64) -> list[bytes]:
+        """Coverage 0..``full`` of ``rgb`` over black -> the tables for ``tint`` and ``block``."""
+        pix = [self.cv.colour(tuple(c * i // full for c in rgb)) for i in range(full + 1)]
+        return [bytes(p[k] for p in pix).ljust(256, pix[-1][k:k + 1]) for k in range(self.B)]
+
+    def ramp(self, colours: list) -> list[bytes]:
+        """256 colour numbers spread over a list of (r, g, b) stops."""
+        pix = []
+        for i in range(256):
+            at = i * (len(colours) - 1) / 255
+            n = min(len(colours) - 2, int(at))
+            pix.append(self.cv.colour(_mix(colours[n], colours[n + 1], at - n)))
+        return [bytes(p[k] for p in pix) for k in range(self.B)]
+
+    def inks(self, rgb: tuple, white: tuple) -> list[bytes]:
+        """Colour numbers of a two-ink picture (32 steps of ``rgb``, 8 of ``white``) -> tables."""
+        pix = [self.cv.colour(tuple(min(255, int(c * (i >> 3) / 31 + w * (i & 7) / 7)) for c, w in zip(rgb, white)))
+               for i in range(256)]
+        return [bytes(p[k] for p in pix) for k in range(self.B)]
+
+    def tint(self, rows: list, tables: list, mirror: bool = False) -> tuple:
+        """Rows of colour numbers (0 = nothing there) -> a sprite, so that what is behind shows through."""
+        B, stride, out = self.B, self.cv.fb.stride, []
+        width, height = len(rows[0]), len(rows)
+        if mirror:
+            rows = [r[::-1] for r in rows]
+        for j, r in enumerate(_turned(rows, self.cv.rot)):
+            for m in _RUNS.finditer(r):
+                a, part = m.start(), m.group()
+                out.append((j * stride + a * B, j * stride + (a + len(part)) * B, self._px(part, tables)))
+        return width, height, out
+
+    def block(self, rows: list, tables: list) -> tuple:
+        """Coverage rows -> an opaque block. ``tables``: one set, or a list of sets spread over the rows from top to
+        bottom (a colour that changes down the picture)."""
+        width, height = len(rows[0]), len(rows)
+        if isinstance(tables[0], bytes):
+            return width, height, [self._px(r, tables) for r in _turned(rows, self.cv.rot)]
+        px = [self._px(r, tables[j * len(tables) // height]) for j, r in enumerate(rows)]
+        if not self.cv.rot:
+            return width, height, px
+        # the colour belongs to the upright row: convert first, then turn each byte of a pixel by itself
+        B = self.B
+        planes = [_turned([p[k::B] for p in px], self.cv.rot) for k in range(B)]
+        out = []
+        for parts in zip(*planes):
+            row = bytearray(len(parts[0]) * B)
+            for k in range(B):
+                row[k::B] = parts[k]
+            out.append(bytes(row))
+        return width, height, out
+
+    def _turn_grid(self, grid: list) -> list:
+        """Rows of pixels (each its bytes) -> the rows of the block as it lies in the framebuffer."""
+        rot = self.cv.rot
+        if rot == 1:
+            return [b"".join(col[::-1]) for col in zip(*grid)]
+        if rot == 2:
+            return [b"".join(row[::-1]) for row in grid[::-1]]
+        if rot == 3:
+            return [b"".join(col) for col in zip(*grid)][::-1]
+        return [b"".join(row) for row in grid]
+
+    def shaded(self, w: int, h: int, fn: Callable[[float, float], Any]) -> tuple:
+        """A block from ``fn(x, y)`` -> (r, g, b) of 0..255 at the middle of each pixel: for small blocks whose
+        shading is easier to say per pixel (a tube, a ball)."""
+        colour = self.cv.colour
+        grid = [[colour(tuple(max(0, min(255, int(v))) for v in fn(x + 0.5, y + 0.5))) for x in range(w)]
+                for y in range(h)]
+        return w, h, self._turn_grid(grid)
+
+    def _rgb_rows(self, planes: list) -> list[bytes]:
+        """Red, green and blue rows -> rows of pixels: a table per channel and byte, OR-ed as large numbers."""
+        if self.chan is None:
+            self.chan = [[bytes(self.cv.colour(tuple(v if i == c else 0 for i in range(3)))[k] for v in range(256))
+                          for k in range(self.B)] for c in range(3)]
+        B, num, t, out = self.B, int.from_bytes, self.chan, []
+        for r, g, b in zip(*planes):
+            n = len(r)
+            px = bytearray(n * B)
+            for k in range(B):
+                px[k::B] = (num(r.translate(t[0][k]), "little") | num(g.translate(t[1][k]), "little")
+                            | num(b.translate(t[2][k]), "little")).to_bytes(n, "little")
+            out.append(bytes(px))
+        return out
+
+    def rgb(self, paint: _Paint) -> tuple:
+        """A red/green/blue ``_Paint`` -> a sprite."""
+        B, stride, rot, out = self.B, self.cv.fb.stride, self.cv.rot, []
+        rows = self._rgb_rows([_turned(paint.plane(c), rot) for c in range(3)])
+        for y, cov in enumerate(_turned([bytes(r) for r in paint.any], rot)):
+            for m in _RUNS.finditer(cov):
+                a, e = m.span()
+                out.append((y * stride + a * B, y * stride + e * B, rows[y][a * B:e * B]))
+        return paint.w, paint.h, out
+
+    def opaque(self, paint: _Paint) -> tuple:
+        """A red/green/blue ``_Paint`` -> a block."""
+        return paint.w, paint.h, self._rgb_rows([_turned(paint.plane(c), self.cv.rot) for c in range(3)])
+
+    def letters(self, text: str, size: int) -> Any:
+        """Generator: coverage rows 0..32 of ``text`` in the 5x7 glyphs, a cell ``size`` pixels: rounded, smoothed
+        strokes. Every glyph is worked out once per size and then only joined. Returns (width, height, rows)."""
+        gap, parts = bytes(size), []
+        for ch in text.upper():
+            g = self.glyphs.get((ch, size))
+            if g is None:
+                polys = _text_polys(ch, size)
+                g = self.glyphs[(ch, size)] = (yield from _cover(polys, 5 * size, 7 * size, 32, True)) if polys \
+                    else [bytes(5 * size)] * (7 * size)
+            parts.append(g)
+        return len(parts) * 6 * size - size, 7 * size, [gap.join(rows) for rows in zip(*parts)]
+
+
+def _text_polys(ch: str, s: int, t: float = 0.84, x0: float = 0.0, y0: float = 0.0) -> list:
+    """One glyph in cells of ``s`` pixels: every lit cell a disc, neighbours joined by a bar (diagonal ones only where
+    no corner cell joins them already). To be covered as a union."""
+    g = bytes.fromhex(_SAVER_FONT.get(ch, _SAVER_FONT[" "]))
+    lit = {(x, y) for y in range(7) for x in range(5) if g[y] >> (4 - x) & 1}
+    polys, sides = [], 24 if s > 20 else 16 if s > 3 else 8
+    for x, y in sorted(lit):
+        cx, cy = x0 + (x + 0.5) * s, y0 + (y + 0.5) * s
+        polys.append(_disc(cx, cy, t * s / 2, sides))
+        if {(x + 1, y), (x, y + 1), (x + 1, y + 1)} <= lit:     # a full square of four: no hole in its middle
+            polys.append([(cx, cy), (cx + s, cy), (cx + s, cy + s), (cx, cy + s)])
+        for dx, dy in ((1, 0), (0, 1), (1, 1), (-1, 1)):
+            if (x + dx, y + dy) not in lit or (dx and dy and ((x + dx, y) in lit or (x, y + dy) in lit)):
+                continue
+            px, py = -dy * t * s / 2, dx * t * s / 2
+            if dx and dy:
+                px, py = px * 0.7071, py * 0.7071
+            ex, ey = cx + dx * s, cy + dy * s
+            polys.append([(cx + px, cy + py), (ex + px, ey + py), (ex - px, ey - py), (cx - px, cy - py)])
+    return polys
+
+
+class _Prep:
+    """What a saver prepares once, spread over its frames: ``get`` returns a finished piece or queues the generator
+    that makes it, ``run`` (once a frame) works on the queue for ``BUDGET`` units of the costs they yield (a few
+    milliseconds on a PC). A job returns (piece, its bytes); the pieces used longest ago are forgotten above
+    ``limit`` bytes."""
+
+    BUDGET = 48000
+
+    def __init__(self, limit: int) -> None:
+        self.limit, self.size = limit, 0
+        self.held: dict = {}
+        self.jobs: dict = {}
+
+    def get(self, key: Any, job: "Callable[[], Any] | None" = None) -> Any:
+        got = self.held.pop(key, None)
+        if got is not None:
+            self.held[key] = got      # the most recently used last
+            return got[0]
+        if job is not None and key not in self.jobs:
+            self.jobs[key] = job()
+        return None
+
+    def put(self, key: Any, piece: Any, size: int) -> Any:
+        old = self.held.pop(key, None)
+        self.size += size - (old[1] if old else 0)
+        self.held[key] = (piece, size)
+        while self.size > self.limit and len(self.held) > 1:
+            self.size -= self.held.pop(next(iter(self.held)))[1]
+        return piece
+
+    def run(self) -> None:
+        left = self.BUDGET
+        while self.jobs and left > 0:
+            key, job = next(iter(self.jobs.items()))
+            try:
+                left -= next(job)
+            except StopIteration as done:
+                del self.jobs[key]
+                self.put(key, *done.value)
+
+
+def _size(sprite: tuple) -> int:
+    return sum(len(r[2]) for r in sprite[2])
+
+
+class _Stage:
+    """Moving sprites over each other, put together behind the screen. An object is a list: [sprite or None, x, y
+    (upright), then what is shown: sprite, x, y as in the framebuffer, and the bands it lies in]. ``frame`` erases
+    where something was, draws what moved or was touched, back to front, and copies only those boxes."""
+
+    def __init__(self, cv: "SaverCanvas", top: int, bottom: int) -> None:
+        fb = cv.fb
+        self.cv, self.mm, self.stride, self.B = cv, fb.mm, fb.stride, fb.Bpp
+        x, y, w, h = cv._turn(0, top, cv.w, bottom - top)
+        self.x0, self.y0, self.x1, self.y1 = max(0, x), max(0, y), min(fb.w, x + w), min(fb.h, y + h)
+        self.zero = memoryview(bytes(fb.stride))
+        self.bands = (fb.h >> 6) + 1
+        self.back = bytearray(len(fb.mm))
+        self.bv = memoryview(self.back)
+
+    @staticmethod
+    def obj() -> list:
+        return [None, 0, 0, None, 0, 0, None]
+
+    def frame(self, objs: list, gone: Any = ()) -> None:
+        back, bv, mm, stride, B = self.back, self.bv, self.mm, self.stride, self.B
+        left, top, right, bot, origin = self.x0, self.y0, self.x1, self.y1, self.cv.origin
+        zero, mask, show, turn, rot = self.zero, [0] * self.bands, [], self.cv._turn, self.cv.rot
+        pairs, at, moved = [], [], set()      # pairs: (the box it was in, the box it is in now), either may be missing
+        for o in gone:
+            if o[3] is not None:
+                w, h = turn(0, 0, o[3][0], o[3][1])[2:] if rot else o[3][:2]
+                pairs.append(((o[4], o[5], o[4] + w, o[5] + h), None))
+                o[3] = None
+        for o in objs:
+            spr, x, y, was = o[0], o[1], o[2], o[3]
+            w = h = 0
+            if spr is not None:
+                w, h = spr[0], spr[1]
+                if rot:
+                    x, y, w, h = turn(x, y, w, h)
+            at.append((x, y, w, h))
+            if spr is was and (spr is None or (x == o[4] and y == o[5])):
+                continue
+            moved.add(id(o))
+            old = None
+            if was is not None:
+                ow, oh = turn(0, 0, was[0], was[1])[2:] if rot else was[:2]
+                old = (o[4], o[5], o[4] + ow, o[5] + oh)
+            pairs.append((old, (x, y, x + w, y + h) if spr is not None else None))
+        for old, new in pairs:
+            boxes = []
+            for k, box in enumerate((old, new)):
+                if box is None:
+                    continue
+                x0, y0, x1, y1 = box
+                x0, y0, x1, y1 = max(x0, left), max(y0, top), min(x1, right), min(y1, bot)
+                if x0 >= x1 or y0 >= y1:
+                    continue
+                if k == 0:      # black where it was
+                    m = (x1 - x0) * B
+                    z, a = zero[:m], origin + y0 * stride + x0 * B
+                    for _ in range(y1 - y0):
+                        back[a:a + m] = z
+                        a += stride
+                boxes.append((x0, y0, x1, y1))
+            if len(boxes) == 2:
+                (x0, y0, x1, y1), (p0, q0, p1, q1) = boxes
+                if p0 < x1 and x0 < p1 and q0 < y1 and y0 < q1:     # they touch: one box to copy
+                    boxes = [(min(x0, p0), min(y0, q0), max(x1, p1), max(y1, q1))]
+            for x0, y0, x1, y1 in boxes:
+                show.append((x0, y0, x1, y1))
+                m = (1 << (((x1 - 1) >> 6) + 1)) - (1 << (x0 >> 6))
+                for b in range(y0 >> 6, ((y1 - 1) >> 6) + 1):
+                    mask[b] |= m
+        for o, (x, y, w, h) in zip(objs, at):
+            spr = o[0]
+            if id(o) not in moved:      # still: drawn again only where something was erased or drawn under it
+                if spr is None:
+                    continue
+                b0, b1, m = o[6]
+                for b in range(b0, b1):
+                    if mask[b] & m:
+                        break
+                else:
+                    continue
+                for b in range(b0, b1):     # and what lies over it has to follow
+                    mask[b] |= m
+            elif spr is None:
+                o[3] = None
+                continue
+            base = origin + y * stride + x * B
+            if x >= left and x + w <= right and y >= top and y + h <= bot:
+                for a, e, row in spr[2]:
+                    back[base + a:base + e] = row
+            else:       # over an edge: row by row, cut
+                for a, e, row in spr[2]:
+                    j = a // stride
+                    if not top <= y + j < bot:
+                        continue
+                    a, e = x * B + a - j * stride, x * B + e - j * stride      # bytes within the line
+                    ca, ce = max(a, left * B), min(e, right * B)
+                    if ce <= ca:
+                        continue
+                    line = origin + (y + j) * stride
+                    back[line + ca:line + ce] = row[ca - a:ce - a]
+            if o[3] is not spr or o[4] != x or o[5] != y:
+                x0, y0, x1, y1 = max(left, x), max(top, y), min(right, x + w), min(bot, y + h)
+                o[6] = ((y0 >> 6, ((y1 - 1) >> 6) + 1, (1 << (((x1 - 1) >> 6) + 1)) - (1 << (x0 >> 6)))
+                        if x1 > x0 and y1 > y0 else (0, 0, 0))
+                o[3], o[4], o[5] = spr, x, y
+        for x0, y0, x1, y1 in show:
+            a, m = origin + y0 * stride + x0 * B, (x1 - x0) * B
+            for _ in range(y1 - y0):
+                mm[a:a + m] = bv[a:a + m]
+                a += stride
+
+
+class _Lines:
+    """Smooth lines: for every framebuffer row a line crosses, one run of pixels (already mixed over black). Steep
+    lines take the run from a small table (by slope and by eighth of a pixel); flat lines cut their long soft edges
+    out of one 64 kB ramp with a stepped slice, so no pixel is worked out in Python."""
+
+    def __init__(self, cv: "SaverCanvas", kit: _Kit, top: int, bottom: int) -> None:
+        self.cv, self.kit, self.B, self.stride, self.top = cv, kit, cv.fb.Bpp, cv.fb.stride, top
+        x, y, w, h = cv._turn(0, top, cv.w, bottom - top)
+        self.x0, self.y0, self.x1, self.y1 = max(0, x), max(0, y), min(cv.fb.w, x + w), min(cv.fb.h, y + h)
+        self.up = bytes(i >> 8 for i in range(65536))
+        self.down = self.up[::-1]
+        self.steep: dict = {}
+
+    def shade(self, rgb: tuple) -> list[bytes]:
+        return self.kit.table(rgb, 255)
+
+    def _steep(self, q: int, t: float, tab: list) -> tuple:
+        g = q / 16
+        wd, r = t * math.sqrt(1 + g * g), max(g, 1e-3)
+        n = int(1 + wd + r) + 1
+
+        def area(z: float) -> float:       # the rising edge, summed up to z
+            return 0.0 if z <= 0 else z * z / (2 * r) if z < r else z - r / 2
+        out = []
+        for ph in range(8):
+            f = (ph + 0.5) / 8
+            out.append(self.kit._px(bytes(max(0, min(255, int(255 * (area(i + 1 - f) - area(i - f)
+                                                                     - area(i + 1 - f - wd) + area(i - f - wd)) + 0.5)))
+                                          for i in range(n)), tab))
+        return n, wd + r, out
+
+    def line(self, out: list, x0: float, y0: float, x1: float, y1: float, t: float, tab: list) -> None:
+        """Adds (first byte, last byte, pixels) per row for the line (x0, y0)-(x1, y1), ``t`` thick; the points are
+        upright, y counted from the top of the saver's area."""
+        x0, y0 = self.cv.point(x0, y0 + self.top)
+        x1, y1 = self.cv.point(x1, y1 + self.top)
+        B, stride, origin = self.B, self.stride, self.cv.origin
+        left_, right, top, bottom = self.x0, self.x1, self.y0, self.y1
+        dx, dy = x1 - x0, y1 - y0
+        if abs(dy) >= abs(dx):
+            if dy < 0:
+                x0, y0, x1, y1, dy = x1, y1, x0, y0, -dy
+            if dy < 0.5:
+                return
+            g = (x1 - x0) / dy
+            key = (int(abs(g) * 16 + 0.5), t, id(tab))
+            prof = self.steep.get(key)
+            if prof is None:
+                prof = self.steep[key] = self._steep(key[0], t, tab)
+            n, span, runs = prof
+            ya, yb = max(top, int(y0 + 0.5)), min(bottom, int(y1 + 0.5))
+            left = x0 + (ya + 0.5 - y0) * g - span / 2 + 4096.0
+            base = origin + ya * stride - 4096 * B
+            lo, hi = left_ + 4096, right - n + 4096
+            for _ in range(ya, yb):
+                i = int(left)
+                if lo <= i <= hi:
+                    a = base + i * B
+                    out.append((a, a + n * B, runs[int((left - i) * 8)]))
+                left += g
+                base += stride
+            return
+        if dx < 0:
+            x0, y0, x1, y1 = x1, y1, x0, y0
+        g = (y1 - y0) / (x1 - x0)
+        wv = t * math.sqrt(1 + g * g)
+        xa, xb = max(left_, int(x0 + 0.5)), min(right, int(x1 + 0.5))
+        if xb <= xa:
+            return
+        ya = max(top, math.floor(min(y0, y1) - wv / 2))
+        yb = min(bottom, math.floor(max(y0, y1) + wv / 2) + 1)
+        if abs(g) < 1e-4:       # level: every row one colour
+            for y in range(ya, yb):
+                c = min(y + 1, y0 + wv / 2) - max(y, y0 - wv / 2)
+                if c > 0.02:
+                    a = origin + y * stride + xa * B
+                    out.append((a, a + (xb - xa) * B, self.kit._px(bytes((min(255, int(c * 255)),)), tab) * (xb - xa)))
+            return
+        length = 1 / abs(g)                 # pixels over which an edge crosses one row
+        step = max(1, int(65536 * abs(g)))
+        up, down = self.up, self.down
+        # where a row's run begins: the lower edge of the line reaches the row (it rises to the right or falls)
+        first = (lambda y: x0 + (y - wv / 2 - y0) / g) if g > 0 else (lambda y: x0 + (y + 1 + wv / 2 - y0) / g)
+        if abs(g) >= 0.02:      # the same run in every row, for four places within a pixel
+            flat = wv * length
+            runs = []
+            for ph in range(4):
+                f = (ph + 0.5) / 4
+                head = b"\0" if f > 0.5 else b""
+                rise = up[int((0.5 - f + len(head)) * step)::step]
+                j = math.ceil(flat + f - 0.5)
+                fall = down[int((j + 0.5 - f - flat) * step)::step]
+                idx = head + rise + b"\xff" * max(0, j - len(head) - len(rise)) + fall
+                runs.append((len(idx), memoryview(self.kit._px(idx, tab))))
+            for y in range(ya, yb):
+                xs = first(y) + 4096.0
+                i = int(xs)
+                n, run = runs[int((xs - i) * 4)]
+                i -= 4096
+                a, e = i, i + n
+                if a < xa or e > xb:
+                    ca, ce = max(a, xa), min(e, xb)
+                    if ce <= ca:
+                        continue
+                    run, a, e = run[(ca - a) * B:(ce - a) * B], ca, ce
+                base = origin + y * stride
+                out.append((base + a * B, base + e * B, run))
+            return
+        for y in range(ya, yb):     # nearly level: few rows, each built for itself
+            xs = first(y)
+            parts = []
+            a = max(xa, math.ceil(xs - 0.5))                  # the edge rises from xs to xs + length
+            e = min(xb, math.ceil(xs + length - 0.5))
+            start = a
+            if e > a:
+                parts.append(up[int((a + 0.5 - xs) * step)::step][:e - a])
+            else:
+                e = a
+            f = min(xb, math.ceil(xs + wv * length - 0.5))    # full to here, then it falls
+            if f > e:
+                parts.append(b"\xff" * (f - e))
+                e = f
+            f = min(xb, math.ceil(xs + (wv + 1) * length - 0.5))
+            if f > e:
+                parts.append(down[int((e + 0.5 - xs - wv * length) * step)::step][:f - e])
+                e = start + sum(map(len, parts))
+            if e > start:
+                base = origin + y * stride
+                out.append((base + start * B, base + e * B, self.kit._px(b"".join(parts), tab)))
+
 
 
 class SaverCanvas:
@@ -2849,19 +3474,7 @@ class SaverCanvas:
         self.fb, self.rot = fb, rotate
         self.w, self.h = (fb.h, fb.w) if rotate in (1, 3) else (fb.w, fb.h)
         self.black = self.colour((0, 0, 0))
-        self.back: "bytearray | None" = None      # the picture being put together, see begin()
-        self.spans: dict[int, list[int]] = {}     # framebuffer line -> first and last byte filled since begin()
-
-    def begin(self, back: bytearray) -> None:
-        """Until ``present`` fills go to ``back`` (as large as the framebuffer), so nothing half drawn is seen."""
-        self.back, self.spans = back, {}
-
-    def present(self) -> None:
-        """Copy what was filled since ``begin``: per line from the first to the last byte touched."""
-        back, mm, self.back = self.back, self.fb.mm, None
-        if back is not None:
-            for line, (a, b) in self.spans.items():
-                mm[a:b] = back[a:b]
+        self.origin = fb.yoff * fb.stride + fb.xoff * fb.Bpp      # where the visible screen begins in the mapping
 
     def colour(self, rgb: tuple) -> bytes:
         ro, rl, go, gl, bo, bl = self.fb.rgb
@@ -2891,40 +3504,22 @@ class SaverCanvas:
         mm, stride, row = fb.mm, fb.stride, pix * w
         n = len(row)
         base = (y + fb.yoff) * stride + (x + fb.xoff) * fb.Bpp
-        if self.back is not None:
-            back, spans = self.back, self.spans
-            for line in range(y, y + h):
-                back[base:base + n] = row
-                s = spans.get(line)
-                if s is None:
-                    spans[line] = [base, base + n]
-                else:
-                    if base < s[0]:
-                        s[0] = base
-                    if base + n > s[1]:
-                        s[1] = base + n
-                base += stride
-            return
         for _ in range(h):
             mm[base:base + n] = row
             base += stride
 
     def block(self, w: int, h: int, bits: bytes, colours: list[bytes]) -> tuple[int, int, list[bytes]]:
         """A bitmap of colour numbers, converted (and turned) once: (width, height, the framebuffer rows)."""
-        if self.rot == 1:
-            turned = b"".join(bits[i::w][::-1] for i in range(w))
-        elif self.rot == 2:
-            turned = bits[::-1]
-        elif self.rot == 3:
-            turned = b"".join(bits[w - 1 - i::w] for i in range(w))
-        else:
-            turned = bits
+        rows = _turned([bits[i:i + w] for i in range(0, len(bits), w)], self.rot)
         B = self.fb.Bpp
-        px = bytearray(len(turned) * B)
-        for k in range(B):
-            px[k::B] = turned.translate(bytes(c[k] for c in colours).ljust(256, b"\0"))
-        n = (h if self.rot in (1, 3) else w) * B
-        return w, h, [bytes(px[i:i + n]) for i in range(0, len(px), n)]
+        tables = [bytes(c[k] for c in colours).ljust(256, b"\0") for k in range(B)]
+        out = []
+        for r in rows:
+            px = bytearray(len(r) * B)
+            for k in range(B):
+                px[k::B] = r.translate(tables[k])
+            out.append(bytes(px))
+        return w, h, out
 
     def picture(self, rows: list[bytes], s: int, y: int, h: int, tables: list[bytes],
                 old: "list[bytes] | None" = None) -> list[bytes]:
@@ -2977,6 +3572,40 @@ class SaverCanvas:
             mm[base:base + len(row)] = row
             base += stride
 
+    def point(self, x: float, y: float) -> tuple[float, float]:
+        """An upright point as it lies in the framebuffer."""
+        if self.rot == 1:
+            return self.h - y, x
+        if self.rot == 2:
+            return self.w - x, self.h - y
+        if self.rot == 3:
+            return y, self.w - x
+        return x, y
+
+    def bar(self, x: int, y: int, h: int, columns: list[bytes]) -> None:
+        """An upright bar from ``y`` down ``h`` rows whose columns have these pixels, one after the other from ``x``
+        (cut at the right edge)."""
+        columns = columns[:max(0, self.w - x)]
+        if y < 0:
+            h, y = h + y, 0
+        h = min(h, self.h - y)
+        if h <= 0 or not columns:
+            return
+        fx, fy, fw, _fh = self._turn(x, y, len(columns), h)
+        fb = self.fb
+        mm, stride = fb.mm, fb.stride
+        base = (fy + fb.yoff) * stride + (fx + fb.xoff) * fb.Bpp
+        if self.rot in (1, 3):      # it lies on its side: every row of it one colour
+            for pix in columns if self.rot == 1 else columns[::-1]:
+                row = pix * fw
+                mm[base:base + len(row)] = row
+                base += stride
+            return
+        row = b"".join(columns if not self.rot else columns[::-1])
+        for _ in range(h):
+            mm[base:base + len(row)] = row
+            base += stride
+
 
 class Sprite:
     """One opaque bitmap that moves: only the strips it left are erased, so it does not flicker."""
@@ -3000,8 +3629,8 @@ class Sprite:
 
 
 class PixelSaver:
-    """One animation in the rows ``top`` to ``bottom`` of the screen. ``shapes`` gives the rectangles of the state
-    ``dt`` seconds later; ``draw`` erases those that went away and paints the rest."""
+    """One animation in the rows ``top`` to ``bottom`` of the screen: ``draw`` moves it on and brings the screen up to
+    date. Pictures are prepared with ``kit``, spread over frames where that takes long (``prep``)."""
 
     def __init__(self, cv: SaverCanvas, p: dict[str, Any], top: int, bottom: int) -> None:
         self.cv, self.top, self.bottom = cv, top, max(bottom, top + 8)
@@ -3009,7 +3638,8 @@ class PixelSaver:
         self.u = max(1, min(cv.w, cv.h) // 360)     # the unit: 3 pixels on a full HD screen
         self.rng = random.Random(p["seed"])
         self.p = p
-        self.old: list = []
+        self.kit = _Kit(cv)
+        self.prep = _Prep(max(8 << 20, 2 * cv.fb.stride * cv.fb.h))     # bytes of prepared pictures kept
         self.start()
 
     def rgb(self, slot: int) -> tuple:
@@ -3022,66 +3652,129 @@ class PixelSaver:
         """The screen was cleared: nothing of ours is on it."""
         self.old = []
 
-    def shapes(self, dt: float) -> list:
-        return []
-
-    def clip(self, rects: list) -> list:
-        """(x, y, w, h, pix) with y counted from ``top``: cut to the area, in screen rows."""
-        out, h_, w_, top = [], self.h, self.w, self.top
-        for x, y, w, h, pix in rects:
-            if x < 0 or y < 0 or x + w > w_ or y + h > h_:
-                w, x = (w + x, 0) if x < 0 else (w, x)
-                h, y = (h + y, 0) if y < 0 else (h, y)
-                w, h = min(w, w_ - x), min(h, h_ - y)
-                if w <= 0 or h <= 0:
-                    continue
-            out.append((x, y + top, w, h, pix))
-        return out
-
     def draw(self, dt: float) -> None:
-        new = self.clip(self.shapes(dt))
-        fill, black = self.cv.fill, self.cv.black
-        keep = {r[:4] for r in new}
-        for r in self.old:
-            if r[:4] not in keep:
-                fill(r[0], r[1], r[2], r[3], black)
-        for r in new:
-            fill(*r)
-        self.old = new
+        """Draw the state ``dt`` seconds later."""
 
 
 class StarfieldSaver(PixelSaver):
+    """Stars as round points with a smooth streak that thins and dims towards its tail. A star always flies along the
+    same ray, so its streak is one of a set of small prepared sprites (64 directions, 18 lengths, 6 depths, made when
+    first needed, a few per frame at most); a frame only looks one up and puts them together behind the screen."""
+
+    LENGTHS = (0, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 100)
+
+    PER_FRAME = 6       # new sprites made in one frame at most; until then the star shows a shorter one
     def start(self) -> None:
         white, dim = self.rgb(15), self.rgb(8)
-        self.shades = [self.cv.colour(_mix(dim, white, i / 5)) for i in range(6)]
+        self.tabs = [self.kit.table(_mix(dim, white, i / 5), 255) for i in range(6)]
+        self.bucket = bytes(max(i for i, n in enumerate(self.LENGTHS) if n <= v) for v in range(128))
+        self.zero = memoryview(bytes(self.cv.fb.stride))
+        self.zeros: dict = {}       # length -> that many blank bytes, one slice for all sprites
+        self.prep.limit = max(self.prep.limit, 16 << 20)     # a full HD screen uses some 4500 streaks, about 12 MB
         n = max(20, min(500, self.w * self.h // 4000))
         self.stars = [self._new(True) for _ in range(n)]
+        self.invalidate()
 
-    def _new(self, anywhere: bool = False) -> list[float]:
+    def _new(self, anywhere: bool = False) -> list:
         r = self.rng.random
-        return [r() * 2 - 1, r() * 2 - 1, 0.08 + r() * 0.92 if anywhere else 1.0]
+        x, y, z = r() * 2 - 1, r() * 2 - 1, 0.08 + r() * 0.92 if anywhere else 1.0
+        ex, ey = x * self.w / 4, y * self.h / 4       # where it is on the screen at z = 1, from the middle
+        return [x, y, z, int(math.atan2(ey, ex) * 64 / 6.2832 + 0.5) % 64, math.hypot(ex, ey)]
 
-    def shapes(self, dt: float) -> list:
-        out: list = []
-        cx, cy, u = self.w / 2, self.h / 2, self.u
+    def invalidate(self) -> None:
+        self.shown: list = [None] * len(self.stars)
+        self.back = bytearray(len(self.cv.fb.mm))
+
+    def sprite(self, key: tuple) -> tuple:
+        """(runs with their blanks, width, height, the star's pixel in them)."""
+        ai, lb, shade = key
+        t = 1.2 + (shade + 0.5) / 6 * self.u
+        n = self.LENGTHS[lb]
+        a = ai * 6.2832 / 64
+        dx, dy = math.cos(a), math.sin(a)
+        pad = int(t) + 2
+        w, h = int(abs(dx) * n) + 2 * pad + 1, int(abs(dy) * n) + 2 * pad + 1
+        hx = pad + 0.5 + (abs(dx) * n if dx > 0 else 0)       # the head, the far end of the ray
+        hy = pad + 0.5 + (abs(dy) * n if dy > 0 else 0)
+        p = _Paint(w, h, 1)
+        if n:
+            tx, ty, mx, my = hx - dx * n, hy - dy * n, hx - dx * n * 0.45, hy - dy * n * 0.45
+            px, py = -dy * t / 2, dx * t / 2
+            p.fill([[(tx + px * 0.3, ty + py * 0.3), (mx + px * 0.75, my + py * 0.75),
+                     (mx - px * 0.75, my - py * 0.75), (tx - px * 0.3, ty - py * 0.3)]], (0.55,))
+            p.fill([[(mx + px * 0.75, my + py * 0.75), (hx + px, hy + py), (hx - px, hy - py),
+                     (mx - px * 0.75, my - py * 0.75)]], (0.9,))
+        p.fill([_disc(hx, hy, t / 2 + 0.35, 12)], (1.0,))
+        runs = self.kit.tint(p.plane(0), self.tabs[shade])[2]
+        zeros, zero = self.zeros, self.zero
+        return [(a, e, run, zeros.get(e - a) or zeros.setdefault(e - a, zero[:e - a])) for a, e, run in runs], w, h, \
+            int(hx), int(hy)
+
+    def _made(self, key: tuple) -> tuple:
+        spr = self.sprite(key)
+        # the pixels and what Python keeps of every run besides
+        return self.prep.put(key, spr, sum(len(r[2]) + 170 for r in spr[0]))
+
+    def draw(self, dt: float) -> None:
+        cv, w, h = self.cv, self.w, self.h
+        cx, cy = w / 2, h / 2
+        stride, B, top, origin, turn = cv.fb.stride, cv.fb.Bpp, self.top, cv.origin, cv._turn
+        get, bucket, budget = self.prep.get, self.bucket, self.PER_FRAME
+        margin = int(1.2 + self.u) + 3      # no sprite reaches further than this past its star
+        now: list = []
         for i, s in enumerate(self.stars):
-            x, y, z = s
+            x, y, z, ai, far = s
             z -= dt * (0.12 + (1 - z) * 0.18)
-            px, py = int(cx + x / z * cx / 2) if z > 0.05 else -1, int(cy + y / z * cy / 2) if z > 0.05 else -1
-            if not (0 <= px < self.w and 0 <= py < self.h):     # gone: a new one, far away
+            px, py = (int(cx + x / z * cx / 2), int(cy + y / z * cy / 2)) if z > 0.05 else (-1, -1)
+            if not (0 <= px < w and 0 <= py < h):      # gone: a new one, far away
                 self.stars[i] = s = self._new()
-                x, y, z = s
+                x, y, z, ai, far = s
                 px, py = int(cx + x / z * cx / 2), int(cy + y / z * cy / 2)
             s[2] = z
             near = 1 - z
-            pix = self.shades[min(5, int(near * 6))]
-            tail = z + 0.02 + near * 0.02     # the streak: where the star was a moment ago
-            qx, qy = int(cx + x / tail * cx / 2), int(cy + y / tail * cy / 2)
-            t = 1 + int(near * (u - 0.01))
-            if abs(px - qx) + abs(py - qy) > t:
-                _line(out, qx, qy, px, py, t, pix)
-            out.append((px, py, t + 1 if near > 0.7 else t, t + 1 if near > 0.7 else t, pix))
-        return out
+            shade = min(5, int(near * 6))
+            lb = bucket[min(127, int(far * (1 / z - 1 / (z + 0.02 + near * 0.02))))]     # where it was a moment ago
+            key = (ai if lb else 0, lb, shade)
+            spr = get(key)
+            while spr is None:
+                if budget:
+                    budget -= 1
+                    spr = self._made(key)
+                else:       # no time left in this frame: a shorter one that is there, at worst the point
+                    lb -= 1
+                    key = (ai if lb > 0 else 0, max(0, lb), shade)
+                    spr = get(key)
+                    if spr is None and lb <= 0:
+                        spr = self._made(key)
+            if margin <= px < w - margin and margin <= py < h - margin:
+                sx, sy = px - spr[3], py + top - spr[4]
+                if cv.rot:
+                    sx, sy = turn(sx, sy, spr[1], spr[2])[:2]
+                now.append((key, origin + sy * stride + sx * B, spr))
+            else:
+                now.append(None)
+        back, mm = self.back, cv.fb.mm
+        bv = memoryview(back)
+        moved = []
+        for was, new in zip(self.shown, now):
+            if was is not None:
+                base = was[1]
+                for a, e, _, z0 in was[2][0]:
+                    back[base + a:base + e] = z0
+            if (was and was[:2]) != (new and new[:2]):
+                moved.append((was, new))
+        for new in now:
+            if new is not None:
+                base = new[1]
+                for a, e, run, _ in new[2][0]:
+                    back[base + a:base + e] = run
+        for was, new in moved:
+            for star in (was, new):
+                if star is not None:
+                    base = star[1]
+                    for a, e, _, _ in star[2][0]:
+                        mm[base + a:base + e] = bv[base + a:base + e]
+        self.shown = now
 
 
 def _solids() -> list[tuple[list, list]]:
@@ -3115,53 +3808,56 @@ def _faces(verts: list, edges: list) -> list[list[int]]:
     return out
 
 
-def _polygon(out: list, pts: list, step: int, pix: bytes) -> None:
-    """A filled convex polygon as rows ``step`` high."""
-    ys = [p[1] for p in pts]
-    for y in range(min(ys), max(ys), step):
-        mid = y + step / 2
-        xs = [ax + (bx - ax) * (mid - ay) / (by - ay)
-              for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]) if (ay <= mid) != (by <= mid)]
-        if xs:
-            a = int(min(xs))
-            out.append((a, y, int(max(xs)) - a + 1, step, pix))
-
-
-class _Composed(PixelSaver):
-    """Shapes that overlap or are large: erasing and painting them on the screen shows as flicker, so a frame is put
-    together in memory and only the finished lines are copied."""
-
-    def invalidate(self) -> None:
-        super().invalidate()
-        self.back = bytearray(len(self.cv.fb.mm))
-
-    def draw(self, dt: float) -> None:
-        self.cv.begin(self.back)
-        try:
-            super().draw(dt)
-        finally:
-            self.cv.present()
-
-
-class WireframeSaver(_Composed):
+class WireframeSaver(PixelSaver):
     """A turning solid: slow, long lines. The three solids come as wire frames, then with filled, shaded faces."""
 
     EVERY = 20.0    # seconds a solid stays
     PACE = 3.0      # about 4 s for a turn at normal speed
 
     def start(self) -> None:
-        self.invalidate()
         self.t = self.rng.random() * 6.0
         self.age, self.n = 0.0, self.rng.randrange(3)
         self.turns = 0      # solids shown so far
         self.solids = _solids()
         self.faces = [_faces(*solid) for solid in self.solids]
-        self.fills = [[self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.12 + 0.09 * i)) for i in range(6)]
-                      for c in (14, 10, 13, 11, 12)]
-        self.shades = [[self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.3 + 0.14 * i)) for i in range(6)]
-                       for c in (14, 10, 13, 11, 12)]
+        self.lines = _Lines(self.cv, self.kit, self.top, self.bottom)
+        self.fills = [[memoryview(self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.12 + 0.09 * i)) * self.cv.fb.w)
+                       for i in range(6)] for c in (14, 10, 13, 11, 12)]
+        self.tabs = [[self.lines.shade(_mix((0, 0, 0), self.rgb(c), 0.3 + 0.14 * i)) for i in range(6)]
+                     for c in (14, 10, 13, 11, 12)]
+        self.invalidate()
 
-    def shapes(self, dt: float) -> list:
+    def invalidate(self) -> None:
+        self.back = bytearray(len(self.cv.fb.mm))
+        self.shown: list = []       # the runs on the screen
+        self.spans: dict = {}       # framebuffer line -> first and last byte of them
+
+    def face(self, out: list, pts: list, solid: memoryview) -> None:
+        """A filled convex face, one run per row (its edges are drawn over it, smoothed)."""
+        cv, lines = self.cv, self.lines
+        stride, B, origin = cv.fb.stride, cv.fb.Bpp, cv.origin
+        first: dict = {}
+        for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+            if ay == by:
+                continue
+            if ay > by:
+                ax, ay, bx, by = bx, by, ax, ay
+            ya, yb = max(lines.y0, math.ceil(ay - 0.5)), min(lines.y1, math.ceil(by - 0.5))
+            m = (bx - ax) / (by - ay)
+            x = ax + (ya + 0.5 - ay) * m
+            for y in range(ya, yb):
+                other = first.pop(y, None)
+                if other is None:
+                    first[y] = x
+                else:
+                    a, e = (other, x) if other < x else (x, other)
+                    a, e = max(lines.x0, int(a)), min(lines.x1, int(e) + 1)
+                    if e > a:
+                        base = origin + y * stride
+                        out.append((base + a * B, base + e * B, solid[:(e - a) * B]))
+                x += m
+
+    def draw(self, dt: float) -> None:
         self.t += dt * self.PACE
         self.age += dt
         if self.age >= self.EVERY:
@@ -3176,27 +3872,59 @@ class WireframeSaver(_Composed):
             x, z = x * ca + z * sa, z * ca - x * sa
             y, z = y * cb - z * sb, z * cb + y * sb
             k = size * 3 / (3 + z)
-            pts.append((int(cx + x * k), int(self.h / 2 + y * k), z))
+            pts.append((cx + x * k, self.h / 2 + y * k, z))
             turned.append((x, y, z))
         out: list = []
         filled = (self.turns // 3) % 2 == 1
         if filled:      # filled: only the sides that face us, and their edges
             seen: set = set()
             fills = self.fills[self.n % len(self.fills)]
+            screen = [self.cv.point(p[0], p[1] + self.top) for p in pts]
             for face in self.faces[self.n % 3]:
                 mx, my, mz = (sum(turned[i][a] for i in face) / len(face) for a in range(3))
                 r2 = mx * mx + my * my + mz * mz
                 if r2 + 3 * mz >= 0:    # turned away from the eye at z = -3
                     continue
-                _polygon(out, [pts[i][:2] for i in face], self.u, fills[min(5, int(-mz / r2 ** 0.5 * 6))])
+                self.face(out, [screen[i] for i in face], fills[min(5, int(-mz / r2 ** 0.5 * 6))])
                 seen.update(frozenset(e) for e in zip(face, face[1:] + face[:1]))
             edges = [e for e in edges if frozenset(e) in seen]
-        shades = self.shades[self.n % len(self.shades)]
+        tabs, line, u = self.tabs[self.n % len(self.tabs)], self.lines.line, self.u
         for i, j in sorted(edges, key=lambda e: -(pts[e[0]][2] + pts[e[1]][2])):
             p, q = pts[i], pts[j]
             near = max(4 if filled else 0, min(5, int((1 - (p[2] + q[2]) / 2) * 3)))     # brighter than the faces
-            _line(out, p[0], p[1], q[0], q[1], self.u if near > 2 else max(1, self.u - 1), shades[near])
-        return out
+            line(out, p[0], p[1], q[0], q[1], u * (1.0 if near > 2 else 0.7), tabs[near])
+        self.present(out)
+
+    def present(self, out: list) -> None:
+        """Put the frame together behind the screen; then every line of the screen is written once."""
+        back, mm, stride = self.back, self.cv.fb.mm, self.cv.fb.stride
+        zero = memoryview(bytes(stride))
+        for a, e, _ in self.shown:
+            back[a:e] = zero[:e - a]
+        spans: dict = {}
+        get = spans.get
+        for a, e, run in out:
+            back[a:e] = run
+            y = a // stride
+            s = get(y)
+            if s is None:
+                spans[y] = [a, e]
+            else:
+                if a < s[0]:
+                    s[0] = a
+                if e > s[1]:
+                    s[1] = e
+        was = self.spans
+        bv = memoryview(back)
+        for y, (a, e) in spans.items():
+            s = was.get(y)
+            if s is not None:
+                a, e = min(a, s[0]), max(e, s[1])
+            mm[a:e] = bv[a:e]
+        for y, (a, e) in was.items():
+            if y not in spans:
+                mm[a:e] = bv[a:e]
+        self.shown, self.spans = out, spans
 
 
 class RainSaver(PixelSaver):
@@ -3209,9 +3937,9 @@ class RainSaver(PixelSaver):
         self.cw, self.ch = 6 * self.s, 9 * self.s
         self.cols, self.rows = self.w // self.cw, max(1, self.h // self.ch)
         green = self.rgb(10)
-        levels = [self.rgb(15), green, self.rgb(2), _mix((0, 0, 0), self.rgb(2), 0.65),
-                  _mix((0, 0, 0), self.rgb(2), 0.35)]
-        self.colours = [[self.cv.black, self.cv.colour(c)] for c in levels]
+        levels = [green, self.rgb(2), _mix((0, 0, 0), self.rgb(2), 0.65), _mix((0, 0, 0), self.rgb(2), 0.35)]
+        self.tabs = [self.kit.table(c, 32) for c in levels]
+        self.glow = self.kit.ramp([(0, 0, 0), _mix((0, 0, 0), green, 0.5), _mix(green, self.rgb(15), 0.85)])
         self.cache: dict = {}
         self.blank = self.cv.block(self.cw, self.ch, bytes(self.cw * self.ch), [self.cv.black])
         r = self.rng
@@ -3231,13 +3959,13 @@ class RainSaver(PixelSaver):
     def _glyph(self, ch: str, level: int) -> tuple:
         block = self.cache.get((ch, level))
         if block is None:
-            w, _h, bits = _text_bits(ch, self.s)
-            pad = bytes(self.cw - w)
-            full = b"".join(bits[i:i + w] + pad for i in range(0, len(bits), w)).ljust(self.cw * self.ch, b"\0")
-            block = self.cache[(ch, level)] = self.cv.block(self.cw, self.ch, full, self.colours[level])
+            body, head = self.covers[ch]
+            block = self.cache[(ch, level)] = (self.kit.block(head, self.glow) if level == 0
+                                               else self.kit.block(body, self.tabs[level - 1]))
         return block
 
     def draw(self, dt: float) -> None:
+        self.covers = self.prep.get("glyphs", self._covers)      # None while being prepared: the streams fall unseen
         r, rows, put = self.rng, self.rows, self.cv.put
         x0 = (self.w - self.cols * self.cw) // 2
         for x in range(self.cols):
@@ -3252,6 +3980,8 @@ class RainSaver(PixelSaver):
             if self.at[x] is not None:
                 self.chars[x][r.randrange(rows)] = r.choice(self.CHARS)
             self.at[x] = top
+            if self.covers is None:
+                continue
             n, chars = self.length[x], self.chars[x]
             want = {}
             for y in range(max(0, top - n + 1), min(rows, top + 1)):
@@ -3267,9 +3997,20 @@ class RainSaver(PixelSaver):
                     put(self._glyph(*cell), px, self.top + y * self.ch)
             self.shown[x] = want
 
+    def _covers(self) -> Any:
+        """Every glyph's strokes, and the faint halo of a falling head."""
+        s, out = self.s, {}
+        x0, y0 = (self.cw - 5 * s) / 2, (self.ch - 7 * s) / 2
+        for ch in self.CHARS:
+            body = yield from _cover(_text_polys(ch, s, 0.9, x0, y0), self.cw, self.ch, 32, True)
+            halo = yield from _cover(_text_polys(ch, s, 1.9, x0, y0), self.cw, self.ch, 16, True)
+            out[ch] = body, [bytes(min(255, 5 * h + 6 * r) for h, r in zip(a, b)) for a, b in zip(halo, body)]
+            yield 800
+        return out, 2 * len(out) * self.cw * self.ch
+
 
 class _Mover(PixelSaver):
-    """One bitmap drifting across the area and bouncing off its edges."""
+    """One sign of smooth lettering drifting across the area and bouncing off its edges."""
 
     PACE = 1.0      # units of movement per second
 
@@ -3282,21 +4023,63 @@ class _Mover(PixelSaver):
         self.sprite = Sprite()
         self.built: Any = None
         self.key: Any = None
+        self.tables: dict = {}
 
     def invalidate(self) -> None:
         self.sprite = Sprite()
 
-    def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
+    def sign(self) -> tuple:
+        """(lines of (text, cell size), padding, width of the frame: 0 = none)."""
         raise NotImplementedError
 
+    def _size(self, lines: tuple, pad: int) -> tuple[int, int]:
+        """Width and height of the sign, known before its lettering is."""
+        gap = lines[-1][1] * 2 if len(lines) > 1 else 0
+        return (max(6 * len(text) * size - size for text, size in lines) + 2 * pad,
+                sum(7 * size for _text, size in lines) + gap * (len(lines) - 1) + 2 * pad)
+
+    def _shape(self, lines: tuple, pad: int, rim: int) -> Any:
+        """The coverage of the sign: smooth strokes and a rounded frame. It is the same in every colour."""
+        parts = []
+        for text, size in lines:
+            parts.append((yield from self.kit.letters(text, size)))
+        gap = lines[-1][1] * 2 if len(lines) > 1 else 0
+        w, h = self._size(lines, pad)
+        if rim:
+            frame = _stroke(_rrect(rim / 2, rim / 2, w - rim, h - rim, pad * 0.75), rim, True)
+            rows = [bytearray(r) for r in (yield from _cover(frame, w, h, 32, True))]
+        else:
+            rows = [bytearray(w) for _ in range(h)]
+        y = pad
+        for tw, th, cov in parts:
+            x = (w - tw) // 2
+            for j, r in enumerate(cov):
+                rows[y + j][x:x + tw] = r
+            y += th + gap
+        return [bytes(r) for r in rows], w * h
+
     def _build(self) -> None:
-        key, make = self.bitmap()
-        if key != self.key:
-            self.key, self.built = key, make()
+        """The block to show; the one before stays while the lettering of a new one is being prepared."""
+        sign = self.sign()
+        slot = _SAVER_ACCENTS[self.colour % len(_SAVER_ACCENTS)]
+        if (sign, slot) == self.key:
+            return
+        rows = self.prep.get(sign, lambda: self._shape(*sign))
+        if rows is None:
+            return
+        tables = self.tables.get(slot)
+        if tables is None:      # once per colour
+            rgb = self.rgb(slot)
+            top = _mix(rgb, self.rgb(15), 0.45)      # lighter at the top
+            tables = self.tables[slot] = [self.kit.table(_mix(top, rgb, min(1.0, 1.6 * i / 63)), 32)
+                                          for i in range(64)]
+        self.key, self.built = (sign, slot), self.kit.block(rows, tables)
 
     def draw(self, dt: float) -> None:
         self._build()
-        w, h, colour = self.built[0], self.built[1], self.colour
+        # while the lettering is being prepared the one before stays, or nothing shows yet; the sign moves all the same
+        w, h = self.built[:2] if self.built is not None else self._size(*self.sign()[:2])
+        colour = self.colour
         free = [max(0, self.w - w), max(0, self.h - h)]
         for i, (pos, d) in enumerate((("x", "dx"), ("y", "dy"))):
             if not free[i]:
@@ -3310,7 +4093,8 @@ class _Mover(PixelSaver):
             setattr(self, pos, max(0.0, min(1.0, v)))
         if self.colour != colour:       # the new colour shows in the frame that touches the edge
             self._build()
-        self.sprite.show(self.cv, self.built, int(self.x * free[0]), self.top + int(self.y * free[1]))
+        if self.built is not None:
+            self.sprite.show(self.cv, self.built, int(self.x * free[0]), self.top + int(self.y * free[1]))
 
 
 _SAVER_ACCENTS = (10, 11, 14, 13, 12, 15)     # no red: red means a problem
@@ -3319,20 +4103,9 @@ _SAVER_ACCENTS = (10, 11, 14, 13, 12, 15)     # no red: red means a problem
 class BounceSaver(_Mover):
     PACE = 135.0
 
-    def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
-        slot = _SAVER_ACCENTS[self.colour % len(_SAVER_ACCENTS)]
-
-        def make() -> tuple:
-            s = max(1, min(self.w // 64, self.h // 18))
-            tw, th, bits = _text_bits("ttywall", s)
-            w, h, edge, gap = tw + 6 * s, th + 6 * s, s, 3 * s
-            rim = b"\x01" * w
-            side = b"\x01" * edge + bytes(gap - edge)
-            rows = [rim] * edge + [side + bytes(w - 2 * gap) + side[::-1]] * (gap - edge)
-            rows += [side + bits[i:i + tw] + side[::-1] for i in range(0, len(bits), tw)]
-            rows += [side + bytes(w - 2 * gap) + side[::-1]] * (gap - edge) + [rim] * edge
-            return self.cv.block(w, h, b"".join(rows), [self.cv.black, self.cv.colour(self.rgb(slot))])
-        return slot, make
+    def sign(self) -> tuple:
+        s = max(1, min(self.w // 64, self.h // 18))
+        return (("ttywall", s),), 3 * s, s
 
 
 def saver_local_time(p: dict[str, Any], epoch: float) -> tuple[str, str]:
@@ -3347,34 +4120,48 @@ class ClockSaver(_Mover):
     PACE = 4.0
     epoch = 0.0     # set before every frame
 
-    def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
+    def sign(self) -> tuple:
         clock, date = saver_local_time(self.p, self.epoch)
-        slot = _SAVER_ACCENTS[self.colour % len(_SAVER_ACCENTS)]
-
-        def make() -> tuple:
-            s = max(1, min(self.w * 3 // 4 // (len(clock) * 6), self.h // 2 // 7))
-            d = max(1, s // 4)
-            tw, th, big = _text_bits(clock, s)
-            dw, dh, small = _text_bits(date, d)
-            w = max(tw, dw)
-            rows = []
-            for bw, bits in ((tw, big), (0, bytes(w * 2 * d)), (dw, small)):
-                if not bw:
-                    rows += [bits]
-                    continue
-                left = (w - bw) // 2
-                rows += [bytes(left) + bits[i:i + bw] + bytes(w - bw - left) for i in range(0, len(bits), bw)]
-            return self.cv.block(w, th + 2 * d + dh, b"".join(rows), [self.cv.black, self.cv.colour(self.rgb(slot))])
-        return (clock, date, slot), make
+        s = max(1, min(self.w * 3 // 4 // (len(clock) * 6), self.h // 2 // 7))
+        return ((clock, s), (date, max(1, s // 4))), 0, 0
 
 
 class FireworksSaver(PixelSaver):
+    """Round sparks (a fresh one white hot in the middle with a soft rim) and rockets with a tail that thins."""
     def start(self) -> None:
         self.rockets: list[list] = []   # x, y, burst height, colour
         self.sparks: list[list] = []    # x, y, vx, vy, age, life, colour
-        self.shades = [[self.cv.colour(self.rgb(c)), self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.65)),
-                        self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.3))] for c in _SAVER_ACCENTS]
-        self.white = self.cv.colour(self.rgb(15))
+        k, u, white = self.kit, self.u, self.rgb(15)
+
+        def dot(size: int, rgb: tuple, hot: float) -> tuple:
+            m = size / 2
+
+            def fn(x: float, y: float) -> list:
+                d = math.hypot(x - m, y - m)
+                cov = max(0.0, min(1.0, (m + 0.35 - d) / (1.0 + hot)))      # a hot spark has a soft rim
+                core = max(0.0, 1 - d / (m * 0.6)) * hot
+                return [(c + (w - c) * core) * cov for c, w in zip(rgb, white)]
+            return k.shaded(size, size, fn)
+
+        def rocket(rgb: tuple) -> tuple:
+            wide, high = u + 2, 6 * u
+            m = wide / 2
+
+            def fn(x: float, y: float) -> list:
+                if y < m:
+                    d = math.hypot(x - m, y - m)
+                    return [v * max(0.0, min(1.0, m + 0.3 - d)) for v in white]
+                t = (y - m) / (high - m)                  # down the tail: thinner and darker
+                cov = max(0.0, min(1.0, m * (1 - t) ** 0.7 + 0.5 - abs(x - m)))
+                return [(w + (c - w) * min(1.0, t * 3)) * cov * (1 - t) ** 0.8 for c, w in zip(rgb, white)]
+            return k.shaded(wide, high, fn)
+        self.dots, self.tails = [], []
+        for c in _SAVER_ACCENTS:
+            rgb = self.rgb(c)
+            self.dots.append([dot(u + 4, rgb, 1.0), dot(u + 2, _mix((0, 0, 0), rgb, 0.8), 0.25),
+                              dot(u, _mix((0, 0, 0), rgb, 0.45), 0.0)])
+            self.tails.append(rocket(rgb))
+        self.was: list = []
         self._launch()
 
     def _launch(self) -> None:
@@ -3382,8 +4169,11 @@ class FireworksSaver(PixelSaver):
         self.rockets.append([self.w * (0.1 + 0.8 * r.random()), float(self.h), self.h * (0.12 + 0.4 * r.random()),
                              r.randrange(len(_SAVER_ACCENTS))])
 
-    def shapes(self, dt: float) -> list:
-        r, u, h = self.rng, self.u, self.h
+    def invalidate(self) -> None:
+        self.was = []
+
+    def move(self, dt: float) -> None:
+        r, h = self.rng, self.h
         flying = []
         for o in self.rockets:
             o[1] -= h * 0.6 * dt
@@ -3405,28 +4195,50 @@ class FireworksSaver(PixelSaver):
         self.sparks = [s for s in self.sparks if s[4] < s[5] and s[1] < h]
         if dt and len(self.rockets) < 4 and (not (self.rockets or self.sparks) or r.random() < dt):
             self._launch()
-        out = []
+
+    def draw(self, dt: float) -> None:
+        self.move(dt)
+        top, lim, dots, u = self.top, self.bottom, self.dots, self.u
+        new = []
         for x, y, _vx, _vy, age, life, c in self.sparks:
-            k = min(2, int(age * 3 / life))
-            size = u + 2 if k == 0 else u + 1 if k == 1 else u
-            out.append((int(x), int(y), size, size, self.shades[c][k]))
+            b = dots[c][min(2, int(age * 3 / life))]
+            y = int(y) + top - 1
+            if y >= top and y + b[1] <= lim:
+                new.append((int(x) - 1, y, b))
         for x, y, _burst, c in self.rockets:
-            out.append((int(x), int(y), u, u * 2, self.white))
-            out.append((int(x), int(y) + u * 2, u, u * 4, self.shades[c][1]))
-        return out
+            y = int(y) + top
+            if y + 6 * u <= lim:
+                new.append((int(x) - 1, y, self.tails[c]))
+        fill, put, black = self.cv.fill, self.cv.put, self.cv.black
+        keep = {(x, y, id(b)) for x, y, b in new}
+        for x, y, b in self.was:
+            if (x, y, id(b)) not in keep:
+                fill(x, y, b[0], b[1], black)
+        for x, y, b in new:
+            put(b, x, y)
+        self.was = new
 
 
 class SnowSaver(PixelSaver):
-    """Flakes fall and pile up; a deep drift melts away. The pile stays on screen and only grows or shrinks."""
+    """Flakes fall and pile up; a deep drift melts away. The pile stays on screen and only grows or shrinks; every
+    column of it ends in a prepared cap that slopes to its neighbours, so its top is a smooth line."""
 
     def start(self) -> None:
         self.bin = 4 * self.u
         self.pile = [0] * ((self.w + self.bin - 1) // self.bin)
         self.deep, self.melting, self.melt = max(4, self.h // 6), False, 0.0
-        white = self.rgb(15)
-        self.shades = [self.cv.colour(_mix((0, 0, 0), white, k)) for k in (0.45, 0.7, 1.0)]
-        self.flakes = [self._new(True) for _ in range(max(10, min(350, self.w * self.h // 5000)))]
+        white, u = self.rgb(15), self.u
+        self.white = self.cv.colour(white)
+        self.discs = []
+        for near, shade in enumerate((0.45, 0.7, 1.0)):
+            size = u * (near + 2) // 2
+            m = size / 2
+            self.discs.append(self.kit.shaded(size, size, lambda x, y, m=m, shade=shade: [
+                c * shade * max(0.0, min(1.0, m + 0.4 - math.hypot(x - m, y - m))) for c in white]))
+        self.caps: dict = {}
+        self.dirty: set = set()
         self.changed: list[tuple[int, int, int]] = []     # pile columns to paint: bin, old height, new height
+        self.flakes = [self._new(True) for _ in range(max(10, min(350, self.w * self.h // 5000)))]
 
     def _new(self, anywhere: bool = False) -> list[float]:
         r = self.rng.random
@@ -3434,10 +4246,50 @@ class SnowSaver(PixelSaver):
         return [r() * self.w, r() * self.h if anywhere else 0.0, (10 + 10 * near + r() * 6) * self.u, near, r() * 6.28]
 
     def invalidate(self) -> None:
-        super().invalidate()
+        self.old = []
         self.changed = [(i, 0, d) for i, d in enumerate(self.pile) if d]
+        self.dirty = set(range(len(self.pile)))
 
-    def shapes(self, dt: float) -> list:
+    def draw(self, dt: float) -> None:
+        new = self.move(dt)
+        cv, u, b, floor, pile = self.cv, self.u, self.bin, self.bottom, self.pile
+        fill, put, black, white = cv.fill, cv.put, cv.black, self.white
+        keep = {r[:4] for r in new}
+        dirty = self.dirty
+        for x, y, w, h, _ in self.old:
+            if (x, y, w, h) in keep:
+                continue
+            fill(x, y, w, h, black)
+            for i in range(x // b, min(len(pile), (x + w - 1) // b + 1)):
+                if y + h > floor - pile[i] - 2 * u:      # it reached into the drift: that column again
+                    dirty.add(i)
+        for i, was, now in self.changed:
+            a, z = max(0, was - 2 * u), max(0, now - 2 * u)      # the solid part under the cap
+            if z > a:
+                fill(i * b, floor - z, b, z - a, white)
+            elif now < was:
+                fill(i * b, floor - was - 2 * u, b, was - now, black)
+            dirty.update((i - 1, i, i + 1))
+        self.changed = []
+        for i in sorted(dirty):
+            if 0 <= i < len(pile):
+                block, y = self.cap(i)
+                put(block, i * b, y)
+                solid = max(0, pile[i] - 2 * u)
+                if solid:
+                    fill(i * b, floor - solid, b, min(solid, 6 * u), white)
+        dirty.clear()
+        discs = self.discs
+        for x, y, w, h, near in new:
+            d = discs[near]
+            if d[0] == w and d[1] == h:
+                put(d, x, y)
+            else:               # cut by an edge
+                fill(x, y, w, h, cv.colour(_mix((0, 0, 0), self.rgb(15), (0.45, 0.7, 1.0)[near])))
+        self.old = new
+
+    def move(self, dt: float) -> list:
+        """The flakes as (x, y on the screen, size, distance 0..2)."""
         u, pile, b, w, h = self.u, self.pile, self.bin, self.w, self.h
         out = []
         for i, f in enumerate(self.flakes):
@@ -3454,7 +4306,11 @@ class SnowSaver(PixelSaver):
                     self.melting = pile[low] >= self.deep
                 self.flakes[i] = f = self._new()
                 x, y, size = int(f[0]), 0, u * (int(f[3]) + 2) // 2
-            out.append((x, y, size, size, self.shades[int(f[3])]))
+            if y < 0:
+                size, y = size + y, 0
+            size_x, size_y = min(size, w - x), min(size, h - y)
+            if size_x > 0 and size_y > 0:
+                out.append((x, y + self.top, size_x, size_y, int(f[3])))
         if self.melting:
             self.melt += dt * 6 * u
             step, self.melt = int(self.melt), self.melt - int(self.melt)
@@ -3466,27 +4322,24 @@ class SnowSaver(PixelSaver):
                 self.melting = any(pile)
         return out
 
-    def draw(self, dt: float) -> None:
-        new = self.clip(self.shapes(dt))
-        fill, black, b, floor = self.cv.fill, self.cv.black, self.bin, self.bottom
-        pile, white = self.pile, self.shades[2]
-        keep = {r[:4] for r in new}
-        for x, y, w, h, _ in self.old:
-            if (x, y, w, h) in keep:
-                continue
-            fill(x, y, w, h, black)
-            for i in range(x // b, min(len(pile), (x + w - 1) // b + 1)):    # the drift rose over it meanwhile
-                top = max(y, floor - pile[i])
-                fill(max(x, i * b), top, min(x + w, i * b + b) - max(x, i * b), y + h - top, white)
-        for i, was, now in self.changed:
-            if now > was:
-                fill(i * b, floor - now, b, now - was, white)
+    def cap(self, i: int) -> tuple:
+        """The top 4 units of column ``i``: (block, its row on the screen)."""
+        pile, u, b = self.pile, self.u, self.bin
+        hc = pile[i]
+        hl = (pile[i - 1] + hc) / 2 if i else hc
+        hr = (pile[i + 1] + hc) / 2 if i + 1 < len(pile) else hc
+        dl, dr = max(-2 * u, min(2 * u, hl - hc)), max(-2 * u, min(2 * u, hr - hc))
+        rows, wide = min(4 * u, hc + 2 * u), min(b, self.w - i * b)
+        key = (dl, dr, rows, wide, not hc and dl <= 0 and dr <= 0)
+        block = self.caps.get(key)
+        if block is None:
+            if key[4]:
+                cov = [bytes(b)] * rows
             else:
-                fill(i * b, floor - was, b, was - now, black)
-        self.changed = []
-        for r in new:
-            fill(*r)
-        self.old = new
+                top = [(0, 2 * u - dl), (b / 2, 2 * u), (b, 2 * u - dr), (b, 4 * u), (0, 4 * u)]
+                cov = _now(_cover([top], b, 4 * u))[:rows]
+            block = self.caps[key] = self.kit.block([r[:wide] for r in cov], self.kit.table(self.rgb(15)))
+        return block, self.bottom - hc - 2 * u
 
 
 class _CellSaver(PixelSaver):
@@ -3527,25 +4380,18 @@ class _CellSaver(PixelSaver):
         """The cells that are not empty."""
         return ()
 
-    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
-        """(a colour number per pixel, ``c`` x ``c``; the colours)."""
-        return bytes(self.c * self.c), [(0, 0, 0)]
-
     def ground(self) -> tuple:
         return (0, 0, 0)
 
     def block(self, key: Any) -> tuple:
         block = self.blocks.get(key)
         if block is None:
-            bits, colours = (bytes(self.c * self.c), [self.ground()]) if key is None else self.bitmap(key)
-            block = self.blocks[key] = self.cv.block(self.c, self.c, bits, [self.cv.colour(x) for x in colours])
+            if key is None:
+                block = self.cv.block(self.c, self.c, bytes(self.c * self.c), [self.cv.colour(self.ground())])
+            else:
+                block = self.picture(key)
+            self.blocks[key] = block
         return block
-
-    def square(self, rgb: tuple, gap: int = 0) -> tuple[bytes, list[tuple]]:
-        """A filled cell with ``gap`` pixels of black right of and below it."""
-        c = self.c
-        row = b"\x01" * (c - gap) + bytes(gap)
-        return row * (c - gap) + bytes(c * gap), [(0, 0, 0), rgb]
 
     def draw(self, dt: float) -> None:
         self.acc += dt
@@ -3565,6 +4411,19 @@ class _CellSaver(PixelSaver):
             if y0 + (y + 1) * c <= self.bottom:
                 put(self.block(self.look(k)), x0 + x * c, y0 + y * c)
         self.touched = set()
+
+    def picture(self, key: Any) -> tuple:
+        """The bitmap of a cell that shows ``key``."""
+        raise NotImplementedError
+
+    def tile(self, rgb: tuple, gap: int) -> tuple:
+        """A cell as a rounded tile, lighter towards the top, ``gap`` pixels of black right of and below it."""
+        c = self.c
+        p = _Paint(c, c, 3)
+        n = c - gap
+        top, foot = _mix(rgb, self.rgb(15), 0.3), _mix((0, 0, 0), rgb, 0.8)
+        p.fill([_rrect(0, 0, n, n, n * 0.32)], _unit(top), 1, _unit(foot))
+        return self.kit.opaque(p)
 
 
 class LifeSaver(_CellSaver):
@@ -3617,8 +4476,8 @@ class LifeSaver(_CellSaver):
     def lit(self) -> Any:
         return [(x, y) for y in range(self.rows) for x in range(self.cols) if self.live[y] >> x & 1]
 
-    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
-        return self.square(self.rgb(15) if key == 1 else self.rgb(2), max(1, self.u // 2))
+    def picture(self, key: Any) -> tuple:
+        return self.tile(self.rgb(15) if key == 1 else self.rgb(2), max(1, self.u // 2))
 
 
 _STEPS = ((0, -1), (1, 0), (0, 1), (-1, 0))  # up, right, down, left
@@ -3657,21 +4516,28 @@ class AntSaver(_CellSaver):
             self.restart()
 
     def look(self, k: tuple[int, int]) -> Any:
-        if any((a[0], a[1]) == k for a in self.ants):
-            return "ant"
+        for a in self.ants:
+            if (a[0], a[1]) == k:
+                return ("ant", a[2])
         return self.painted.get(k)
 
     def lit(self) -> Any:
         return list(self.painted) + [(a[0], a[1]) for a in self.ants]
 
-    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
-        if key == "ant":
-            return self.square(self.rgb(15))
-        return self.square(_mix((0, 0, 0), self.rgb(key), 0.75), max(1, self.u // 2))
+    def picture(self, key: Any) -> tuple:
+        if not isinstance(key, tuple):
+            return self.tile(_mix((0, 0, 0), self.rgb(key), 0.75), max(1, self.u // 2))
+        c = self.c                  # the ant: a dart pointing where it goes
+        p = _Paint(c, c, 3)
+        m, a = c / 2, key[1] * math.pi / 2
+        pts = [(0, -0.46), (0.42, 0.4), (0, 0.18), (-0.42, 0.4)]
+        p.fill([[(m + (x * math.cos(a) - y * math.sin(a)) * c, m + (x * math.sin(a) + y * math.cos(a)) * c)
+                 for x, y in pts]], _unit(self.rgb(15)))
+        return self.kit.opaque(p)
 
 
 class PipesSaver(_CellSaver):
-    """Shaded pipes grow and turn at random; the board is wiped when half full."""
+    """Round, shaded tubes with real bends grow and turn at random; the board is wiped when half full."""
 
     CELL = 8
     PERIOD = 1 / 14
@@ -3712,32 +4578,56 @@ class PipesSaver(_CellSaver):
     def lit(self) -> Any:
         return list(self.cells) + [(p[0], p[1]) for p in self.pipes]
 
-    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
+    def picture(self, key: Any) -> tuple:
         c = self.c
-        bits = bytearray(c * c)
-        t = max(1, c // 2)
-        a = (c - t) // 2
+        r, m, shine = c / 4, c / 2, _unit(self.rgb(15))
+
+        def lit(base: tuple, ex: float, ey: float, s: float, cov: float) -> list:
+            """A round surface: ``s`` (-1..1) across it along (ex, ey), light from the upper left."""
+            nz = math.sqrt(max(0.0, 1 - s * s))
+            d = max(0.0, ex * s * -0.42 + ey * s * -0.52 + nz * 0.744)
+            spec = max(0.0, ex * s * -0.23 + ey * s * -0.28 + nz * 0.93) ** 30 * 150
+            k = (0.22 + 0.78 * d) * cov
+            return [v * k + spec * cov * w for v, w in zip(base, shine)]
+        black = (0, 0, 0)
         if key == "head":
-            for y in range(a, a + t):
-                bits[y * c + a:y * c + a + t] = b"\x02" * t
-            return bytes(bits), [(0, 0, 0), (0, 0, 0), self.rgb(15)]
+            big, white = r * 1.3, self.rgb(15)
+
+            def ball(x: float, y: float) -> Any:
+                dx, dy = x - m, y - m
+                d = math.hypot(dx, dy)
+                if d >= big + 0.5:
+                    return black
+                return lit(white, dx / (d or 1), dy / (d or 1), min(1.0, d / big), min(1.0, big + 0.5 - d))
+            return self.kit.shaded(c, c, ball)
         came, goes, colour = key
-        shade = bytes(2 if i < t // 4 else 3 if i < t // 2 else 2 if i < t * 3 // 4 else 1 for i in range(t))
-        for side in ((came + 2) % 4, goes):      # an arm from the middle to the edge it came from and goes to
-            if side in (0, 2):
-                for y in range(0, a + t) if side == 0 else range(a, c):
-                    bits[y * c + a:y * c + a + t] = shade
-            else:
-                x0, x1 = (a, c) if side == 1 else (0, a + t)
-                for j in range(t):
-                    y = a + j
-                    bits[y * c + x0:y * c + x1] = shade[j:j + 1] * (x1 - x0)
+        sides = {(came + 2) % 4, goes}
         base = self.rgb(colour)
-        return bytes(bits), [(0, 0, 0), _mix((0, 0, 0), base, 0.45), _mix((0, 0, 0), base, 0.75), base]
+        if len(sides) == 1 or sides in ({0, 2}, {1, 3}):
+            upright = 0 in sides or 2 in sides
+
+            def tube(x: float, y: float) -> Any:
+                d = (x - m) if upright else (y - m)
+                if abs(d) >= r + 0.5:
+                    return black
+                return lit(base, 1.0 if upright else 0.0, 0.0 if upright else 1.0, max(-1.0, min(1.0, d / r)),
+                           min(1.0, r + 0.5 - abs(d)))
+            return self.kit.shaded(c, c, tube)
+        cx, cy = (c if 1 in sides else 0), (0 if 0 in sides else c)
+
+        def bend(x: float, y: float) -> Any:
+            dx, dy = x - cx, y - cy
+            rho = math.hypot(dx, dy)
+            d = rho - m
+            if abs(d) >= r + 0.5:
+                return black
+            return lit(base, dx / rho, dy / rho, max(-1.0, min(1.0, d / r)), min(1.0, r + 0.5 - abs(d)))
+        return self.kit.shaded(c, c, bend)
 
 
 class MazeSaver(_CellSaver):
-    """A maze is carved into the wall, its solution drawn through it, then a new one."""
+    """A maze is carved into the wall, its solution drawn through it, then a new one. Passages have rounded ends and
+    corners (a passage cell looks at its four neighbours), the way through is a rounded line with a darker rim."""
 
     CELL = 5
     PERIOD = 1 / 30
@@ -3750,6 +4640,7 @@ class MazeSaver(_CellSaver):
         self.visited = {(0, 0)}
         self.path: list[tuple[int, int]] = []
         self.way: list[tuple[int, int]] = []    # the solution, board cells
+        self.ends: dict = {}                    # of them: the directions to the cells before and after
         self.solved: set = set()
         self.head: "tuple[int, int] | None" = (1, 1)
         self.hold = 0
@@ -3768,6 +4659,7 @@ class MazeSaver(_CellSaver):
         for k in ((x + n[0] + 1, y + n[1] + 1), (2 * n[0] + 1, 2 * n[1] + 1)):
             self.open.add(k)
             self.touched.add(k)
+        self.touched.add((2 * x + 1, 2 * y + 1))     # the cell we came from has one wall less
         if n == (self.mw - 1, self.mh - 1):     # a maze has one way to each cell: the stack is the solution
             self.path = list(self.stack)
 
@@ -3788,11 +4680,17 @@ class MazeSaver(_CellSaver):
                 for a, b in zip(self.path, self.path[1:]):
                     self.way += [(2 * a[0] + 1, 2 * a[1] + 1), (a[0] + b[0] + 1, a[1] + b[1] + 1)]
                 self.way.append((2 * self.mw - 1, 2 * self.mh - 1))
+                way = self.way
+                for i, k in enumerate(way):
+                    self.ends[k] = tuple(_STEPS.index((way[j][0] - k[0], way[j][1] - k[1]))
+                                         for j in (i - 1, i + 1) if 0 <= j < len(way))
         elif len(self.solved) < len(self.way):
             n = len(self.solved)
             add = self.way[n:n + max(1, len(self.way) // 150)]
             self.solved.update(add)
             self.touched.update(add)
+            if n:
+                self.touched.add(self.way[n - 1])     # the end of the line so far now leads on
         else:
             self.hold += 1
             if self.hold > self.HOLD:
@@ -3803,18 +4701,47 @@ class MazeSaver(_CellSaver):
 
     def look(self, k: tuple[int, int]) -> Any:
         if k == self.head:
-            return "head"
+            return ("head", self._mask(k))
         if k in self.solved:
-            return "way"
-        return "open" if k in self.open else None
+            n = len(self.solved)
+            tip = n < len(self.way) and k == self.way[n - 1]
+            return ("way", self._mask(k), self.ends[k][:1] if tip else self.ends[k])
+        return ("open", self._mask(k)) if k in self.open else None
 
     def lit(self) -> Any:
         return list(self.open)
 
-    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
-        if key == "open":
-            return bytes(self.c * self.c), [(0, 0, 0)]
-        return self.square(self.rgb(15) if key == "head" else self.rgb(11))
+    def _mask(self, k: tuple[int, int]) -> int:
+        x, y = k
+        return sum(1 << i for i, (dx, dy) in enumerate(_STEPS) if (x + dx, y + dy) in self.open)
+
+    def picture(self, key: Any) -> tuple:
+        kind, mask = key[0], key[1]
+        c = self.c
+        r, m = c * 0.36, c / 2
+        p = _Paint(c, c, 3)
+        p.fill([_rect(0, 0, c, c)], _unit(self.ground()))
+        pts: list = []        # the cell, a corner rounded where both walls next to it stand
+        for cx, cy, a0, s1, s2 in ((c, 0, -90, 0, 1), (c, c, 0, 1, 2), (0, c, 90, 2, 3), (0, 0, 180, 3, 0)):
+            if mask >> s1 & 1 or mask >> s2 & 1:
+                pts.append((cx, cy))
+            else:
+                ox, oy = cx - r if cx else r, cy - r if cy else r
+                pts += [(ox + r * math.cos(math.radians(a0 + a)), oy + r * math.sin(math.radians(a0 + a)))
+                        for a in (0, 22, 45, 68, 90)]
+        p.fill([pts], (0.0, 0.0, 0.0))
+        side = ((m, 0), (c, m), (m, c), (0, m))
+        if kind == "way":
+            gold = self.rgb(11)
+            for t, colour in ((c * 0.68, _mix((0, 0, 0), gold, 0.55)), (c * 0.46, gold)):
+                polys = [_disc(m, m, t / 2, 16)]
+                for e in key[2]:
+                    polys += _stroke([(m, m), side[e]], t)[2:]      # the bar alone: the next cell goes on with it
+                p.fill(polys, _unit(colour), union=True)
+        elif kind == "head":
+            p.fill([_disc(m, m, c * 0.4, 20)], _unit(_mix((0, 0, 0), self.rgb(15), 0.45)))
+            p.fill([_disc(m, m, c * 0.27, 16)], _unit(self.rgb(15)))
+        return self.kit.opaque(p)
 
 
 def _sort_bubble(a: list[int]) -> Any:
@@ -3890,6 +4817,8 @@ class SortSaver(PixelSaver):
         self.room = max(4, self.h - 10 * self.u)
         self.algorithm = self.rng.randrange(len(_SORTS))
         self.round = 0
+        bw = max(1, self.step_w - max(1, self.u))
+        self.bars = [self._bar(self.rgb(c), bw) for c in (6, 15, 10)]      # plain, being moved, in order
         self._shuffle()
         self.invalidate()
 
@@ -3929,239 +4858,518 @@ class SortSaver(PixelSaver):
         bw, base = max(1, self.step_w - max(1, self.u)), self.bottom
         if self.drawn != self.round:
             fill(0, self.top, self.w, self.h, black)
-            tw, th, bits = _text_bits(_SORTS[self.algorithm][0], self.u)
-            cv.put(cv.block(tw, th, bits, [black, cv.colour(self.rgb(7))]), x0, self.top + self.u)
-            self.shown = [(0, black)] * self.n
+            _w, _h, rows = _now(self.kit.letters(_SORTS[self.algorithm][0], self.u))
+            cv.put(self.kit.block(rows, self.kit.table(self.rgb(7), 32)), x0, self.top + self.u)
+            self.shown = [(0, None)] * self.n
             self.drawn = self.round
-        plain, hot, sorted_ = cv.colour(self.rgb(6)), cv.colour(self.rgb(15)), cv.colour(self.rgb(10))
+        plain, hot, sorted_ = self.bars
         sweep = self.held * self.n     # the finished chart turns green from left to right in one second
         for i, v in enumerate(self.values):
             pix = (sorted_ if i <= sweep else plain) if self.done else hot if i in self.active else plain
             old, was = self.shown[i]
-            if old == v and was == pix:
+            if old == v and was is pix:
                 continue
             x = x0 + i * self.step_w
-            if was != pix:
-                fill(x, base - v, bw, v, pix)
+            if was is not pix:
+                cv.bar(x, base - v, v, pix)
             elif v > old:
-                fill(x, base - v, bw, v - old, pix)
+                cv.bar(x, base - v, v - old, pix)
             if old > v:
                 fill(x, base - old, bw, old - v, black)
             self.shown[i] = (v, pix)
 
+    def _bar(self, rgb: tuple, bw: int) -> list[bytes]:
+        """The columns of a bar with a little light on it: a dark rim, a lit left side, a shaded right one."""
+        black, light = (0, 0, 0), _mix(rgb, self.rgb(15), 0.28)
+        cols = ([_mix(black, rgb, 0.55), light, light] + [rgb] * max(0, bw - 6)
+                + [_mix(black, rgb, 0.78)] * 2 + [_mix(black, rgb, 0.5)])
+        return [self.cv.colour(c) for c in cols[:bw]] if bw >= 6 else [self.cv.colour(rgb)] * bw
 
-def _art(rows: tuple, mirror: bool = False) -> list[tuple[int, int, int, int, str]]:
-    """Pixel art (a letter per pixel, ``.`` empty) as rectangles (x, y, w, h, letter): one per run, equal runs in
-    consecutive rows joined."""
-    out: list[tuple[int, int, int, int, str]] = []
-    growing: dict = {}
-    for y, row in enumerate(rows):
-        if mirror:
-            row = row[::-1]
-        x, now = 0, {}
-        while x < len(row):
-            end = x + 1
-            while end < len(row) and row[end] == row[x]:
-                end += 1
-            if row[x] != ".":
-                key = (x, end - x, row[x])
-                now[key] = growing.pop(key, y)
-            x = end
-        out += [(x, y0, w, y - y0, ch) for (x, w, ch), y0 in growing.items()]
-        growing = now
-    out += [(x, y0, w, len(rows) - y0, ch) for (x, w, ch), y0 in growing.items()]
+
+def _wag(pts: list, pivot: float, k: float) -> list:
+    """The tail end (left of ``pivot``) swung by ``k`` units."""
+    return [(x, y + k * ((pivot - x) / pivot) ** 1.5) if x < pivot else (x, y) for x, y in pts]
+
+
+_FISH_BOX = ((20, 9), (16, 13), (24, 6), (26, 7))      # round, tall, slender, the large visitor
+
+
+def _fish(kind: int, wag: float) -> list:
+    """Layers of fish ``kind``, tail swung by ``wag`` (-1..1): (polygons, (colour ink, white ink) at the top, the same
+    at the foot or None, alpha, "body" = the body itself, True = stays inside the body)."""
+    layers: list = []
+    if kind == 0:       # 20 x 9
+        body = _rounded([(4.4, 4.6), (6.5, 2.8), (10, 1.3), (14, 1.2), (17.6, 2.0), (19.9, 4.2), (19.5, 5.6),
+                         (17.2, 7.2), (13.5, 8.0), (10, 7.9), (6.5, 6.4)])
+        tail = _rounded(_wag([(6.0, 4.5), (6.0, 4.5), (3.0, 2.6), (0.2, 0.3), (0.2, 0.3), (1.9, 4.5), (0.2, 8.7),
+                              (0.2, 8.7), (3.0, 6.4)], 6.0, wag * 0.9))
+        layers += [([tail], (0.62, 0), (0.5, 0), 1, False),
+                   ([_rounded([(8.5, 2.6), (8.5, 2.6), (10.4, 0.2), (13.2, 0.1), (15.8, 2.2), (15.8, 2.2), (12, 2.6)])],
+                    (0.6, 0), None, 1, False),
+                   ([_rounded([(8.8, 7.2), (8.8, 7.2), (9.6, 8.95), (12.2, 8.8), (12.8, 7.4), (12.8, 7.4)])],
+                    (0.55, 0), None, 1, False),
+                   ([body], (0.74, 0.0), (0.98, 0.2), 1, "body"),
+                   ([_rounded([(13.4, 5.0), (13.4, 5.0), (11.0, 5.9), (11.3, 6.9), (13.9, 6.2)])],
+                    (0.55, 0), None, 0.9, True),
+                   (_stroke(_curve([(15.6, 2.7), (14.9, 4.4), (15.5, 6.3)]), 0.3), (0.5, 0), None, 0.8, True),
+                   ([_rect(5.5, 0, 0.5, 9), _rect(7.0, 0, 0.5, 9)], (0.55, 0), None, 0.55, True)]
+        eye, r = (17.0, 3.7), 0.85
+    elif kind == 1:     # 16 x 13
+        body = _rounded([(3.6, 6.5), (5.5, 4.2), (9, 2.9), (12.5, 3.4), (15.3, 5.4), (15.9, 6.6), (15.3, 7.8),
+                         (12.5, 9.6), (9, 10.1), (5.5, 8.8)])
+        tail = _rounded(_wag([(5.0, 6.5), (5.0, 6.5), (2.4, 4.3), (0.2, 3.2), (0.2, 3.2), (1.2, 6.5), (0.2, 9.8),
+                              (0.2, 9.8), (2.4, 8.7)], 5.0, wag * 0.9))
+        top = [(12.2, 3.8), (12.2, 3.8), (10.0, 1.9), (6.6, 0.1), (6.6, 0.1), (6.9, 2.2), (6.2, 4.6), (6.2, 4.6),
+               (9.5, 3.8)]
+        layers += [([tail], (0.62, 0), (0.5, 0), 1, False),
+                   ([_rounded(top)], (0.5, 0), (0.7, 0), 1, False),
+                   ([_rounded([(x, 13 - y) for x, y in top])], (0.7, 0), (0.5, 0), 1, False),
+                   ([body], (0.76, 0.0), (1.0, 0.18), 1, "body"),
+                   ([_rect(6.6, 0, 1.2, 13), _rect(9.6, 0, 1.2, 13)], (0.42, 0), None, 0.75, True),
+                   ([_rect(12.3, 0, 0.5, 13)], (0.42, 0), None, 0.6, True),
+                   ([_rounded([(11.6, 7.3), (11.6, 7.3), (9.6, 8.0), (10.0, 8.9), (12.0, 8.3)])],
+                    (0.6, 0.1), None, 0.9, True)]
+        eye, r = (13.7, 5.7), 0.8
+    elif kind == 2:     # 24 x 6
+        body = _rounded([(2.5, 3.0), (5, 1.9), (10, 1.0), (16, 0.9), (21, 1.5), (23.9, 2.8), (23.5, 3.8), (21, 4.6),
+                         (16, 5.2), (10, 5.0), (5, 4.1)])
+        tail = _rounded(_wag([(4.2, 3.0), (4.2, 3.0), (1.9, 1.3), (0.2, 0.1), (0.2, 0.1), (1.5, 3.0), (0.2, 5.9),
+                              (0.2, 5.9), (1.9, 4.7)], 4.2, wag * 0.7))
+        layers += [([tail], (0.62, 0), (0.5, 0), 1, False),
+                   ([_rounded([(10.6, 1.4), (10.6, 1.4), (12.2, 0.05), (14.6, 0.1), (15.8, 1.3), (15.8, 1.3)])],
+                    (0.58, 0), None, 1, False),
+                   ([_rounded([(9.8, 4.8), (9.8, 4.8), (10.6, 5.95), (12.8, 5.9), (13.4, 4.9), (13.4, 4.9)])],
+                    (0.55, 0), None, 1, False),
+                   ([body], (0.7, 0.0), (0.95, 0.25), 1, "body"),
+                   ([_rrect(4.5, 2.55, 14.5, 0.75, 0.37)], (0.45, 0.0), None, 0.8, True),
+                   ([_rounded([(18.6, 3.3), (18.6, 3.3), (16.9, 3.9), (17.2, 4.6), (19.0, 4.1)])],
+                    (0.55, 0), None, 0.9, True)]
+        eye, r = (21.5, 2.55), 0.62
+    else:               # 26 x 7, the visitor
+        body = _rounded([(4.5, 3.2), (7, 2.0), (11, 0.9), (17, 0.5), (22.6, 1.1), (25.9, 3.0), (25.7, 4.6), (23, 5.8),
+                         (17, 6.2), (11, 5.6), (7, 4.4)])
+        tail = _rounded(_wag([(6.0, 3.2), (6.0, 3.2), (3.4, 2.5), (1.8, 0.9), (0.2, 0.1), (0.2, 0.1), (1.7, 2.9),
+                              (0.2, 6.5), (0.2, 6.5), (2.2, 5.2), (3.6, 4.0)], 6.0, wag * 0.8))
+        layers += [([tail], (0.7, 0), (0.55, 0), 1, False),
+                   ([_rounded([(13.6, 5.6), (13.6, 5.6), (12.0, 6.6), (11.6, 6.95), (11.6, 6.95), (13.6, 6.9),
+                               (16.8, 5.9), (16.8, 5.9)])], (0.5, 0), None, 1, False),
+                   ([body], (0.62, 0.0), (0.9, 0.05), 1, "body"),
+                   ([_rounded([(13, 4.9), (17, 4.5), (22, 4.3), (26, 3.9), (26, 7), (13, 7)])],
+                    (0.75, 0.45), None, 0.9, True)]
+        for i in range(5):
+            layers.append((_stroke(_curve([(15.5 + i * 0.3, 5.0 + i * 0.22), (20, 4.75 + i * 0.25),
+                                           (24.6 - i * 0.25, 4.5 + i * 0.2)]), 0.11), (0.5, 0.1), None, 0.6, True))
+        layers.append((_stroke(_curve([(25.7, 3.9), (23.6, 4.25), (22.2, 3.9)]), 0.16), (0.3, 0), None, 0.9, True))
+        eye, r = (22.3, 3.15), 0.36
+    ex, ey = eye
+    layers += [([_disc(ex, ey, r)], (0.0, 1.0), None, 1, False),
+               ([_disc(ex + r * 0.22, ey, r * 0.56)], (0.03, 0.0), None, 1, False),
+               ([_disc(ex + r * 0.42, ey - r * 0.26, r * 0.2)], (0.0, 1.0), None, 1, False)]
+    return layers
+
+
+def _weed(dx: int, wide: int, high: int, tip: bool) -> tuple[list, float]:
+    """One piece of a weed, ``high`` tall: from the middle of its foot to ``dx`` further right at the top. Returns the
+    outline and where the middle of its foot is."""
+    half, pad = wide / 2, wide / 2 + 1
+    x0 = pad - min(0, dx)
+    top = 0.0 if tip else half
+    return [(x0 - half, high), (x0 + dx - top, 0), (x0 + dx + top, 0), (x0 + half, high)], x0
+
+
+def _index2(paint: _Paint) -> list[bytes]:
+    """A two-ink ``_Paint`` -> rows of colour numbers for ``_Kit.inks`` (the first ink dithered: 32 steps would show).
+    A painted pixel keeps a number however dark: 0 means nothing there."""
+    out = []
+    for y in range(paint.h):
+        a, b = paint.ch[0][y], paint.ch[1][y]
+        row = bytearray(paint.w)
+        lo, hi = paint.lo[y], paint.hi[y]
+        if hi > lo:
+            d0, d1 = (0.125, 0.625) if not y & 1 else (0.875, 0.375)
+            if lo & 1:
+                d0, d1 = d1, d0
+            row[lo:hi] = [(int(p * 31 + d) * 8 + int(q * 7 + 0.5) or 8) if c else 0
+                          for p, q, d, c in zip(a[lo:hi], b[lo:hi], (d0, d1) * ((hi - lo) // 2 + 1), paint.any[y][lo:hi])]
+        out.append(bytes(row))
     return out
 
 
-def _stamp(out: list, art: list, x: int, y: int, s: int, pix: dict) -> None:
-    out += [(x + ax * s, y + ay * s, aw * s, ah * s, pix[ch]) for ax, ay, aw, ah, ch in art]
+class AquariumSaver(PixelSaver):
+    """Fish of several shapes with fins, an eye and a swinging tail swim both ways, bubbles rise, weed sways, now and
+    then a larger visitor."""
 
+    FRAMES = (-1, 0, 1, 0)      # the tail, six steps a second
 
-# our own pixel art, facing right: b body, f fins and tail, e eye
-_FISH_ART = (
-    ("f........bbbbbb.....", "ff.....bbbbbbbbbb...", "fff...bbbbbbbbbbbb..", ".fff.bbbbbbbbbbbebb.", "..fffbbbbbbbbbbbbbbb",
-     ".fff.bbbbbbbbbbbbbb.", "fff...bbbbbbbbbbbb..", "ff.....bbbbbbbbbb...", "f........bbbbbb....."),
-    (".........ff.....", "........ffff....", "f......bbbbbb...", "ff....bbbbbbbb..", "fff..bbbbbbbbbb.",
-     ".fffbbbbbbbbbebb", "..ffbbbbbbbbbbbb", ".fffbbbbbbbbbbb.", "fff..bbbbbbbbbb.", "ff....bbbbbbbb..",
-     "f......bbbbbb...", "........ffff....", ".........ff....."),
-    ("f.......bbbbbbbbbbbb....", "fff..bbbbbbbbbbbbbbbbb..", ".ffbbbbbbbbbbbbbbbbbebb.", ".ffbbbbbbbbbbbbbbbbbbbbb",
-     "fff..bbbbbbbbbbbbbbbbb..", "f.......ffbbbbbbbbb....."),
-)
-_WHALE_ART = (
-    "ff.........ffff...........", ".ff......bbbbbbbbbbbbbb...", "..fff..bbbbbbbbbbbbbbbbbb.",
-    "...ffbbbbbbbbbbbbbbbbebbbb", "..fff..bbbbbbbbbbbbbbbbbbb", ".ff......bbbbffbbbbbbbbbb.",
-    "ff............fff.........",
-)
-
-
-class AquariumSaver(_Composed):
-    """Fish of several shapes swim both ways, bubbles rise, weed sways, now and then a larger visitor."""
+    COLOURS = (14, 11, 13, 12, 10, 15)
 
     def start(self) -> None:
-        self.invalidate()
-        r = self.rng
+        r, u = self.rng, self.u
         self.t = 0.0
-        self.arts = [[[_art(a, m), _art(tuple("." + row[1:] for row in a), m)] for m in (False, True)]
-                     for a in _FISH_ART + (_WHALE_ART,)]
         self.fish: list[list] = []
         self.count = max(4, min(14, self.w * self.h // 90000))
         for _ in range(self.count):
             self._spawn(r.random() * self.w)
-        self.bubbles: list[list[float]] = []
-        self.weed = [(int((i + 0.2 + 0.6 * r.random()) * self.w / 12), 3 + r.randrange(max(1, self.h // (20 * self.u))),
+        self.bubbles: list[list] = []
+        self.weed = [(int((i + 0.2 + 0.6 * r.random()) * self.w / 12), 3 + r.randrange(max(1, self.h // (20 * u))),
                       r.random() * 6.28) for i in range(12)]
-        self.shades = [self.cv.colour(self.rgb(c)) for c in (14, 11, 13, 12, 10, 15)]
-        self.dim = [self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.6)) for c in (14, 11, 13, 12, 10, 15)]
-        self.green = self.cv.colour(_mix((0, 0, 0), self.rgb(2), 0.8))
-        self.glass = self.cv.colour(_mix((0, 0, 0), self.rgb(14), 0.6))
-        self.eye = self.cv.colour((0, 0, 0))
+        white = self.rgb(15)
+        self.inks = [self.kit.inks(self.rgb(c), white) for c in self.COLOURS]
+        self.green = self.kit.table(_mix((0, 0, 0), self.rgb(2), 0.8))
+        self.pieces: dict = {}
+        glass = self.kit.table(_mix(_mix((0, 0, 0), self.rgb(14), 0.6), white, 0.25))
+        self.rings = {}
+        for size in (2, 3, 4):      # a ring with a glint; the middle is open
+            d, t = (size + 2) * u, max(1.2, u * 0.55)
+            c = d / 2
+            p = _Paint(d, d, 1)
+            p.fill(_stroke(_disc(c, c, c - 0.3 - t / 2, 24), t, True), (0.75,))
+            p.fill(_stroke([(c + (c - t * 2.2) * math.cos(a), c + (c - t * 2.2) * math.sin(a))
+                            for a in (3.6, 3.95, 4.3)], t * 0.8), (1.0,))
+            self.rings[size] = self.kit.tint([bytes(int(v * 64) for v in row) for row in p.ch[0]], glass)
+        self.invalidate()
 
     def _spawn(self, x: "float | None" = None, kind: int = -1) -> None:
         r = self.rng
-        kind = r.randrange(len(_FISH_ART)) if kind < 0 else kind
-        big = kind == len(_FISH_ART)
+        big = kind == len(_FISH_BOX) - 1
+        kind = r.randrange(len(_FISH_BOX) - 1) if kind < 0 else kind
         s = self.u * (4 if big else 2 + r.randrange(2))
-        wide = len((_FISH_ART + (_WHALE_ART,))[kind][0]) * s
+        wide = _FISH_BOX[kind][0] * s
         d = r.choice((1, -1))
         if x is None:
             x = -float(wide) if d > 0 else float(self.w)
         y = r.random() * max(1, self.h - 12 * s)
         speed = (12 + 22 * r.random()) * self.u * (0.6 if big else 1.0)
-        self.fish.append([x, y, kind, d, speed, r.randrange(6), s, wide, r.random() * 6.28])
+        self.fish.append([x, y, kind, d, speed, r.randrange(6), s, wide, r.random() * 6.28, _Stage.obj()])
 
-    def shapes(self, dt: float) -> list:
-        r, u, h = self.rng, self.u, self.h
+    def invalidate(self) -> None:
+        self.stage = _Stage(self.cv, self.top, self.bottom)
+        self.weeds = [[_Stage.obj() for _ in range(n)] for _x, n, _p in self.weed]
+        for f in self.fish:
+            f[9][3] = None
+        for b in self.bubbles:
+            b[3][3] = None
+
+    def move(self, dt: float) -> list:
+        """The state ``dt`` seconds later; returns the stage objects of what left."""
+        r, u = self.rng, self.u
         self.t += dt
         for f in self.fish:
             f[0] += f[3] * f[4] * dt
+        gone = [f[9] for f in self.fish if not -f[7] - 1 <= f[0] <= self.w + 1]
         self.fish = [f for f in self.fish if -f[7] - 1 <= f[0] <= self.w + 1]
         if dt:
             if len(self.fish) < self.count and r.random() < dt:
                 self._spawn()
             if r.random() < dt / 90:
-                self._spawn(kind=len(_FISH_ART))
+                self._spawn(kind=len(_FISH_BOX) - 1)
             if r.random() < dt * 2:
-                self.bubbles.append([r.random() * self.w, float(h - 6 * u), 2 + r.randrange(3)])
+                self.bubbles.append([r.random() * self.w, float(self.h - 6 * u), 2 + r.randrange(3), _Stage.obj()])
         for b in self.bubbles:
             b[1] -= 30 * u * dt
+        gone += [b[3] for b in self.bubbles if b[1] < 0]
         self.bubbles = [b for b in self.bubbles if b[1] >= 0]
-        out: list = []
+        return gone
+
+    def master(self, kind: int, s: int) -> Any:
+        """The fish of ``kind`` at ``s`` pixels a unit, tail in three positions, as colour numbers (a preparation)."""
+        out = []
+        w, h = _FISH_BOX[kind][0] * s, _FISH_BOX[kind][1] * s
+        for wag in (-1, 0, 1):
+            p = _Paint(w, h, 2)
+            body = None
+            for polys, top, foot, alpha, inside in _fish(kind, wag):
+                cov = yield from p.steps(_scaled(polys, s), top, alpha, foot, body if inside is True else None)
+                if inside == "body":
+                    body = cov
+            out.append(_index2(p))
+            yield w * h // 2
+        return out, 3 * w * h
+
+    def swimmer(self, kind: int, s: int, colour: int, right: bool, frame: int) -> "tuple | None":
+        key = (kind, s, colour, right, frame)
+        spr = self.prep.get(key)
+        if spr is None:
+            master = self.prep.get((kind, s), lambda: self.master(kind, s))
+            if master is not None:
+                spr = self.kit.tint(master[frame + 1], self.inks[colour], not right)
+                self.prep.put(key, spr, _size(spr))
+        return spr
+
+    def piece(self, dx: int, wide: int, tip: bool) -> tuple:
+        got = self.pieces.get((dx, wide, tip))
+        if got is None:
+            seg = 8 * self.u
+            poly, x0 = _weed(dx, wide, seg, tip)
+            rows = _now(_cover([poly], int(wide + abs(dx) + 3), seg))
+            got = self.pieces[(dx, wide, tip)] = self.kit.tint(rows, self.green), int(x0)
+        return got
+
+    def draw(self, dt: float) -> None:
+        gone = self.move(dt)
+        u, h, top, t, sin = self.u, self.h, self.top, self.t, math.sin
+        objs: list = []
         seg = 8 * u
-        for x, n, phase in self.weed:
-            for j in range(n):
-                sway = int(math.sin(self.t * 0.9 + phase + j * 0.5) * 2 * u * j / 3)
-                out.append((x + sway, h - (j + 1) * seg, 2 * u, seg, self.green))
-        for x, y, size in self.bubbles:
-            x, y, d = int(x), int(y), size * u
-            out += [(x + u, y, d, u, self.glass), (x + u, y + d + u, d, u, self.glass), (x, y + u, u, d, self.glass),
-                    (x + d + u, y + u, u, d, self.glass)]
-        for x, y, kind, d, _speed, colour, s, _wide, phase in self.fish:
-            art = self.arts[kind][0 if d > 0 else 1][int(self.t * 3 + phase) % 2]
-            bob = int(math.sin(self.t * 1.3 + phase) * 2 * u)
-            _stamp(out, art, int(x), int(y) + 2 * u + bob, s,
-                   {"b": self.shades[colour], "f": self.dim[colour], "e": self.eye})
-        return out
+        for (x, n, phase), parts in zip(self.weed, self.weeds):      # one unbroken swaying band
+            at = 0
+            for j, o in enumerate(parts):
+                nxt = int(sin(t * 0.9 + phase + (j + 1) * 0.5) * 2 * u * (j + 1) / 3)
+                spr, x0 = self.piece(nxt - at, 2 * u + 1 if j * 2 < n else 2 * u - 1, j == n - 1)
+                o[0], o[1], o[2] = spr, x + u + at - x0, top + h - (j + 1) * seg
+                at = nxt
+            objs += parts
+        for x, y, kind, d, _speed, colour, s, _wide, phase, o in self.fish:
+            spr = self.swimmer(kind, s, colour, d > 0, self.FRAMES[int(t * 6 + phase) % 4])
+            o[0] = spr or o[0]
+            o[1], o[2] = int(x), top + int(y) + 2 * u + int(sin(t * 1.3 + phase) * 2 * u)
+            objs.append(o)
+        for x, y, size, o in self.bubbles:
+            o[0], o[1], o[2] = self.rings[size], int(x), top + int(y)
+            objs.append(o)
+        self.stage.frame(objs, gone)
 
 
-# flying home-lab hardware, our own art: b case, d detail, l a light; "w" is a wing
-_GEAR_ART = (
-    ("bbbbbbbbbbbbbbbbbbbb", "b..................b", "b.ddddddd...l..l...b", "b.ddddddd..........b",
-     "b..................b", "bbbbbbbbbbbbbbbbbbbb"),
-    ("bbbbbbbbbbbb", "b..........b", "b.dddddddd.b", "b..........b", "b.dddddddd.b", "b..........b", "b....ll....b",
-     "b..........b", "bbbbbbbbbbbb"),
-    ("bbbbbbbbbbbbb.", "b..ddddddd..bb", "b..dddd.dd...b", "b..ddddddd...b", "b............b", "b.bbbbbbbbbb.b",
-     "b.b........b.b", "b.b..dddd..b.b", "bbbbbbbbbbbbbb"),
-    ("bbbbbbbbbbbbbbbb", "b..............b", "b.dd...........b", "b.....ddd......b", "b..............b",
-     "b...........l..b", "bbbbbbbbbbbbbbbb", "......bbbb......", "...bbbbbbbbbb..."),
-    ("dd..bbbbbbbbbbbbbbbbbbbb", "..d.b..................b", "..d.b.ll.ll.ll.ll.ll...b", "...db..................b",
-     "....bbbbbbbbbbbbbbbbbbbb"),
-    ("...bbbbbbbbbbbb...", "bbbbbbbbbbbbbbbbbb", "b................b", "b..dddd.......l..b", "b................b",
-     "b..dddddddddddd..b", "bbbbbbbbbbbbbbbbbb"),
-)
-_WING_ART = ("w......", "www....", "wwwww..", ".wwwwww", "...wwww")
+_GEAR_BOX = ((20, 6), (12, 9), (14, 9), (16, 9), (24, 5), (18, 7))      # rack unit, tower, floppy, terminal, switch, UPS
 
 
-class FlybySaver(_Composed):
+_WING_BOX = (7.5, 10.0)      # the root is at (7.5, 5.0)
+
+
+_WING_ANGLES = (-36, -14, 10, 32)
+
+
+def _vents(x: float, y: float, w: float, n: int, gap: float, h: float = 0.26) -> list:
+    return [_rrect(x, y + i * gap, w, h, h / 2) for i in range(n)]
+
+
+def _gear(kind: int) -> list:
+    layers: list = []
+    if kind == 0:       # 20 x 6: a rack unit
+        layers += [([_rrect(0, 0.15, 1.5, 5.7, 0.25), _rrect(18.5, 0.15, 1.5, 5.7, 0.25)], "lo", None, 1),
+                   ([_disc(0.62, 1.3, 0.3), _disc(0.62, 4.7, 0.3), _disc(19.38, 1.3, 0.3), _disc(19.38, 4.7, 0.3)],
+                    "dk", None, 1),
+                   ([_rrect(1.1, 0, 17.8, 6, 0.35)], "hi", "case", 1),
+                   ([_rrect(1.6, 0.55, 16.8, 4.9, 0.3)], "dk", None, 1)]
+        for i in range(4):
+            x = 2.05 + i * 2.6
+            layers += [([_rrect(x, 1.0, 2.3, 4.0, 0.18)], "lo", "mid", 1),
+                       ([_rrect(x + 0.3, 1.45, 0.34, 3.1, 0.15)], "case", None, 1),
+                       ([_disc(x + 1.75, 4.35, 0.2)], "ledoff", None, 1),
+                       ([_disc(x + 1.75, 4.35, 0.26)], "led!" if i % 2 else "led", None, 1)]
+        layers += [(_vents(12.7, 1.25, 2.6, 5, 0.78), "mid", None, 1),
+                   ([_disc(16.1, 1.75, 0.36), _disc(17.25, 1.75, 0.36)], "ledoff", None, 1),
+                   ([_disc(16.1, 1.75, 0.4)], "led", None, 1), ([_disc(17.25, 1.75, 0.4)], "led!", None, 1),
+                   ([_disc(16.7, 3.95, 0.62)], "case", None, 1), ([_disc(16.7, 3.95, 0.38)], "dk", None, 1)]
+    elif kind == 1:     # 12 x 9: a tower
+        layers += [([_rrect(1, 8.2, 2.2, 0.8, 0.2), _rrect(8.8, 8.2, 2.2, 0.8, 0.2)], "lo", None, 1),
+                   ([_rrect(0, 0, 12, 8.6, 0.55)], "hi", "case", 1),
+                   ([_rrect(0.7, 0.6, 10.6, 7.4, 0.3)], "mid", None, 0.5),
+                   ([_rrect(1.3, 1.0, 9.4, 1.45, 0.15)], "dk", None, 1),
+                   ([_rrect(2.0, 1.6, 8.0, 0.22, 0.1)], "det", None, 1),
+                   ([_rrect(1.3, 2.95, 9.4, 1.45, 0.15)], "lo", None, 1),
+                   ([_rrect(8.6, 3.5, 1.5, 0.34, 0.15)], "det", None, 1),
+                   ([_rrect(1.3, 4.95, 5.4, 0.9, 0.12)], "dk", None, 1),
+                   ([_rrect(1.8, 5.3, 4.4, 0.2, 0.1)], "det", None, 1),
+                   ([_disc(9.2, 5.45, 0.72)], "hi", None, 1), ([_disc(9.2, 5.45, 0.42)], "lo", None, 1),
+                   ([_disc(4.9, 6.75, 0.3), _disc(6.1, 6.75, 0.3)], "ledoff", None, 1),
+                   ([_disc(4.9, 6.75, 0.34)], "led", None, 1), ([_disc(6.1, 6.75, 0.34)], "led!", None, 1),
+                   (_vents(1.3, 7.3, 9.4, 2, 0.48, 0.22), "lo", None, 1)]
+    elif kind == 2:     # 14 x 9: a floppy disk
+        layers += [([[(0.5, 0), (12.5, 0), (14, 1.5), (14, 8.5), (13.5, 9), (0.5, 9), (0, 8.5), (0, 0.5)]],
+                    "hi", "case", 1),
+                   ([_rrect(3.1, 0, 7.0, 3.3, 0.15)], "metal", "metal2", 1),
+                   ([_rrect(7.6, 0.5, 1.5, 2.3, 0.12)], "dk", None, 1),
+                   ([_rrect(1.5, 4.3, 11.0, 4.7, 0.25)], "paper", None, 1),
+                   ([_rrect(2.5, 5.3, 9.0, 0.24, 0.1), _rrect(2.5, 6.3, 9.0, 0.24, 0.1),
+                     _rrect(2.5, 7.3, 5.5, 0.24, 0.1)], "det", None, 1),
+                   ([_rrect(12.2, 7.5, 1.0, 1.0, 0.1), _rrect(0.7, 7.5, 0.5, 1.0, 0.1)], "dk", None, 1)]
+    elif kind == 3:     # 16 x 9: a terminal
+        layers += [([_rrect(6.3, 6.4, 3.4, 1.9, 0.2)], "lo", None, 1),
+                   ([_rrect(2.8, 7.9, 10.4, 1.1, 0.45)], "hi", "case", 1),
+                   ([_rrect(0, 0, 16, 7.0, 0.9)], "hi", "case", 1),
+                   ([_rrect(1.1, 0.85, 13.8, 5.1, 0.7)], "screen", None, 1),
+                   ([_rrect(2.0, 1.75, 4.2, 0.42, 0.2), _rrect(2.0, 2.75, 7.4, 0.42, 0.2),
+                     _rrect(2.0, 3.75, 5.6, 0.42, 0.2), _rrect(2.0, 4.75, 1.0, 0.42, 0.2)], "led", None, 1),
+                   ([_rect(3.4, 4.55, 0.55, 0.8)], "led!", None, 1),
+                   ([_disc(13.9, 6.45, 0.24)], "led", None, 1)]
+    elif kind == 4:     # 24 x 5: a switch trailing a cable
+        layers += [(_stroke(_curve([(4.4, 2.6), (3.0, 3.3), (2.3, 1.7), (1.2, 0.7), (0.3, 0.4)], 3), 0.42),
+                    "det", None, 1),
+                   ([_rrect(3.4, 2.0, 1.0, 1.2, 0.2)], "lo", None, 1),
+                   ([_rrect(4, 0, 20, 5, 0.4)], "hi", "case", 1), ([_rrect(4.5, 0.5, 19, 4, 0.3)], "dk", None, 1)]
+        for i in range(8):
+            x = 5.0 + i * 1.72
+            layers += [([_rrect(x, 2.0, 1.36, 1.9, 0.12)], "lo", "mid", 1),
+                       ([_rect(x + 0.4, 3.5, 0.56, 0.4)], "dk", None, 1),
+                       ([_rrect(x + 0.18, 1.0, 1.0, 0.44, 0.15)], "ledoff", None, 1),
+                       ([_rrect(x + 0.18, 1.0, 1.0, 0.44, 0.15)], "led!" if i % 3 == 1 else "led", None, 1)]
+        layers += [([_rrect(19.4, 1.0, 3.5, 1.2, 0.15), _rrect(19.4, 2.8, 3.5, 1.2, 0.15)], "mid", None, 1),
+                   ([_rrect(19.8, 1.3, 2.7, 0.6, 0.1), _rrect(19.8, 3.1, 2.7, 0.6, 0.1)], "dk", None, 1)]
+    else:               # 18 x 7: a UPS
+        layers += [([_rrect(2.6, 0, 12.8, 2.4, 0.6)], "hi", "case", 1),
+                   ([_rrect(0, 1.0, 18, 6.0, 0.5)], "hi", "case", 1),
+                   ([_rrect(1.9, 2.1, 6.2, 2.7, 0.25)], "dk", None, 1),
+                   ([_rrect(2.2, 2.4, 5.6, 2.1, 0.15)], "screen", None, 1)]
+        for i in range(4):
+            layers.append(([_rrect(2.6 + i * 1.25, 2.8, 0.95, 1.3, 0.12)], "led!" if i == 3 else "led", None, 1))
+        layers += [([_rrect(9.3, 2.5, 1.7, 0.9, 0.2), _rrect(11.5, 2.5, 1.7, 0.9, 0.2)], "mid", None, 1),
+                   ([_disc(15.2, 2.95, 0.4)], "ledoff", None, 1), ([_disc(15.2, 2.95, 0.44)], "led", None, 1),
+                   (_vents(1.9, 5.4, 14.2, 2, 0.6, 0.26), "lo", None, 1)]
+    return layers
+
+
+def _wing(frame: int) -> list:
+    """A left wing (root at its right edge, middle): four feathers fanned, lifted by the angle of ``frame``."""
+    layers: list = []
+    base = math.radians(180 + _WING_ANGLES[frame])       # pointing left, minus = up
+    for i in (3, 2, 1, 0):
+        a = base - math.radians(i * 15 - 4)
+        n = 6.9 - i * 1.05
+        cx, cy = 7.6 + math.cos(a) * n / 2, 5.0 + math.sin(a) * n / 2
+        layers.append(([_oval(cx, cy, n / 2, 0.62 + i * 0.04, a)], ("wing", "wing2")[i % 2]))
+    a = base + math.radians(4)
+    layers.append((_stroke([(7.4, 5.0), (7.4 + math.cos(a) * 4.2, 5.0 + math.sin(a) * 4.2)], 0.5), "wing3"))
+    return layers
+
+
+class FlybySaver(PixelSaver):
     """Hardware with little wings crosses the screen in three parallax layers over a sparse starfield."""
 
+    FLAP = (0, 1, 2, 3, 2, 1)      # the wings, twelve steps a second
+
     def start(self) -> None:
-        self.invalidate()
         r = self.rng
         self.t = 0.0
-        self.gear = [_art(a) for a in _GEAR_ART]
-        self.wings = [[_art(rows, mirror) for rows in (_WING_ART, _WING_ART[::-1])] for mirror in (False, True)]
-        white, dim = self.rgb(15), self.rgb(8)
-        self.colours = [{k: self.cv.colour(_mix((0, 0, 0), c, depth)) for k, c in
-                         (("b", self.rgb(base)), ("d", dim), ("l", self.rgb(10)), ("w", white))}
-                        for base, depth in ((8, 0.8), (6, 0.8), (7, 1.0))]
-        self.star = self.cv.colour(_mix((0, 0, 0), white, 0.45))
-        self.stars = [(r.randrange(self.w), r.randrange(self.h), r.random() * 6.28) for _ in range(self.w * self.h // 30000 + 8)]
+        white = self.rgb(15)
+        dot = [bytes(max(0, min(64, int(64 * (1.25 - math.hypot(x - 2, y - 2) / 1.6)))) for x in range(5))
+               for y in range(5)]
+        self.dots = [self.kit.tint(dot, self.kit.table(_mix((0, 0, 0), white, k))) for k in (0.45, 0.7)]
+        self.stars = [(r.randrange(self.w), r.randrange(self.h), r.random() * 6.28)
+                      for _ in range(self.w * self.h // 30000 + 8)]
         self.count = max(3, min(9, self.w * self.h // 200000))
         self.objects: list[list] = []
         for _ in range(self.count):
             self._spawn(r.random() * self.w)
+        self.invalidate()
 
     def _spawn(self, x: "float | None" = None) -> None:
         r = self.rng
-        ups = len(_GEAR_ART) - 1
-        kind, layer = r.randrange(len(_GEAR_ART)), r.randrange(3)
+        ups = len(_GEAR_BOX) - 1
+        kind, layer = r.randrange(len(_GEAR_BOX)), r.randrange(3)
         if kind == ups and any(o[2] == ups for o in self.objects):
             kind = r.randrange(ups)     # they share one row and are slow: two would fly through each other
         if kind == ups:
             layer = 0      # the UPS flies lowest and slowest
         s = max(1, self.u * (4, 6, 9)[layer] // 3)
-        wide, high = (len(_GEAR_ART[kind][0]) + 14) * s, (len(_GEAR_ART[kind]) + 4) * s
+        wide, high = (_GEAR_BOX[kind][0] + 14) * s, (_GEAR_BOX[kind][1] + 4) * s
         low = max(0, self.h - high)
         y = float(low) if kind == ups else r.random() * low
         speed = (14, 26, 44)[layer] * self.u * (0.6 if kind == ups else 0.85 + 0.3 * r.random())
-        self.objects.append([-float(wide) if x is None else x, y, kind, layer, speed, r.random() * 6.28, s, wide])
+        self.objects.append([-float(wide) if x is None else x, y, kind, layer, speed, r.random() * 6.28, s, wide,
+                             [_Stage.obj(), _Stage.obj(), _Stage.obj()]])
 
-    def shapes(self, dt: float) -> list:
-        u = self.u
+    def invalidate(self) -> None:
+        self.stage = _Stage(self.cv, self.top, self.bottom)
+        self.sky = [_Stage.obj() for _ in self.stars]
+        for o in self.objects:
+            for part in o[8]:
+                part[3] = None
+
+    def move(self, dt: float) -> list:
+        """The state ``dt`` seconds later; returns the stage objects of what left."""
         self.t += dt
         for o in self.objects:
             o[0] += o[4] * dt
+        gone = [p for o in self.objects if o[0] > self.w for p in o[8]]
         self.objects = [o for o in self.objects if o[0] <= self.w]
         if dt and len(self.objects) < self.count and self.rng.random() < dt:
             self._spawn()
-        out = [(x, y, u, u, self.star) for x, y, p in self.stars if math.sin(self.t * 0.7 + p) > -0.7]
-        for x, y, kind, layer, _speed, phase, s, _wide in sorted(self.objects, key=lambda o: o[3]):
-            pix = dict(self.colours[layer])
-            if math.sin(self.t * 3 + phase) < 0:
-                pix["l"] = pix["d"]
-            up = int(self.t * 4 + phase) % 2
-            bx, by = int(x) + 7 * s, int(y) + 3 * s
-            wy = by - 3 * s if up == 0 else by + s
-            # a wing's thick end is at the case
-            _stamp(out, self.wings[0][up], bx - 7 * s, wy, s, pix)
-            _stamp(out, self.wings[1][up], bx + len(_GEAR_ART[kind][0]) * s, wy, s, pix)
-            _stamp(out, self.gear[kind], bx, by, s, pix)
-        return out
+        return gone
+
+    def palette(self, layer: int) -> dict:
+        base, depth = ((8, 0.8), (6, 0.8), (7, 1.0))[layer]
+        black, white = (0, 0, 0), self.rgb(15)
+        case = _mix(black, self.rgb(base), depth)
+        led = _mix(black, self.rgb(10), min(1.0, depth + 0.15))
+        p = {"case": case, "hi": _mix(case, white, 0.3), "mid": _mix(black, case, 0.72), "lo": _mix(black, case, 0.5),
+             "dk": _mix(black, case, 0.2), "det": _mix(black, self.rgb(8), depth), "led": led, "led!": led,
+             "ledoff": _mix(black, self.rgb(2), 0.45 * depth), "screen": _mix(black, self.rgb(2), 0.22 * depth),
+             "metal": _mix(black, white, 0.85 * depth), "metal2": _mix(black, white, 0.6 * depth),
+             "paper": _mix(case, white, 0.55), "wing": _mix(black, white, depth),
+             "wing2": _mix(black, white, 0.8 * depth), "wing3": _mix(black, white, 0.62 * depth)}
+        return {k: _unit(v) for k, v in p.items()}
+
+    def body(self, kind: int, layer: int, s: int) -> Any:
+        """A piece of hardware with its lights off and on (a preparation)."""
+        pal = self.palette(layer)
+        w, h = _GEAR_BOX[kind][0] * s, _GEAR_BOX[kind][1] * s
+        p = _Paint(w, h, 3)
+        late = []
+        for polys, c, foot, alpha in _gear(kind):
+            if c.endswith("!"):
+                late.append((polys, c))
+            else:
+                yield from p.steps(_scaled(polys, s), pal[c], alpha, pal[foot] if foot else None)
+        dark = self.kit.rgb(p)      # the lights marked "!" are off in this one
+        yield w * h // 2
+        for polys, c in late:
+            yield from p.steps(_scaled(polys, s), pal[c])
+        lit = self.kit.rgb(p)
+        yield w * h // 2
+        return (dark, lit), _size(dark) + _size(lit)
+
+    def flaps(self, layer: int, s: int) -> Any:
+        """Both wings in four positions (a preparation)."""
+        pal, out, size = self.palette(layer), [], 0
+        bw, bh = int(_WING_BOX[0] * s), int(_WING_BOX[1] * s)
+        for frame in range(4):
+            pair = []
+            for mirror in (False, True):
+                p = _Paint(bw, bh, 3)
+                for polys, c in _wing(frame):
+                    polys = _scaled(polys, s)
+                    if mirror:
+                        polys = [[(bw - x, y) for x, y in q] for q in polys]
+                    yield from p.steps(polys, pal[c])
+                pair.append(self.kit.rgb(p))
+                size += _size(pair[-1])
+                yield bw * bh // 2
+            out.append(pair)
+        return out, size
+
+    def draw(self, dt: float) -> None:
+        gone = self.move(dt)
+        top, t, sin, prep = self.top, self.t, math.sin, self.prep
+        for (x, y, p), o in zip(self.stars, self.sky):
+            o[0], o[1], o[2] = (self.dots[int(p * 7) % 2] if sin(t * 0.7 + p) > -0.7 else None), x - 2, top + y - 2
+        objs = list(self.sky)
+        for x, y, kind, layer, _speed, phase, s, _wide, (left, right, body) in sorted(self.objects, key=lambda o: o[3]):
+            pictures = prep.get((kind, layer), lambda: self.body(kind, layer, s))
+            wings = prep.get(layer, lambda: self.flaps(layer, s))
+            if pictures is None or wings is None:
+                continue      # not ready yet: it is not there until it is whole
+            bx, by = int(x) + 7 * s, top + int(y) + 3 * s
+            pair = wings[self.FLAP[int(t * 12 + phase) % 6]]
+            wy = by - int(3.5 * s)
+            left[0], left[1], left[2] = pair[0], bx - 7 * s, wy
+            right[0], right[1], right[2] = pair[1], bx + _GEAR_BOX[kind][0] * s - s // 2, wy
+            body[0], body[1], body[2] = pictures[sin(t * 3 + phase) >= 0], bx, by
+            objs += (left, right, body)
+        self.stage.frame(objs, gone)
 
 
-def _triangle(out: list, pts: list, step: int, pix: bytes) -> None:
-    """A filled triangle as rows ``step`` pixels high."""
-    top, bottom = min(p[1] for p in pts), max(p[1] for p in pts)
-    y = top
-    while y <= bottom:
-        at = y + step / 2
-        xs = [ax + (bx - ax) * (at - ay) / (by - ay) for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1])
-              if (ay <= at < by) or (by <= at < ay)]
-        if len(xs) >= 2:
-            out.append((int(min(xs)), int(y), max(1, int(max(xs) - min(xs))), step, pix))
-        y += step
+class BoidsSaver(PixelSaver):
+    """A flock: each bird keeps its distance, matches its neighbours' heading and drifts to their middle. A bird is a
+    dart of two halves lit from the upper left, in 64 headings."""
 
-
-class BoidsSaver(_Composed):
-    """A flock: each bird keeps its distance, matches its neighbours' heading and drifts to their middle."""
+    HEADINGS = 64
 
     def start(self) -> None:
-        self.invalidate()
         r, u = self.rng, self.u
         n = max(6, min(50, self.w * self.h // 36000))
         self.birds = [[r.random() * self.w, r.random() * self.h, (r.random() - 0.5) * 60 * u, (r.random() - 0.5) * 60 * u,
                        i % 3] for i in range(n)]
-        self.shades = [self.cv.colour(self.rgb(c)) for c in (14, 11, 15)]
+        self.invalidate()
 
     def fly(self, dt: float) -> None:
         r, u, w, h = self.rng, self.u, float(self.w), float(self.h)
@@ -4191,44 +5399,85 @@ class BoidsSaver(_Composed):
             new.append([(x + vx * dt) % w, (y + vy * dt) % h, vx, vy, col])
         self.birds = new
 
-    def shapes(self, dt: float) -> list:
+    def invalidate(self) -> None:
+        self.stage = _Stage(self.cv, self.top, self.bottom)
+        self.shown = [_Stage.obj() for _ in self.birds]
+
+    def darts(self) -> Any:
+        """All headings in the three colours (a preparation)."""
+        u, n = self.u, self.HEADINGS
+        out: list = [[], [], []]
+        tables = [self.kit.table(self.rgb(c), 255) for c in (14, 11, 15)]
+        m, size = 8 * u, 0
+        for i in range(n):
+            a = 6.2832 * i / n
+            c, s = math.cos(a), math.sin(a)
+
+            def turn(pts: list) -> list:
+                return [(m + (x * c - y * s) * u, m + (x * s + y * c) * u) for x, y in pts]
+            p = _Paint(16 * u, 16 * u, 1)
+            lit = 0.5 * (s * 0.6 - c * 0.8)       # the half that faces the light is brighter
+            yield from p.steps([turn([(7.2, 0), (-4.6, -4.3), (-2.3, 0)])], (0.74 - lit * 0.52,))
+            yield from p.steps([turn([(7.2, 0), (-2.3, 0), (-4.6, 4.3)])], (0.74 + lit * 0.52,))
+            rows = p.plane(0)
+            for col, tab in zip(out, tables):
+                col.append(self.kit.tint(rows, tab))
+                size += _size(col[-1])
+            yield 600 * u * u
+        return out, size
+
+    def draw(self, dt: float) -> None:
         if dt:
             self.fly(dt)
-        u, out = self.u, []
-        for x, y, vx, vy, col in self.birds:
-            speed = math.hypot(vx, vy) or 0.001
-            dx, dy = vx / speed, vy / speed
-            pts = [(x + dx * 7 * u, y + dy * 7 * u), (x - dx * 4 * u - dy * 4 * u, y - dy * 4 * u + dx * 4 * u),
-                   (x - dx * 4 * u + dy * 4 * u, y - dy * 4 * u - dx * 4 * u)]
-            _triangle(out, pts, u, self.shades[col])
-        return out
+        darts = self.prep.get("darts", self.darts)
+        if darts is None:
+            return
+        n, half, top, atan2 = self.HEADINGS, 8 * self.u, self.top, math.atan2
+        k = n / 6.2832
+        for (x, y, vx, vy, col), o in zip(self.birds, self.shown):
+            o[0], o[1], o[2] = darts[col][int(atan2(vy, vx) * k + 0.5) % n], int(x) - half, top + int(y) - half
+        self.stage.frame(self.shown)
 
 
-class PolylinesSaver(_Composed):
-    """Closed lines whose corners bounce off the edges, each leaving a short trail of its earlier shapes."""
+class PolylinesSaver(PixelSaver):
+    """Closed lines whose corners bounce off the edges, each leaving a short trail of its earlier shapes. The earlier
+    shapes stand still for a third of a second: they are kept in a picture of their own, and only the rows of the
+    moving outline are written. The two outlines take their turns half a period apart."""
 
     EVERY = 0.35    # seconds between two kept shapes
 
     def start(self) -> None:
-        self.invalidate()
         r, u = self.rng, self.u
-        self.acc = 0.0
+        self.eng = _Lines(self.cv, self.kit, self.top, self.bottom)
         self.lines = []     # [corners [x, y, vx, vy], earlier outlines, shades]
         for colour in (14, 13):
             corners = [[r.random() * self.w, r.random() * self.h, r.choice((-1, 1)) * (20 + 40 * r.random()) * u,
                         r.choice((-1, 1)) * (12 + 25 * r.random()) * u] for _ in range(4)]
-            shades = [self.cv.colour(_mix((0, 0, 0), self.rgb(colour), k)) for k in (0.3, 0.55, 1.0)]
+            shades = [self.eng.shade(_mix((0, 0, 0), self.rgb(colour), k)) for k in (0.3, 0.55, 1.0)]
             self.lines.append([corners, [], shades])
+        self.accs = [i * self.EVERY / len(self.lines) for i in range(len(self.lines))]
+        self.invalidate()
 
-    def shapes(self, dt: float) -> list:
-        self.acc += dt
-        keep = self.acc >= self.EVERY
-        if keep:
-            self.acc %= self.EVERY
-        out: list = []
-        u = self.u
-        for corners, old, shades in self.lines:
+    def invalidate(self) -> None:
+        n = len(self.cv.fb.mm)
+        self.back, self.still = bytearray(n), bytearray(n)
+        self.still_runs: list = [[] for _ in self.lines]
+        self.runs: list = []        # the moving outlines on the screen
+        self.fresh = True
+
+    def draw(self, dt: float) -> None:
+        t, line = float(self.u), self.eng.line
+        back, still, mm = self.back, self.still, self.cv.fb.mm
+        bv, sv = memoryview(back), memoryview(still)
+        zero = memoryview(bytes(self.cv.fb.stride))
+        now: list = []
+        touched: list = []
+        renew = []
+        for i, (corners, old, shades) in enumerate(self.lines):
+            self.accs[i] += dt
+            keep = self.accs[i] >= self.EVERY
             if keep:
+                self.accs[i] %= self.EVERY
                 old.append([(int(c[0]), int(c[1])) for c in corners])
                 del old[:-2]
             for c in corners:
@@ -4237,13 +5486,36 @@ class PolylinesSaver(_Composed):
                     if not 0 <= c[axis] <= size:       # off the edge: come back
                         c[axis] = max(0.0, min(float(size), c[axis]))
                         c[axis + 2] = -c[axis + 2]
-            now = [(int(c[0]), int(c[1])) for c in corners]
-            for pts, pix in zip(old + [now], shades[2 - len(old):]):
-                for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
-                    steps: list = []       # in units, so a long slope is a third of the rectangles
-                    _line(steps, ax // u, ay // u, bx // u, by // u, 1, pix)
-                    out += [(x * u, y * u, w * u, h * u, c) for x, y, w, h, c in steps]
-        return out
+            pts = [(c[0], c[1]) for c in corners]
+            for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+                line(now, ax, ay, bx, by, t, shades[2])
+            if keep or self.fresh:
+                renew.append(i)
+        if renew:       # standing shapes changed: the old ones away, then all of them in the same order as ever
+            for i in renew:
+                _corners, old, shades = self.lines[i]
+                runs: list = []
+                for pts, tab in zip(old, shades[2 - len(old):2]):
+                    for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+                        line(runs, ax, ay, bx, by, t, tab)
+                for a, e, _ in self.still_runs[i]:
+                    still[a:e] = zero[:e - a]
+                touched += self.still_runs[i] + runs
+                self.still_runs[i] = runs
+            for runs in self.still_runs:
+                for a, e, run in runs:
+                    still[a:e] = run
+        self.fresh = False
+        for a, e, _ in touched:
+            back[a:e] = sv[a:e]
+        for a, e, _ in self.runs:       # the moving outlines: away (what stood under them comes back), then drawn
+            back[a:e] = sv[a:e]
+        for a, e, run in now:
+            back[a:e] = run
+        for runs in (touched, self.runs, now):
+            for a, e, _ in runs:
+                mm[a:e] = bv[a:e]
+        self.runs = now
 
 
 class _ScaledSaver(PixelSaver):
@@ -4374,6 +5646,7 @@ class LocalSaver:
         self.cv, self._clock = cv, clock
         self.scale = max(1, min(cv.w, cv.h) // 360)
         self.band = 10 * self.scale
+        self.kit = _Kit(cv)       # the lettering of the status line
         self.p: dict[str, Any] = {}
         self.fresh = True
         self.last: "float | None" = None
@@ -4418,6 +5691,7 @@ class LocalSaver:
             self.line, self.line_key, self.fresh = Sprite(), None, False
         if isinstance(self.saver, ClockSaver):
             self.saver.epoch = epoch
+        self.saver.prep.run()      # a slice of what is being prepared
         self.saver.draw(dt * SAVER_SPEEDS[self.p["speed"]])
         slot = int(epoch // 600)
         key = (self.status_text(epoch), slot)
@@ -4425,15 +5699,12 @@ class LocalSaver:
             s = self.scale
             step = 6 * s
             text = key[0][:max(1, (cv.w - 8 * step) // step)]     # room for the sideways shift
-            w, h, bits = _text_bits(text, s)
-            colour = self.rgb_of(9 if self.p["crit"] else 11 if self.p["other"] else 7)
+            w, h, rows = _now(self.kit.letters(text, s))
+            colour = self.p["colours"][9 if self.p["crit"] else 11 if self.p["other"] else 7]
             x = (slot * 3) % 8 * step
             y = (self.band - h) // 2 if slot % 2 == 0 else cv.h - self.band + (self.band - h) // 2
-            self.line.show(cv, cv.block(w, h, bits, [cv.black, colour]), x, y)
+            self.line.show(cv, self.kit.block(rows, self.kit.table(colour, 32)), x, y)
             self.line_key = key
-
-    def rgb_of(self, slot: int) -> bytes:
-        return self.cv.colour(self.p["colours"][slot])
 
 
 # ---------------------------------------------------------------- the client

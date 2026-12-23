@@ -1472,7 +1472,9 @@ class ViewerRegistry:
         ``interrupt_on`` may switch off for a showing saver) and ``other`` (identify, a camera command, the screen
         off, a display too small: always). A problem that is acknowledged does not block unless ``blocked_by`` has
         ``acked``; a muted one does (mute is not "all clear"). With ``with_problems`` only a problem that is new or
-        got worse since the last look blocks, for that one look: the quiet time then starts again (#792)."""
+        got worse since the last look blocks, for that one look: the quiet time then starts again (#792). With
+        ``problem`` not in ``interrupt_on`` as well, problems concern the saver not at all: none restarts the quiet
+        time before it either, or with frequent alerts it might never start (#879)."""
         out: set[str] = set()
         cfg = ss.settings(self.config, v.display_id, dstate)
         if msgs:
@@ -1485,7 +1487,10 @@ class ViewerRegistry:
             out.add("other")
         acked_counts = "acked" in cfg.blocked_by
         counted = {p.key: int(p.severity) for p in self.store.problems() if acked_counts or not p.acked}
-        if any(sev > v.ss_known.get(k, -1) for k, sev in counted.items()) if cfg.with_problems else counted:
+        if not cfg.with_problems:
+            if counted:
+                out.add("problem")
+        elif "problem" in cfg.interrupt_on and any(sev > v.ss_known.get(k, -1) for k, sev in counted.items()):
             out.add("problem")
         v.ss_known = counted
         return out

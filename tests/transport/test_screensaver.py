@@ -391,6 +391,24 @@ def test_with_problems_and_no_problem_in_interrupt_on_keeps_running(keys, clock)
     assert v.saver is not None
 
 
+def test_with_problems_and_no_problem_in_interrupt_on_alerts_do_not_restart_the_wait(keys, clock):
+    """#879: with alerts arriving often the saver must still start after the quiet time."""
+    store, reg, v, out = setup(keys, clock, with_problems=True, interrupt_on=("message", "key"))
+    for i in range(8):                    # a new or worse problem every 10 s, the quiet time is a minute
+        sev = Severity.CRIT if i % 2 else Severity.WARN
+        store.publish("src", Snapshot(items=[Item(f"p{j}", f"p{j}", sev) for j in range(i + 1)]))
+        run(reg, clock, 10)
+    assert v.saver is not None
+
+
+def test_with_problems_a_new_problem_restarts_the_wait_when_it_interrupts(keys, clock):
+    store, reg, v, out = setup(keys, clock, with_problems=True)
+    for i in range(8):
+        store.publish("src", Snapshot(items=[Item(f"p{j}", f"p{j}", Severity.WARN) for j in range(i + 1)]))
+        run(reg, clock, 10)
+    assert v.saver is None
+
+
 def test_a_graphics_display_shows_it_and_the_picture_comes_back(clock):
     """#792: the picture stops for the saver and starts again after it."""
     from tests.transport.test_gfx_pages import Rig, cfg

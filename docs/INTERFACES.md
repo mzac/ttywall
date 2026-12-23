@@ -1754,10 +1754,15 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   mirror, never sent), `_saver_pixels_off` (clear + `C {"saver": null}`; from `_saver_end`, also on screen off and joining a
   wall). An `S` with `saver_error` empties `pixel_savers` for the connection.
 - Client (`client/ttywall-tty`): `parse_saver`, `SaverCanvas` (rectangles and prepared bitmaps, rotation), one
-  `PixelSaver` class per style (`shapes(dt)`; boards of cells derive from `_CellSaver`, which writes only the cells a step touched; large or overlapping shapes from `_Composed`, put together off screen), `LocalSaver` (animation + status line), `Client.saver_start/_loop/_stop`;
+  `PixelSaver` class per style (`draw(dt)`; boards of cells derive from `_CellSaver`, which writes only the cells a step touched), `LocalSaver` (animation + status line), `Client.saver_start/_loop/_stop`;
   `Graphics.busy` keeps `G off` from leaving graphics mode. Goldens: `tests/golden/client_savers/`. `fire` and `plasma`
   derive from `_ScaledSaver`: a low resolution picture of colour numbers, computed row by row as large integers (a pixel
   per byte) and scaled up by `SaverCanvas.picture`.
+- Smooth drawing (#879): shapes are outlines, turned once into framebuffer bytes with coverage edges (`_cover`,
+  `_Paint`, `_Kit`; rotation and pixel format are applied there). Moving sprites are composed off screen by `_Stage`
+  (flyby, boids, aquarium), lines by `_Lines` (polylines, wireframe). What takes long to make is a generator that yields
+  its cost; `_Prep` (one per saver) runs `BUDGET` units of them once a frame and keeps the results up to a byte limit
+  (the larger of 8 MB and two screens; 16 MB for `starfield`). A thing that is not ready yet is not drawn.
 - Pixel preview (#89): `POST /api/v1/screensaver/preview` (optional `mode`, else the display's) adds `pixel`
   (`{src, exact}` or null): a still `web/static/savers/<style>-<built-in theme>.webp`, made by
   `scripts/gfx-screenshots.py --savers-only` with the client's code, so the server runs none of it. null for text mode, a
