@@ -126,6 +126,14 @@ def test_sections_and_old_addresses(base, size, request):  # noqa: F811
                 assert not pg.errors, pg.errors
                 ctx.close()
             ctx, pg = login(br, base, size)
+            # going down the long form with Tab never leaves the focused field behind the Save bar
+            pg.goto(base + "settings#sign-in"); pg.reload()
+            pg.focus("#g-session_idle_days")
+            for _ in range(30):
+                pg.keyboard.press("Tab")
+                assert pg.evaluate("""() => { const a = document.activeElement, bar = document.querySelector('#signin-form .savebar');
+                    return !a.closest('#signin-form') || !a.matches('input,select,textarea') ||
+                           a.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 1; }"""), pg.evaluate("document.activeElement.id")
             # a link to a field that moved opens the section it is in now
             for old, new in (("g-header_clock", "display-defaults"), ("g-pa_enabled", "sign-in"),
                              ("g-metrics_token", "tokens"), ("g-plaintext", "display-connection")):

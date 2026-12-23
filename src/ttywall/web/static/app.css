@@ -350,6 +350,7 @@ nav.sidemenu[hidden], select.sidenav-select[hidden] { display:none; }
 /* #757: Save, the unsaved changes and Discard of a settings form stay in reach at the bottom of the window */
 .savebar { position:sticky; bottom:0; z-index:2; display:flex; flex-wrap:wrap; align-items:center; gap:.8rem; max-width:38rem; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:.5rem .8rem; margin:1.2rem 0; }
 .savebar-state { color:var(--amber); }
+html:has(.savebar) { scroll-padding-bottom:9rem; }  /* a field (or the caret of a text box) reached with Tab is not behind the bar */
 #tls-info td.wrap { overflow-wrap:anywhere; }
 @media (min-width:900px) {
   /* a menu in groups is long: tighter rows, and its own scroll in a window too low for it */
