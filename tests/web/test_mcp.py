@@ -374,3 +374,14 @@ async def test_a_display_assignment_changes_only_what_it_names(m):
     p = await preview(m, "display", row.id, {"lock_vt": None})
     await tool(m, m.admin, "apply_config_change", {"confirm": p["confirm"]})
     assert m.settings.get_object("display_configs", row.id).doc == {"pages": ["p1"]}
+
+
+async def test_the_night_look_of_a_display(m):
+    """#799: both commands take a value, and null for the display's own setting."""
+    row, _key = m.ctx.displays.create("wall-a", actor="t")
+    cmd = {"display": row.id, "command": "night"}
+    await tool(m, m.control, "display_command", {**cmd, "night": "red"})
+    await tool(m, m.control, "display_command", {**cmd, "command": "brightness", "brightness": 40})
+    assert (m.store.display_state(row.id)["night"], m.store.display_state(row.id)["brightness"]) == ("red", 40)
+    await tool(m, m.control, "display_command", {**cmd, "night": None})
+    assert m.store.display_state(row.id).get("night") is None
