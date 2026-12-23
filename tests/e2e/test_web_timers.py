@@ -1,5 +1,6 @@
 """The Timers page in a real browser (#105, #204): the empty state, a form per kind, start/pause/reset on the live cards,
-the quick timer, the side menu (a select on phones) and what a viewer sees. 1280x800 and 390x844. Synthetic data only. Skipped when /usr/bin/chromium or Playwright is missing."""
+the quick timer and the side menu (a select on phones). 1280x800 and 390x844. Synthetic data only. Skipped when
+/usr/bin/chromium or Playwright is missing."""
 from __future__ import annotations
 
 import os
@@ -77,10 +78,25 @@ def saved(pg, table, text):
     pg.wait_for_selector(f"#{table} tbody td:has-text('{text}')")
 
 
-def define(pg):
+def define(pg, errors):
     """From nothing: the empty state starts a quick timer (and makes the source), then one of each kind."""
     pg.wait_for_selector("#timer-empty")
-    assert pg.is_visible("#empty-countdown")
+    pg.click("#empty-countdown")                                     # refused after its source was made: a second try works
+    pg.fill("#d-label", "First")
+    pg.fill("#d-time", "09:30")
+    pg.click("#d-more summary")
+    pg.fill("#d-id", "Not an id!")
+    pg.click("#def-save")
+    pg.wait_for_selector(".modal #form-error:has-text('id')")
+    assert [e for e in errors if "422" not in e] == []
+    errors.clear()                                                   # the refusal itself is logged by the browser
+    pg.fill("#d-id", "first")
+    pg.click("#def-save")
+    pg.wait_for_selector("#def-box", state="hidden")
+    section(pg, "countdowns")
+    pg.click("#countdowns button:has-text('Delete')")
+    pg.click(".modal button.danger")
+    section(pg, "running")
     pg.click("#empty-quick")
     card(pg, "quick timer").locator("button:has-text('Remove')").click()
     pg.wait_for_selector("#timer-empty")
@@ -132,7 +148,7 @@ def run(base, size, first):
             phone = size["width"] < 900
             assert pg.locator("select.sidenav-select").is_visible() == phone
             if first:
-                define(pg)
+                define(pg, errors)
             section(pg, "running")
             tea = card(pg, "Tea")
             tea.wait_for()

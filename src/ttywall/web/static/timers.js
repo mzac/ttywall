@@ -190,13 +190,15 @@
     $('timer-empty').hidden = !(!list.length && (data.can_control || data.can_admin) && (sources.length || data.can_admin));
     $('timer-none').hidden = !(!list.length && $('timer-empty').hidden);
   }
-  var busy = null;
+  var busy = null, lost = '';
   function refresh() {
     if (busy) return busy.then(refresh);
     busy = api('GET', 'timers').then(function (d) {
       busy = null; rows = d.timers; sources = d.sources; skew = d.now - Date.now() / 1000;
+      if (lost && $('form-error').textContent === lost) $('form-error').textContent = '';  // the server answers again
+      lost = '';
       renderLive(); renderNext();
-    }, function (e) { busy = null; err(e); });
+    }, function (e) { busy = null; err(e); lost = $('form-error').textContent; });
     return busy;
   }
   var polling = false;
@@ -362,6 +364,8 @@
   function nextMoment() {
     var tz = zoneOf(plugins[$('d-source').value], original), time = $('d-time').value;
     if (!time) return null;
+    var off = parts(original.target).offset;
+    if (off && $('d-mode').value === 'once' && $('d-date').value === shown.date && time === shown.time) return Date.parse(original.target.trim().replace(' ', 'T').replace(/ /g, '')) / 1000 || null;
     if ($('d-mode').value === 'once') return $('d-date').value ? zoned($('d-date').value, time, tz) : null;
     var days = picked(), first = $('d-date').value, start = today(tz);
     if (first > start) start = first;
@@ -384,7 +388,7 @@
   ['d-date', 'd-time', 'd-source'].forEach(function (i) { $(i).addEventListener('input', preview); });
   $('d-mode').addEventListener('change', function () {
     if ($('d-mode').value === 'week' && !picked().length) pick(DAYS);
-    if ($('d-mode').value === 'week') $('d-date').value = '';
+    $('d-date').value = $('d-mode').value === 'week' ? '' : today(zoneOf(plugins[$('d-source').value], original));
     modeShown(); preview();
   });
 
@@ -415,8 +419,9 @@
     $('d-role').value = t.role || 'accent'; $('d-seconds').checked = t.seconds !== false; $('d-bell').checked = t.bell === true;
     $('d-finish').value = t.finish_item || 'off'; $('d-hold').value = t.finish_hold == null ? 10 : t.finish_hold;
     $('d-last').value = t.last_minutes || 0; $('d-last-sev').value = t.last_severity || 'info';
-    modeShown(); preview();
+    modeShown();
     shown = { date: $('d-date').value, time: $('d-time').value, start: $('d-start').value, days: picked().join(), mode: $('d-mode').value, secs: secs };
+    preview();
     M.openBox($('def-box'), { focus: $('d-label') });
   }
   function slug(name, list) {
@@ -468,7 +473,8 @@
   function newSource(id) { return api('POST', 'plugins', { id: id, type: 'timer', config: { timers: [] } }).then(loadSources); }
   $('def-form').addEventListener('submit', function (ev) {
     ev.preventDefault(); clearErr();
-    var sid = $('d-source').value, src = plugins[sid], list = src ? timersOf(src) : [], t;
+    // no source when the form was opened: one may have been made by a first try whose timer was refused
+    var sid = $('d-source').value || ids().filter(function (s) { return writable(plugins[s]); })[0], src = plugins[sid], list = src ? timersOf(src) : [], t;
     try { t = entry(list); } catch (e) { return err(e); }
     if (editing == null && list.some(function (x) { return x.id === t.id; })) return err(new Error('there is a timer with this id already'));
     $('def-save').disabled = true;

@@ -129,3 +129,33 @@ async def test_viewer_menu_and_where_shown(tenv):
     assert 'data-tab="countdowns"' not in html and 'id="def-box"' not in html
     html = await (await tenv.client.get("/timers")).text()
     assert 'data-tab="countdowns"' in html and 'id="def-box"' in html and '"boxes": []' in html
+
+
+async def test_boxes_and_home_assistant_rows_on_the_page():
+    """#204: the page carries the timer boxes with their displays, and the rows of the homeassistant sources."""
+    import json
+    import re
+
+    from ttywall.plugin_api import Snapshot
+
+    e = await build_env(config=build_config({
+        "plugins": [{"id": "tm", "type": "timer", "timers": TIMERS},
+                    {"id": "ha", "type": "homeassistant", "url": "http://ha.example.com:8123"}],
+        "pages": {"one": {"boxes": [{"widget": "tm.big", "at": [0, 0, 6, 6], "options": {"timers": ["tea"]}},
+                                    {"widget": "tm.list", "at": [6, 0, 6, 6], "options": {"from": ["ha"], "own": False}},
+                                    {"widget": "problems", "at": [0, 6, 12, 6]}]},
+                  "two": {"boxes": []}},
+        "displays": {"hall": {"pages": ["one"]}, "desk": {"pages": ["two"]}}}))
+    try:
+        await e.login()
+        e.ctx.store.publish("ha", Snapshot(items=[], facts={"timers": [
+            {"id": "timer.oven", "label": "Oven", "kind": "timer", "state": "paused", "remaining": 90}]}))
+        html = await (await e.client.get("/timers")).text()
+        data = json.loads(re.search(r'id="timers-data">(.*?)</script>', html, re.S).group(1))
+        assert [(b["widget"], b["timers"], b["from"], b["own"], b["displays"]) for b in data["boxes"]] == [
+            ("big", ["tea"], [], True, ["hall"]), ("list", [], ["ha"], False, ["hall"])]
+        assert data["ha"] == [{"source": "ha", "rows": [{"id": "timer.oven", "label": "Oven", "kind": "timer",
+                                                         "state": "paused", "end": None, "remaining": 90}]}]
+    finally:
+        await e.client.close()
+        e.settings.close()

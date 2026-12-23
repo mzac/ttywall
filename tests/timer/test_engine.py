@@ -160,7 +160,6 @@ def test_weekly_and_series_start():
     assert w.prev is None and datetime.fromtimestamp(w.end, tz).day == 10
 
 
-
 def test_daily_on_some_weekdays():
     tz = ZoneInfo("UTC")
     d = make_def("t", {"id": "s", "kind": "countdown", "target": "09:30", "repeat": "daily",
@@ -181,6 +180,7 @@ def test_daily_on_some_weekdays():
     for bad in ({"days": "monday"}, {"days": ["mon"]}, {"days": "mon", "repeat": "weekly", "target": "mon 09:30"}):
         with pytest.raises(ValueError, match="days"):
             make_def("t", {"id": "s", "kind": "countdown", "target": "09:30", "repeat": "daily", **bad})
+
 
 def test_repeat_fires_and_shows_finished_briefly():
     e, clk = eng()
