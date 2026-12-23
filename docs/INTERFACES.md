@@ -480,7 +480,8 @@ class Scheduler:
   rates, at most 2 requests in flight, transport failures tolerated for `unreachable_after` s, TLS/fingerprint
   mismatches never), `plugins/librenms.py` (`LibreNMSPlugin`, `poll`; `timezone` option for its zone-less times),
   `plugins/tailscale.py` (`TailscalePlugin`, `poll`; OAuth token cached in the instance, refreshed 120 s before
-  expiry and once after a 401), `plugins/talos.py` (`TalosPlugin`, `poll`; `asyncio.create_subprocess_exec` of
+  expiry and once after a 401; with `socket_path` instead `plugins/_tailscaled.py`: `GET` only, path allow-list
+  `LOCALAPI_PATHS`, on a `tailscaled` Unix socket, with a session of its own), `plugins/talos.py` (`TalosPlugin`, `poll`; `asyncio.create_subprocess_exec` of
   `talosctl ... get <resource> -o json`, `check_argv` allow-list of 7 resources before every exec, `binary` limited
   to `talosctl` or `/.../talosctl`, `etcdmembers` read per node that runs etcd). Entry points in `pyproject.toml`.
 - Test support: `tests/plugins/fakes/base.py` (`FakeBase`: request log, `violations` via `allowed(method, path)`,

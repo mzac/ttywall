@@ -1,0 +1,92 @@
+{
+ "Version": "1.106.7-tsyn-gsyn",
+ "BackendState": "Running",
+ "Self": {
+  "ID": "nSYN1",
+  "HostName": "ttywall",
+  "DNSName": "ttywall.tailnet-synthetic.ts.net.",
+  "OS": "linux",
+  "TailscaleIPs": [
+   "100.64.0.10"
+  ],
+  "AllowedIPs": [
+   "100.64.0.10/32"
+  ],
+  "Online": true,
+  "LastSeen": "0001-01-01T00:00:00Z",
+  "Tags": [
+   "tag:infra"
+  ]
+ },
+ "Health": [],
+ "Peer": {
+  "nodekey:synthetic-2": {
+   "ID": "nSYN2",
+   "HostName": "router1",
+   "DNSName": "router1.tailnet-synthetic.ts.net.",
+   "OS": "linux",
+   "TailscaleIPs": [
+    "100.64.0.1"
+   ],
+   "AllowedIPs": [
+    "100.64.0.1/32",
+    "192.0.2.0/24"
+   ],
+   "Online": true,
+   "LastSeen": "0001-01-01T00:00:00Z",
+   "PrimaryRoutes": [
+    "192.0.2.0/24"
+   ],
+   "Tags": [
+    "tag:infra"
+   ],
+   "KeyExpiry": "2027-06-01T00:00:00Z"
+  },
+  "nodekey:synthetic-3": {
+   "ID": "nSYN3",
+   "HostName": "nas1",
+   "DNSName": "nas1.tailnet-synthetic.ts.net.",
+   "OS": "linux",
+   "TailscaleIPs": [
+    "100.64.0.3"
+   ],
+   "AllowedIPs": [
+    "100.64.0.3/32"
+   ],
+   "Online": true,
+   "LastSeen": "0001-01-01T00:00:00Z",
+   "KeyExpiry": "2027-02-01T00:00:00Z"
+  },
+  "nodekey:synthetic-4": {
+   "ID": "nSYN4",
+   "HostName": "phone-alice",
+   "DNSName": "phone-alice.tailnet-synthetic.ts.net.",
+   "OS": "iOS",
+   "TailscaleIPs": [
+    "100.64.0.4"
+   ],
+   "AllowedIPs": [
+    "100.64.0.4/32"
+   ],
+   "Online": false,
+   "LastSeen": "2026-12-10T08:00:00Z",
+   "KeyExpiry": "2026-12-20T00:00:00Z"
+  },
+  "nodekey:synthetic-5": {
+   "ID": "nSYN5",
+   "HostName": "nas-guest",
+   "DNSName": "nas-guest.tailnet-synthetic.ts.net.",
+   "OS": "linux",
+   "TailscaleIPs": [
+    "100.64.0.5"
+   ],
+   "AllowedIPs": [
+    "100.64.0.5/32"
+   ],
+   "Online": false,
+   "LastSeen": "0001-01-01T00:00:00Z",
+   "KeyExpiry": "2027-06-01T00:00:00Z",
+   "ShareeNode": true
+  }
+ }
+}
