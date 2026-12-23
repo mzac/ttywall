@@ -79,6 +79,10 @@ def test_schema_and_check_config():
             check_wiql(bad)
         assert "SECRETX" not in str(e.value)
     assert parse_builds(["My Project/007"], "Net") == [{"project": "My Project", "id": "7", "branch": ""}]
+    # a branch that ends in /number is a branch, not a project
+    assert parse_builds(["12 release/5", "Web Shop/12 release/5"], "Net") == [
+        {"project": "Net", "id": "12", "branch": "release/5"},
+        {"project": "Web Shop", "id": "12", "branch": "release/5"}]
 
 
 async def test_work_items_severity_ack_and_privacy(az):

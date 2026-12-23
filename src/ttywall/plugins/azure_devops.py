@@ -41,7 +41,10 @@ DEFAULT_IN_PROGRESS = ("In Progress", "Doing", "Committed")
 PROJECT_RE = re.compile(r'^(?!_)(?!\.+$)[^/\\?#%*:"<>|\x00-\x1f]{1,64}$')
 FIELD_RE = r"^[A-Za-z][A-Za-z0-9_.]{0,127}$"
 BRANCH_RE = re.compile(r"^[^\s\x00-\x1f\\?*:~^\[]{1,200}$")
-BUILD_LINE_RE = re.compile(r"^\s*(?:(?P<project>[^/]+)/)?(?P<id>[0-9]{1,9})(?:\s+(?P<branch>\S+))?\s*$")
+# the form without a project is tried first: "12 release/5" is definition 12 on branch release/5
+BUILD_TAIL = r"(?P<id>[0-9]{1,9})(?:\s+(?P<branch>\S+))?\s*$"
+BUILD_LINE_RE = re.compile(r"^\s*" + BUILD_TAIL)
+BUILD_PROJECT_LINE_RE = re.compile(r"^\s*(?P<project>[^/]+)/" + BUILD_TAIL)
 SELECT_RE = re.compile(r"^\s*select\b", re.I)
 LITERAL_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
 
@@ -65,10 +68,10 @@ def parse_builds(lines: Any, default_project: str = "") -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     for n, line in enumerate(lines or [], 1):
         where = f"builds line {n}"
-        m = BUILD_LINE_RE.match(str(line))
+        m = BUILD_LINE_RE.match(str(line)) or BUILD_PROJECT_LINE_RE.match(str(line))
         if not m:
             raise ValueError(f"{where}: expected '[project/]definition-id [branch]' (the id is a number)")
-        project = (m["project"] or "").strip() or default_project
+        project = (m.groupdict().get("project") or "").strip() or default_project
         if project and not PROJECT_RE.match(project):
             raise ValueError(f"{where}: not a project name")
         branch = m["branch"] or ""
