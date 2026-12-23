@@ -170,7 +170,7 @@ def test_upgrade_keeps_configuration(script, tmp_path):
     conf = r / "etc/ttywall/client.conf"
     conf.write_text(conf.read_text() + "dim_after = 60\n")
     (r / "usr/local/bin/ttywall-tty").write_text("old\n")
-    sh(script, r, "--upgrade", "--no-packages", "--no-pair", "--yes", "--no-pair")
+    sh(script, r, "--upgrade", "--no-packages", "--yes", "--no-pair")
     assert (r / "usr/local/bin/ttywall-tty").read_bytes() == (REPO / "client" / "ttywall-tty").read_bytes()
     assert "dim_after = 60" in conf.read_text() and PIN in conf.read_text()
 

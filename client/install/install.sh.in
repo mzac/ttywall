@@ -497,7 +497,7 @@ step_updates() {
     fi
     note "client updates     allowed (the web interface's Update client button; --no-updates switches it off)"
   elif [ -e "$UPBIN" ] || [ -e "$pth" ]; then
-    sysrun systemctl disable --now ttywall-update.path || true
+    sysrun systemctl disable --now ttywall-update.path ttywall-update.service || true
     remove_updates
     note "client updates     off (the helper is removed)"
   else

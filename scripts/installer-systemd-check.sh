@@ -34,7 +34,7 @@ mkdir -p /run/systemd/system/ttywall-display.service.d
 printf "[Service]\nTimeoutStartSec=15\n" > /run/systemd/system/ttywall-display.service.d/t.conf
 systemctl daemon-reload
 
-snap() { (find /etc/systemd/system /etc/default /usr/local/bin /etc/ttywall* /etc/sysctl.d /etc/udev -mindepth 0 2>/dev/null \
+snap() { (find /etc/systemd/system /etc/default /usr/local/bin /usr/local/sbin /etc/ttywall* /etc/sysctl.d /etc/udev -mindepth 0 2>/dev/null \
   | LC_ALL=C sort | while read -r f; do
   if [ -L "$f" ]; then echo "$f -> $(readlink "$f")"; elif [ -f "$f" ]; then echo "$f $(sha256sum "$f" | cut -d' ' -f1)"; else echo "$f dir"; fi
 done); }
@@ -69,6 +69,27 @@ snap > /tmp/after
 # shellcheck disable=SC2086
 sh "$INST" $COMMON --firewall --no-login-console >/dev/null 2>&1 || fail "second run"
 snap > /tmp/second; cmp -s /tmp/after /tmp/second || { diff /tmp/after /tmp/second >&2; fail "a second run changed files"; }
+
+# client updates (#279): a request in the state directory starts the root helper, which answers in its status file. The
+# request asks for a file that is not there; in a container with an overlay root the helper refuses before that.
+[ ! -e /usr/local/sbin/ttywall-update ] || fail "the update helper is installed without --allow-updates"
+sh "$INST" --upgrade --no-packages --no-pair --yes --allow-updates >/tmp/update.log 2>&1 || { cat /tmp/update.log >&2; fail "--allow-updates"; }
+systemctl is-active --quiet ttywall-update.path || fail "ttywall-update.path is not active"
+systemctl is-enabled --quiet ttywall-update.path || fail "ttywall-update.path is not enabled"
+UPD=/var/lib/ttywall/update
+chown ttywall:ttywall /var/lib/ttywall   # what StateDirectory= does when the display service really starts
+install -d -o ttywall -g ttywall -m 0700 "$UPD"
+printf '{"id": "ab12", "version": "1.2.0", "sha256": "%s"}' "$(printf 'a%.0s' $(seq 1 64))" > "$UPD/request.tmp"
+chown ttywall:ttywall "$UPD/request.tmp"; mv "$UPD/request.tmp" "$UPD/request"
+i=0; while ! grep -q '"id": "ab12"' /var/lib/ttywall-update/status.json 2>/dev/null; do
+  i=$((i + 1)); [ "$i" -lt 30 ] || { journalctl -u ttywall-update --no-pager >&2; fail "the update helper did not answer"; }; sleep 1
+done
+grep -Eq '"(read_only_root|download_failed)"' /var/lib/ttywall-update/status.json || { cat /var/lib/ttywall-update/status.json >&2; fail "update helper answer"; }
+[ ! -e "$UPD/request" ] || fail "the update request was not taken"
+sh "$INST" --upgrade --no-packages --no-pair --yes --no-updates >/dev/null 2>&1 || fail "--no-updates"
+[ ! -e /usr/local/sbin/ttywall-update ] || fail "the update helper is still installed"
+systemctl cat ttywall-update.path >/dev/null 2>&1 && fail "ttywall-update.path still known"
+echo "client updates: the helper answered"
 
 sh "$INST" --status 2>&1 | grep -q "installed client" || fail "status"
 sh "$INST" --uninstall --purge --yes >/dev/null 2>&1 || fail "uninstall"
