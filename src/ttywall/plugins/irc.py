@@ -26,8 +26,9 @@ BURST_S = 1.0   # messages arriving together are published once
 KEPT = 15       # per channel: the largest ``limit``
 # mIRC colour and style codes
 FORMATTING = re.compile(r"\x03(\d{1,2}(,\d{1,2})?)?|\x04([0-9A-Fa-f]{6}(,[0-9A-Fa-f]{6})?)?|[\x02\x0f\x11\x16\x1d\x1e\x1f]")
-REFUSED = {"403": "no such channel", "405": "too many channels", "471": "channel is full", "473": "invite only",
-           "474": "banned", "475": "needs a key", "476": "bad channel name", "477": "needs a registered account"}
+REFUSED = {"403": "no such channel", "405": "too many channels", "470": "forwards to another channel", "471": "channel is full", "473": "invite only",
+           "474": "banned", "475": "needs a key", "476": "bad channel name", "477": "needs a registered account",
+           "489": "TLS connections only", "520": "operators only"}
 SASL_FAILED = ("902", "904", "905", "906")
 
 
@@ -95,23 +96,29 @@ class IrcPlugin(ChatPlugin):
         if body is None:
             return False
         ts = self.now()
+        timed = False
         try:
             ts = datetime.fromisoformat(tags["time"]).timestamp()  # server-time: a bouncer's replay
-        except (KeyError, ValueError):
+            timed = True
+        except (KeyError, ValueError, OverflowError, OSError):
             pass
         body = clean(body, TEXT_MAX)
         buffer = self._buffers.setdefault(line.id, deque(maxlen=KEPT))
         msgid = clean(tags.get("msgid") or "", 64).replace("/", "_")
         if msgid and any(m.id == msgid for m in buffer):
             return False
-        if not msgid:
-            self._count += 1
-            msgid = f"n{self._count}"
         if "counts" in (ctx.config.get("show"), line.show):  # the text is dropped at once
             words = [str(w).lower() for w in (ctx.config.get("mentions") or []) if str(w).strip()]
-            buffer.append(Msg(msgid, ts, "", next((w for w in words if w in body.lower()), "")))
+            author, body = "", next((w for w in words if w in body.lower()), "")
         else:
-            buffer.append(Msg(msgid, ts, person(nick, ctx.config.get("names") or "full"), body))
+            author = person(nick, ctx.config.get("names") or "full")
+        if not msgid:
+            # a bouncer replays what is already here after a reconnect: the same time, author and text
+            if timed and any((m.ts, m.author, m.text) == (ts, author, body) for m in buffer):
+                return False
+            self._count += 1
+            msgid = f"n{self._count}"
+        buffer.append(Msg(msgid, ts, author, body))
         return True
 
     # ---- the connection ---------------------------------------------------------------------------------------
@@ -201,6 +208,8 @@ class IrcPlugin(ChatPlugin):
                     conn.send("JOIN", c.id)
             elif command == "JOIN" and p and fold(sender) == fold(nick):
                 waiting.pop(fold(p[0]), None)
+            elif command in ("PRIVMSG", "NOTICE") and len(p) > 1 and fold(sender) != fold(nick):
+                self._receive(ctx, lines, tags, sender, p[0], p[1])  # a bouncer replays while channels are joined
             elif command in REFUSED and len(p) > 1 and fold(p[1]) in waiting:
                 raise ValueError(f"cannot join channels line {waiting[fold(p[1])]} ({REFUSED[command]})")
         return nick

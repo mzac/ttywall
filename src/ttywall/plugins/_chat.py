@@ -179,6 +179,7 @@ class ChatPlugin(Plugin):
         self.now = time.time
         self._last: dict[str, list[Msg]] = {}  # per channel, the last answer (memory only)
         self._turn = 0
+        self._opened: float | None = None  # when the push connection was last opened (kept over a restart of ``run``)
 
     # ---- what a service adapter provides ---------------------------------------------------------------------
 
@@ -242,7 +243,9 @@ class ChatPlugin(Plugin):
         pause = first
         loop = asyncio.get_running_loop()
         while True:
-            started = loop.time()
+            if self._opened is not None:  # a source that keeps failing must not open connections in a row
+                await asyncio.sleep(max(0.0, self._opened + first - loop.time()))
+            started = self._opened = loop.time()
             try:
                 async for cid in self.live_events(ctx):
                     note(cid)

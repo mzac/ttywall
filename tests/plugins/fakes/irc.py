@@ -17,6 +17,7 @@ class FakeIrc:
         self.received: list[str] = []
         self.caps = "server-time message-tags sasl=PLAIN"
         self.refuse: dict[str, str] = {}  # channel -> numeric
+        self.replay: dict[str, str] = {}  # channel -> a raw line sent right after the join, as a bouncer does
         self.taken: set[str] = set()
         self.joined: list[str] = []
         self.server: asyncio.AbstractServer | None = None
@@ -87,6 +88,8 @@ class FakeIrc:
                     else:
                         self.joined.append(rest)
                         writer.write(f":{nick}!u@host.example.com JOIN {rest}\r\n".encode())
+                        if rest in self.replay:
+                            writer.write(self.replay[rest].encode() + b"\r\n")
                 elif command == "QUIT":
                     return
                 if nick and user and not cap and not welcomed:

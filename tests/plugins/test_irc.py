@@ -194,3 +194,23 @@ async def test_unreachable(irc):
     with pytest.raises(ConnectionError, match="cannot connect"):
         await h.plugin.run(h.ctx)
     assert h.snaps == []
+
+
+async def test_a_bouncer_replay_during_the_joins_is_kept_and_not_doubled_after_a_reconnect(irc):
+    irc.replay = {"#ops": "@time=2027-01-15T07:55:00.000Z :bob!u@h PRIVMSG #ops :replayed"}
+    p = irc_plugin()
+    for _ in range(2):  # the runtime runs the same plugin object again after a failure
+        h = harness(irc, p, channels=["#ops", "#dev"])
+        try:
+            h.start()
+            await h.until(lambda: h.snaps)
+        finally:
+            await h.stop()
+        assert [i.detail for i in messages(h.last)] == ["replayed"]
+
+
+async def test_a_forwarded_channel_is_named(irc):
+    irc.refuse = {"#ops": "470"}
+    h = harness(irc)
+    with pytest.raises(ValueError, match=r"line 1 \(forwards"):
+        await h.plugin.test(h.ctx)

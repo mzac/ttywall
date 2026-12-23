@@ -238,3 +238,23 @@ def test_a_push_address_is_never_downgraded():
                               ("https://x.example.com", "https://x.example.com", "")):
         with pytest.raises(ConnectionError):
             socket_url(url, base, suffix)
+
+
+async def test_a_restarted_source_does_not_open_connections_in_a_row():
+    p = quick(DiscordPlugin)
+    p.live_backoff = (60.0, 60.0)
+    opened = []
+
+    async def events(ctx):
+        opened.append(asyncio.get_running_loop().time())
+        raise ConnectionError("gone")
+        yield None
+
+    p.live_events = events
+    h = Harness(p, {"channels": [DC_OPS]}, {"token": DC_TOKEN})
+    for _ in range(3):
+        task = asyncio.create_task(p._listen(h.ctx, lambda cid: None))
+        await asyncio.sleep(0.12)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert len(opened) == 1  # Discord limits how often a bot may identify
