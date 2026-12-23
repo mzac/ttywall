@@ -508,6 +508,20 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                 backup_mod.scheduler_loop(settings.db, settings.process.data_dir, tz_name, settings.box),
                 name="backups"))
     scheduler.server_mqtt = lambda: (current["config"].mqtt, current["config"].secret_lookup("settings", "mqtt"))
+
+    def server_tls() -> tuple[str, str] | None:     # for a source that serves TLS itself (syslog)
+        from ttywall.web.tls import ensure_certificate
+
+        if settings is None:
+            return None
+        proc = settings.process
+        try:
+            material = ensure_certificate(proc.data_dir, proc.tls_cert_file, proc.tls_key_file)
+        except (OSError, ValueError):
+            return None
+        return (material.cert_file, material.key_file) if material else None
+
+    scheduler.server_tls = server_tls
     from ttywall.plugins import self_health as self_plugin
 
     started_at = time.time()

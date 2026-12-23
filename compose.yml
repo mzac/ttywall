@@ -23,6 +23,7 @@ services:
       # syslog source (docs/plugins/syslog.md): uncomment, and set the source's "listen" to 0.0.0.0 and its "allow" list
       # - "514:5514/udp"
       # - "514:5514/tcp"
+      # - "6514:6514/tcp"   # the same source with "tls" on
     environment:
       TTYWALL_SECRET_KEY: ${TTYWALL_SECRET_KEY:-}
       TTYWALL_ADMIN_PASSWORD: ${TTYWALL_ADMIN_PASSWORD:-}

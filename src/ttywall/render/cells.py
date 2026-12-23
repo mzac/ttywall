@@ -88,6 +88,7 @@ class BoxMark:
     keys: list = field(default_factory=list)  # item keys of every row of the box, in order (drawn or not)
     first: int = 0  # index in ``keys`` of the first drawn row (scroll offset)
     explicit: bool = False  # ``keys`` was given whole by the widget (a scrollable list), not collected row by row
+    moves: dict | None = None  # a tail that scrolls back by line number (syslog): key action -> scroll value, 0 = live
 
 
 @dataclass

@@ -103,6 +103,7 @@ button.ack { background:var(--panel); color:var(--green); border:1px solid var(-
 .warn { border-left:3px solid var(--amber); padding:.4rem .8rem; background:var(--warn-bg); color:var(--amber); }
 .error { color:var(--red); min-height:1.4em; }
 pre.doc { background:var(--panel); border:1px solid var(--line); padding:.7rem; overflow:auto; margin:0; }
+pre.logbox { background:var(--panel); border:1px solid var(--line); padding:.5rem; margin:0; max-height:60vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.85rem; }
 code { color:var(--green); }
 @media (max-width:640px) { th:nth-child(n+4), td:nth-child(n+4) { font-size:.85rem; } }
 button.act, button.req, button.ctl { background:var(--panel); color:var(--green); border:1px solid var(--green); padding:.1rem .5rem; margin:.1rem; }

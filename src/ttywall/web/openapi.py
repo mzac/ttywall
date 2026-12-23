@@ -148,6 +148,8 @@ SUMMARIES: dict[str, str] = {
     "POST /messages": "Post a message",
     "DELETE /messages": "Clear all messages",
     "DELETE /messages/{id}": "Delete one message",
+    "GET /syslog/{id}/lines": "Live view of a syslog source: redacted lines from memory (after=), senders; audited",
+    "POST /syslog/{id}/regex": "Test a regular expression against a syslog source's newest lines; nothing is stored",
     "GET /timers": "Timers and their state",
     "POST /timers/quick": "Start a quick timer",
     "POST /timers/{source}/{id}/{action}": "Operate a timer (start, pause, reset, ...)",

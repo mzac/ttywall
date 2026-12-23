@@ -69,6 +69,8 @@ SCRIPT_COUNTS = {"overrides": "ov-count", "rules": "rule-count"}
 def nav_entry(page: str) -> str | None:
     """The top-bar entry a page belongs to. The "displays" page holds Displays and Pages: app.js moves the mark
     by the URL hash."""
+    if page == "syslog":      # the log of one source (#138): under Sources, without a menu of its own
+        return "Sources"
     for entry, items in SIDE_MENUS.items():
         if any(page == p for _, p, _, _ in items):
             return entry
@@ -714,6 +716,16 @@ def about_sections(doc: dict[str, Any], log: list[str] | None = None) -> list[di
     return sections
 
 
+@require("admin")
+async def syslog_page(request: web.Request) -> web.Response:
+    """The live view and regex tester of one syslog source (``?source=``); the lines come over the API."""
+    from ttywall.web.api_syslog import plugin_of
+
+    sid = request.query.get("source", "")
+    plugin_of(request.app[CTX], sid)      # 404 for anything that is not a running syslog source
+    return render(request, "syslog.html", title="Log", page="syslog", sid=sid)
+
+
 def add_routes(app: web.Application) -> None:
     g = app.router.add_get
     g("/", status_page)
@@ -722,6 +734,7 @@ def add_routes(app: web.Application) -> None:
     g("/password", password_page)
     g("/problems", problems_page)
     g("/sources", sources_page)
+    g("/syslog", syslog_page)
     g("/displays", displays_page)
     g("/pages", pages_page)
     g("/dashboards", dashboards_page)

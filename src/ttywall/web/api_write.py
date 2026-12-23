@@ -14,6 +14,7 @@ of them:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import hashlib
 import re
 import sqlite3
@@ -308,6 +309,37 @@ def _web_save_gate(cls, pid: str, doc: Any, old: Any) -> None:
             raise ApiError(422, "invalid", f"source {pid!r}: {why}", field="type")
 
 
+def _check_ports(ctx, cls, pid: str, doc: Mapping[str, Any]) -> None:
+    """A source that listens (``listen_claims``) is refused a port another enabled source already listens on."""
+    claims = getattr(cls, "listen_claims", None)
+    if not callable(claims):
+        return
+
+    def overlap(a: str, b: str) -> bool:
+        try:
+            x, y = ipaddress.ip_address(a), ipaddress.ip_address(b)
+        except ValueError:
+            return a == b
+        return x == y or x.is_unspecified or y.is_unspecified
+
+    mine = claims(doc)
+    for row in ctx.settings.list_objects("plugins"):
+        if row.id == pid or not row.enabled or not isinstance(row.doc, dict):
+            continue
+        other = ctx.settings.plugin_class(str(row.doc.get("type", "")))
+        theirs = getattr(other, "listen_claims", None)
+        if not callable(theirs):
+            continue
+        try:
+            used = theirs(row.doc)
+        except (TypeError, ValueError):
+            continue
+        for proto, host, port, field in mine:
+            if any(p == proto and n == port and overlap(host, h) for p, h, n, _ in used):
+                raise ApiError(422, "invalid", f"{proto} port {port} is already used by the source {row.id!r}",
+                               field=field)
+
+
 # ---- sources ------------------------------------------------------------------------------
 
 
@@ -347,6 +379,8 @@ async def plugin_create(request: web.Request) -> web.Response:
     enabled = body.get("enabled", True)
     if not isinstance(enabled, bool):
         raise ApiError(400, "bad_request", "enabled is true or false")
+    if enabled:
+        _check_ports(ctx, cls, pid, doc)
     p = request[PRINCIPAL]
     try:
         ctx.settings.put_object("plugins", pid, doc, enabled=enabled, actor=p.actor)
@@ -391,6 +425,8 @@ async def plugin_put(request: web.Request) -> web.Response:
     enabled = body["enabled"] if "enabled" in body else row.enabled
     if not isinstance(enabled, bool):
         raise ApiError(400, "bad_request", "enabled is true or false")
+    if enabled and (doc != row.doc or not row.enabled):
+        _check_ports(ctx, cls, pid, doc)
     p = request[PRINCIPAL]
     try:
         ctx.settings.put_object("plugins", pid, doc, enabled=enabled, actor=p.actor)
@@ -414,6 +450,9 @@ async def plugin_patch(request: web.Request) -> web.Response:
     body = await read_json(request)
     if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
         raise ApiError(400, "bad_request", 'send {"enabled": true|false}')
+    cls = ctx.settings.plugin_class(str(row.doc.get("type", "")))
+    if body["enabled"] and not row.enabled and cls is not None:
+        _check_ports(ctx, cls, pid, row.doc)
     try:
         ctx.settings.set_enabled("plugins", pid, body["enabled"], actor=request[PRINCIPAL].actor)
     except (ConfigError, LockedError, KeyError) as e:
@@ -622,6 +661,8 @@ async def plugin_test(request: web.Request) -> web.Response:
             out["field"] = e.field  # the option the refusal is about: the form marks its input
         return web.json_response(out)
     plugin = cls()
+    if getattr(cls, "uses_server_tls", False) and ctx.tls is not None:
+        plugin.server_tls = (ctx.tls.cert_file, ctx.tls.key_file)
     sessions = HttpSessions()
     c = Context(pid, doc, publish=lambda _s: None, set_status=lambda *a, **k: None,
                 interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup,

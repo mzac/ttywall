@@ -32,6 +32,10 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "steps": ["Add a source, pick its type and fill in the form (hover the info icons).",
                   "Secrets are write-only: leave a stored secret empty to keep it.", "Use Test to check the settings before saving."],
         "links": [("Overview", "./"), ("Settings", "settings")], "doc": "plugins.md"},
+    "syslog": {
+        "about": "The log lines one syslog source holds in memory, already redacted. Nothing is stored.",
+        "steps": ["Senders answers whether a device is sending at all.", "Test a regular expression before putting it into a filter or rule."],
+        "links": [("Sources", "sources")], "doc": "plugins/syslog.md"},
     "displays": {
         "about": "The screens that show ttywall, and what each one shows: pages, dashboard, theme, font and schedules.",
         "steps": ["Pair a new display with the code shown on its console (Add display).", "Pick pages or a dashboard for a display.",

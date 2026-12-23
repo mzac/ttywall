@@ -1,0 +1,34 @@
+{{- with .Values.syslog.service }}
+{{- if .enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ttywall.fullname" $ }}-syslog
+  labels:
+    {{- include "ttywall.labels" $ | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .type }}
+  {{- if and (eq .type "LoadBalancer") .loadBalancerIP }}
+  loadBalancerIP: {{ .loadBalancerIP }}
+  {{- end }}
+  {{- if and .externalTrafficPolicy (ne .type "ClusterIP") }}
+  externalTrafficPolicy: {{ .externalTrafficPolicy }}
+  {{- end }}
+  ports:
+    {{- if .udp }}
+    - {name: syslog-udp, port: {{ .port }}, targetPort: syslog-udp, protocol: UDP}
+    {{- end }}
+    {{- if .tcp }}
+    - {name: syslog-tcp, port: {{ .port }}, targetPort: syslog-tcp, protocol: TCP}
+    {{- end }}
+    {{- if .tls }}
+    - {name: syslog-tls, port: {{ .tlsPort }}, targetPort: syslog-tls, protocol: TCP}
+    {{- end }}
+  selector:
+    {{- include "ttywall.selectorLabels" $ | nindent 4 }}
+{{- end }}
+{{- end }}

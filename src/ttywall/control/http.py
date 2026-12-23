@@ -114,6 +114,7 @@ def _refresh_metrics(store: Store, metrics: Metrics) -> None:
             up.set(1 if st.state is SourceState.FRESH else 0, source=sid)
             if st.last_ok is not None:
                 last.set(st.last_ok, source=sid)
+        _syslog_metrics(store, metrics)
         pg = metrics.gauge("ttywall_problems", "Open problems", ("severity", "acked"))
         pg.clear()
         tally: dict[tuple[str, str], int] = {}
@@ -124,6 +125,28 @@ def _refresh_metrics(store: Store, metrics: Metrics) -> None:
             pg.set(n, severity=sev, acked=acked)
     except ValueError:
         log.debug("metric registered with different labels elsewhere; skipping derived gauges")
+
+
+def _syslog_metrics(store: Store, metrics: Metrics) -> None:
+    """Counters of the ``syslog`` sources, from their facts. The labels are the source's name and fixed words:
+    nothing a sender controls (no host or program name, no address)."""
+    got = metrics.counter("ttywall_syslog_received_total", "Syslog messages kept", ("source", "transport"))
+    lost = metrics.counter("ttywall_syslog_dropped_total", "Syslog messages dropped or refused", ("source", "reason"))
+    held = metrics.gauge("ttywall_syslog_buffered_lines", "Lines held in memory", ("source",))
+    conns = metrics.gauge("ttywall_syslog_connections", "Open TCP and TLS connections", ("source",))
+    for series in (got, lost, held, conns):
+        series.clear()
+    for sid in store.source_ids():
+        facts = store.view(sid).facts
+        if "accepted_udp" not in facts or "dropped_not_allowed" not in facts:
+            continue
+        for transport in ("udp", "tcp", "tls"):
+            got.set_total(facts.get(f"accepted_{transport}", 0), source=sid, transport=transport)
+        for key, value in facts.items():
+            if key.startswith("dropped_"):
+                lost.set_total(value, source=sid, reason=key[len("dropped_"):])
+        held.set(facts.get("buffered", 0), source=sid)
+        conns.set(facts.get("connections", 0), source=sid)
 
 
 def _newest_backup(data_dir: str) -> float | None:

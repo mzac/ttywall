@@ -121,6 +121,28 @@ service:
     port: 8080
     annotations: {}
 
+# For the syslog source (docs/plugins/syslog.md): off by default. In the source set listen: 0.0.0.0 and the allow list.
+syslog:
+  containerPort: 5514    # the source's udp_port and tcp_port
+  containerTlsPort: 6514 # the source's tls_port
+  service:
+    enabled: false
+    type: LoadBalancer
+    udp: true
+    tcp: true
+    tls: false           # with "tls" on in the source
+    port: 514
+    tlsPort: 6514
+    annotations: {}
+    loadBalancerIP: ""
+    externalTrafficPolicy: Local   # keeps the sender's address, which the source's allow list needs
+  # A NetworkPolicy for the pod. It then accepts only: the web, display (and SSH) ports from anywhere, the syslog
+  # ports enabled above from `from`, and what extraIngress names (add other listening sources there).
+  networkPolicy:
+    enabled: false
+    from: []             # CIDRs allowed to send, e.g. [192.0.2.0/24]; required when enabled
+    extraIngress: []     # further NetworkPolicy ingress rules, verbatim
+
 ingress:
   enabled: false
   className: ""

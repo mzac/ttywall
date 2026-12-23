@@ -501,6 +501,13 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `GET /state` returns 200: `version`, `now`, `starting_sources`, `counts`, `muted_until`, `flashing_enabled`, `sources`, `problems`, `displays`, `mqtt`
 
+## syslog
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/syslog/{id}/lines` | admin | Live view of a syslog source: redacted lines from memory (after=), senders; audited |
+| POST | `/syslog/{id}/regex` | admin | Test a regular expression against a syslog source's newest lines; nothing is stored |
+
 ## system
 
 | Method | Path | Role | Summary |

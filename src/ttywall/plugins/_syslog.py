@@ -1,5 +1,5 @@
 """The receiving side of the ``syslog`` source (docs/plugins/syslog.md): parser, sanitiser, redaction, the in-memory
-line buffer, rate limits and the UDP/TCP listeners.
+line buffer, rate limits and the UDP, TCP and TLS listeners.
 
 Rules this module keeps:
 
@@ -9,7 +9,7 @@ Rules this module keeps:
   the line is stored, so unredacted text is never kept.
 - Everything is bounded: datagram and frame size, stored length, lines and bytes in the buffer, message rates, tracked
   senders, TCP connections, and the time a regular expression may take.
-- Receive only: nothing is ever sent back.
+- Receive only: nothing is ever sent back (TLS answers the handshake, nothing more).
 """
 
 from __future__ import annotations
@@ -18,7 +18,10 @@ import asyncio
 import fnmatch
 import ipaddress
 import logging
+import os
 import socket
+import ssl
+import tempfile
 import time
 from collections import Counter, OrderedDict, deque
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -44,6 +47,9 @@ REJECTED_MAX = 32           # refused addresses remembered
 MAX_CONNECTIONS = 64
 MAX_PER_SENDER = 4
 IDLE_TIMEOUT = 600.0
+HANDSHAKE_TIMEOUT = 10.0
+TEST_LINES = 200            # newest lines the regex tester looks at
+TEST_MATCHES = 10           # and how many matching ones it returns
 YIELD_EVERY = 100           # TCP frames handled before the event loop gets a turn
 VIEW_KEEP = 300             # matching lines kept per widget filter
 VIEWS_MAX = 32
@@ -141,6 +147,19 @@ class Pattern:
         t0 = time.perf_counter()
         try:
             return self.rx.search(text, timeout=MATCH_TIMEOUT) is not None
+        except TimeoutError:
+            self._strike()
+            return None
+        finally:
+            self._account(t0)
+
+    def match(self, text: str) -> Any:
+        """The match object (for named groups); None for no match, switched off or too slow."""
+        if self.disabled:
+            return None
+        t0 = time.perf_counter()
+        try:
+            return self.rx.search(text, timeout=MATCH_TIMEOUT)
         except TimeoutError:
             self._strike()
             return None
@@ -314,6 +333,7 @@ class _View:
         self.scanned = 0
         self.batch = -1
         self.new = 0
+        self.hits: dict[int, bool] = {}     # seq -> matched, for scrolling back (only filled while scrolled)
 
 
 class Buffer:
@@ -381,6 +401,8 @@ class Buffer:
         for v in self._views.values():
             while v.lines and v.lines[0].seq < first:
                 v.lines.popleft()
+            if len(v.hits) > self.max_lines + 100:
+                v.hits = {seq: hit for seq, hit in v.hits.items() if seq >= first}
 
     def commit(self) -> bool:
         """Show what arrived since the last call; True when there was something."""
@@ -396,10 +418,7 @@ class Buffer:
             if line.seq <= self.visible:
                 yield line
 
-    def view(self, key: Any, make: Callable[[], Filter]) -> tuple[list[Line], int]:
-        """``(matching lines, oldest first; how many of them arrived with the last commit)`` for one widget's filter.
-        ``key`` names the filter; ``make`` builds it the first time (its errors propagate). Each line is matched
-        once per filter, however often the widget is drawn."""
+    def _view(self, key: Any, make: Callable[[], Filter]) -> _View:
         v = self._views.get(key)
         if v is None:
             v = _View(make())
@@ -407,6 +426,59 @@ class Buffer:
             while len(self._views) > VIEWS_MAX:
                 self._views.popitem(last=False)
         self._views.move_to_end(key)
+        return v
+
+    def window(self, key: Any, make: Callable[[], Filter], anchor: int, rows: int
+               ) -> tuple[list[Line], dict[str, int], int]:
+        """Scrolling back: the ``rows`` matching lines up to the line ``anchor`` (oldest first), where the keys of the
+        keyboard go from there (``up``, ``down``, ``pgup``, ``pgdn``, ``home``, ``end``: a line's number, 0 = the live
+        tail) and how many matching lines are newer. An anchor older than the oldest full window shows that window."""
+        v = self._view(key, make)
+        rows = max(1, rows)
+
+        def hit(line: Line) -> bool:
+            got = v.hits.get(line.seq)
+            if got is None:
+                got = v.hits[line.seq] = v.filter(line.severity, line.facility, line.host, line.app, line.message)
+            return got
+
+        first: list[Line] = []              # the oldest full window: nothing scrolls past it
+        for line in self.lines:
+            if line.seq > self.visible or len(first) >= rows:
+                break
+            if hit(line):
+                first.append(line)
+        if not first:
+            return [], {}, 0
+        home = first[-1].seq
+        anchor = max(anchor, home)
+        older: list[Line] = []              # newest first, from the anchor back
+        newer: deque[Line] = deque(maxlen=rows)     # the ones right after the anchor, newest first
+        count = 0
+        for line in self.recent():
+            if not hit(line):
+                continue
+            if line.seq > anchor:
+                newer.append(line)
+                count += 1
+            else:
+                older.append(line)
+                if len(older) >= 2 * rows:
+                    break
+        after = list(newer)[::-1]           # oldest first
+        page = max(1, rows - 1)
+        moves = {"home": home, "end": 0,
+                 "up": max(home, older[1].seq) if len(older) > 1 else anchor,
+                 "pgup": max(home, older[min(page, len(older) - 1)].seq) if older else anchor,
+                 "down": after[0].seq if count > 1 else 0,
+                 "pgdn": after[page - 1].seq if count > page else 0}
+        return older[:rows][::-1], moves, count
+
+    def view(self, key: Any, make: Callable[[], Filter]) -> tuple[list[Line], int]:
+        """``(matching lines, oldest first; how many of them arrived with the last commit)`` for one widget's filter.
+        ``key`` names the filter; ``make`` builds it the first time (its errors propagate). Each line is matched
+        once per filter, however often the widget is drawn."""
+        v = self._view(key, make)
         if v.batch != self.visible:
             v.new, v.batch = 0, self.visible
         if v.scanned < self.visible:
@@ -473,20 +545,22 @@ class Receiver:
     Synchronous and bounded; it never raises."""
 
     def __init__(self, buffer: Buffer, *, allow: Sequence[Any], redactor: Redactor, keep: Filter,
-                 highlights: Sequence[tuple[str, Pattern]] = (), rate: float = 200.0, burst: float = 1000.0,
+                 highlights: Sequence[tuple[str, Pattern]] = (), rules: Any = None, rate: float = 200.0, burst: float = 1000.0,
                  max_rate: float = 2000.0, monotonic: Callable[[], float] = time.monotonic) -> None:
         self.buffer, self.redactor, self.keep = buffer, redactor, keep
         self.allow = list(allow)
         self.highlights = tuple(highlights)
+        self.rules = rules          # _syslog_rules.Rules, or None
+        self.connections = 0
         self.rate, self.burst = rate, burst
         self.monotonic = monotonic
         self.total = Bucket(max_rate, max_rate, monotonic())
         self.senders: OrderedDict[str, Sender] = OrderedDict()
         self.rejected: OrderedDict[str, list[float]] = OrderedDict()   # address -> [count, last seen]
         self._allowed: dict[str, bool] = {}
-        self.accepted = {"udp": 0, "tcp": 0}
+        self.accepted = {"udp": 0, "tcp": 0, "tls": 0}
         self.dropped = {"not_allowed": 0, "rate_sender": 0, "rate_total": 0, "filtered": 0, "too_big": 0,
-                        "invalid": 0, "connections": 0}
+                        "invalid": 0, "connections": 0, "tls": 0}
         self.rates: deque[list[int]] = deque()   # [second, messages per severity 0..7]
         self.last_heard = 0.0     # any message of an allowed sender, also one that was filtered out or over a limit
 
@@ -562,6 +636,8 @@ class Receiver:
                 colour = name
                 break
         self.buffer.add(p, colour)
+        if self.rules is not None:
+            self.rules.see(p)
         self.accepted[transport] += 1
         s.accepted += 1
         second = int(self.buffer.clock())
@@ -672,17 +748,64 @@ def _socket(host: str, port: int, kind: int) -> socket.socket:
     return sock
 
 
+def tls_context(cert_pem: str | None = None, key_pem: str | None = None, *, cert_file: str | None = None,
+                key_file: str | None = None, client_ca: str | None = None) -> ssl.SSLContext:
+    """A server context from PEM text (entered in the web interface) or from files (ttywall's own certificate).
+    ``client_ca`` makes a client certificate signed by it mandatory. Raises ValueError without quoting anything."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        if cert_pem is not None or key_pem is not None:
+            _load_pem(ctx, f"{(key_pem or '').strip()}\n{(cert_pem or '').strip()}\n")
+        elif cert_file and key_file:
+            ctx.load_cert_chain(cert_file, key_file)
+        else:
+            raise ValueError("TLS needs a certificate: this server has none, enter tls_cert and tls_key")
+        if client_ca is not None:
+            ctx.load_verify_locations(cadata=client_ca)
+            ctx.verify_mode = ssl.CERT_REQUIRED
+    except (ssl.SSLError, OSError):
+        raise ValueError("the TLS certificate, key or client CA cannot be used (PEM, key without a password, "
+                         "key and certificate of one pair)") from None
+    return ctx
+
+
+def _no_password() -> str:
+    return ""       # never ask on the terminal for the password of an encrypted key
+
+
+def _load_pem(ctx: ssl.SSLContext, pem: str) -> None:
+    """``load_cert_chain`` reads files only: an anonymous memory file, so the key never reaches a disk."""
+    if hasattr(os, "memfd_create"):
+        fd = os.memfd_create("syslog-tls")
+        try:
+            with os.fdopen(os.dup(fd), "w", encoding="ascii") as f:
+                f.write(pem)
+            ctx.load_cert_chain(f"/proc/self/fd/{fd}", password=_no_password)
+        finally:
+            os.close(fd)
+        return
+    with tempfile.NamedTemporaryFile("w", encoding="ascii") as f:     # not Linux: development only
+        f.write(pem)
+        f.flush()
+        ctx.load_cert_chain(f.name, password=_no_password)
+
+
 class Listeners:
-    """The UDP and TCP sockets of one instance. ``ports`` holds the ports actually bound."""
+    """The UDP, TCP and TLS sockets of one instance. ``ports`` holds the ports actually bound."""
 
     def __init__(self, receiver: Receiver) -> None:
         self.receiver = receiver
         self.ports: dict[str, int] = {}
         self._udp: asyncio.BaseTransport | None = None
         self._server: asyncio.AbstractServer | None = None
-        self._conns: dict[asyncio.Task, tuple[str, asyncio.StreamWriter]] = {}
+        self._tls_sock: socket.socket | None = None
+        self._accept: asyncio.Task | None = None
+        self.tls_context: ssl.SSLContext | None = None     # replaced when the certificate changes
+        self._conns: dict[asyncio.Task, tuple[str, asyncio.StreamWriter | None]] = {}
 
-    async def open(self, host: str, udp_port: int | None, tcp_port: int | None) -> None:
+    async def open(self, host: str, udp_port: int | None, tcp_port: int | None, tls_port: int | None = None,
+                   context: ssl.SSLContext | None = None) -> None:
         loop = asyncio.get_running_loop()
         try:
             if udp_port is not None:
@@ -693,6 +816,13 @@ class Listeners:
                 sock = _socket(host, tcp_port, socket.SOCK_STREAM)
                 self.ports["tcp"] = sock.getsockname()[1]
                 self._server = await asyncio.start_server(self._connection, sock=sock)
+            if tls_port is not None:
+                assert context is not None
+                self.tls_context = context
+                self._tls_sock = _socket(host, tls_port, socket.SOCK_STREAM)
+                self._tls_sock.listen(100)
+                self.ports["tls"] = self._tls_sock.getsockname()[1]
+                self._accept = loop.create_task(self._accept_tls(self._tls_sock))
         except BaseException:
             await self.close()
             raise
@@ -704,56 +834,126 @@ class Listeners:
         if self._server is not None:
             self._server.close()
             self._server = None
+        if self._accept is not None:
+            self._accept.cancel()
+            await asyncio.wait([self._accept], timeout=2.0)
+            self._accept = None
+        if self._tls_sock is not None:
+            self._tls_sock.close()
+            self._tls_sock = None
         tasks = list(self._conns)
         for task, (_, writer) in list(self._conns.items()):
-            writer.transport.abort()
+            if writer is not None:
+                writer.transport.abort()
             task.cancel()
         if tasks:
             await asyncio.wait(tasks, timeout=2.0)
         self._conns.clear()
+        self.receiver.connections = 0
         await asyncio.sleep(0)   # the sockets are closed on the next turn of the loop
 
-    async def _connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def _admit(self, address: str) -> bool:
+        """Before anything is read (for TLS: before the handshake): the sender list and the connection caps."""
         r = self.receiver
+        if not r.allowed(address):
+            r.refuse(address)
+            return False
+        if (len(self._conns) >= MAX_CONNECTIONS
+                or sum(1 for a, _ in self._conns.values() if a == address) >= MAX_PER_SENDER):
+            r.dropped["connections"] += 1
+            return False
+        return True
+
+    def _done(self, task: asyncio.Task | None) -> None:
+        if task is not None:
+            self._conns.pop(task, None)
+        self.receiver.connections = len(self._conns)
+
+    async def _connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
         address = plain_address(peer[0]) if peer else ""
         task = asyncio.current_task()
         try:
-            if not r.allowed(address):
-                r.refuse(address)
-                return
-            if (len(self._conns) >= MAX_CONNECTIONS
-                    or sum(1 for a, _ in self._conns.values() if a == address) >= MAX_PER_SENDER):
-                r.dropped["connections"] += 1
+            if not self._admit(address):
                 return
             assert task is not None
             self._conns[task] = (address, writer)
-            framer = Framer()
-            handled = 0
+            self.receiver.connections = len(self._conns)
+            await self._read(reader, address, "tcp")
+        except asyncio.CancelledError:
+            pass   # the instance stops
+        finally:
+            self._done(task)
+            writer.close()
+
+    async def _accept_tls(self, sock: socket.socket) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                conn, peer = await loop.sock_accept(sock)
+            except OSError as e:       # out of file descriptors and the like: do not spin
+                log.debug("syslog TLS accept failed: %s", e.strerror)
+                await asyncio.sleep(0.5)
+                continue
+            address = plain_address(peer[0])
+            if not self._admit(address):
+                conn.close()
+                await asyncio.sleep(0)
+                continue
+            task = loop.create_task(self._tls_connection(conn, address))
+            self._conns[task] = (address, None)
+            self.receiver.connections = len(self._conns)
+            task.add_done_callback(self._done)
+
+    async def _tls_connection(self, conn: socket.socket, address: str) -> None:
+        loop = asyncio.get_running_loop()
+        reader = asyncio.StreamReader()
+        protocol = asyncio.StreamReaderProtocol(reader)
+        writer: asyncio.StreamWriter | None = None
+        try:
+            try:
+                transport, _ = await loop.connect_accepted_socket(
+                    lambda: protocol, conn, ssl=self.tls_context, ssl_handshake_timeout=HANDSHAKE_TIMEOUT)
+            except (OSError, asyncio.TimeoutError) as e:
+                self.receiver.dropped["tls"] += 1
+                log.debug("syslog TLS handshake with %s failed: %s", address, type(e).__name__)
+                return
+            writer = asyncio.StreamWriter(transport, protocol, reader, loop)
+            task = asyncio.current_task()
+            if task is not None:
+                self._conns[task] = (address, writer)
+            await self._read(reader, address, "tls")
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if writer is not None:
+                writer.close()
+            else:
+                conn.close()
+
+    async def _read(self, reader: asyncio.StreamReader, address: str, transport: str) -> None:
+        r = self.receiver
+        framer = Framer()
+        handled = 0
+        try:
             while True:
                 data = await asyncio.wait_for(reader.read(16384), IDLE_TIMEOUT)
                 if not data:
                     break
                 for frame in framer.feed(data):
-                    r.receive(frame, address, "tcp")
+                    r.receive(frame, address, transport)
                     handled += 1
                     if handled % YIELD_EVERY == 0:
                         await asyncio.sleep(0)
                 await asyncio.sleep(0)
             rest = framer.rest()
             if rest:
-                r.receive(rest, address, "tcp")
+                r.receive(rest, address, transport)
         except FrameError as e:
             r.dropped["too_big" if "long" in str(e) else "invalid"] += 1
             log.debug("syslog connection from %s closed: %s", address, e)
         except (OSError, asyncio.TimeoutError):
             pass
-        except asyncio.CancelledError:
-            pass   # the instance stops
-        finally:
-            if task is not None:
-                self._conns.pop(task, None)
-            writer.close()
 
 
 # ---- this host's subnets (the "choose from the list" of the sender list) ----------------------------------------------

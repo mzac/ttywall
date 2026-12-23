@@ -1942,3 +1942,21 @@ rewritten.
   that starts to await real work needs a dry-run path here. A new runtime side effect of a write handler must be added
   to `_StillStore`.
 - `POST /api/v1/problems/unack` (`control`) and `Controller.unack_many`: take back ttywall's own acknowledgements.
+
+## 34. Syslog receiver (#138; user documentation in `docs/plugins/syslog.md`)
+
+- `plugins/_syslog.py` (parser, redaction, buffer, listeners), `plugins/_syslog_rules.py` (rules -> items),
+  `plugins/syslog.py`. A line lives only in `Buffer`; the one path into state is a rule with `include_line: true`.
+- Internal hooks between the runtime and a listening plugin (not part of the plugin API): a class with
+  `uses_server_tls` gets `server_tls = (cert_file, key_file) | None` set on the instance by the scheduler (and by the
+  web interface's Test); `listen_claims(options) -> [(udp|tcp, address, port, option)]` lets a web/API write refuse a
+  port another enabled source uses (422 `invalid`, field = the option; not checked for file, CLI or import);
+  `secrets_optional` keeps the sources page from asking for secrets none of which is needed.
+- TLS listener: own accept loop, so the sender list and connection caps apply before the handshake
+  (`loop.connect_accepted_socket`). PEM secrets are loaded through `memfd_create`, never a file.
+- `GET /api/v1/syslog/{id}/lines?after=N` (admin): `{lines: [{seq, time, severity, host, app, message}], seq,
+  buffered, senders: [{address, allowed, accepted, dropped, last}], now}`; at most 500 lines, `no-store`; audited as
+  `syslog_live_view` when the caller has not asked for 5 minutes. `POST /api/v1/syslog/{id}/regex {pattern}` (admin):
+  `{checked, matched, too_slow, lines}` over the newest 200, audited as `syslog_regex_test`. Page: `/syslog?source=id`.
+- Keyboard scroll-back: the tail sets `BoxMark.moves` (`up|down|pgup|pgdn|home|end` -> scroll value, 0 = live); the
+  box's scroll value (`KeyState.scroll`, part of the render cache key) is the line number at its bottom.
