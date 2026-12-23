@@ -6,8 +6,7 @@ with the power between them), bars of today's energy, and problems for a battery
 The first version has **no connection of its own**. It reads the values a `homeassistant` source of yours already
 publishes (plugin API 1.10, `ctx.fact`) and sends nothing to Home Assistant, so it is read-only by construction. Direct
 local sources publish the same facts without Home Assistant: [Fronius](fronius.md), [Shelly energy meter](shelly_em.md),
-[Enphase](enphase.md), [P1 smart meter](p1.md) and [Victron GX](victron.md).
-SolarEdge is not built yet.
+[Enphase](enphase.md), [P1 smart meter](p1.md), [SolarEdge](solaredge.md) and [Victron GX](victron.md).
 
 The `power` widget draws sparklines of solar, house, grid and battery power. With a Home Assistant source they come from
 the series that source keeps for the mapped sensors (`entity/<id>/spark`; kW are converted, `grid_invert` and
@@ -49,7 +48,7 @@ sources:
 Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a full-screen page with
 the power flow (a ribbon's width is its power, chevrons and a pointed end give the direction), today's energy and the
 day's curve with yesterday's solar as a dashed line. It works for `energy`, [`enphase`](enphase.md),
-[`fronius`](fronius.md), [`p1`](p1.md), [`shelly_em`](shelly_em.md) and [`victron`](victron.md) sources. Text displays, the web mirror and `/view` show the
+[`fronius`](fronius.md), [`p1`](p1.md), [`shelly_em`](shelly_em.md), [`solaredge`](solaredge.md) and [`victron`](victron.md) sources. Text displays, the web mirror and `/view` show the
 `flow`, `today` and `power` widgets instead.
 
 ![Energy page](../design/energy-page.png)
@@ -61,7 +60,7 @@ pages:
   power:
     graphics:
       scene: energy
-      source: energy1          # an energy, enphase, fronius, p1, shelly_em or victron source
+      source: energy1          # an energy, enphase, fronius, p1, shelly_em, solaredge or victron source
       title: Energy            # optional heading
       # px_per_kw: 20          # optional: ribbon width per kW (default auto: fitted to the installation)
 ```

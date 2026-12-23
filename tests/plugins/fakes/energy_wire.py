@@ -1,5 +1,5 @@
-"""Fake P1 bridge (DSMR telegrams over TCP) and fake Victron GX (Modbus TCP), synthetic data. Both keep every byte
-the client sends: a read-only plugin sends nothing to the bridge and only "read holding registers" to the GX."""
+"""Fake P1 bridge (DSMR telegrams over TCP), Victron GX and SolarEdge inverter (Modbus TCP), synthetic data. All keep every
+byte the client sends: a read-only plugin sends nothing to the bridge and only "read holding registers" over Modbus."""
 
 from __future__ import annotations
 
@@ -147,5 +147,75 @@ class FakeGx(_Tcp):
             else:
                 addr, count = struct.unpack(">HH", pdu[1:5])
                 out = struct.pack(f">BB{count}H", 3, 2 * count, *(self.regs[a] for a in range(addr, addr + count)))
+            writer.write(struct.pack(">HHHB", tid, 0, len(out) + 1, unit) + out)
+            await writer.drain()
+
+
+def _words(text: str, count: int) -> list[int]:
+    raw = text.encode().ljust(2 * count, b"\0")[:2 * count]
+    return list(struct.unpack(f">{count}H", raw))
+
+
+class FakeSolarEdge(_Tcp):
+    """A SolarEdge inverter's SunSpec registers (base 0 addresses, synthetic values), with up to three meters and the
+    Synergy units' block (model 160). A read of a register that does not exist answers Modbus exception 2."""
+
+    @property
+    def violations(self) -> list[bytes]:
+        return [f for f in self.frames if f[7] != 3]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.frames: list[bytes] = []
+        self.exception = 0
+        self.raw: bytes | None = None
+        self.synergy = 0                         # 0, 2 or 3 units
+        self.meters = ["Export+Import"]          # the options string of each enabled meter
+        self.ac, self.sf, self.status, self.vendor = 3000, 0, 4, 0
+        self.lifetime = 5_000_000                # Wh
+        self.grid = 1200                         # W at the meter, positive = export (as the meter counts)
+        self.exported, self.imported = 2_000_000, 1_000_000
+
+    @property
+    def regs(self) -> dict[int, int]:
+        r = dict(enumerate([0x5375, 0x6E53, 1, 65], 40000))
+        inv = {40069 + i: 0x8000 for i in range(40)}
+        inv.update({40069: 103, 40070: 50, 40083: self.ac & 0xFFFF, 40084: self.sf & 0xFFFF,
+                    40093: self.lifetime >> 16, 40094: self.lifetime & 0xFFFF, 40095: 0, 40107: self.status,
+                    40108: self.vendor})
+        r.update(inv)
+        base = 40121
+        if self.synergy:
+            length = 8 + 20 * self.synergy
+            r.update({base + i: 0 for i in range(2 + length)})
+            r.update({base: 160, base + 1: length})
+            base += 2 + length
+        for n, options in enumerate(self.meters):
+            at = base + 174 * n
+            r.update({at + i: 0 for i in range(174)})
+            r.update({at: 1, at + 1: 65})
+            r.update(zip(range(at + 34, at + 42), _words(options, 8)))
+            r.update({at + 67: 203, at + 68: 105, at + 85: self.grid & 0xFFFF, at + 89: 0,
+                      at + 105: self.exported >> 16, at + 106: self.exported & 0xFFFF,
+                      at + 113: self.imported >> 16, at + 114: self.imported & 0xFFFF, at + 121: 0})
+        return r
+
+    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        while True:
+            head = await reader.readexactly(7)
+            tid, _, length, unit = struct.unpack(">HHHB", head)
+            pdu = await reader.readexactly(length - 1)
+            self.received += head + pdu
+            self.frames.append(head + pdu)
+            if self.raw is not None:
+                writer.write(self.raw)
+                return
+            code, regs = pdu[0], self.regs
+            addr, count = struct.unpack(">HH", pdu[1:5])
+            wanted = range(addr, addr + count)
+            if code != 3 or unit != 1 or self.exception or any(a not in regs for a in wanted):
+                out = bytes([code | 0x80, self.exception or (1 if code != 3 else 10 if unit != 1 else 2)])
+            else:
+                out = struct.pack(f">BB{count}H", 3, 2 * count, *(regs[a] for a in wanted))
             writer.write(struct.pack(">HHHB", tid, 0, len(out) + 1, unit) + out)
             await writer.drain()

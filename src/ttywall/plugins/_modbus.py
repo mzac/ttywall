@@ -19,6 +19,14 @@ def request(tid: int, unit: int, address: int, count: int) -> bytes:
     return struct.pack(">HHHBBHH", tid & 0xFFFF, 0, 6, unit, READ_HOLDING, address, count)
 
 
+class ModbusException(ValueError):
+    """The device's own refusal (code 2: the registers do not exist); the connection stays usable."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(f"the device answered Modbus exception {code} (check the unit id)")
+        self.code = code
+
+
 class ModbusReader:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, unit: int, timeout: float) -> None:
         self._r, self._w, self._unit, self._timeout = reader, writer, unit, timeout
@@ -34,7 +42,7 @@ class ModbusReader:
             raise ValueError("the device sent an answer that is not Modbus TCP")
         pdu = await self._exactly(length - 1)
         if pdu[0] == READ_HOLDING | 0x80 and len(pdu) >= 2:
-            raise ValueError(f"the device answered Modbus exception {pdu[1]} (check the unit id)")
+            raise ModbusException(pdu[1])
         if pdu[0] != READ_HOLDING or len(pdu) != 2 + 2 * count or pdu[1] != 2 * count:
             raise ValueError("the device sent an unexpected Modbus answer")
         return list(struct.unpack(f">{count}H", pdu[2:]))

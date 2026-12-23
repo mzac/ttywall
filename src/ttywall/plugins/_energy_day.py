@@ -1,5 +1,5 @@
 """The day's power history of the energy sources (``energy``, ``enphase``, ``fronius``, ``p1``, ``shelly_em``,
-``victron``; #743).
+``solaredge``, ``victron``; #743).
 
 Means of 5 minutes of solar, house, grid and battery power (W), kept for today and yesterday and saved in the runtime
 state, so a restart does not empty the curve. Buckets are counted on the epoch, not on the wall clock: midnight, the

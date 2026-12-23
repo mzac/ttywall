@@ -1,5 +1,5 @@
 """Shared part of the direct energy sources (``enphase``, ``fronius``, ``p1``, ``shelly_em``,
-``victron``): the same facts as the ``energy`` source.
+``solaredge``, ``victron``): the same facts as the ``energy`` source.
 
 A direct source reads one local, read-only API and publishes ``pv_w``, ``load_w``, ``grid_w`` (positive = import),
 ``battery_w`` (positive = charging), ``battery_pct``, ``*_today_kwh`` and the sparkline series ``*_spark`` (kept in
@@ -14,11 +14,13 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Item, Severity, Snapshot
 from ttywall.plugins._common import fmt_num
+from ttywall.plugins._energy_day import DayRecorder
 from ttywall.plugins.energy import FlowWidget, PowerWidget, TodayWidget, fmt_w
 
 SPARK_STEP_S = 30.0  # seconds between samples kept for the sparklines
 SPARK_POINTS = 120
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
+MIDNIGHT_GAP_S = 900.0  # the last reading of the day before may be this old to start today's counting from it
 
 WIDGETS = {"flow": FlowWidget, "today": TodayWidget, "power": PowerWidget}
 
@@ -28,6 +30,25 @@ def num(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
         return None
     return float(v)
+
+
+def day_share(recorder: DayRecorder, now: float, day: str,
+              totals: Mapping[str, float | None]) -> dict[str, float | None]:
+    """Today's share of lifetime counters, for a source without daily ones. ``day`` names the current date. It is only
+    known when the last reading of the day before is: started in the middle of a day, nothing is shown until the next
+    midnight. The start values are kept in ``recorder.extra`` (call ``recorder.load`` first)."""
+    saved: dict[str, Any] = recorder.extra
+    base = saved.get("base") if isinstance(saved.get("base"), dict) else {}
+    if saved.get("day") != day:
+        last, at = saved.get("last"), saved.get("at")
+        fresh = isinstance(last, dict) and isinstance(at, (int, float)) and 0 <= now - at <= MIDNIGHT_GAP_S
+        base = dict(last) if fresh else {}
+    recorder.extra = {"day": day, "base": base, "last": dict(totals), "at": now}
+    out: dict[str, float | None] = {}
+    for key, total in totals.items():
+        start = num(base.get(key))
+        out[key] = total - start if total is not None and start is not None and total >= start else None
+    return out
 
 
 class SeriesKeeper:

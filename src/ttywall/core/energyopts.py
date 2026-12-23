@@ -10,7 +10,8 @@ HOUR_FORMATS = ("inherit", "24h", "12h")
 def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graphics") -> dict[str, Any]:
     src = g.get("source")
     if not isinstance(src, str) or not src.strip():
-        raise ValueError(f"{where}.source: the id of an energy, enphase, fronius, p1, shelly_em or victron source")
+        raise ValueError(f"{where}.source: the id of an energy, enphase, fronius, p1, shelly_em, solaredge or "
+                         "victron source")
     title = g.get("title", "")
     if not isinstance(title, str) or len(title) > 40:
         raise ValueError(f"{where}.title: at most 40 characters")
