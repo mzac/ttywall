@@ -153,7 +153,7 @@ def test_administrator(base, size):
             # what left the bar is in the side menu of the entry it belongs to
             for entry, label, url in (("Displays", "Walls", "walls"), ("Displays", "Schedules", "schedules"),
                                       ("Pages", "Themes", "themes"), ("Settings", "History", "history"),
-                                      ("Settings", "About", "about")):
+                                      ("Settings", "About and log", "about")):
                 follow(entry)
                 if phone and entry == "Settings":   # more than four items: a select
                     pg.select_option("select.sidenav-select", url)

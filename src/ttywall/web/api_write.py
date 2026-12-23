@@ -865,6 +865,48 @@ async def section_put(request: web.Request) -> web.Response:
 
 
 @require("admin")
+async def section_patch(request: web.Request) -> web.Response:
+    """Change some keys of the ``general`` section and leave the rest as stored (null or "" removes a key). Several web
+    forms share that section (#757): with ``PUT`` each would have to send back the keys of the others, and a page open
+    in another tab would undo what was saved since it loaded."""
+    ctx = request.app[CTX]
+    guard_readonly(ctx)
+    name = _section_or_404(request.match_info["section"])
+    if name != "general":
+        raise ApiError(404, "not_found", "only the general section is changed key by key: use PUT")
+    body = await read_json(request)   # before the stored document is read: nothing may change in between
+    changes = body.get("settings")
+    if not isinstance(changes, dict):
+        raise ApiError(400, "bad_request", 'send {"settings": {"<key>": <value or null>}, "secrets": {...}}')
+    cur = ctx.settings.get_section(name)
+    guard_locked(f"the {name!r} settings", cur[1] if cur else None)
+    old = cur[0] if cur and isinstance(cur[0], dict) else {}
+    given = {k: v for k, v in changes.items() if v is not None and v != ""}
+    _no_url_creds(name, given)
+    if "timezone" in given:
+        _check_timezone(given["timezone"])
+    doc = {k: v for k, v in {**old, **given}.items() if k in given or k not in changes}
+    _no_new_refs(f"the {name!r} settings", doc, old, SECTION_LEGIT.get(name, set()))
+    secrets = _secrets_in(body, set(SECTION_SECRETS[name]))
+    if "metrics_token" in secrets:
+        _check_metrics_token(secrets["metrics_token"])
+    p = request[PRINCIPAL]
+    try:
+        if not doc and not secrets and not ctx.settings.secret_info("settings", name):
+            if cur:   # nothing left to store: no empty section stays behind
+                ctx.settings.delete_section(name, actor=p.actor)
+        elif doc != old or (cur is None and secrets):
+            ctx.settings.set_section(name, doc, actor=p.actor)
+        for sname, value in secrets.items():
+            ctx.settings.set_secret("settings", name, sname, value, actor=p.actor)
+    except (ConfigError, LockedError, KeyError) as e:
+        raise _fail(e, prefix=(name,)) from None
+    _audit(ctx, request, "settings_edit", name)
+    await _changed(ctx)
+    return web.json_response(section_doc(ctx, name))
+
+
+@require("admin")
 async def section_delete(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     guard_readonly(ctx)
@@ -1479,6 +1521,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_put(prefix + "/plugins/{id}/secrets/{name}", secret_put)
     r.add_delete(prefix + "/plugins/{id}/secrets/{name}", secret_delete)
     r.add_put(prefix + "/settings/{section}", section_put)
+    r.add_patch(prefix + "/settings/{section}", section_patch)
     r.add_delete(prefix + "/settings/{section}", section_delete)
     r.add_delete(prefix + "/settings/{section}/secrets/{name}", section_secret_delete)
     r.add_put(prefix + "/flashing", flashing_put)

@@ -57,7 +57,7 @@ def test_tls_change_buttons(tmp_path):
                     page.fill("input[type=password]", PW)
                     page.keyboard.press("Enter")
                     page.wait_for_url(lambda u: not u.endswith("/login"))
-                    page.goto(base + "about")
+                    page.goto(base + "settings#display-connection")
                     panel = page.locator("#tls-panel")
                     panel.get_by_text("In use:").wait_for()
                     assert "days" in panel.inner_text()

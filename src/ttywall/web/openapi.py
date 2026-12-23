@@ -84,6 +84,7 @@ SUMMARIES: dict[str, str] = {
     "GET /view": "A stored dashboard or page as the text mirror",
     "GET /settings/{section}": "One settings section",
     "PUT /settings/{section}": "Replace a settings section",
+    "PATCH /settings/{section}": "Change some keys of the general section (null removes one)",
     "DELETE /settings/{section}": "Reset a settings section",
     "DELETE /settings/{section}/secrets/{name}": "Delete a secret of a settings section",
     "POST /settings/mqtt/test": "Connect once to the MQTT broker of the form",

@@ -17,9 +17,10 @@ from markupsafe import Markup
 from aiohttp import web
 
 from ttywall import __version__
-from ttywall.config import fallback_timezone
+from ttywall.config import builtin_self_wanted, fallback_timezone
 from ttywall.core.keyboard import key_rules
-from ttywall.web.api_config import builtin_source_doc, page_docs, plugin_type_docs, source_docs, system_doc
+from ttywall.web.api_config import (builtin_source_doc, page_docs, plugin_type_docs, source_docs, system_doc,
+                                    tls_expiry, tls_info, tls_next_doc)
 from ttywall.render import themes as T
 from ttywall.render.appearance import APPEARANCE_SCHEMA, DEFAULTS_SCHEMA
 from ttywall.web.api_displays import _server_urls, display_docs
@@ -50,11 +51,15 @@ SIDE_MENUS: dict[str, tuple[tuple[str, str, str, str], ...]] = {
               ("", "themes", "", "Themes")),
     "Alerts": (("", "alerts", "flashing", "Flashing"), ("", "alerts", "ack-mute", "Acknowledge and mute"),
                ("", "alerts", "overrides", "Overrides"), ("", "alerts", "rules", "Rules")),
-    "Settings": (("", "settings", "general", "General"), ("", "settings", "backup", "Backup and restore"),
-                 ("", "settings", "import-export", "Import and export"), ("", "settings", "mqtt", "MQTT"),
-                 ("", "settings", "users", "Users"), ("", "settings", "webhooks", "Webhooks"),
-                 ("", "settings", "tokens", "API tokens"), ("", "settings", "viewer-keys", "SSH viewer keys"),
-                 ("", "history", "", "History"), ("", "about", "", "About")),
+    "Settings": (("Server", "settings", "general", "General"),
+                 ("Server", "settings", "display-defaults", "Display defaults"),
+                 ("Server", "settings", "display-connection", "Display connection"),
+                 ("Access", "settings", "users", "Users"), ("Access", "settings", "sign-in", "Sign-in"),
+                 ("Access", "settings", "tokens", "API tokens"), ("Access", "settings", "viewer-keys", "SSH viewer keys"),
+                 ("Integrations", "settings", "mqtt", "MQTT"), ("Integrations", "settings", "webhooks", "Webhooks"),
+                 ("Data", "settings", "backup", "Backup and restore"),
+                 ("Data", "settings", "import-export", "Import and export"),
+                 ("Data", "history", "", "History"), ("About", "about", "", "About and log")),
 }
 # a count the page's script keeps current, hidden until there is something to count: section -> element id
 SCRIPT_COUNTS = {"overrides": "ov-count", "rules": "rule-count"}
@@ -208,9 +213,9 @@ def warnings(ctx) -> list[str]:
     exp = tls_expiry(ctx)
     if exp is not None and exp["days"] <= TLS_EXPIRY_WARN_DAYS:
         from ttywall.web import tls as T
-        how = ("replace the file given by TTYWALL_TLS_CERT_FILE (stage the next one on About first so the displays "
-               "learn its pin)" if not T.in_data_dir(ctx.tls, ctx.data_dir) else
-               "stage the next one on About so the displays learn its pin before the switch")
+        how = ("replace the file given by TTYWALL_TLS_CERT_FILE (stage the next one under Settings > Display "
+               "connection first so the displays learn its pin)" if not T.in_data_dir(ctx.tls, ctx.data_dir) else
+               "stage the next one under Settings > Display connection so the displays learn its pin before the switch")
         out.append(f"The TLS certificate for the displays has expired: {how}." if exp["days"] < 0 else
                    f"The TLS certificate for the displays expires in {exp['days']} days: {how}.")
     if ctx.restore_staged:
@@ -321,8 +326,12 @@ def _lock(d: dict) -> str:
 @require("admin")
 async def sources_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
+    general, g_locked = _section(ctx.settings, "general", {})
+    # #757: the built-in self source has its switch on its row here; turned off (and no stored "self") it keeps a row
+    off = (not builtin_self_wanted(general, []) and
+           not any(r.id == "self" or r.doc.get("type") == "self" for r in ctx.settings.list_objects("plugins")))
     return render(request, "sources.html", title="Sources", page="sources", sources=source_docs(ctx),
-                  builtin=builtin_source_doc(ctx), timezone_groups=timezone_groups(),
+                  builtin=builtin_source_doc(ctx), builtin_off=off, general_locked=g_locked, timezone_groups=timezone_groups(),
                   types=plugin_type_docs(ctx), refused=dict(getattr(ctx.plugin_registry, "refused", {}) or {}))
 
 
@@ -529,6 +538,7 @@ async def settings_page(request: web.Request) -> web.Response:
     general, g_locked = _section(st, "general", {})
     mqtt, m_locked = _section(st, "mqtt", {})
     state = mqtt_state_text(ctx.mqtt_status() if ctx.mqtt_status else None)
+    tls = {"tls": tls_info(ctx), "tls_next": tls_next_doc(ctx), "tls_expiry": tls_expiry(ctx)}
     return render(request, "settings.html", title="Settings", page="settings", data=_webhooks_data(request), general=redact(general),
                   general_locked=g_locked, mqtt=redact(mqtt), mqtt_locked=m_locked, mqtt_state=state,
                   timezone_groups=timezone_groups(), default_timezone=fallback_timezone(ctx.config_getter().raw),
@@ -537,6 +547,7 @@ async def settings_page(request: web.Request) -> web.Response:
                   metrics_token_from=metrics_token_source(ctx),
                   general_secrets=[{k: x[k] for k in ("name", "needs_reentry")} for x in st.secret_info("settings", "general")],
                   mqtt_secrets=[{k: s[k] for k in ("name", "needs_reentry")} for s in st.secret_info("settings", "mqtt")],
+                  tls_rows=tls_rows(tls), tls_on=ctx.tls is not None,
                   ask_password=ctx.auth.reauth_mode(request[PRINCIPAL]) == "password",
                   reauth_mode=ctx.auth.reauth_mode(request[PRINCIPAL]), reauth_label=ctx.auth.oidc.label(),
                   reauth_left={a: ctx.auth.reauth_left(request[PRINCIPAL], a) for a in ("backup_download", "restore")},
@@ -561,16 +572,16 @@ async def about_page(request: web.Request) -> web.Response:
     from ttywall import logtail
 
     ctx = request.app[CTX]
-    secs = about_sections(system_doc(ctx))
-    secs[-1:-1] = [_mcp_section(ctx, request)]
-    secs.append({"title": "Log (last 200 lines, secrets redacted)", "doc": "\n".join(logtail.tail()) or "(empty)", "raw": True})
+    secs = about_sections(system_doc(ctx), logtail.tail())
+    at = next(i for i, s in enumerate(secs) if s["title"] == "Listeners")
+    secs.insert(at + 1, _mcp_section(ctx, request))
     return _doc_page(request, "About", secs)
 
 
 def _mcp_section(ctx, request: web.Request) -> dict[str, Any]:
     """#274: whether the MCP endpoint is on, and where an AI assistant reaches it."""
     if not ctx.config_getter().mcp_enabled:
-        value = "off (Settings, General)"
+        value = "off (Settings, API tokens)"
     elif ctx.auth.is_ingress(request):  # the panel's address needs a Home Assistant session: clients use the app's port
         value = "/mcp on the app's own port (not through the Home Assistant panel)"
     else:
@@ -591,7 +602,25 @@ def _cell(v: Any) -> str:
     return str(v)
 
 
-def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
+def tls_rows(doc: dict[str, Any]) -> list[list[Any]]:
+    """The certificate the displays are served (and the staged next one) as table rows: Settings > Display connection."""
+    tls = doc.get("tls")
+    rows = ([["Certificate SHA-256", tls.get("fingerprint_sha256")], ["Client pin", tls.get("pin")],
+             ["Self-signed", _cell(tls.get("self_signed"))]] if tls else [["TLS", "off"]])
+    nxt = doc.get("tls_next")
+    if nxt:  # a planned certificate change (3.7): the staged certificate and the displays its pin reached
+        told = set(nxt.get("announced_to") or [])
+        rows += [["Next certificate (staged) SHA-256", nxt.get("fingerprint_sha256")],
+                 ["Next pin announced to", _cell(sorted(told))],
+                 ["Next pin confirmed by (stored by the display)", _cell(nxt.get("confirmed_by"))],
+                 ["Connected, not yet told", _cell([d for d in nxt.get("connected") or [] if d not in told])]]
+    exp = doc.get("tls_expiry")
+    if exp:
+        rows.insert(2, ["Expires", f"{time.strftime('%Y-%m-%d', time.gmtime(exp['not_after']))} UTC ({exp['days']} days)"])
+    return rows
+
+
+def about_sections(doc: dict[str, Any], log: list[str] | None = None) -> list[dict[str, Any]]:
     """The system document as readable tables instead of raw JSON."""
     age = lambda v: "-" if v is None else (  # noqa: E731
         f"{int(v // 86400)}d {int(v % 86400 // 3600)}h" if v >= 86400 else f"{int(v // 3600)}h {int(v % 3600 // 60)}m")
@@ -607,32 +636,21 @@ def about_sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
     sections = [{"title": "ttywall", "table": {"head": ["Item", "Value"], "rows": [[k, _cell(v)] for k, v in general]}}]
     sections.append({"title": "Listeners", "table": {"head": ["Listener", "Address"],
                                                      "rows": [[k, _cell(v)] for k, v in (doc.get("listeners") or {}).items()]}})
-    tls = doc.get("tls")
-    tls_rows = ([["Certificate SHA-256", tls.get("fingerprint_sha256")], ["Client pin", tls.get("pin")],
-                 ["Self-signed", _cell(tls.get("self_signed"))]] if tls else [["TLS", "off"]])
-    nxt = doc.get("tls_next")
-    if nxt:  # a planned certificate change (3.7): the staged certificate and the displays its pin reached
-        told = set(nxt.get("announced_to") or [])
-        tls_rows += [["Next certificate (staged) SHA-256", nxt.get("fingerprint_sha256")],
-                     ["Next pin announced to", _cell(sorted(told))],
-                     ["Next pin confirmed by (stored by the display)", _cell(nxt.get("confirmed_by"))],
-                     ["Connected, not yet told", _cell([d for d in nxt.get("connected") or [] if d not in told])]]
-    exp = doc.get("tls_expiry")
-    if exp:
-        tls_rows.insert(2, ["Expires", f"{time.strftime('%Y-%m-%d', time.gmtime(exp['not_after']))} UTC ({exp['days']} days)"])
-    sections.append({"title": "Display TLS certificate", "table": {"head": ["Item", "Value"], "rows": tls_rows}})
-    if tls:
-        sections.append({"title": "Change the certificate", "tls_panel": True})
-    pl = doc.get("plugins") or {}
-    org = pl.get("origins") or {}
-    rows = ([[n, "loaded", org.get(n, "-")] for n in pl.get("loaded") or []]
-            + [[n, f"refused: {why}", org.get(n, "-")] for n, why in (pl.get("refused") or {}).items()])
-    sections.append({"title": "Plugins", "table": {"head": ["Plugin", "State", "Origin"], "rows": rows}})
     du = doc.get("data_usage")
     if du:
         mb = lambda v: f"{v / 1048576:.1f} MiB"  # noqa: E731
         drows = [["Total", mb(du["total"])], ["Free on the volume", mb(du["free"])]] + [[k, mb(v)] for k, v in du["parts"].items()]
         sections.append({"title": "Data directory", "table": {"head": ["Item", "Size"], "rows": drows}})
+    if log is not None:
+        sections.append({"title": "Log (last 200 lines, secrets redacted)", "doc": "\n".join(log) or "(empty)", "raw": True})
+    pl = doc.get("plugins") or {}
+    org = pl.get("origins") or {}
+    head = ["Plugin", "State", "Origin"]
+    loaded = [[n, "loaded", org.get(n, "-")] for n in pl.get("loaded") or []]
+    refused = [[n, f"refused: {why}", org.get(n, "-")] for n, why in (pl.get("refused") or {}).items()]
+    if refused:
+        sections.append({"title": "Refused plugins", "warn": True, "table": {"head": head, "rows": refused}})
+    sections.append({"title": "Plugins", "fold": f"{len(loaded)} loaded", "table": {"head": head, "rows": loaded}})
     miss = doc.get("missing_sources") or []
     if miss:  # issue #140: boxes left behind by a deleted source (forced, or by a file that went away); shown first
         n = sum(1 for m in miss if m.get("box_index") is not None)

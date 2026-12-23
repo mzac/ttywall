@@ -276,6 +276,7 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
         assert any(t["type"] == "adguard" and t["requires"] == [] for t in pt["types"])
         await hit("PUT", "/settings/{section}", "/settings/general", json={"settings": {"timezone": "UTC"}})
         await hit("GET", "/settings/{section}", "/settings/general")
+        await hit("PATCH", "/settings/{section}", "/settings/general", json={"settings": {"header_spinner": None}})
         await hit("PUT", "/settings/{section}", "/settings/mqtt", json={"settings": {"host": "broker.example.net"},
                                                                        "secrets": {"password": "synthetic-pw"}})
         await hit("DELETE", "/settings/{section}/secrets/{name}", "/settings/mqtt/secrets/password")

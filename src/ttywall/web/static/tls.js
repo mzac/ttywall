@@ -1,8 +1,7 @@
-// About page: planned change of the display TLS certificate (#251, server side #74). Stage a generated or own
+// Settings > Display connection: planned change of the display TLS certificate (#251, server side #74). Stage a generated or own
 // certificate, discard it, activate it. Text goes through textContent only.
 (function () {
   'use strict';
-  if (document.body.dataset.page !== 'about') return;
   var box = document.getElementById('tls-panel');
   if (!box) return;
   var csrfMeta = document.querySelector('meta[name="csrf-token"]');

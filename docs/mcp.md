@@ -5,7 +5,7 @@ the wall's state, act on it and help configure it. It is **off by default**.
 
 ## Turn it on
 
-1. Settings > General > "MCP endpoint for AI assistants (/mcp)", or in the bootstrap file:
+1. Settings > API tokens > "MCP endpoint for AI assistants (/mcp)", or in the bootstrap file:
 
    ```yaml
    general:

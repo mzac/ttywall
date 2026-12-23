@@ -31,7 +31,7 @@ def test_builtin_row_then_make_editable(base):  # noqa: F811
             assert row.count() == 1 and row.get_attribute("data-builtin") == "yes"
             assert "built-in" in row.inner_text()
             assert row.locator('button[data-act="edit"]').count() == 0
-            assert row.locator('a[href="settings#g-selfsource"]').is_visible()
+            assert row.locator('button[data-act="builtin-off"]').is_visible()
             shot(pg, f"sources-builtin-{tag}")
             row.locator('button[data-act="builtin-edit"]').click()
             pg.get_by_role("button", name="Make editable").last.click()

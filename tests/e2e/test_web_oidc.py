@@ -1,4 +1,4 @@
-"""#62: the OpenID Connect options in Settings > General are saved (the secret write-only) and the login page offers the button."""
+"""#62: the OpenID Connect options in Settings > Sign-in are saved (the secret write-only) and the login page offers the button."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
 
 def _open(pg, base):  # noqa: F811
-    pg.goto(base + "settings#general")
-    section(pg, "general")
+    pg.goto(base + "settings#sign-in")
+    section(pg, "sign-in")
 
 
 def test_oidc_form_and_login_button(base):  # noqa: F811
@@ -33,9 +33,9 @@ def test_oidc_form_and_login_button(base):  # noqa: F811
             pg.fill("#g-oidc_viewer_groups", "staff")
             pg.fill("#g-oidc_button_label", "Example ID")
             with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url and r.request.method != "GET") as resp:
-                pg.click("#general-form button[type=submit]")
+                pg.click("#signin-form button[type=submit]")
             assert resp.value.ok, resp.value.text()
-            pg.wait_for_timeout(500)  # a stored secret reloads the page
+            pg.wait_for_timeout(500)  # saved in place, without a reload
             pg.wait_for_load_state("load")
             text = pg.evaluate("fetch('/api/v1/settings/general').then(r => r.text())")
             assert "a-client-secret-value" not in text
@@ -50,7 +50,7 @@ def test_oidc_form_and_login_button(base):  # noqa: F811
                 assert pg.input_value("#g-oidc_client_secret") == ""
                 assert "stored" in pg.inner_text("#g-oidc_client_secret-state")
                 pg.locator("#g-oidc_enabled").scroll_into_view_if_needed()
-                shot(pg, f"general-oidc-{tag}")
+                shot(pg, f"sign-in-oidc-{tag}")
                 ctx.close()
                 ctx = br.new_context(viewport=size, color_scheme="dark")
                 pg = ctx.new_page()

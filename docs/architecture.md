@@ -1612,7 +1612,7 @@ and bearer keys on display devices. This table is the checklist reviews are held
 | MQTT | Broker user | ACL to `homeassistant/#` + `<instance>/#`. Commands can only switch the screen, change dashboard or page, acknowledge, mute: nothing reaches a source or the configuration. |
 | Backups | A file with the whole configuration, password hashes and display key hashes | Admin only, password asked again before download; credentials inside stay encrypted; the master key is included only wrapped by a passphrase (16.3). |
 | Home Assistant app mode | Headers that assert a user | Believed only from the Supervisor's ingress address, by TCP peer (5.4). The Supervisor token is used in memory, never stored. |
-| Metrics and probes | `/livez`, `/readyz` (no detail), `/metrics` (source ids, display ids, counts) | No secrets. `/metrics` can require a bearer token (**Settings > General**); open by default, as scrapers expect. |
+| Metrics and probes | `/livez`, `/readyz` (no detail), `/metrics` (source ids, display ids, counts) | No secrets. `/metrics` can require a bearer token (**Settings > API tokens**); open by default, as scrapers expect. |
 | Supply chain | Public image, a script run as root on devices | Pinned, hashed Python requirements; base image by digest; non-root at run time; release images and the installer signed (cosign) in v1; installer checksum shown in the authenticated web interface (4.1). |
 | SSH viewer | One more port, when enabled | Off by default. Public-key only, pty only, no shell/exec/forwarding. |
 
@@ -1751,14 +1751,16 @@ Until the first password change there is no menu besides theme and sign out.
 | Alerts | Flash behaviour per severity, whole-screen signal, calm-to-solid delay, acknowledge lifetime, mute default and maximum, master flashing switch; overrides per source and per display; the rule list (ignore, cap, raise, rename, `for:`). (D12) | admin |
 | Themes | Built-in and custom themes: 16 palette colours and the role mapping, with a preview. | admin |
 | Schedules | Rules (displays, days, from, to, what to set); per display a timeline of today and "why is it in this state now". | admin |
-| Settings > General | Instance name, time zone, metrics token, display plaintext switch. | admin |
+| Settings > General, Display defaults | Instance name, time zone, time format; the default header of the displays. | admin |
+| Settings > Display connection | The display certificate (fingerprint, pin, planned change), plaintext switch. | admin |
+| Settings > Sign-in | Session lifetimes, reverse-proxy header sign-in, OpenID Connect. | admin |
 | Settings > MQTT | Broker (automatic in app mode, or host, port, TLS, user, password), discovery prefix, connection state. | admin |
 | Settings > Users and login | Local users and roles; password change; active sessions; login methods (local, OIDC, proxy header) and their settings. | admin (own password: anyone) |
-| Settings > API tokens | Create (shown once), scope, expiry, last used, revoke. | admin |
+| Settings > API tokens | Create (shown once), scope, expiry, last used, revoke; the token for `/metrics`. | admin |
 | Settings > Viewer keys | SSH public keys for the optional pty viewer; enable/disable the viewer. | admin |
 | Settings > Backup | Backup now, download, schedule and retention, restore from upload; YAML export and import (with a dry-run diff). | admin |
 | Settings > History | Configuration revisions (who, when, what) with revert; audit log. | admin |
-| About | Version, plugin API version, loaded plugins and where they came from, listeners, certificate fingerprint, data directory usage, the last 200 log lines (already redacted). | admin |
+| Settings > About and log | Version, plugin API version, loaded plugins and where they came from, listeners, certificate fingerprint, data directory usage, the last 200 log lines (already redacted). | admin |
 
 File-managed objects (3.5) appear everywhere with a lock and the words "managed by the configuration file".
 With `TTYWALL_CONFIG_READONLY=true` every configuration control is disabled and says why.
@@ -2156,7 +2158,7 @@ differ from the text, dim, title, crit, ok, warn and info colours and from acked
 
 #### Time and liveness on every page
 
-Built (#11): `general.header_clock` (`left|center|right|off`), `header_date`, `header_seconds`, `header_spinner` (Settings > General; the
+Built (#11): `general.header_clock` (`left|center|right|off`), `header_date`, `header_seconds`, `header_spinner` (Settings > Display defaults; the
 spinner is `| / - \` so the stock font draws it) apply to every header; `dashboards.<id>.header` and `displays.<id>.header` (keys `clock`, `date`, `seconds`, `spinner`) override them, the display over the dashboard (`core.dashboards.effective_header`); the web form is a "Header clock" group in the dashboard editor and in Display settings > Screen. The built-in
 theme `console` is the palette of the table above; `dark16` stays the default.
 

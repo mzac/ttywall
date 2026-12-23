@@ -457,7 +457,7 @@
     }
     var tzt = s.format === 'timezone' && document.getElementById('tz-template');
     if (tzt) {
-      // an IANA time zone: the same grouped, filterable list as Settings > General
+      // an IANA time zone: the same grouped, filterable list as in Settings > General
       input = tzt.content.firstElementChild.cloneNode(true);
       input.id = id; input.dataset.name = name; input.dataset.kind = 'str';
       input.insertBefore(el('option', { value: '', text: required ? '' : '(default' + (s.default ? ': ' + s.default : '') + ')' }), input.firstChild);
@@ -919,6 +919,8 @@
       var tr = b.closest('tr'), id = tr.dataset.id, act = b.dataset.act, eid = encodeURIComponent(id);
       clearErr();
       if (act === 'builtin-edit') ask('Make editable', 'Store the built-in source self as an editable source with the same id and options? It then replaces the built-in one.', 'Make editable', function () { return api('POST', 'plugins', { id: 'self', type: 'self', config: { mqtt_alert: false } }).then(reload, err); });
+      else if (act === 'builtin-off') ask('Disable', 'Disable the built-in source self? Boxes that show it say the source does not exist until it is enabled again.', 'Disable', function () { return api('PATCH', 'settings/general', { settings: { self_source: false } }).then(reload, err); });
+      else if (act === 'builtin-on') api('PATCH', 'settings/general', { settings: { self_source: null } }).then(reload, err);
       else if (act === 'edit') api('GET', 'plugins/' + eid).then(function (d) { open('edit', d.type, d); }, err);
       else if (act === 'test') { note('test-result', 'testing ' + id + '...'); api('POST', 'plugins/' + eid + '/test', {}).then(function (d) { note('test-result', id + ': ' + (d.ok ? 'OK: ' : 'failed: ') + d.message); }, err); }
       else if (act === 'enable' || act === 'disable') api('PATCH', 'plugins/' + eid, { enabled: act === 'enable' }).then(reload, err);
@@ -1265,6 +1267,11 @@
     var st_names = [].map.call(st_links, function (a) { return a.getAttribute('data-tab'); });
     var st_showTab = function () {
       var want = (location.hash || '').replace(/^#/, '').split('&')[0];
+      if (st_tabs.id === 'settings-tabs' && want && st_names.indexOf(want) < 0) {   // #757: a link to a field that moved
+        if (want === 'g-selfsource') { location.replace('sources'); return; }
+        var field = $(want), panel = field && field.closest('[data-tabpanel]');
+        if (panel) { location.replace('#' + panel.getAttribute('data-tabpanel')); return; }
+      }
       var cur = st_names.indexOf(want) >= 0 ? want : (st_names.indexOf(st_tabs.getAttribute('data-default')) >= 0 ? st_tabs.getAttribute('data-default') : st_names[0]);
       var menu = document.querySelector('nav.sidemenu a[data-tab="' + cur + '"]').closest('nav');
       [].forEach.call(st_panels, function (p) { p.hidden = p.getAttribute('data-tabpanel') !== cur; });
@@ -1310,7 +1317,6 @@
   }
 
   // ================= settings: general, MQTT, export/import =================
-  var gf = $('general-form');
   function setTimezone(v) {
     var sel = $('g-timezone');
     var known = [].some.call(sel.options, function (o) { return o.value === v; });
@@ -1337,64 +1343,125 @@
       if (hits.length) { $('g-timezone').value = hits[0].value; $('g-timezone').focus(); }
     });
   }
-  if (gf) {
-    var g = attrJson(gf, 'doc') || {};
-    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-plaintext').checked = !!g.allow_plaintext_displays; $('g-mcp').checked = !!g.mcp; $('g-selfsource').checked = g.self_source !== false; $('g-time_format').value = g.time_format || ''; $('g-header_clock').value = g.header_clock || ''; $('g-header_date').checked = g.header_date !== false; $('g-header_seconds').checked = g.header_seconds !== false; $('g-header_spinner').checked = !!g.header_spinner;
+  // #757: several forms save into the one "general" settings section. Each sends only the keys it shows (PATCH, where
+  // null removes a key), so saving one never touches what another form, another tab or the file set.
+  var gdata = json('general-data');
+  if (gdata) {
+    var g = gdata.doc || {}, unsaved = [];
+    var opt = function (id) { return $(id).value.trim() || null; };
+    var lines = function (id) { return $(id).value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); };
+    // an object of the fields that are set; null (the key goes) when none is
+    var compact = function (o) {
+      Object.keys(o).forEach(function (k) { var v = o[k]; if (v === null || v === '' || (Array.isArray(v) && !v.length)) delete o[k]; });
+      return Object.keys(o).length ? o : null;
+    };
+    // a form with its bar: Save, how many fields differ from what is saved, Discard. collect() gives the request body
+    var sectionForm = function (form, collect, done) {
+      var fields = [].slice.call(form.querySelectorAll('input:not([type=search]),select,textarea'));
+      var state = form.querySelector('.savebar-state'), undo = form.querySelector('.savebar-discard');
+      var val = function (f) { return f.type === 'checkbox' ? f.checked : f.value; };
+      var saved = fields.map(val);
+      var changes = function () { return fields.filter(function (f, i) { return val(f) !== saved[i]; }).length; };
+      var show = function (text) {
+        var n = changes();
+        state.textContent = text || (n ? n + ' unsaved change' + (n === 1 ? '' : 's') : '');
+        undo.hidden = !n;
+      };
+      unsaved.push(changes);
+      lockAll(form);
+      form.addEventListener('input', function () { show(); });
+      form.addEventListener('change', function () { show(); });
+      undo.addEventListener('click', function () {
+        fields.forEach(function (f, i) { if (f.type === 'checkbox') f.checked = saved[i]; else f.value = saved[i]; });
+        clearErr(); show();
+      });
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault(); clearErr();
+        if (form.dataset.locked === 'yes') return;
+        var body = collect(), sent = fields.map(val);
+        if (!body) return show('Nothing to save.');
+        api('PATCH', 'settings/general', body).then(function (d) {
+          saved = sent.map(function (v, i) {   // a stored secret leaves its input: it is never shown again
+            if (fields[i].type !== 'password') return v;
+            if (fields[i].value === v) fields[i].value = '';
+            return '';
+          });
+          if (done) done(d, body);
+          show('Saved.');
+        }, err);
+      });
+    };
+    window.addEventListener('beforeunload', function (ev) {
+      if (unsaved.some(function (n) { return n() > 0; })) { ev.preventDefault(); ev.returnValue = ''; }
+    });
+
+    $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-time_format').value = g.time_format || '';
+    sectionForm($('general-form'), function () {
+      return { settings: { instance: opt('g-instance'), timezone: opt('g-timezone'), time_format: opt('g-time_format') } };
+    });
+
+    $('g-header_clock').value = g.header_clock || ''; $('g-header_date').checked = g.header_date !== false;
+    $('g-header_seconds').checked = g.header_seconds !== false; $('g-header_spinner').checked = !!g.header_spinner;
+    sectionForm($('display-defaults-form'), function () {
+      return { settings: { header_clock: opt('g-header_clock'), header_date: $('g-header_date').checked ? null : false,
+        header_seconds: $('g-header_seconds').checked ? null : false, header_spinner: $('g-header_spinner').checked || null } };
+    });
+
+    $('g-plaintext').checked = !!g.allow_plaintext_displays;
+    sectionForm($('connection-form'), function () { return { settings: { allow_plaintext_displays: $('g-plaintext').checked || null } }; });
+
+    // ---- sign-in: sessions, reverse proxy, OpenID Connect ----
+    var PA = ['user_header', 'groups_header', 'groups_separator'], OI = ['issuer', 'client_id', 'scopes', 'groups_claim', 'redirect_url', 'button_label'];
+    var GROUPS = ['admin_groups', 'viewer_groups'];
+    var pa = g.proxy_signin || {}, oi = g.oidc || {};
     ['session_idle_days', 'session_absolute_days'].forEach(function (k) { $('g-' + k).value = g[k] == null ? '' : g[k]; });
-    var pa = g.proxy_signin || {};
     $('g-pa_enabled').checked = !!pa.enabled;
-    ['user_header', 'groups_header', 'groups_separator'].forEach(function (k) { $('g-pa_' + k).value = pa[k] || ''; });
-    ['admin_groups', 'viewer_groups'].forEach(function (k) { $('g-pa_' + k).value = (pa[k] || []).join('\n'); });
-    var gsec = attrJson(gf, 'secrets') || [];
-    var oi = g.oidc || {};
+    PA.forEach(function (k) { $('g-pa_' + k).value = pa[k] || ''; });
+    GROUPS.forEach(function (k) { $('g-pa_' + k).value = (pa[k] || []).join('\n'); $('g-oidc_' + k).value = (oi[k] || []).join('\n'); });
     $('g-oidc_enabled').checked = !!oi.enabled;
     $('g-oidc_create_users').checked = oi.create_users !== false;
-    ['issuer', 'client_id', 'scopes', 'groups_claim', 'redirect_url', 'button_label'].forEach(function (k) { $('g-oidc_' + k).value = oi[k] || ''; });
-    ['admin_groups', 'viewer_groups'].forEach(function (k) { $('g-oidc_' + k).value = (oi[k] || []).join('\n'); });
-    $('g-oidc_redirect_hint').textContent = (oi.redirect_url || (location.origin + location.pathname.replace(/[^\/]*$/, '') + 'api/v1/auth/oidc/callback'));
-    var oidcSecret = gsec.filter(function (x) { return x.name === 'oidc_client_secret'; })[0];
-    $('g-oidc_client_secret-state').textContent = oidcSecret ? 'A client secret is stored (the value is never shown again).' : 'No client secret stored (fine for a public client; most providers want one).';
-    $('g-oidc-secret-clear').addEventListener('click', function () {
-      ask('Remove the client secret', 'Remove the stored client secret? OIDC sign-in then sends none.', 'Remove', function () { return api('DELETE', 'settings/general/secrets/oidc_client_secret').then(reload, err); });
-    });
-    var tokStored = gsec.filter(function (x) { return x.name === 'metrics_token'; })[0];
-    var tokFrom = gf.getAttribute('data-metrics-from') || '';
-    $('g-metrics_token-state').textContent = tokFrom ? 'The token for /metrics comes from ' + tokFrom + ' on the server: /metrics needs "Authorization: Bearer <token>"' + (tokStored ? ' (the token stored here is not used while that is set).' : '.') : tokStored ? 'A token is stored: /metrics needs "Authorization: Bearer <token>" (the value is never shown again).' : 'No token: /metrics is open to anyone who can reach this port.';
-    $('g-metrics-clear').hidden = !tokStored;
-    lockAll(gf);
-    $('g-metrics-clear').addEventListener('click', function () {
-      ask('Remove the metrics token', 'Remove the token? /metrics is then open again.', 'Remove', function () { return api('DELETE', 'settings/general/secrets/metrics_token').then(reload, err); });
-    });
-    gf.addEventListener('submit', function (ev) {
-      ev.preventDefault(); clearErr();
-      var out = JSON.parse(JSON.stringify(g));
-      Object.keys(out).forEach(function (k) { if (/_(file|env)$/.test(k)) delete out[k]; });  // shown redacted; the server keeps them
-      ['instance', 'timezone', 'time_format', 'header_clock'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = v; else delete out[k]; });
-      if ($('g-header_date').checked) delete out.header_date; else out.header_date = false;
-      if ($('g-header_seconds').checked) delete out.header_seconds; else out.header_seconds = false;
-      if ($('g-header_spinner').checked) out.header_spinner = true; else delete out.header_spinner;
-      if ($('g-selfsource').checked) delete out.self_source; else out.self_source = false;
-      if ($('g-plaintext').checked) out.allow_plaintext_displays = true; else delete out.allow_plaintext_displays;
-      if ($('g-mcp').checked) out.mcp = true; else delete out.mcp;
-      ['session_idle_days', 'session_absolute_days'].forEach(function (k) { var v = $('g-' + k).value.trim(); if (v) out[k] = Number(v); else delete out[k]; });
-      var npa = {};
-      if ($('g-pa_enabled').checked) npa.enabled = true;
-      ['user_header', 'groups_header', 'groups_separator'].forEach(function (k) { var v = $('g-pa_' + k).value.trim(); if (v) npa[k] = v; });
-      ['admin_groups', 'viewer_groups'].forEach(function (k) { var l = $('g-pa_' + k).value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); if (l.length) npa[k] = l; });
-      if (Object.keys(npa).length) out.proxy_signin = npa; else delete out.proxy_signin;
-      var noi = {};
-      if ($('g-oidc_enabled').checked) noi.enabled = true;
-      if (!$('g-oidc_create_users').checked) noi.create_users = false;
-      ['issuer', 'client_id', 'scopes', 'groups_claim', 'redirect_url', 'button_label'].forEach(function (k) { var v = $('g-oidc_' + k).value.trim(); if (v) noi[k] = v; });
-      ['admin_groups', 'viewer_groups'].forEach(function (k) { var l = $('g-oidc_' + k).value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); if (l.length) noi[k] = l; });
-      if (Object.keys(noi).length) out.oidc = noi; else delete out.oidc;
-      var osec = $('g-oidc_client_secret').value;
+    OI.forEach(function (k) { $('g-oidc_' + k).value = oi[k] || ''; });
+    var redirectHint = function (url) { $('g-oidc_redirect_hint').textContent = url || (location.origin + location.pathname.replace(/[^\/]*$/, '') + 'api/v1/auth/oidc/callback'); };
+    redirectHint(oi.redirect_url);
+
+    // the two secrets of the section: only whether one is stored is ever shown
+    var tokFrom = $('metrics-form').getAttribute('data-metrics-from');
+    var secretStates = function (list) {
+      var has = function (name) { return (list || []).some(function (x) { return x.name === name; }); };
+      $('g-oidc_client_secret-state').textContent = has('oidc_client_secret') ? 'A client secret is stored (the value is never shown again).' : 'No client secret stored (fine for a public client; most providers want one).';
+      var tok = has('metrics_token');
+      $('g-metrics_token-state').textContent = tokFrom ? 'The token for /metrics comes from ' + tokFrom + ' on the server: /metrics needs "Authorization: Bearer <token>"' + (tok ? ' (the token stored here is not used while that is set).' : '.') : tok ? 'A token is stored: /metrics needs "Authorization: Bearer <token>" (the value is never shown again).' : 'No token: /metrics is open to anyone who can reach this port.';
+      $('g-metrics-clear').hidden = !tok;
+    };
+    secretStates(gdata.secrets);
+    var removeSecret = function (button, title, message, name) {
+      $(button).addEventListener('click', function () {
+        ask(title, message, 'Remove', function () { return api('DELETE', 'settings/general/secrets/' + name).then(function (d) { clearErr(); secretStates(d.secrets); }, err); });
+      });
+    };
+    removeSecret('g-oidc-secret-clear', 'Remove the client secret', 'Remove the stored client secret? OIDC sign-in then sends none.', 'oidc_client_secret');
+    removeSecret('g-metrics-clear', 'Remove the metrics token', 'Remove the token? /metrics is then open again.', 'metrics_token');
+
+    sectionForm($('signin-form'), function () {
+      var out = {};
+      ['session_idle_days', 'session_absolute_days'].forEach(function (k) { var v = $('g-' + k).value.trim(); out[k] = v ? Number(v) : null; });
+      var npa = { enabled: $('g-pa_enabled').checked || null };
+      PA.forEach(function (k) { npa[k] = opt('g-pa_' + k); });
+      var noi = { enabled: $('g-oidc_enabled').checked || null, create_users: $('g-oidc_create_users').checked ? null : false };
+      OI.forEach(function (k) { noi[k] = opt('g-oidc_' + k); });
+      GROUPS.forEach(function (k) { npa[k] = lines('g-pa_' + k); noi[k] = lines('g-oidc_' + k); });
+      out.proxy_signin = compact(npa); out.oidc = compact(noi);
+      var secret = $('g-oidc_client_secret').value;
+      return secret ? { settings: out, secrets: { oidc_client_secret: secret } } : { settings: out };
+    }, function (d, body) { secretStates(d.secrets); redirectHint((body.settings.oidc || {}).redirect_url); });
+
+    $('g-mcp').checked = !!g.mcp;
+    sectionForm($('mcp-form'), function () { return { settings: { mcp: $('g-mcp').checked || null } }; });
+
+    sectionForm($('metrics-form'), function () {
       var tok = $('g-metrics_token').value;
-      var keepRefs = Object.keys(g).some(function (k) { return /_(file|env)$/.test(k); });
-      var sec = {}; if (tok) sec.metrics_token = tok; if (osec) sec.oidc_client_secret = osec;
-      var p = (Object.keys(out).length || tok || osec || tokStored || oidcSecret || keepRefs) ? api('PUT', 'settings/general', Object.keys(sec).length ? { settings: out, secrets: sec } : { settings: out }) : api('DELETE', 'settings/general').catch(function (e) { if (e.status !== 404) throw e; });
-      p.then(function () { note('save-result', 'General settings saved.'); g = out; if (tok || osec) { $('g-metrics_token').value = ''; $('g-oidc_client_secret').value = ''; reload(); } }, err);
-    });
+      return tok ? { settings: {}, secrets: { metrics_token: tok } } : null;
+    }, function (d) { secretStates(d.secrets); });
   }
   var mf = $('mqtt-form');
   if (mf) {

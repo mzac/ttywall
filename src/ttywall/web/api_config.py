@@ -130,7 +130,7 @@ def source_docs(ctx) -> list[dict[str, Any]]:
 
 def builtin_source_doc(ctx) -> dict[str, Any] | None:
     """#461: the implicit ``self`` source (read-only, not stored) as a row for the Sources page, or None when it does not
-    run (turned off in Settings > General, or an enabled stored ``self`` source/id exists). Read from the settings
+    run (turned off on the Sources page, or an enabled stored ``self`` source/id exists). Read from the settings
     store, as the running configuration (and with it the scheduler) follows a write only within 2 s."""
     from ttywall.config import BUILTIN_SELF, builtin_self_wanted
     general = (ctx.settings.get_section("general") or (None, None))[0]
@@ -161,7 +161,7 @@ def builtin_api_doc(ctx) -> dict[str, Any] | None:
     if b is None:
         return None
     return {"id": "self", "type": "self", "enabled": True, "origin": "builtin", "locked": True,
-            "locked_reason": "built-in source (turn it off in Settings > General, or store a self source)",
+            "locked_reason": "built-in source (turn it off on the Sources page, or store a self source)",
             "config": b["config"], "options": {k: v for k, v in b["config"].items() if k not in ("id", "type")}, "secret_refs": {}, "secrets_missing": [],
             "secrets": [], "state": b["state"], "last_ok": b["last_ok"], "last_error": b["last_error"], "age": b["age"],
             "items": b["items"], "builtin": True, "id_taken": b["id_taken"]}
@@ -310,6 +310,13 @@ def tls_expiry(ctx) -> dict[str, Any] | None:
     return None if t is None else {"not_after": t, "days": int((t - time.time()) // 86400)}
 
 
+def tls_info(ctx) -> dict[str, Any] | None:
+    """The certificate the displays are served; None without TLS."""
+    if ctx.tls is None:
+        return None
+    return {"fingerprint_sha256": ctx.tls.fingerprint, "pin": ctx.tls.pin, "self_signed": ctx.tls.self_signed}
+
+
 def system_doc(ctx) -> dict[str, Any]:
     cfg = ctx.config_getter()
     reg = ctx.plugin_registry
@@ -322,8 +329,7 @@ def system_doc(ctx) -> dict[str, Any]:
                       "http": f"{cfg.http_host}:{cfg.http_port}",
                       "https": f"{cfg.https_host}:{cfg.https_port}" if ctx.tls is not None and cfg.https_port else "off",
                       **ctx.listeners},
-        "tls": ({"fingerprint_sha256": ctx.tls.fingerprint, "pin": ctx.tls.pin, "self_signed": ctx.tls.self_signed}
-                if ctx.tls is not None else None),
+        "tls": tls_info(ctx),
         "tls_next": tls_next_doc(ctx),
         "tls_expiry": tls_expiry(ctx),
         "plugins": {"loaded": reg.names() if reg else [], "refused": dict(getattr(reg, "refused", {}) or {}),

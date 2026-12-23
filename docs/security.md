@@ -52,9 +52,9 @@ Every change and sign-in is in the audit log.
 - A display pairs through a window an administrator opens (10 minutes) and approves with a code shown on its screen.
   Each display gets its own API key, stored hashed on the server. Revoke or rotate it in **Displays**.
 - Displays connect over TLS. The server makes a self-signed certificate; the client pins its SHA-256 at pairing and
-  refuses a different certificate. The pin is on the About page and in the installer command. Behind a proxy with a
+  refuses a different certificate. The pin is under Settings > Display connection and in the installer command. Behind a proxy with a
   public certificate, no pin is needed.
-- Plain `ws://` / `http://` is refused unless you switch on `general.allow_plaintext_displays` (Settings > General). Leave
+- Plain `ws://` / `http://` is refused unless you switch on `general.allow_plaintext_displays` (Settings > Display connection). Leave
   it off: the API key would cross the network in clear. A switched-on option is shown as a warning.
 - The server cannot run commands on a display or update it. The display accepts a closed set of server commands. Anyone
   with the device can read the key it stores: revoke it if the device is lost.
@@ -81,11 +81,11 @@ The full list of what each scope can do: [mcp.md](mcp.md).
 ## Metrics and probes
 
 `/livez`, `/readyz` and `/metrics` need no sign-in. `/metrics` lists source ids, display ids and counts, no secrets, and
-by default it is open to anyone who can reach the port. To close it, set a token under Settings > General ("Token for
+by default it is open to anyone who can reach the port. To close it, set a token under Settings > API tokens > Metrics ("Token for
 /metrics", 16 or more characters without spaces; stored encrypted, never shown again): `/metrics` then answers 401
 unless the scraper sends `Authorization: Bearer <token>`. Failed attempts count in
 `ttywall_auth_failures_total{kind="metrics_token"}`; there is no throttle, so use a long random token (for example
-`openssl rand -hex 24`). The token can also come from `TTYWALL_METRICS_TOKEN` / `TTYWALL_METRICS_TOKEN_FILE` (or `general.metrics_token_file` in the bootstrap file), which win over the stored one; Settings > General then names the variable or option the token comes from (never the value). The probes stay open either way. Removing the token opens `/metrics` again.
+`openssl rand -hex 24`). The token can also come from `TTYWALL_METRICS_TOKEN` / `TTYWALL_METRICS_TOKEN_FILE` (or `general.metrics_token_file` in the bootstrap file), which win over the stored one; Settings > API tokens then names the variable or option the token comes from (never the value). The probes stay open either way. Removing the token opens `/metrics` again.
 
 ## The SSH viewer
 
@@ -130,7 +130,7 @@ from the web interface.
 ## Sign-in from a reverse proxy (trusted header)
 
 For set-ups where an authenticating proxy (oauth2-proxy, Authelia, Authentik, ...) already sits in front of ttywall.
-Off by default. Turn it on in Settings > General > "Sign-in from a reverse proxy" (`general.proxy_signin`) by naming the
+Off by default. Turn it on in Settings > Sign-in > "Sign-in from a reverse proxy" (`general.proxy_signin`) by naming the
 header that carries the user name, the header that carries the groups, and which groups mean administrator or viewer.
 
 - The headers are believed only when the connection comes from an address in `TTYWALL_TRUSTED_PROXIES` (a server
@@ -143,7 +143,7 @@ header that carries the user name, the header that carries the groups, and which
 
 ## Sign-in with OpenID Connect
 
-Off by default. Turn it on in Settings > General > "Sign-in with OpenID Connect" (`general.oidc`). Register ttywall at
+Off by default. Turn it on in Settings > Sign-in > "Sign-in with OpenID Connect" (`general.oidc`). Register ttywall at
 your provider (Keycloak, Authentik, Authelia, Entra ID, Google, ...) as a confidential client for the authorisation code
 flow with PKCE and the redirect address `https://<your ttywall>/api/v1/auth/oidc/callback` (shown on the form; set
 `redirect_url` if ttywall sits behind a proxy that changes the address). Then enter the issuer URL (the page at

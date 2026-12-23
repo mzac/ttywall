@@ -361,34 +361,34 @@ def _run(br, base: str, server) -> None:
     assert w.take() == []
 
     # ---- settings: the metrics token is write-only ---------------------------------------------------------------
-    pg.goto(base + "settings#general")
-    pg.click("#settings-tabs a[data-tab=general]")
+    pg.goto(base + "settings#tokens")
     assert "No token" in pg.inner_text("#g-metrics_token-state")
     assert not pg.is_visible("#g-metrics-clear")  # nothing to remove
-    pg.fill("#g-metrics_token", "scrape-token-00001"); pg.click("#general-form button[type=submit]")
+    pg.fill("#g-metrics_token", "scrape-token-00001"); pg.click("#metrics-form button[type=submit]")
     pg.wait_for_selector("#g-metrics_token-state:has-text('A token is stored')")
     assert "scrape-token-00001" not in pg.content() and pg.input_value("#g-metrics_token") == ""
     shot(pg, "metrics-token")
     pg.click("#g-metrics-clear"); pg.click(".modal button:has-text('Remove')")
     pg.wait_for_selector("#g-metrics_token-state:has-text('No token')")
 
-    # ---- settings: the built-in self source (#445) is on by default and can be turned off ---------------------------
+    # ---- the built-in self source (#445) is on by default; its switch is on its row under Sources (#757) ---------------
     widgets = lambda: [w["widget"] for w in pg.evaluate("fetch('/api/v1/widgets').then(r => r.json())")["widgets"]]
-    assert pg.is_checked("#g-selfsource") and "self.collectors" in widgets()
-    shot(pg, "general-self-source")
-    pg.uncheck("#g-selfsource")
-    with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url):
-        pg.click("#general-form button[type=submit]")
+    assert "self.collectors" in widgets()
+    pg.goto(base + "sources")
+    pg.click('#sources-body tr[data-id="self"] button[data-act="builtin-off"]')
+    with pg.expect_event("load"):
+        pg.get_by_role("button", name="Disable").last.click()
     for _ in range(100):  # the server applies the change within a moment
         if "self.collectors" not in widgets():
             break
         time.sleep(0.1)
     assert "self.collectors" not in widgets()
-    pg.goto(base + "settings#general"); pg.click("#settings-tabs a[data-tab=general]")
-    assert not pg.is_checked("#g-selfsource")
-    pg.check("#g-selfsource")
-    with pg.expect_response(lambda r: "/api/v1/settings/general" in r.url):
-        pg.click("#general-form button[type=submit]")
+    row = pg.locator('#sources-body tr[data-id="self"]')
+    assert row.get_attribute("data-state") == "disabled"
+    shot(pg, "sources-self-off")
+    with pg.expect_event("load"):
+        row.locator('button[data-act="builtin-on"]').click()
+    assert pg.locator('#sources-body tr[data-id="self"] button[data-act="builtin-off"]').count() == 1
 
     # ---- every page at desktop and phone size: no sideways scrolling of the page, nothing broken ----------------
     for size, (wd, ht) in {"desktop": (1280, 800), "phone": (390, 844)}.items():

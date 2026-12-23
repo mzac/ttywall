@@ -96,7 +96,8 @@ def sort_click(pg, key):
 
 
 def order(pg):
-    return pg.eval_on_selector_all("#sources-body tr[data-id]:not([hidden])", "e => e.map(x => x.dataset.id)")
+    # without the greyed row of the turned-off built-in self source (#757)
+    return pg.eval_on_selector_all("#sources-body tr[data-id]:not([hidden]):not([data-builtin])", "e => e.map(x => x.dataset.id)")
 
 
 @pytest.mark.parametrize("size", SIZES, ids=IDS)
@@ -142,7 +143,7 @@ def test_sources_sorted_filtered_remembered(base, size, request):
             pg.click("[data-chip=disabled]")
             assert order(pg) == ["node-clock"] and "show=disabled" in pg.evaluate("location.hash")
             assert pg.get_attribute("[data-chip=disabled]", "aria-pressed") == "true"
-            assert "(1)" in pg.inner_text("[data-chip=disabled]")
+            assert "(2)" in pg.inner_text("[data-chip=disabled]")   # and the turned-off built-in self
             pg.click("[data-chip=all]")
             assert len(order(pg)) == len(NAMES)
             if pg.is_visible("#src-sortsel"):  # phones: the Sort by select

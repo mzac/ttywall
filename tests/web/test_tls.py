@@ -79,12 +79,12 @@ def test_stage_refuses_a_key_that_does_not_match(tmp_path):
 
 
 def test_about_shows_the_staged_certificate_and_who_was_told():
-    from ttywall.web.pages import about_sections
+    from ttywall.web.pages import tls_rows
 
     doc = {"tls": {"fingerprint_sha256": "a" * 64, "pin": "sha256:" + "a" * 64, "self_signed": True},
            "tls_next": {"fingerprint_sha256": "b" * 64, "pin": "sha256:" + "b" * 64,
                         "announced_to": ["desk-1"], "connected": ["desk-1", "desk-2"]}}
-    rows = dict(next(s for s in about_sections(doc) if s["title"] == "Display TLS certificate")["table"]["rows"])
+    rows = dict(tls_rows(doc))
     assert rows["Next certificate (staged) SHA-256"] == "b" * 64
     assert rows["Next pin announced to"] == "desk-1" and rows["Connected, not yet told"] == "desk-2"
 
@@ -124,7 +124,7 @@ def test_expiry_warning(tmp_path, monkeypatch):
     assert not [w for w in pages.warnings(ctx) if "TLS" in w]
     days = {"v": 30}
     monkeypatch.setattr(api_config, "tls_expiry", lambda c: {"not_after": 0, "days": days["v"]})
-    assert [w for w in pages.warnings(ctx) if "expires in 30 days: stage the next one on About" in w]
+    assert [w for w in pages.warnings(ctx) if "expires in 30 days: stage the next one under Settings > Display connection" in w]
     days["v"] = -2
     assert [w for w in pages.warnings(ctx) if "has expired" in w]
     ctx.data_dir = str(tmp_path / "elsewhere")  # a certificate from TTYWALL_TLS_CERT_FILE
