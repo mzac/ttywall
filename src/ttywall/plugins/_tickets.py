@@ -62,6 +62,7 @@ class Queue:
     show: str | None = None  # None: the instance's mode
     count_only: bool = False
     table: str = ""  # the source's table or kind, for a source that has several (ServiceNow)
+    project: str = ""  # the project of this queue, where the source's queries run in one (Azure DevOps)
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,8 @@ def parse_queues(lines: Any, *, max_rows: int = 100, limit: int = MAX_QUEUES,
         query = parts[2].strip()
         kind = o.get("kind") or ("pr" if re.search(r"\bis:pr\b", query, re.I) else "ticket")
         out.append(Queue(name, query, o.get("title") or "", mx, o.get("warn"), o.get("crit"), oldest, kind,
-                         o.get("show"), o.get("count_only") == "yes", o.get("table") or ""))
+                         o.get("show"), o.get("count_only") == "yes", o.get("table") or "",
+                         o.get("project") or ""))
     if len(out) > limit:
         raise ValueError(f"queues: at most {limit} queues per source")
     return out

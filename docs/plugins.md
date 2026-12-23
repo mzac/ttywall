@@ -131,6 +131,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `azure_devops` | [Azure DevOps](plugins/azure_devops.md) | Work items (WIQL queues) and pipeline builds from Azure DevOps Services or Server. |
 | `freshservice` | [Freshservice / Freshdesk](plugins/freshservice.md) | Open Freshservice or Freshdesk tickets by filter query, read-only. |
 | `jira` | [Jira](plugins/jira.md) | Open Jira and Jira Service Management issues by JQL, with SLA (Cloud and Data Center). |
 | `jsm_ops` | [JSM Operations alerts](plugins/jsm_ops.md) | Open alerts of Jira Service Management Operations (the successor of Opsgenie), read-only. |
