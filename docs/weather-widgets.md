@@ -12,15 +12,35 @@ end values, the limits as dashed lines, points past a limit in amber or red); `p
 | `wind` | A ring of 16 compass points with the from-direction marked `@`, the speed in the middle; `avg`, `gust`, `lull` with unit, Beaufort force, the 10 minute spread of directions | 24x9 (below that, lines of text) |
 | `trend` | Pressure with its 3 hour change and a word (`steady`, `rising`, `falling rapidly`), or rain; a 24 h graph | 24x5 |
 | `suntimes` | Sunrise, sunset, daylight length and a day bar with the sun at its time | 24x3 |
-| `forecast` | A strip of days (or hours): condition, high/low with unit, chance and amount of rain | 36x5 |
+| `forecast` | A strip of days (or hours): condition, high/low with unit, chance and amount of rain; days also get high/low bars on one shared scale when the box has a spare row | 36x5 |
 | `history` | Up to six rows on one shared time axis, 24 h by default | 30x6 |
+
+## Temperature colours and bars
+
+The text weather widgets (`forecast`, the `current`, `hourly` and `daily` widgets of `weather` and `metno`, the
+`weatherflow` `now` widget, the Home Assistant `weather` widget and the text version of `thermometer`) colour
+temperatures by fixed bands. The number is always there; the colour is only a second cue. Red and amber are left out on
+purpose, since they mean critical and warning.
+
+| Temperature | Colour |
+|---|---|
+| up to 0 °C (32 °F) | blue |
+| up to 10 °C (50 °F) | cyan |
+| up to 18 °C (64 °F) | normal text |
+| up to 26 °C (79 °F) | green |
+| above | magenta |
+
+A theme changes what these colours look like; in a one-colour theme they are brightness steps only. The day bars run
+from each day's low to its high on one scale (the lowest low to the highest high shown). A box with five or more spare
+rows draws them upright; a lower one draws one row per day, low at the left and high at the right. The `forecast` widget
+names the scale in its bottom line (`bars 2..14`) when there is room.
 
 ## The rules they follow
 
 - Every number carries its unit and statistic (`avg 14.2 km/h`, `gust 19.1 km/h`, `Δ3h +2.1 hPa/3h`).
 - The data age is on the widget (`obs 14:52, 6 s`). When the source is stale, or older than `stale` seconds (default 600,
   forecast 3 h), the numbers become `---` in dim and the line says `STALE`. Very small boxes may leave the age line out.
-- Colour only means a threshold: amber or red from a configured `thresholds: {warn, crit}`, or for wind from Beaufort 8
+- Colour means a threshold (temperatures use their own bands, above): amber or red from a configured `thresholds: {warn, crit}`, or for wind from Beaufort 8
   (gale) and 10. Everything else is neutral; unknown or missing is grey. Structure (the spread of wind directions) is cyan.
 - Fixed scales: give `min` and `max` on a row and the graph never moves. Without them the range snaps to round
   numbers (pressure in hPa snaps to 5). Time runs left to right and the right edge is now (`now`), so data that

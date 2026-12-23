@@ -38,8 +38,8 @@ from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin
 from ttywall.plugin_api import SizeHints
 from ttywall.plugins._camera import CameraWidget
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, KpiTile,
-                                     ProblemsWidget, bar, draw_big, draw_table, draw_tile_grid, fmt_age, fmt_stamp,
-                                     local_dt, notice, read_since, shorten_labels, spark, write_since)
+                                     ProblemsWidget, bar, draw_big, draw_table, draw_tile_grid, fmt_age, fmt_stamp, temp_colour,
+                                     local_dt, notice, read_since, sanitize, shorten_labels, spark, write_since)
 
 PROBLEM_CLASSES = {"problem", "moisture", "smoke", "gas", "safety", "tamper", "carbon_monoxide"}
 BINARY_WORDS: dict[str, tuple[str, str]] = {  # device class -> (on, off)
@@ -1616,7 +1616,13 @@ class WeatherWidget:
         cond = _COND.get(e.get("state"), e.get("state"))
         tu = e.get("temp_unit")
         now = f"{cond}" if not e.avail else f"{cond}  {float(e.get('temp', 0)):.0f}{tu}" if e.get("temp", None) is not None else cond
-        canvas.text_ellipsis(0, 0, e.get("name") + ": " + now, canvas.w, C_WHITE, bold=True)
+        head = e.get("name") + ": " + now
+        canvas.text_ellipsis(0, 0, head, canvas.w, C_WHITE, bold=True)
+        if e.avail and e.get("temp", None) is not None:
+            warm = f"{float(e.get('temp', 0)):.0f}{tu}"
+            cells = len(sanitize(head))  # a decomposed letter in the name takes one cell
+            if cells <= canvas.w:
+                canvas.text(cells - len(warm), 0, warm, temp_colour(float(e.get("temp", 0)), tu), bold=True)
         y = 1
         if canvas.h > y and e.get("humidity", None) is not None:
             wind = f"  wind {float(e.get('wind', 0)):.0f} {e.get('wind_unit')}" if e.get("wind", None) is not None else ""
@@ -1631,9 +1637,10 @@ class WeatherWidget:
                 dt = str(view.facts[p + "dt"])
                 when = _when(dt, kind, view.tz)
                 hi = view.facts.get(p + "hi")
+                lo = view.facts.get(p + "lo")
                 rows.append((when, _COND.get(str(view.facts.get(p + "cond", "")), str(view.facts.get(p + "cond", ""))),
-                             "" if hi is None else f"{float(hi):.0f}{tu}",
-                             "" if view.facts.get(p + "lo") is None else f"{float(view.facts[p + 'lo']):.0f}{tu}"))
+                             *(Cell("" if v is None else f"{float(v):.0f}{tu}",
+                                    temp_colour(None if v is None else float(v), tu, C_GREY)) for v in (hi, lo))))
             if not rows or y >= canvas.h - 1:
                 continue
             y += 1 if y < canvas.h - 2 else 0
@@ -1647,7 +1654,7 @@ class WeatherWidget:
                 for r in rows:
                     if y >= canvas.h:
                         break
-                    canvas.text_ellipsis(0, y, f"{r[0]} {r[2]}", canvas.w, C_GREY)
+                    canvas.text_ellipsis(0, y, f"{r[0]} {r[2].text}", canvas.w, C_GREY)
                     y += 1
 
 

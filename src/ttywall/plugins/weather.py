@@ -25,7 +25,7 @@ import ttywall.plugins._weather_alerts as wa
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
-                                     ProblemsWidget, draw_big, notice, parse_location, private_url, spark)
+                                     ProblemsWidget, draw_big, notice, parse_location, private_url, spark, draw_range_bars, temp_colour)
 
 DEFAULT_URL = "https://api.open-meteo.com"
 DEFAULT_NWS_URL = "https://api.weather.gov"
@@ -83,6 +83,11 @@ def _num(v: Any, what: str, *, optional: bool = False) -> float | None:
 
 def _round(v: float | None, n: int = 1) -> float | None:
     return None if v is None else round(v, n)
+
+
+def _rain_digits(unit: str) -> int:
+    """Decimals of a rain amount: a tenth of an inch is too coarse."""
+    return 2 if unit.lower() in ("in", "inch") else 1
 
 
 def _series(block: Any, names: tuple[str, ...], limit: int) -> list[dict[str, Any]]:
@@ -349,13 +354,14 @@ class WeatherPlugin(Plugin):
         today = daily[0] if daily else {}
         ptrend = self._tendency(body.get("hourly"), cur["time"])
         place = str(name).strip() if name and str(name).strip() else "Weather"
+        rdig = _rain_digits(RAIN_UNITS[units])
         facts: dict[str, Any] = {
             "place": place, "temperature": _round(temp), "apparent": _round(_num(cur.get("apparent_temperature"), "apparent", optional=True)),
             "humidity": _round(_num(cur.get("relative_humidity_2m"), "humidity", optional=True), 0),
             "wind": _round(_num(cur.get("wind_speed_10m"), "wind", optional=True)),
             "wind_gust": _round(_num(cur.get("wind_gusts_10m"), "gust", optional=True)),
             "wind_dir": _round(_num(cur.get("wind_direction_10m"), "wind direction", optional=True), 0),
-            "precipitation": _round(_num(cur.get("precipitation"), "precipitation", optional=True)),
+            "precipitation": _round(_num(cur.get("precipitation"), "precipitation", optional=True), rdig),
             "pressure": _round(_num(cur.get("pressure_msl"), "pressure", optional=True), 0),
             "is_day": bool(cur.get("is_day", 1)), "weather_code": code, "condition": condition,
             "high": _round(today.get("temperature_2m_max")), "low": _round(today.get("temperature_2m_min")),
@@ -365,12 +371,12 @@ class WeatherPlugin(Plugin):
             "hourly": [{"time": h["time"], "temp": _round(h["temperature_2m"]), "pop": h["precipitation_probability"],
                         "code": h["weather_code"]} for h in hourly],
             "daily": [{"date": d["time"][:10], "high": _round(d["temperature_2m_max"]), "low": _round(d["temperature_2m_min"]),
-                       "rain": _round(d["precipitation_sum"]), "pop": d["precipitation_probability_max"],
+                       "rain": _round(d["precipitation_sum"], rdig), "pop": d["precipitation_probability_max"],
                        "code": d["weather_code"]} for d in daily],
         }
         facts.update(pressure_unit="hPa", condition_code=wx.condition_from_wmo(code),
                      cloud_cover=_round(_num(cur.get("cloud_cover"), "cloud cover", optional=True), 0),
-                     rain_today=_round(today.get("precipitation_sum")))
+                     rain_today=_round(today.get("precipitation_sum"), rdig))
         if ptrend[0] is not None:
             facts.update(pressure_tendency=ptrend[0], pressure_trend=ptrend[1])
         offset = body.get("utc_offset_seconds")
@@ -477,6 +483,17 @@ def _val(v: Any, unit: str = "", digits: int = 0) -> str:
     return "-" if v is None else f"{_fmt(v, digits)}{unit}"
 
 
+def _rain_today(f: Mapping[str, Any]) -> list[tuple[str, int, bool]]:
+    """Today's rain amount (the contract's ``rain_today``) and the chance of rain, after the rain now."""
+    parts: list[tuple[str, int, bool]] = []
+    total, chance = wx.get(f, "rain_today"), f.get("rain_chance")
+    if total is not None:
+        parts += [("  today ", C_DIM, False), (_val(total, " " + f["rain_unit"], _rain_digits(f["rain_unit"])), C_WHITE, False)]
+    if chance is not None:
+        parts.append((f"  {_val(chance, '%')} chance" if total is not None else f"  {_val(chance, '%')} today", C_DIM, False))
+    return parts
+
+
 class CurrentWidget:
     """Place, temperature and condition, feels-like, humidity, wind, rain, today's high/low, alerts."""
 
@@ -492,16 +509,18 @@ class CurrentWidget:
             return
         tu = f["temp_unit"]
         text, tag, colour = describe(f.get("weather_code"))
+        feels = wx.get(f, "feels_like")
         lines: list[list[tuple[str, int, bool]]] = [
             [(str(f["place"]), C_DIM, False)],
-            [(f"{_val(f['temperature'], tu)}", C_WHITE, True), ("  " + text, colour, False)],
-            [("feels ", C_DIM, False), (_val(f.get("apparent"), tu), C_WHITE, False), ("  humidity ", C_DIM, False),
+            [(f"{_val(f['temperature'], tu)}", temp_colour(f["temperature"], tu), True), ("  " + text, colour, False)],
+            [("feels ", C_DIM, False), (_val(feels, tu), temp_colour(feels, tu), False), ("  humidity ", C_DIM, False),
              (_val(f.get("humidity"), "%"), C_WHITE, False)],
             [("wind ", C_DIM, False), (f"{_val(f.get('wind'))} {f['wind_unit']} {compass(f.get('wind_dir'))}".rstrip(), C_WHITE, False)]
             + ([(f"  gust {_val(f['wind_gust'])}", C_DIM, False)] if f.get("wind_gust") is not None else []),
-            [("rain ", C_DIM, False), (_val(f.get("precipitation"), " " + f["rain_unit"], 1), C_WHITE, False)]
-            + ([(f"  {_val(f['rain_chance'], '%')} today", C_DIM, False)] if f.get("rain_chance") is not None else []),
-            [("today ", C_DIM, False), (f"high {_val(f.get('high'), tu)}  low {_val(f.get('low'), tu)}", C_WHITE, False)],
+            [("rain ", C_DIM, False), (_val(f.get("precipitation"), " " + f["rain_unit"], _rain_digits(f["rain_unit"])), C_WHITE, False)]
+            + _rain_today(f),
+            [("today ", C_DIM, False), ("high ", C_WHITE, False), (_val(f.get("high"), tu), temp_colour(f.get("high"), tu), False),
+             ("  low ", C_WHITE, False), (_val(f.get("low"), tu), temp_colour(f.get("low"), tu), False)],
         ]
         n = f.get("alerts")
         if n:
@@ -519,13 +538,14 @@ class CurrentWidget:
             # Room to spare: the temperature in big digits (#90), unit and condition beside it.
             avail = min(canvas.h - len(lines) - 1, max(3, canvas.h // 3))
             label_w = max(len(tu), len(text)) + 2
-            drawn = draw_big(canvas, 0, 1, _fmt(f["temperature"]), C_WHITE, canvas.w - min(label_w, canvas.w // 3),
+            ramp = temp_colour(f["temperature"], tu)
+            drawn = draw_big(canvas, 0, 1, _fmt(f["temperature"]), ramp, canvas.w - min(label_w, canvas.w // 3),
                              avail, max_scale=6)
             if drawn:
                 bw, bh = drawn
                 _line(canvas, 0, [lines[0]])
                 if bw + 2 < canvas.w:
-                    canvas.text_ellipsis(bw + 2, 1, tu, canvas.w - bw - 2, C_WHITE, bold=True)
+                    canvas.text_ellipsis(bw + 2, 1, tu, canvas.w - bw - 2, ramp, bold=True)
                     if bh > 1:
                         canvas.text_ellipsis(bw + 2, 2, text, canvas.w - bw - 2, colour)
                     else:
@@ -544,24 +564,30 @@ def _line(canvas: Canvas, y0: int, lines: list[list[tuple[str, int, bool]]]) -> 
             x += canvas.text_ellipsis(x, y, text_, canvas.w - x, fg, bold=bold)
 
 
-def _strip(canvas: Canvas, cols: list[dict[str, Any]], cw: int, tu: str, spark_key: str = "temp") -> None:
-    """Columns of ``cw`` cells: label, temperature(s), tag, rain chance, and a sparkline of the temperatures."""
+def _strip(canvas: Canvas, cols: list[dict[str, Any]], cw: int, tu: str) -> None:
+    """Columns of ``cw`` cells: label, temperature(s) in the ramp colours, tag and rain chance. Hours then get a
+    sparkline of the temperatures; days (columns with ``range``) the rain amount and high/low bars on one scale."""
     n = max(0, min(len(cols), canvas.w // cw))
     for i, c in enumerate(cols[:n]):
         x = i * cw
         w = cw - 1
         canvas.text_ellipsis(x, 0, c["label"], w, C_DIM)
         if canvas.h > 1:
-            canvas.text_ellipsis(x, 1, c["top"], w, C_WHITE, bold=True)
+            canvas.text_ellipsis(x, 1, c["top"], w, temp_colour(c["temp"], tu), bold=True)
         if canvas.h > 2:
-            canvas.text_ellipsis(x, 2, c["sub"], w, C_GREY)
+            canvas.text_ellipsis(x, 2, c["sub"], w, temp_colour(c.get("low"), tu, C_GREY))
         _, tag, colour = describe(c.get("code"))
         if canvas.h > 3:
             canvas.text_ellipsis(x, 3, tag, w, colour)
         if canvas.h > 4:
             canvas.text_ellipsis(x, 4, "-" if c.get("pop") is None else f"{_fmt(c['pop'])}%", w, C_CYAN)
-    if canvas.h > 6 and n >= 3:
-        vals = [c[spark_key] for c in cols[:n] if c.get(spark_key) is not None]
+        if canvas.h > 5 and c.get("rain"):
+            canvas.text_ellipsis(x, 5, c["rain"], w, C_DIM)
+    if any("range" in c for c in cols):
+        if canvas.h > 6:
+            draw_range_bars(canvas.sub(0, 6, canvas.w, canvas.h - 6), cw, [c.get("range") for c in cols[:n]], tu)
+    elif canvas.h > 6 and n >= 3:
+        vals = [c["temp"] for c in cols[:n] if c.get("temp") is not None]
         spark(canvas, 0, 6, len(vals), vals, V_SPARK, unit=tu, min_points=3)
 
 
@@ -601,10 +627,13 @@ class DailyWidget:
         if not days:
             notice(canvas, view, "no forecast" if view.items else "no data")
             return
-        tu = f["temp_unit"]
+        tu, ru = f["temp_unit"], str(f.get("rain_unit") or "")
         cols = [{"label": WEEKDAYS[date.fromisoformat(d["date"]).weekday()] + d["date"][8:10].rjust(3),
                  "top": _val(d["high"], tu), "sub": _val(d["low"], tu), "code": d["code"], "pop": d["pop"],
-                 "temp": d["high"]} for d in days]
+                 "temp": d["high"], "low": d["low"],
+                 "rain": "" if d.get("rain") is None else f"{d['rain']:.{_rain_digits(ru)}f} {ru}".rstrip(),
+                 "range": (d["low"], d["high"]) if d["low"] is not None and d["high"] is not None else None}
+                for d in days]
         _strip(canvas, cols, 8, tu)
 
 

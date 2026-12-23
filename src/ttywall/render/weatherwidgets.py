@@ -36,6 +36,7 @@ from ttywall.plugins import _weather as wx
 from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas, sanitize
 from ttywall.render.raster import PixelCanvas
+from ttywall.render.tempramp import draw_range_bars, temp_colour
 
 NO_VALUE = "---"
 COMPASS16 = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
@@ -691,6 +692,8 @@ def draw_forecast_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, 
     tu, ru = sanitize(str(view.facts.get("temp_unit") or "")), sanitize(str(view.facts.get("rain_unit") or ""))
     body = W.C_WHITE if live else W.C_DIM
     foot = 1 if h >= 6 else 0
+    digits = 2 if ru.lower() in ("in", "inch") else 1
+    ranges: list[tuple[float, float] | None] = []
     for i, it in enumerate(items[:n]):
         when = _zoned(str(it.get("time" if hourly else "date") or ""), view.tz)
         if hourly:
@@ -706,18 +709,37 @@ def draw_forecast_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, 
         code = it.get("code")
         cond = (wx.CONDITION_LABELS[code] if isinstance(code, str) and code in wx.CONDITION_LABELS   # contract code
                 else describe(code if isinstance(code, int) and not isinstance(code, bool) else None)[0])
-        temp = (f"{fmt_num(hi, 0)}/{fmt_num(lo, 0)}{tu}" if hi is not None and lo is not None
-                else f"{fmt_num(tp, 0)}{tu}" if tp is not None else "")
+        ranges.append((lo, hi) if hi is not None and lo is not None else None)
+        temps: list[Part] = []
+        if hi is not None and lo is not None:
+            temps = [(fmt_num(hi, 0), temp_colour(hi, tu), False), ("/", body, False),
+                     (fmt_num(lo, 0), temp_colour(lo, tu), False), (tu, body, False)]
+        elif tp is not None:
+            temps = [(fmt_num(tp, 0), temp_colour(tp, tu), False), (tu, body, False)]
         cells: list[Part] = [(label, body, True), (cond if live else NO_VALUE, body, False),
-                             (temp if live else NO_VALUE, body, False),
+                             ("" if live else NO_VALUE, body, False),
                              (f"{fmt_num(pop, 0)}% rain" if live and pop is not None else "", W.C_DIM, False),
-                             (f"{fmt_num(rain, 1)} {ru}".rstrip() if live and rain is not None else "", W.C_DIM, False)]
+                             (f"{fmt_num(rain, digits)} {ru}".rstrip() if live and rain is not None else "", W.C_DIM, False)]
         for j, (text, fg, bold) in enumerate(cells):
             if j < h - foot and text:
                 canvas.text_ellipsis(i * cw, j, text, cw - 1, fg, bold=bold)
+        if live and temps and h - foot > 2:
+            whole = "".join(t for t, _, _ in temps)
+            if len(whole) <= cw - 1:
+                _line(canvas, 2, temps, i * cw)
+            else:
+                canvas.text_ellipsis(i * cw, 2, whole, cw - 1, body)
+    scale = None
+    if live and not hourly and h - foot > 5:
+        scale = draw_range_bars(canvas.sub(0, 5, w, h - foot - 5), cw, ranges, tu)
     if foot:
         age = age_line(view, live)[0]
-        canvas.text(0, h - 1, f"{'hourly' if hourly else 'daily high/low'}{', ' + tu if tu else ''}  {age}", W.C_DIM, max_w=w)
+        what = f"{'hourly' if hourly else 'daily high/low'}{', ' + tu if tu else ''}"
+        if scale is not None:
+            span = f"  bars {fmt_num(scale[0], 0)}..{fmt_num(scale[1], 0)}"
+            if len(what) + len(span) + 2 + len(age) <= w:
+                what += span
+        canvas.text(0, h - 1, f"{what}  {age}", W.C_DIM, max_w=w)
 
 
 # ---- dispatch --------------------------------------------------------------------------------------------------
