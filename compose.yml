@@ -20,6 +20,9 @@ services:
     ports:
       - "${TTYWALL_WEB_BIND:-127.0.0.1}:${TTYWALL_WEB_PORT:-8080}:8080"
       - "${TTYWALL_DISPLAY_BIND:-127.0.0.1}:${TTYWALL_DISPLAY_PORT:-8443}:8443"
+      # syslog source (docs/plugins/syslog.md): uncomment, and set the source's "listen" to 0.0.0.0 and its "allow" list
+      # - "514:5514/udp"
+      # - "514:5514/tcp"
     environment:
       TTYWALL_SECRET_KEY: ${TTYWALL_SECRET_KEY:-}
       TTYWALL_ADMIN_PASSWORD: ${TTYWALL_ADMIN_PASSWORD:-}

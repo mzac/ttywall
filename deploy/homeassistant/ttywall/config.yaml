@@ -24,6 +24,8 @@ ports:
   8443/tcp: 8443
   2222/tcp: null
   50222/udp: null
+  5514/udp: null
+  5514/tcp: null
 options:
   log_level: INFO
   log_format: text

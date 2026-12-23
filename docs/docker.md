@@ -29,6 +29,12 @@ Open `http://127.0.0.1:8080`, sign in as `admin` with that password, and add sou
 - `TZ` (default UTC): the time zone used until one is chosen under Settings > General (an IANA name such as
   `Europe/Berlin`).
 
+## The syslog receiver
+
+The `syslog` source listens on port 5514 (UDP and TCP) once you add it: set its `listen` to `0.0.0.0` and its `allow`
+list, and publish the port (`"514:5514/udp"`, `"514:5514/tcp"`, commented out in `compose.yml`). See
+`docs/plugins/syslog.md`, also for what happens to the sender's address behind Docker's proxy.
+
 ## Sources that listen for broadcasts (weatherflow)
 
 The `weatherflow` source receives the hub's UDP broadcasts on port 50222. A broadcast does not cross into the default
