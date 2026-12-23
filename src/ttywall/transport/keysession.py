@@ -100,6 +100,7 @@ class GfxView:
     focus: str = "map"  # in radar control: "map" (all arrows pan) or "list" (Up/Down select); Tab switches (#185)
     follow: bool = False  # the view's centre is the selected flight (the scene moves it)
     pre: tuple[float | None, float, float] | None = None  # (range, de, dn) before the follow, back on Esc
+    pick: int = 0  # the F-key number that started this follow (#443), 0 = Enter did: pressed again it releases
 
     def view(self) -> tuple[float | None, float, float, bool | None]:
         return (self.range_km, self.de, self.dn, self.sweep)
@@ -520,7 +521,7 @@ class Keyboard:
             if b is not None:
                 self._do_custom(v, ks, now, name, b)
                 return
-        if ctx == K.PAGE and name in K.FKEY_DEFAULTS and (fa := K.fkey_action(name, cam=cam)):
+        if ctx == K.PAGE and name in K.FKEY_DEFAULTS and (fa := K.fkey_action(name, cam=cam, radar=radar)):
             self._do_fkey(v, ks, now, name, fa)  # a custom key on this F-key was handled above
             return
         if ctx == K.PAGE and name == self.goto_key(v, ks.cfg):
@@ -529,7 +530,8 @@ class Keyboard:
             action = K.resolve(name, ctx) or "no"
         else:
             action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam, banner=bool(v.msg_banner),
-                               focus=ks.gfx.focus if ctl else "map", weather=self.is_weather(v))
+                               focus=ks.gfx.focus if ctl else "map", weather=self.is_weather(v),
+                               selected=radar and bool(ks.gfx.sel))
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
         if not radar and action in K.GFX_ACTIONS:
@@ -583,7 +585,8 @@ class Keyboard:
         self._audit(v, f"key {key}", f"{b.kind} {b.arg}".strip())
 
     def _do_fkey(self, v, ks, now, key: str, action: str) -> None:
-        """Default F-key actions (#282): F12 identify, F2-F11 pick a camera on a camera page. Not for goto_key."""
+        """Default F-key actions (#282): F12 identify, F2-F11 pick a camera on a camera page or follow a flight on
+        a radar picture (#443). Not for goto_key."""
         if key == self.goto_key(v, ks.cfg):
             action = "goto"
         if action == "goto":
@@ -600,6 +603,8 @@ class Keyboard:
             for d in self._displays(v):
                 self.reg.command_by_keyboard(lambda c, d=d: c.identify(d))
             self._audit(v, f"key {key}", "identify")
+        elif action.startswith("radar_pick_"):
+            self._radar_pick(v, ks, now, int(action.rsplit("_", 1)[1]))
         else:
             n = int(action.rsplit("_", 1)[1])
             cnt = int(getattr(v, "cam_count", 0) or 0)
@@ -1012,7 +1017,35 @@ class Keyboard:
         g.pre = (g.range_km, g.de, g.dn)
         new = min(cur, close)
         g.range_km = None if abs(new - base) < 1e-6 * base else new
-        g.follow = True
+        g.follow, g.pick = True, 0
+
+    def _radar_pick(self, v, ks, now, n: int) -> None:
+        """F-key ``n`` (#443): follow the flight in row ``n`` of the list on screen. The key that started the follow
+        releases it, whatever its row holds now (the follow zooms in, so the list gets shorter and moves up), and so
+        does the key of the row the followed flight is in."""
+        g = self._gfx_touch(v, ks, now)
+        pump = getattr(v, "gfx_pump", None)
+        order = pump.with_scene(lambda sc: sc.list_order()) if pump is not None else []
+        key, cs = order[n - 1] if n <= len(order) else ("", "")
+        if g.follow and (g.pick == n or g.sel == key):
+            if g.control:  # as Enter does: the selection stays
+                self._end_follow(v, g, restore=True)
+            else:
+                self._do_gfx_release(v, ks, now, "")
+            return
+        if not key:
+            self._say(ks, f"no flight {n} in the list" if order else "no flights", now)
+            return
+        self._end_follow(v, g, restore=True)  # from the view before the previous follow
+        g.sel, g.sel_cs = key, cs
+        self._do_gfx_follow(v, ks, now, "")
+        g.pick = n
+
+    def _do_gfx_release(self, v, ks, now, a) -> None:
+        """Esc outside radar control with a flight picked by F-key: the view from before, nothing selected."""
+        g = self._gfx_touch(v, ks, now)
+        self._end_follow(v, g, restore=True)
+        g.sel, g.sel_cs = "", ""
 
     def _do_gfx_clear(self, v, ks, now, a) -> None:
         g = self._gfx_touch(v, ks, now)
@@ -1549,7 +1582,7 @@ class Keyboard:
             if st in ("full", "override"):
                 hold = f"{'FULL SCREEN' if st == 'full' else 'CAMERA'}  PAUSED" if ks.paused(now) else (
                     "FULL SCREEN" if st == "full" else "CAMERA")
-        if radar and ks.gfx.control:
+        if radar and (ks.gfx.control or ks.gfx.follow):
             ctl = f"FOLLOW {ks.gfx.sel_cs or ks.gfx.sel}" if ks.gfx.follow else "RADAR CONTROL"
             hold = f"{ctl}  PAUSED" if ks.paused(now) else ctl  # a rotation hold count-down gives way
         return hints, msg, hold

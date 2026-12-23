@@ -615,11 +615,16 @@ frame round the scope or the list. Map focus: all four arrows pan by a quarter o
 list focus: Up / Down select a flight, PgUp / PgDn page through the list. Enter follows the selected flight (close range, kept centred), and **Esc steps back one level per press**: it clears
 the follow (the view returns to where it was), then the selection, then leaves radar control; the footer reads
 `RADAR CONTROL`, or `FOLLOW <callsign>` while following (a selection and a follow also end after 2 minutes without a
-key, or when the aircraft disappears, with a short `lost <callsign>` note). `<` and `>` (or `p`, `n`) change page
+key, or when the aircraft disappears, with a short `lost <callsign>` note). **F2-F4 and F6-F11** follow flight 1-9 of the list without taking radar control (F5 stays repaint): the number is the
+row as the list shows it now (emergencies first, then nearest; a scrolled list counts from its top row, a scope too
+small for a list counts in the same order). Following zooms in, so the list then holds the flights near the followed one. The same key again releases it (also when its row now holds another flight), and so does **Esc** (the view returns to
+where it was; in radar control Esc steps back as above). The footer reads `FOLLOW <callsign>`, the 2 minute idle time
+applies, and on a video wall the wall follows as one. A custom key on the same F-key wins. `<` and `>` (or `p`, `n`)
+change page
 everywhere, `?` opens the key list in the picture. A strip at the bottom of the picture (full width, outside the scope)
-shows `Enter radar control  left/right page  +/- zoom  Space pause  ? help` outside control, and in control
+shows `Enter radar control  left/right page  +/- zoom  F2-F11 follow n  Space pause  ? help` outside control, and in control
 `Tab list  arrows pan  +/- zoom  0 reset  Esc back  s sweep  < > page  Space pause  ? help` on the map and
-`Tab map  up/down select  Esc back  +/- zoom ...` in the list (with a flight selected it adds `Enter follow` and `Esc clear`)
+`Tab map  up/down select  Esc back  +/- zoom ...` in the list (with a flight selected it adds `Enter follow` and `Esc clear`; `F2-F11 follow n` is dropped first on a narrow picture)
 under the same `hints` setting and idle time; with `hints: off` or `mode: off` the scope uses the strip.
 
 The console's keyboard layout decides which character a key sends: ttywall sees `?`, `<` or `+` only where the
@@ -643,7 +648,7 @@ text page and part of the picture on a radar or camera page.
 
 **Night look** (#799): `N` (Shift+n; `n` is the next page) switches the red night look on and off, see "Night look and brightness". A custom key on `N` replaces it.
 
-**Default F-keys** (#282): F12 identifies the display; on a camera page F2-F4 pick camera 1-3 and F6-F11 camera 4-9 (F5 stays repaint; again: full screen; a camera the grid has no tile for goes straight to full screen). A custom key on the same F-key replaces the default. A client older than the F-key support does not send F2-F12.
+**Default F-keys** (#282): F12 identifies the display; on a radar picture F2-F4 and F6-F11 follow flight 1-9 of the list (see above); on a camera page F2-F4 pick camera 1-3 and F6-F11 camera 4-9 (F5 stays repaint; again: full screen; a camera the grid has no tile for goes straight to full screen). A custom key on the same F-key replaces the default. A client older than the F-key support does not send F2-F12.
 
 **Custom keys** (#155): an administrator can bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or
 identify, in the dashboard editor or in the display's Keyboard settings; `keys: {k: kubernetes, h: {dashboard: home}}` in

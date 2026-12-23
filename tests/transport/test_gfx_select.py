@@ -340,3 +340,89 @@ def test_hints_name_the_keys_of_each_focus():
     assert [(h[0], h[1]) for h in ls][:3] == [("Tab", "map"), ("^v", "select"), ("Enter", "follow")]
     assert K.resolve("up", K.PAGE, graphics=True, control=True) == "pan_up"
     assert K.resolve("up", K.PAGE, graphics=True, control=True, focus="list") == "gfx_sel_up"
+
+
+# ---- F-keys follow a flight of the list (#443) ----------------------------------------------------------------------
+
+def _plain_rig(clock, n=12, **kw):
+    """The radar page as it opens: no radar control."""
+    r = _kb_rig(clock, **kw)
+    clock.advance(1.0)
+    _publish(r, facts(n))
+    r.reg.render_pass()
+    _scene(r).render(clock())
+    return r
+
+
+def test_f_keys_follow_the_rows_of_the_list_and_esc_releases(clock):
+    r = _plain_rig(clock)
+    sc = _scene(r)
+    rows = sc.list_order()
+    assert rows == sc.flight_order()[:len(rows)] and len(rows) >= 3
+    _press(r, clock, "+")                          # a zoom the release returns to
+    zoomed = r.v.keys.gfx.range_km
+    sc.render(clock())
+    rows = sc.list_order()
+    _press(r, clock, "f3")
+    g = r.v.keys.gfx
+    assert (g.sel, g.follow, g.control) == (rows[1][0], True, False) and sc.follow
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[2] == f"FOLLOW {rows[1][1]}"
+    assert ("Esc", "release") in [h[:2] for h in r.reg.keyboard.footer(r.v, clock(), graphics=True)[0]]
+    _press(r, clock, "esc")
+    g = r.v.keys.gfx
+    assert not g.sel and not g.follow and g.range_km == pytest.approx(zoomed) and not sc.follow
+    _press(r, clock, "esc")                        # nothing left to release: Esc resets the view as before
+    assert r.v.keys.gfx.range_km is None
+
+
+def test_f_key_again_releases_and_another_switches_the_target(clock):
+    r = _plain_rig(clock)
+    sc = _scene(r)
+    _press(r, clock, "f2")
+    first = r.v.keys.gfx.sel
+    sc.render(clock())
+    _press(r, clock, "f2")
+    assert sc.list_order()[0][0] == first and not r.v.keys.gfx.follow and not r.v.keys.gfx.sel
+    assert r.v.keys.gfx.range_km is None
+    _press(r, clock, "f2")
+    sc.render(clock())
+    want = sc.list_order()
+    if len(want) > 1:                              # (the followed view may hold one flight only)
+        _press(r, clock, "f3")
+        assert r.v.keys.gfx.sel == want[1][0] and r.v.keys.gfx.follow
+    _press(r, clock, "esc")
+    assert r.v.keys.gfx.range_km is None           # the view from before the first follow, not from between
+
+
+@pytest.mark.parametrize("control", [False, True])
+def test_the_same_f_key_releases_although_the_zoom_moved_the_list(clock, control):
+    r = _plain_rig(clock)
+    sc = _scene(r)
+    if control:
+        _press(r, clock, "enter")
+    row = len(sc.list_order()[:9])
+    key = ("f2", "f3", "f4", "f6", "f7", "f8", "f9", "f10", "f11")[row - 1]
+    want = sc.list_order()[row - 1][0]
+    _press(r, clock, key)
+    sc.render(clock())
+    g = r.v.keys.gfx
+    assert g.follow and g.sel == want
+    assert [k for k, _ in sc.list_order()].index(want) != row - 1      # the close range: fewer flights, another row
+    _press(r, clock, key)
+    g = r.v.keys.gfx
+    assert not g.follow and g.range_km is None and g.control is control
+    assert g.sel == (want if control else "")
+
+
+def test_f_key_beyond_the_list_says_so(clock):
+    r = _plain_rig(clock, n=2)
+    _press(r, clock, "f9")
+    assert not r.v.keys.gfx.sel
+    assert r.reg.keyboard.footer(r.v, clock(), graphics=True)[1] == "no flight 7 in the list"
+
+
+def test_custom_f_key_wins_over_the_radar_default(clock):
+    r = _plain_rig(clock, keys={"f2": {"screen": "off"}})
+    _press(r, clock, "f2")
+    assert not r.v.keys.gfx.follow and not r.v.screen_on
+

@@ -171,3 +171,17 @@ def test_a_tile_map_moves_with_a_follow_step_instead_of_blinking_off():
     sc._map_img = ((base[0], rk * 2, *base[2:], 0.0, 0.0), pic)          # another range: no stand-in
     sc._stand = None
     assert sc._map_layer() is None
+
+
+@pytest.mark.parametrize("size", [dict(w=1920, h=1080), dict(w=1920, h=1080, scope="square")])
+def test_list_order_is_the_rows_as_drawn(size):
+    """The F-keys count the list on screen (#443): a scrolled list from its top row, the emergency pinned first."""
+    sc = scene(n=80, **size)
+    sc.render(T + 1)
+    order = sc.flight_order()
+    rows = sc.list_order()
+    assert 9 <= len(rows) < len(order) and rows == order[:len(rows)]
+    sc.set_view(None, 0, 0, None, order[-1][0], False)
+    sc.render(T + 1)
+    rows = sc.list_order()
+    assert rows[0] == order[0] and rows[-1] == order[-1] and rows[1] != order[1]

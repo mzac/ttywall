@@ -1182,9 +1182,13 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   that is not in the display's current pages or does not fit the screen answers with a message in the footer.
 - Default F-keys (#282, `core.keyboard.fkey_action`, not in the key table, so every F-key stays bindable): F12 identifies the
   display; on a camera page F2-F4, F6-F11 pick camera 1-9 of the page (a second press of the picked camera's key shows it
-  full screen, a camera without a grid tile goes straight to full screen; no such camera answers in the footer; not while a camera command is showing one). A custom key on the same F-key
+  full screen, a camera without a grid tile goes straight to full screen; no such camera answers in the footer; not while a camera command is showing one). On a radar picture the same keys
+  follow flight 1-9 (`radar_pick_N`, #443) of `RadarScene.list_order()` (the rows as drawn; `flight_order()` without a
+  list), with or without radar control; the key that started the follow (`GfxView.pick`) or the followed flight's row releases it, as does Esc outside control
+  (`resolve(selected=True)` -> `gfx_release`: the view before the follow, nothing selected). Screen and rotation have no
+  default F-key (`b` and Space exist; custom keys cover F-keys). A custom key on the same F-key
   wins (display > dashboard > default), the go-to key too. The client is always asked for these names in `navigate`/`operate` (of the 64 names, custom keys come first, the default F-keys last).
-  Hint `F2-F11 camera n` on camera pages (dropped first), help rows `F12  N` (identify, night look, #799) and the camera F-keys.
+  Hints `F2-F11 camera n` on camera pages and `F2-F11 follow n` on radar pictures (dropped first), help rows `F12  N` (identify, night look, #799) and the camera or flight F-keys.
 - Hint bar: `core.keyboard.custom_hints` after the built-ins at rank 20+ (dropped first on a narrow screen), `? help`
   last; text pages, radar and camera pictures. The help (text overlay and the picture help) ends with a "Custom keys"
   section. `GET /api/v1/displays` keyboard document has `keys` (the display's own bindings).
