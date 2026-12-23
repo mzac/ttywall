@@ -15,9 +15,9 @@ import random
 import re
 import time
 from array import array
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any
+from typing import Any, Mapping
 
 from ttywall.core import screensaver as ss
 from ttywall.render import savers
@@ -43,6 +43,7 @@ class SaverContext:
     ascii: bool  # a 7-bit terminal: printable ASCII only
     rng: random.Random  # seeded: use only this, so a seed gives the same frames
     density: float  # 0.2-1.0: below 1 the display's byte budget is small, draw less
+    options: Mapping[str, Any] = field(default_factory=dict)  # options_schema: the defaults and what is set (API 1.17)
 
 
 class Screensaver:
@@ -55,6 +56,10 @@ class Screensaver:
     name: str = ""
     title: str = ""
     heavy: bool = False  # costs a lot of bandwidth: "random" only picks it with allow_heavy
+    # its options (API 1.17): {"type": "object", "properties": {name: {"type": "string"|"integer"|"number"|"boolean",
+    # "title", "description", "default", "enum", "minimum", "maximum", "maxLength"}}}. The web form is made from it, a
+    # display keeps the values, ``ctx.options`` carries them. Not for secrets.
+    options_schema: dict = {}
 
     def start(self, ctx: SaverContext) -> None:
         pass
@@ -92,8 +97,9 @@ class _External(savers.Saver):
 
     fills = False
 
-    def __init__(self, cls: type[Screensaver], style: str, *args: Any) -> None:
+    def __init__(self, cls: type[Screensaver], style: str, *args: Any, options: Mapping[str, Any] | None = None) -> None:
         self.cls, self.name = cls, style
+        self.options = dict(options) if options is not None else ss.option_values(style)[0]
         self.heavy = bool(cls.heavy)
         self._slowest, self._strikes = 0.0, 0
         super().__init__(*args)
@@ -110,7 +116,7 @@ class _External(savers.Saver):
         return spent
 
     def start(self) -> None:
-        ctx = SaverContext(self.cols, self.rows, self.glyphs, self.ascii, self.rng, self.density)
+        ctx = SaverContext(self.cols, self.rows, self.glyphs, self.ascii, self.rng, self.density, dict(self.options))
 
         def begin() -> None:
             self.inner = self.cls()
@@ -153,17 +159,22 @@ def register(cls: type[Screensaver], origin: str) -> str | None:
         log.error("screensaver %r of %s refused: written for screensaver API %r, this server provides %d",
                   name, origin, getattr(cls, "api", None), API_MAJOR)
         return None
+    schema = getattr(cls, "options_schema", {})
+    why = ss.check_options_schema(schema)
+    if why:
+        log.error("screensaver %r of %s refused: %s", name, origin, why)
+        return None
     style = f"x-{name}"
     title = "".join(c for c in str(cls.title or name) if c.isprintable())[:40]
     if cls.heavy:
         title += " (heavy)"
 
-    def factory(*args: Any) -> _External:
-        return _External(cls, style, *args)
+    def factory(*args: Any, options: Mapping[str, Any] | None = None) -> _External:
+        return _External(cls, style, *args, options=options)
 
     factory.heavy = bool(cls.heavy)  # type: ignore[attr-defined]
     savers.EXTERNAL[style] = factory
-    ss.add_installed(style, title)
+    ss.add_installed(style, title, schema)
     log.info("screensaver %s loaded from %s", style, origin)
     return style
 

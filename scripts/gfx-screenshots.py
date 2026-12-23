@@ -221,8 +221,11 @@ PALETTE = ("000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a",
            "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec")
 
 
+SAVERS_2 = ("life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant")
+
+
 def savers(out: Path) -> None:
-    """screensavers-pixels.webp: six pixel screensavers, two across, drawn by the client's
+    """screensavers-pixels.webp and -2.webp: pixel screensavers, two across, drawn by the client's
     ``LocalSaver`` into a plain file that stands in for /dev/fb0."""
     loader = importlib.machinery.SourceFileLoader("ttywall_tty", str(ROOT / "client" / "ttywall-tty"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -232,15 +235,20 @@ def savers(out: Path) -> None:
     sys.path.insert(0, str(ROOT))
     from tests.client.gfxfake import make_fb
 
+    for name, styles in (("screensavers-pixels.webp", SAVERS), ("screensavers-pixels-2.webp", SAVERS_2)):
+        _saver_sheet(tt, make_fb, styles, out / name)
+
+
+def _saver_sheet(tt, make_fb, styles: tuple, path_out: Path) -> None:
     w, h, gap, shots = 960, 540, 6, []
     with tempfile.TemporaryDirectory() as tmp:
-        for style in SAVERS:
+        for style in styles:
             fb, path = make_fb(tt, Path(tmp), w, h, "xrgb8888")
             msg = {"style": style, "seed": 7, "speed": "normal", "fps": 30, "t": T, "tz": 0, "clock": "24h",
                    "since": T - 3600, "crit": 0, "other": 0, "colours": list(PALETTE)}
             now = [100.0]
             saver = tt.LocalSaver(tt.SaverCanvas(fb, 0), tt.parse_saver(msg), clock=lambda: now[0])
-            for _ in range(160):
+            for _ in range(400 if style in ("pipes", "maze", "ant") else 160):
                 now[0] += 0.05
                 saver.frame()
             data = path.read_bytes()
@@ -249,7 +257,7 @@ def savers(out: Path) -> None:
     sheet = Image.new("RGB", (cols * w + gap, rows * h + (rows - 1) * gap), (90, 90, 90))
     for i, im in enumerate(shots):
         sheet.paste(im, ((i % cols) * (w + gap), (i // cols) * (h + gap)))
-    save(sheet.resize((sheet.width // 2, sheet.height // 2), Image.LANCZOS), out / "screensavers-pixels.webp")
+    save(sheet.resize((sheet.width // 2, sheet.height // 2), Image.LANCZOS), path_out)
 
 
 def previews(out: Path) -> None:

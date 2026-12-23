@@ -99,3 +99,48 @@ async def test_external_saver_preview_pages_and_a_failing_one(wenv, monkeypatch)
     finally:
         extsaver.unregister("x-line")
         extsaver.unregister("x-boom")
+
+
+async def test_options_of_an_external_saver_are_checked_kept_and_previewed(wenv):  # noqa: F811
+    from ttywall.plugin_api import Screensaver
+    from ttywall.render import extsaver
+
+    class Word(Screensaver):
+        api = 1
+        name = "word"
+        options_schema = {"properties": {"word": {"type": "string", "default": "hello", "maxLength": 10}}}
+
+        def start(self, ctx):
+            self.word = ctx.options["word"]
+
+        def draw(self, canvas):
+            canvas.text(0, 0, self.word, 7)
+
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-o", actor="t")
+    e.ctx.displays.record_seen(row.id, None, hello={"cols": 60, "rows": 12})
+
+    async def text(**body):
+        st, d = await call(e, "post", "screensaver/preview", {"style": "x-word", "display": row.id, **body})
+        return st, "".join(r[0] for line in d["lines"] for r in line) if st == 200 else d
+
+    async def put(options):
+        return (await call(e, "put", f"displays/{row.id}/assignment",
+                           {"screensaver": {"style": "x-word", "options": options}}))[0]
+
+    extsaver.register(Word, "test")
+    try:
+        assert "hello" in (await text())[1]
+        assert await put({"x-word": {"word": "saved"}, "x-gone": {"a": 1}}) == 200
+        assert "saved" in (await text())[1]                                  # the display's own
+        assert "typed" in (await text(options={"word": "typed"}))[1]        # the form's
+        assert (await text(options={"word": "much too long"}))[0] == 422
+        st, doc = await call(e, "get", f"displays/{row.id}")
+        assert doc["screensaver"]["options"] == {"x-word": {"word": "saved"}, "x-gone": {"a": 1}}
+        for bad in ({"x-word": {"word": 5}}, {"x-word": {"nope": 1}}, {"x-word": 1}, [], {"rain": {"a": 1}},
+                    {"x-gone": {"a": [1]}}):
+            assert await put(bad) == 422, bad
+        assert await put({"x-word": {"word": ""}}) == 200                   # empty = the default again
+        assert "hello" in (await text())[1]
+    finally:
+        extsaver.unregister("x-word")

@@ -23,6 +23,7 @@ from typing import Any, Collection, Mapping
 
 import yaml
 
+from ttywall.core import screensaver as ss
 from ttywall.core import yamlload
 from aiohttp import web
 
@@ -1005,6 +1006,25 @@ async def flashing_put(request: web.Request) -> web.Response:
 # ---- displays: assign (dashboards of a display), text mirror -------------------------------------
 
 
+def _saver_options(raw: Any) -> dict:
+    """``screensaver.options`` without empty values; those of an installed saver are checked against its schema (of one
+    that is not installed here they are kept as they are)."""
+    if raw in (None, ""):
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(v, dict) for v in raw.values()):
+        raise ApiError(422, "invalid", "screensaver.options is an object: saver name to {option: value}", field="screensaver")
+    out: dict = {}
+    for style, values in raw.items():
+        values = {k: v for k, v in values.items() if v not in (None, "")}
+        if style in ss.available():
+            wrong = ss.option_values(style, values)[1]
+            if wrong:
+                raise ApiError(422, "invalid", "; ".join(wrong), field="screensaver")
+        if values:
+            out[style] = values
+    return out
+
+
 @require("admin")
 async def display_assign(request: web.Request) -> web.Response:
     """What a display is set up to show: the ``displays.<id>`` settings object (pages and rotation of its own, or a
@@ -1023,7 +1043,7 @@ async def display_assign(request: web.Request) -> web.Response:
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "night" (off|red), "brightness" (10-100), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_pattern" ({count 1-5, every 10-3600 s, max 1-50}), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed: slow|normal|fast, pixel_fps 5-60}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_pattern" ({count 1-5, every 10-3600 s, max 1-50}), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed: slow|normal|fast, pixel_fps 5-60, options: {x-name: {option: value}} of external savers}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -1078,9 +1098,11 @@ async def display_assign(request: web.Request) -> web.Response:
         if sv in (None, ""):
             doc.pop("screensaver", None)
         elif not isinstance(sv, dict):
-            raise ApiError(422, "invalid", "screensaver is an object: style, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed, pixel_fps", field="screensaver")
+            raise ApiError(422, "invalid", "screensaver is an object: style, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed, pixel_fps, options", field="screensaver")
         else:
-            sv = {k: v for k, v in sv.items() if v not in (None, "") and (v != [] or k == "interrupt_on")
+            if "options" in sv:
+                sv = {**sv, "options": _saver_options(sv["options"])}
+            sv = {k: v for k, v in sv.items() if v not in (None, "", {}) and (v != [] or k == "interrupt_on")
                   and not (k == "interrupt_on" and isinstance(v, list) and sorted(v) == ["key", "message", "problem"])
                   and not (k in ("resume_after", "every") and v == 0) and not (k == "allow_heavy" and v is False)}
             if sv.get("style", "off") == "off" and set(sv) <= {"style"}:

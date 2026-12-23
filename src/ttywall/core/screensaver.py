@@ -6,9 +6,13 @@ controller can use it. Off by default.
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
+
+import jsonschema
 
 SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock", "fireworks", "snow", "boids", "polylines", "ant", "sort")  # the built-in savers (savers.REGISTRY); "random" picks one each time a saver starts
 STYLES = ("off",) + SAVERS + ("random",)
@@ -17,8 +21,14 @@ STYLES = ("off",) + SAVERS + ("random",)
 EXTERNAL_PATTERN = r"^x-[a-z][a-z0-9_]{0,23}$"
 _EXTERNAL_RE = re.compile(EXTERNAL_PATTERN)
 _installed: dict[str, str] = {}  # style name -> title, filled by render/extsaver.py
+_schemas: dict[str, dict] = {}  # style name -> the properties of its options (external savers that have some)
+OPTION_TYPES = ("string", "integer", "number", "boolean")
+MAX_OPTIONS, MAX_OPTION_TEXT = 16, 200
+_OPTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,23}")
+_OPTION_KEYS = {"type", "title", "description", "default", "enum", "minimum", "maximum", "maxLength"}
 # the savers a display client can draw in pixels itself (#793, docs/wire.md 2.5a); the others are always text
-PIXEL_SAVERS = ("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow")
+PIXEL_SAVERS = ("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow",
+                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort")
 SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 MIN_PIXEL_FPS, MAX_PIXEL_FPS, DEFAULT_PIXEL_FPS = 5, 60, 30
 MAX_OPEN = 100000  # the most open problems of a kind sent to a client
@@ -47,14 +57,85 @@ class ScreensaverConfig:
     every: float = 0.0  # minutes; with style "random" the saver changes this often while showing (0 = once per start)
     speed: str = "normal"  # SPEEDS: how fast things move, text and pixel savers alike (#793)
     pixel_fps: int = DEFAULT_PIXEL_FPS  # frames per second of a saver the client draws itself
+    options: dict = field(default_factory=dict, hash=False)  # external savers: {style: {option: value}}
 
 
-def add_installed(style: str, title: str) -> None:
+def add_installed(style: str, title: str, options_schema: Mapping[str, Any] | None = None) -> None:
     _installed[style] = title
+    props = dict((options_schema or {}).get("properties") or {})
+    if props:
+        _schemas[style] = json.loads(json.dumps(props))  # a copy: the saver cannot change what the web form shows
+    else:
+        _schemas.pop(style, None)
 
 
 def remove_installed(style: str) -> None:
     _installed.pop(style, None)
+    _schemas.pop(style, None)
+
+
+def check_options_schema(schema: Any) -> str:
+    """Why a saver's ``options_schema`` cannot be used ("" when it can): a flat object of at most 16 plain values, which
+    is what the web form can show."""
+    if not isinstance(schema, Mapping) or set(schema) - {"type", "properties", "additionalProperties"} \
+            or schema.get("type", "object") != "object" or not isinstance(schema.get("properties", {}), Mapping):
+        return 'options_schema is {"type": "object", "properties": {...}}'
+    props = schema.get("properties", {})
+    if len(props) > MAX_OPTIONS:
+        return f"at most {MAX_OPTIONS} options"
+    for name, spec in props.items():
+        if not isinstance(name, str) or not _OPTION_NAME.fullmatch(name):
+            return f"option {name!r}: a name is 1-24 of a-z, 0-9, _ and starts with a letter"
+        if not isinstance(spec, Mapping) or set(spec) - _OPTION_KEYS or spec.get("type") not in OPTION_TYPES:
+            return f"option {name}: give a type ({', '.join(OPTION_TYPES)}) and only {', '.join(sorted(_OPTION_KEYS))}"
+        if not all(isinstance(spec.get(k, ""), str) for k in ("title", "description")):
+            return f"option {name}: title and description are text"
+        if "enum" in spec and not (isinstance(spec["enum"], (list, tuple)) and 0 < len(spec["enum"]) <= 64):
+            return f"option {name}: enum is a list of 1-64 values"
+        if "enum" in spec and spec["type"] == "boolean":
+            return f"option {name}: a boolean has no enum"
+        try:
+            json.dumps(dict(spec), allow_nan=False)  # it is sent to the browser
+        except (TypeError, ValueError):
+            return f"option {name}: only plain JSON values"
+        try:
+            jsonschema.Draft202012Validator.check_schema(dict(spec))
+        except jsonschema.SchemaError:
+            return f"option {name}: not a valid JSON schema"
+        for value in [*spec.get("enum", ()), *([spec["default"]] if "default" in spec else [])]:
+            if _bad_value(spec, value):
+                return f"option {name}: the default and the enum values must fit the option"
+    return ""
+
+
+def _bad_value(spec: Mapping[str, Any], value: Any) -> bool:
+    if isinstance(value, float) and not math.isfinite(value):
+        return True
+    if isinstance(value, str) and len(value) > MAX_OPTION_TEXT:
+        return True
+    return not jsonschema.Draft202012Validator(dict(spec)).is_valid(value)
+
+
+def option_schemas() -> dict[str, dict]:
+    """For the web form: style -> {title, properties} of the installed savers that have options."""
+    return {style: {"title": _installed.get(style, style), "properties": props} for style, props in sorted(_schemas.items())}
+
+
+def option_values(style: str, raw: Any = None) -> tuple[dict[str, Any], list[str]]:
+    """(what the saver is given: its defaults and the configured values that fit, what was wrong with the rest). Wrong
+    values are left out, never fatal: a saver may change its options after they were saved."""
+    props = _schemas.get(style, {})
+    values = {name: int(spec["default"]) if spec["type"] == "integer" else spec["default"]
+              for name, spec in props.items() if "default" in spec}
+    bad: list[str] = []
+    for name, value in (raw.items() if isinstance(raw, Mapping) else ()):
+        if name not in props:
+            bad.append(f"{style} has no option {str(name)[:30]!r}")
+        elif _bad_value(props[name], value):
+            bad.append(f"{style}: the value of {name} does not fit")
+        else:
+            values[name] = int(value) if props[name]["type"] == "integer" else value  # JSON schema takes 3.0 as an integer
+    return values, bad
 
 
 def installed() -> list[tuple[str, str]]:
@@ -101,6 +182,10 @@ SCHEMA: dict[str, Any] = {
         "every": {"type": "number", "minimum": 0, "maximum": 1440},
         "speed": {"enum": list(SPEEDS)},
         "pixel_fps": {"type": "integer", "minimum": MIN_PIXEL_FPS, "maximum": MAX_PIXEL_FPS},
+        # options of external savers; checked against the saver's own schema by the web API, since it may not be installed
+        "options": {"type": "object", "maxProperties": MAX_PLAYLIST, "propertyNames": {"pattern": EXTERNAL_PATTERN},
+                    "additionalProperties": {"type": "object", "maxProperties": MAX_OPTIONS, "additionalProperties": {
+                        "type": ["string", "integer", "number", "boolean"], "maxLength": MAX_OPTION_TEXT}}},
     },
 }
 
@@ -121,6 +206,8 @@ def parse(raw: Any) -> ScreensaverConfig:
         every=float(d.get("every", 0.0)),
         speed=str(d.get("speed", "normal")),
         pixel_fps=int(d.get("pixel_fps", DEFAULT_PIXEL_FPS)),
+        options={k: dict(v) for k, v in d.get("options", {}).items() if isinstance(v, Mapping)}
+        if isinstance(d.get("options"), Mapping) else {},
     )
 
 

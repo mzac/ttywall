@@ -67,6 +67,9 @@ The graphics pages, then the text dashboards every display can show.
 <tr>
 <td align="center" valign="top"><a href="images/studio-clock.webp"><img src="../src/ttywall/web/static/preview-clock.webp" width="300" alt="Studio clock"></a><br><sub><a href="display-device.md">Studio clock</a></sub></td>
 <td align="center" valign="top"><a href="images/screensavers-pixels.webp"><img src="images/screensavers-pixels.webp" width="300" alt="Screensavers drawn in pixels"></a><br><sub><a href="screensavers.md">Screensavers drawn in pixels</a></sub></td>
+<td align="center" valign="top"><a href="images/screensavers-pixels-2.webp"><img src="images/screensavers-pixels-2.webp" width="300" alt="More screensavers drawn in pixels"></a><br><sub><a href="screensavers.md">More screensavers drawn in pixels</a></sub></td>
+</tr>
+<tr>
 <td align="center" valign="top"><a href="images/screensavers-text.png"><img src="images/screensavers-text.png" width="300" alt="Screensavers drawn as text"></a><br><sub><a href="screensavers.md">Screensavers drawn as text</a></sub></td>
 </tr>
 </table>

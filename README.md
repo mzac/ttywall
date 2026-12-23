@@ -117,7 +117,7 @@ Built and tested:
   [docs](docs/display-device.md)).
 - **Optional screensavers** (a display setting, off by default): digital rain, a starfield, wireframe solids, flying hardware, a bouncing logo, life, pipes, fire, plasma, a maze, an aquarium, fireworks, snow, a flock of boids, bouncing polylines, Langton's ant, sorting bars, a saver of your own or a big clock after a quiet time, or on a schedule or
   by MQTT; drawn by the server as ordinary text frames at a few frames per second and a byte cap, ended at once by a problem, a
-  message or a key; on a display in graphics mode seven of them are drawn in pixels by the display itself ([docs](docs/screensavers.md)).
+  message or a key; on a display in graphics mode all but fire and plasma are drawn in pixels by the display itself ([docs](docs/screensavers.md)).
 - **A game page** (snake, paddle ball and maze chase, [docs](docs/games.md)): `game: {name: snake}` on a page, played from the display's keyboard, drawn as
   text, paused by a problem or a message, best score per display.
 - **One image, three ways to run it** (amd64 and arm64): a Home Assistant app (sign-in through Home Assistant,

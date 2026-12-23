@@ -1669,7 +1669,7 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
 ## 25. Screensavers (issue #89; user documentation in `docs/screensavers.md`)
 
 - `core/screensaver.py`: names (`SAVERS`, `STYLES` = off + savers + random), `ScreensaverConfig` (`displays.<id>.screensaver`:
-  `style`, `after` minutes, `fps`, `max_kbytes`, `blocked_by`, `interrupt_on`, `resume_after`, `with_problems` (#792), `allow_heavy`, `playlist`, `every` (#556); JSON schema in `SCHEMA`), `effective(config, state, display)` -> (style, forced):
+  `style`, `after` minutes, `fps`, `max_kbytes`, `blocked_by`, `interrupt_on`, `resume_after`, `with_problems` (#792), `allow_heavy`, `playlist`, `every` (#556), `options` (of external savers); JSON schema in `SCHEMA`), `effective(config, state, display)` -> (style, forced):
   the display-state override `screensaver` (command, MQTT select, schedule) wins over the setting, which wins over the effective
   dashboard's `screensaver` when the display's own style is `off` (#556); an override starts the saver after `FORCED_AFTER` (30 s)
   quiet, the setting after `after` minutes. `settings(config, display, state=None)`: the display's options with the display-state
@@ -1680,6 +1680,12 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   commands, preview, MQTT options, web option lists). Settings accept any `x-<name>` (`is_style`), installed or not; a missing
   one behaves as `off` with `reason: not_installed`. The wrapper draws on a canvas of its own, replaces glyphs outside the
   profile, masks colours, and raises (hence `failed`) over the time budget.
+- Options of an external saver (plugin API 1.17): `Screensaver.options_schema`, checked at registration
+  (`check_options_schema`: flat, at most 16 of string/integer/number/boolean); `ScreensaverConfig.options`
+  (`{style: {name: value}}`); `option_values(style, raw)` -> (defaults + fitting values, what was wrong), used by
+  `_screensaver` (a change starts the saver again), the preview (`options` in the body, else the display's) and
+  `display_assign` (422 for a wrong value of an installed saver; those of one not installed are kept). The web form is
+  made by `config.js` with the source forms' generator from `external_saver_options()`.
 - `render/savers.py`: `Saver(cols, rows, glyphs, seed)` with `step()` (one tick, no clock) and `draw(grid, top)`; `REGISTRY`,
   `make(name, ...)`, `status_row`. Seeded `random.Random`; glyphs per profile (7-bit: ASCII only); console colours 0-15 only.
 - `transport/viewers.py` `ViewerRegistry._screensaver` (called per viewer in `render_pass` before any page work): blocking
@@ -1700,7 +1706,7 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   mirror, never sent), `_saver_pixels_off` (clear + `C {"saver": null}`; from `_saver_end`, also on screen off and joining a
   wall). An `S` with `saver_error` empties `pixel_savers` for the connection.
 - Client (`client/ttywall-tty`): `parse_saver`, `SaverCanvas` (rectangles and prepared bitmaps, rotation), one
-  `PixelSaver` class per style (`shapes(dt)`), `LocalSaver` (animation + status line), `Client.saver_start/_loop/_stop`;
+  `PixelSaver` class per style (`shapes(dt)`; boards of cells derive from `_CellSaver`, which writes only the cells a step touched; large or overlapping shapes from `_Composed`, put together off screen), `LocalSaver` (animation + status line), `Client.saver_start/_loop/_stop`;
   `Graphics.busy` keeps `G off` from leaving graphics mode. Goldens: `tests/golden/client_savers/`.
 
 ## 26. Box appearance (#92)

@@ -4,12 +4,17 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+import time
+import urllib.request
 
 import pytest
+import yaml
 
 from tests.e2e.test_web_bell import _open_settings
 from tests.e2e.test_web_custom_keys import SIZES, _login, server  # noqa: F401  (module fixture)
-from tests.e2e.test_web_m10 import CHROMIUM, UNLABELLED, shot
+from tests.e2e.test_web_m10 import CHROMIUM, ROOT, UNLABELLED, free_port, shot
 
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
@@ -32,7 +37,10 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.select_option("#assign-ss-style", "starfield")
             assert "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")  # #793
             pg.select_option("#assign-ss-style", "pipes")
+            assert "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")
+            pg.select_option("#assign-ss-style", "fire")
             assert "always drawn as text" in pg.inner_text("#assign-ss-pixels")
+            pg.select_option("#assign-ss-style", "pipes")
             pg.select_option("#assign-ss-speed", "slow")
             pg.fill("#assign-ss-after", "3")
             pg.locator("#assign-ss-pixels").scroll_into_view_if_needed()
@@ -62,7 +70,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-screensaver")
             assert pg.input_value("#assign-ss-style") == "pipes" and pg.input_value("#assign-ss-after") == "3"
-            assert pg.input_value("#assign-ss-speed") == "slow" and "always drawn as text" in pg.inner_text("#assign-ss-pixels")
+            assert pg.input_value("#assign-ss-speed") == "slow" and "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")
             assert pg.input_value("#assign-ss-resume") == "20" and not pg.is_checked("#assign-ss-int-key")
             assert pg.is_checked("#assign-ss-int-problem") and pg.is_checked("#assign-ss-acked") and pg.is_checked("#assign-ss-with")
             assert pg.is_checked(".assign-ss-pl[value=rain]") and not pg.is_checked(".assign-ss-pl[value=starfield]")
@@ -126,5 +134,106 @@ def test_a_saver_that_is_not_installed_survives_a_save(server, size):  # noqa: F
                         pg.click("#assign-form button[type=submit]")
                 assert resp.value.status == 200
             assert errors == []
+        finally:
+            br.close()
+
+
+OPTIONED = '''
+from ttywall.plugin_api import Screensaver
+
+
+class Word(Screensaver):
+    api = 1
+    name = "word"
+    title = "a word"
+    options_schema = {"type": "object", "properties": {
+        "word": {"type": "string", "title": "Word", "description": "what is written", "default": "hello", "maxLength": 20},
+        "rows": {"type": "integer", "title": "Rows", "minimum": 1, "maximum": 5, "default": 1},
+        "colour": {"type": "string", "enum": ["white", "green"], "default": "white"},
+        "bold": {"type": "boolean", "title": "Bold"}}}
+
+    def start(self, ctx):
+        self.o = ctx.options
+
+    def draw(self, canvas):
+        for y in range(self.o["rows"]):
+            canvas.text(2, y + 1, self.o["word"], 2 if self.o["colour"] == "green" else 7)
+'''
+
+
+@pytest.fixture(scope="module")
+def plugin_server(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("e2esaver")
+    (tmp / "plugins").mkdir()
+    (tmp / "plugins" / "word.py").write_text(OPTIONED)
+    http, https = free_port(), free_port()
+    cfg = tmp / "cfg.yaml"
+    cfg.write_text(yaml.safe_dump({"server": {"http": {"listen": f"127.0.0.1:{http}"}, "https": {"listen": f"127.0.0.1:{https}"},
+                                              "timezone": "UTC"}}))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TTYWALL_")}
+    env.update(TTYWALL_NO_DROP="1", TTYWALL_PLUGIN_DIRS=str(tmp / "plugins"))
+    log = open(tmp / "server.log", "wb")
+    proc = subprocess.Popen([sys.executable, "-m", "ttywall", "--config", str(cfg), "--data-dir", str(tmp / "data")],
+                            cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    base = f"http://127.0.0.1:{http}/"
+    for _ in range(200):
+        try:
+            urllib.request.urlopen(base + "livez", timeout=1).read()
+            break
+        except OSError:
+            time.sleep(0.05)
+    else:
+        proc.kill()
+        pytest.fail("server did not start: " + (tmp / "server.log").read_text())
+    yield {"base": base}
+    proc.terminate()
+    proc.wait(10)
+    log.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_options_of_an_external_saver(plugin_server, size):
+    base, tag, phone = plugin_server["base"], f"{size['width']}", size["width"] < 600
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            name = f"optwall{tag}"
+            pg.goto(base + "displays#add")
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screensaver")
+            pg.select_option("#assign-ss-style", "x-word")   # opens its options
+            form = "#assign-ss-options details[data-saver=x-word] "
+            pg.fill(form + "[data-name=ss-x-word-word]", "tty")
+            pg.fill(form + "[data-name=ss-x-word-rows]", "3")
+            pg.select_option(form + "[data-name=ss-x-word-colour]", "green")
+            pg.click("#assign-ss-preview")
+            pg.wait_for_selector("#assign-ss-pic:not([hidden]) span")
+            assert pg.inner_text("#assign-ss-pic").count("tty") == 3    # the values of the form, not saved yet
+            pg.locator(form + "[data-name=ss-x-word-word]").scroll_into_view_if_needed()
+            shot(pg, f"screensaver-external-options-{tag}")
+            assert pg.evaluate(UNLABELLED) == []
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            with pg.expect_event("load"):
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
+            assert resp.value.status == 200
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screensaver")
+            assert pg.input_value(form + "[data-name=ss-x-word-word]") == "tty"
+            assert pg.input_value(form + "[data-name=ss-x-word-rows]") == "3"
+            assert pg.input_value(form + "[data-name=ss-x-word-colour]") == "green"
+            assert pg.input_value(form + "[data-name=ss-x-word-bold]") == ""
+            pg.fill(form + "[data-name=ss-x-word-rows]", "9")           # out of range: refused, nothing saved
+            pg.eval_on_selector("#assign-ss-options details", "d => d.open = false")
+            sent = []
+            pg.on("request", lambda r: sent.append(r.url) if r.method == "PUT" else None)
+            pg.click("#assign-form button[type=submit]")
+            assert pg.is_visible(form + "[data-name=ss-x-word-rows]")    # unfolded and marked, nothing sent
+            assert sent == [] and errors == []
         finally:
             br.close()

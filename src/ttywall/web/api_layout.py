@@ -1048,11 +1048,22 @@ async def screensaver_preview(request: web.Request) -> web.Response:
         theme = _theme_arg(ctx, body)
     profile = T.apply_profile(LINUX, theme)
     density = 1.0
+    saved: dict = {}
     if body.get("display") is not None:  # the display's byte budget thins the saver there: show it as it will look
         did = str(body["display"])
-        density = savers.density_for(ss.settings(ctx.config_getter(), did, ctx.store.display_state(did)).max_kbytes, ss.DEFAULT_KBYTES)
+        cfg_ss = ss.settings(ctx.config_getter(), did, ctx.store.display_state(did))
+        density, saved = savers.density_for(cfg_ss.max_kbytes, ss.DEFAULT_KBYTES), cfg_ss.options
+    if body.get("options") is not None:  # the form's values, not saved yet
+        if not isinstance(body["options"], dict):
+            raise ApiError(422, "invalid", "options is an object: option name to value", field="options")
+        options, wrong = ss.option_values(style, body["options"])
+        if wrong:
+            raise ApiError(422, "invalid", "; ".join(wrong), field="options")
+    else:
+        options = ss.option_values(style, saved.get(style))[0]
     try:  # an external saver is code of the operator's: it may raise or be too slow
-        saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, density=density, label=str(body.get("display") or ""))
+        saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, density=density, label=str(body.get("display") or ""),
+                            options=options)
         end = time.monotonic() + SAVER_PREVIEW_SECONDS
         for _ in range(SAVER_PREVIEW_TICKS):
             saver.step()

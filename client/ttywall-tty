@@ -2669,7 +2669,8 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
 # The server says when a saver runs, which one and with what (C {"saver": {...}}); the client only animates it on the
 # framebuffer. All drawing is filled rectangles and prepared bitmaps written straight into the mapping: what moved is
 # erased, nothing else is touched. Time, not frames, drives the movement.
-SAVER_STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow")
+SAVER_STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
+                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort")
 SAVER_SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 SAVER_MAX_FPS = 60
 SAVER_MAX_OPEN = 100000
@@ -2971,12 +2972,9 @@ def _solids() -> list[tuple[list, list]]:
     return out
 
 
-class WireframeSaver(PixelSaver):
-    """Slow, long lines: erasing and painting them on the screen shows as flicker, so a frame is put together in
-    memory and only finished lines are copied."""
-
-    EVERY = 20.0    # seconds a solid stays
-    PACE = 3.0      # about 4 s for a turn at normal speed
+class _Composed(PixelSaver):
+    """Shapes that overlap or are large: erasing and painting them on the screen shows as flicker, so a frame is put
+    together in memory and only the finished lines are copied."""
 
     def invalidate(self) -> None:
         super().invalidate()
@@ -2989,8 +2987,15 @@ class WireframeSaver(PixelSaver):
         finally:
             self.cv.present()
 
+
+class WireframeSaver(_Composed):
+    """A turning solid: slow, long lines."""
+
+    EVERY = 20.0    # seconds a solid stays
+    PACE = 3.0      # about 4 s for a turn at normal speed
+
     def start(self) -> None:
-        self.back = bytearray(len(self.cv.fb.mm))
+        self.invalidate()
         self.t = self.rng.random() * 6.0
         self.age, self.n = 0.0, self.rng.randrange(3)
         self.solids = _solids()
@@ -3312,8 +3317,768 @@ class SnowSaver(PixelSaver):
         self.old = new
 
 
+class _CellSaver(PixelSaver):
+    """A board of square cells that changes in steps of fixed time. Only the cells a step touched are written, each a
+    prepared bitmap; a new round wipes the board with one fill."""
+
+    CELL = 4            # cell size in units
+    PERIOD = 0.1        # seconds per step at normal speed
+
+    def start(self) -> None:
+        self.c = max(2, self.CELL * self.u)
+        self.cols, self.rows = max(8, self.w // self.c), max(8, self.h // self.c)
+        self.x0 = max(0, (self.w - self.cols * self.c) // 2)
+        self.y0 = self.top + max(0, (self.h - self.rows * self.c) // 2)
+        self.blocks: dict = {}
+        self.round, self.acc = 0, 0.0
+        self.touched: set = set()
+        self.reset()
+        self.invalidate()
+
+    def invalidate(self) -> None:
+        self.drawn: "int | None" = None
+
+    def restart(self) -> None:
+        self.round += 1
+        self.reset()
+
+    def reset(self) -> None:
+        """A new round: the board's state."""
+
+    def step(self) -> None:
+        """One step: change the state and add the cells that look different to ``touched``."""
+
+    def look(self, k: tuple[int, int]) -> Any:
+        """What cell ``k`` shows: the key of its bitmap, None for the empty board."""
+
+    def lit(self) -> Any:
+        """The cells that are not empty."""
+        return ()
+
+    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
+        """(a colour number per pixel, ``c`` x ``c``; the colours)."""
+        return bytes(self.c * self.c), [(0, 0, 0)]
+
+    def ground(self) -> tuple:
+        return (0, 0, 0)
+
+    def block(self, key: Any) -> tuple:
+        block = self.blocks.get(key)
+        if block is None:
+            bits, colours = (bytes(self.c * self.c), [self.ground()]) if key is None else self.bitmap(key)
+            block = self.blocks[key] = self.cv.block(self.c, self.c, bits, [self.cv.colour(x) for x in colours])
+        return block
+
+    def square(self, rgb: tuple, gap: int = 0) -> tuple[bytes, list[tuple]]:
+        """A filled cell with ``gap`` pixels of black right of and below it."""
+        c = self.c
+        row = b"\x01" * (c - gap) + bytes(gap)
+        return row * (c - gap) + bytes(c * gap), [(0, 0, 0), rgb]
+
+    def draw(self, dt: float) -> None:
+        self.acc += dt
+        while self.acc >= self.PERIOD:
+            self.acc -= self.PERIOD
+            self.step()
+        c, x0, y0, put = self.c, self.x0, self.y0, self.cv.put
+        if self.drawn != self.round:
+            self.cv.fill(x0, y0, min(self.w - x0, self.cols * c), min(self.bottom - y0, self.rows * c),
+                         self.cv.colour(self.ground()))
+            todo: Any = self.lit()
+            self.drawn = self.round
+        else:
+            todo = self.touched
+        for k in todo:
+            x, y = k
+            if y0 + (y + 1) * c <= self.bottom:
+                put(self.block(self.look(k)), x0 + x * c, y0 + y * c)
+        self.touched = set()
+
+
+class LifeSaver(_CellSaver):
+    """Conway's Game of Life on a torus, a row of cells as the bits of one integer: new cells bright, old ones green;
+    a new random start when it settles."""
+
+    CELL = 4
+    PERIOD = 0.15
+
+    def reset(self) -> None:
+        r = self.rng.random
+        self.live = [sum(1 << x for x in range(self.cols) if r() < 0.2) for _ in range(self.rows)]
+        self.born = list(self.live)
+        self.seen: list[int] = []
+        self.gen = 0
+
+    def step(self) -> None:
+        n, live, mask = self.cols, self.live, (1 << self.cols) - 1
+        left = [((v << 1) | (v >> (n - 1))) & mask for v in live]
+        right = [(v >> 1) | ((v & 1) << (n - 1)) for v in live]
+        new = []
+        for y in range(self.rows):
+            a, b = (y - 1) % self.rows, (y + 1) % self.rows
+            one = two = more = 0     # a three bit counter per column, "more" sticks at four and above
+            for v in (left[a], live[a], right[a], left[y], right[y], left[b], live[b], right[b]):
+                carry = one & v
+                one ^= v
+                more |= two & carry
+                two ^= carry
+            new.append(two & ~more & (one | live[y]) & mask)
+        born = [v & ~o for v, o in zip(new, live)]
+        for y in range(self.rows):
+            m = (new[y] ^ live[y]) | (born[y] ^ self.born[y])
+            while m:
+                bit = m & -m
+                self.touched.add((bit.bit_length() - 1, y))
+                m ^= bit
+        self.live, self.born = new, born
+        self.gen += 1
+        sig = hash(tuple(new))
+        if not any(new) or sig in self.seen or self.gen > 500:
+            self.restart()
+            return
+        self.seen = (self.seen + [sig])[-8:]
+
+    def look(self, k: tuple[int, int]) -> Any:
+        x, y = k
+        return (1 if self.born[y] >> x & 1 else 2) if self.live[y] >> x & 1 else None
+
+    def lit(self) -> Any:
+        return [(x, y) for y in range(self.rows) for x in range(self.cols) if self.live[y] >> x & 1]
+
+    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
+        return self.square(self.rgb(15) if key == 1 else self.rgb(2), max(1, self.u // 2))
+
+
+_STEPS = ((0, -1), (1, 0), (0, 1), (-1, 0))  # up, right, down, left
+
+
+class AntSaver(_CellSaver):
+    """Langton's ant, up to three on a torus: the chaos they paint turns into a highway."""
+
+    CELL = 4
+    PERIOD = 0.02
+    LIMIT = 15000   # steps before a new start
+
+    def reset(self) -> None:
+        r = self.rng
+        self.painted: dict[tuple[int, int], int] = {}
+        self.ants = [[r.randrange(self.cols // 4, self.cols * 3 // 4), r.randrange(self.rows // 4, self.rows * 3 // 4),
+                      r.randrange(4), (14, 10, 13)[i]] for i in range(3)]
+        self.age = 0
+
+    def step(self) -> None:
+        painted, touched = self.painted, self.touched
+        for a in self.ants:
+            k = (a[0], a[1])
+            if k in painted:
+                del painted[k]
+                a[2] = (a[2] - 1) % 4
+            else:
+                painted[k] = a[3]
+                a[2] = (a[2] + 1) % 4
+            a[0] = (a[0] + _STEPS[a[2]][0]) % self.cols
+            a[1] = (a[1] + _STEPS[a[2]][1]) % self.rows
+            touched.add(k)
+            touched.add((a[0], a[1]))
+        self.age += 1
+        if self.age >= self.LIMIT or len(painted) * 3 > self.cols * self.rows:
+            self.restart()
+
+    def look(self, k: tuple[int, int]) -> Any:
+        if any((a[0], a[1]) == k for a in self.ants):
+            return "ant"
+        return self.painted.get(k)
+
+    def lit(self) -> Any:
+        return list(self.painted) + [(a[0], a[1]) for a in self.ants]
+
+    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
+        if key == "ant":
+            return self.square(self.rgb(15))
+        return self.square(_mix((0, 0, 0), self.rgb(key), 0.75), max(1, self.u // 2))
+
+
+class PipesSaver(_CellSaver):
+    """Shaded pipes grow and turn at random; the board is wiped when half full."""
+
+    CELL = 8
+    PERIOD = 1 / 14
+
+    def reset(self) -> None:
+        self.cells: dict = {}
+        self.pipes = [self._new(i) for i in range(4)]
+
+    def _new(self, i: int) -> list:
+        r = self.rng
+        colour = _SAVER_ACCENTS[(i + r.randrange(2)) % len(_SAVER_ACCENTS)]
+        return [r.randrange(self.cols), r.randrange(self.rows), r.randrange(4), colour]
+
+    def step(self) -> None:
+        r = self.rng
+        for i, p in enumerate(self.pipes):
+            x, y, d, colour = p
+            nd = (d + r.choice((1, 3))) % 4 if r.random() < 0.18 else d
+            nx, ny = x + _STEPS[nd][0], y + _STEPS[nd][1]
+            if not (0 <= nx < self.cols and 0 <= ny < self.rows):     # at the edge: turn, or start somewhere else
+                nd = (d + r.choice((1, 3))) % 4
+                nx, ny = x + _STEPS[nd][0], y + _STEPS[nd][1]
+            self.touched.add((x, y))
+            if 0 <= nx < self.cols and 0 <= ny < self.rows:
+                self.cells[(x, y)] = (d, nd, colour)
+                p[0], p[1], p[2] = nx, ny, nd
+            else:
+                self.pipes[i] = p = self._new(i)
+            self.touched.add((p[0], p[1]))
+        if len(self.cells) * 2 > self.cols * self.rows:
+            self.restart()
+
+    def look(self, k: tuple[int, int]) -> Any:
+        if any((p[0], p[1]) == k for p in self.pipes):
+            return "head"
+        return self.cells.get(k)
+
+    def lit(self) -> Any:
+        return list(self.cells) + [(p[0], p[1]) for p in self.pipes]
+
+    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
+        c = self.c
+        bits = bytearray(c * c)
+        t = max(1, c // 2)
+        a = (c - t) // 2
+        if key == "head":
+            for y in range(a, a + t):
+                bits[y * c + a:y * c + a + t] = b"\x02" * t
+            return bytes(bits), [(0, 0, 0), (0, 0, 0), self.rgb(15)]
+        came, goes, colour = key
+        shade = bytes(2 if i < t // 4 else 3 if i < t // 2 else 2 if i < t * 3 // 4 else 1 for i in range(t))
+        for side in ((came + 2) % 4, goes):      # an arm from the middle to the edge it came from and goes to
+            if side in (0, 2):
+                for y in range(0, a + t) if side == 0 else range(a, c):
+                    bits[y * c + a:y * c + a + t] = shade
+            else:
+                x0, x1 = (a, c) if side == 1 else (0, a + t)
+                for j in range(t):
+                    y = a + j
+                    bits[y * c + x0:y * c + x1] = shade[j:j + 1] * (x1 - x0)
+        base = self.rgb(colour)
+        return bytes(bits), [(0, 0, 0), _mix((0, 0, 0), base, 0.45), _mix((0, 0, 0), base, 0.75), base]
+
+
+class MazeSaver(_CellSaver):
+    """A maze is carved into the wall, its solution drawn through it, then a new one."""
+
+    CELL = 5
+    PERIOD = 1 / 30
+    HOLD = 240      # steps the solved maze stays
+
+    def reset(self) -> None:
+        self.mw, self.mh = max(2, (self.cols - 1) // 2), max(2, (self.rows - 1) // 2)
+        self.open = {(1, 1)}
+        self.stack = [(0, 0)]
+        self.visited = {(0, 0)}
+        self.path: list[tuple[int, int]] = []
+        self.way: list[tuple[int, int]] = []    # the solution, board cells
+        self.solved: set = set()
+        self.head: "tuple[int, int] | None" = (1, 1)
+        self.hold = 0
+        self.per = max(1, self.mw * self.mh // 300)
+
+    def _carve(self) -> None:
+        x, y = self.stack[-1]
+        near = [(x + dx, y + dy) for dx, dy in _STEPS
+                if 0 <= x + dx < self.mw and 0 <= y + dy < self.mh and (x + dx, y + dy) not in self.visited]
+        if not near:
+            self.stack.pop()
+            return
+        n = self.rng.choice(near)
+        self.visited.add(n)
+        self.stack.append(n)
+        for k in ((x + n[0] + 1, y + n[1] + 1), (2 * n[0] + 1, 2 * n[1] + 1)):
+            self.open.add(k)
+            self.touched.add(k)
+        if n == (self.mw - 1, self.mh - 1):     # a maze has one way to each cell: the stack is the solution
+            self.path = list(self.stack)
+
+    def step(self) -> None:
+        if self.stack:
+            if self.head is not None:
+                self.touched.add(self.head)
+            for _ in range(self.per):
+                if self.stack:
+                    self._carve()
+            if self.stack:
+                x, y = self.stack[-1]
+                self.head = (2 * x + 1, 2 * y + 1)
+                self.touched.add(self.head)
+            else:
+                self.head = None
+                self.way = []
+                for a, b in zip(self.path, self.path[1:]):
+                    self.way += [(2 * a[0] + 1, 2 * a[1] + 1), (a[0] + b[0] + 1, a[1] + b[1] + 1)]
+                self.way.append((2 * self.mw - 1, 2 * self.mh - 1))
+        elif len(self.solved) < len(self.way):
+            n = len(self.solved)
+            add = self.way[n:n + max(1, len(self.way) // 150)]
+            self.solved.update(add)
+            self.touched.update(add)
+        else:
+            self.hold += 1
+            if self.hold > self.HOLD:
+                self.restart()
+
+    def ground(self) -> tuple:
+        return _mix((0, 0, 0), self.rgb(8), 0.7)
+
+    def look(self, k: tuple[int, int]) -> Any:
+        if k == self.head:
+            return "head"
+        if k in self.solved:
+            return "way"
+        return "open" if k in self.open else None
+
+    def lit(self) -> Any:
+        return list(self.open)
+
+    def bitmap(self, key: Any) -> tuple[bytes, list[tuple]]:
+        if key == "open":
+            return bytes(self.c * self.c), [(0, 0, 0)]
+        return self.square(self.rgb(15) if key == "head" else self.rgb(11))
+
+
+def _sort_bubble(a: list[int]) -> Any:
+    for end in range(len(a) - 1, 0, -1):
+        for i in range(end):
+            if a[i] > a[i + 1]:
+                a[i], a[i + 1] = a[i + 1], a[i]
+                yield i, i + 1
+
+
+def _sort_shell(a: list[int]) -> Any:
+    gap = len(a) // 2
+    while gap:
+        for i in range(gap, len(a)):
+            j = i
+            while j >= gap and a[j - gap] > a[j]:
+                a[j - gap], a[j] = a[j], a[j - gap]
+                yield j - gap, j
+                j -= gap
+        gap //= 2
+
+
+def _sort_quick(a: list[int]) -> Any:
+    todo = [(0, len(a) - 1)]
+    while todo:
+        lo, hi = todo.pop()
+        if lo >= hi:
+            continue
+        pivot, at = a[hi], lo
+        for i in range(lo, hi):
+            if a[i] < pivot:
+                a[i], a[at] = a[at], a[i]
+                yield i, at
+                at += 1
+        a[at], a[hi] = a[hi], a[at]
+        yield at, hi
+        todo += [(lo, at - 1), (at + 1, hi)]
+
+
+def _sort_heap(a: list[int]) -> Any:
+    def sift(root: int, end: int) -> Any:
+        while 2 * root + 1 < end:
+            child = 2 * root + 1
+            if child + 1 < end and a[child + 1] > a[child]:
+                child += 1
+            if a[root] >= a[child]:
+                return
+            a[root], a[child] = a[child], a[root]
+            yield root, child
+            root = child
+
+    for start in range(len(a) // 2 - 1, -1, -1):
+        yield from sift(start, len(a))
+    for end in range(len(a) - 1, 0, -1):
+        a[0], a[end] = a[end], a[0]
+        yield 0, end
+        yield from sift(0, end)
+
+
+_SORTS = (("quick sort", _sort_quick), ("heap sort", _sort_heap), ("shell sort", _sort_shell),
+          ("bubble sort", _sort_bubble))
+
+
+class SortSaver(PixelSaver):
+    """A bar chart is shuffled and put in order by four algorithms in turn; a bar that does not change is not written."""
+
+    RUN = 20.0      # about how long one sort takes at normal speed
+    HOLD = 5.0
+
+    def start(self) -> None:
+        self.step_w = max(3, 6 * self.u)
+        self.n = max(4, min(160, self.w // self.step_w))
+        self.room = max(4, self.h - 10 * self.u)
+        self.algorithm = self.rng.randrange(len(_SORTS))
+        self.round = 0
+        self._shuffle()
+        self.invalidate()
+
+    def _shuffle(self) -> None:
+        self.values = [1 + i * (self.room - 1) // (self.n - 1) for i in range(self.n)]
+        self.rng.shuffle(self.values)
+        fn = _SORTS[self.algorithm][1]
+        self.rate = max(4.0, sum(1 for _ in fn(list(self.values))) / self.RUN)
+        self.work = fn(self.values)
+        self.active: tuple = ()
+        self.acc, self.done, self.held = 0.0, False, 0.0
+        self.round += 1
+
+    def invalidate(self) -> None:
+        self.drawn: "int | None" = None
+
+    def advance(self, dt: float) -> None:
+        if self.done:
+            self.held += dt
+            if self.held > self.HOLD:
+                self.algorithm = (self.algorithm + 1) % len(_SORTS)
+                self._shuffle()
+            return
+        self.acc += dt * self.rate
+        while self.acc >= 1:
+            self.acc -= 1
+            move = next(self.work, None)
+            if move is None:
+                self.done, self.active = True, ()
+                return
+            self.active = move
+
+    def draw(self, dt: float) -> None:
+        self.advance(dt)
+        cv, fill, black = self.cv, self.cv.fill, self.cv.black
+        x0 = max(0, (self.w - self.n * self.step_w) // 2)
+        bw, base = max(1, self.step_w - max(1, self.u)), self.bottom
+        if self.drawn != self.round:
+            fill(0, self.top, self.w, self.h, black)
+            tw, th, bits = _text_bits(_SORTS[self.algorithm][0], self.u)
+            cv.put(cv.block(tw, th, bits, [black, cv.colour(self.rgb(7))]), x0, self.top + self.u)
+            self.shown = [(0, black)] * self.n
+            self.drawn = self.round
+        plain, hot, sorted_ = cv.colour(self.rgb(6)), cv.colour(self.rgb(15)), cv.colour(self.rgb(10))
+        sweep = self.held * self.n     # the finished chart turns green from left to right in one second
+        for i, v in enumerate(self.values):
+            pix = (sorted_ if i <= sweep else plain) if self.done else hot if i in self.active else plain
+            old, was = self.shown[i]
+            if old == v and was == pix:
+                continue
+            x = x0 + i * self.step_w
+            if was != pix:
+                fill(x, base - v, bw, v, pix)
+            elif v > old:
+                fill(x, base - v, bw, v - old, pix)
+            if old > v:
+                fill(x, base - old, bw, old - v, black)
+            self.shown[i] = (v, pix)
+
+
+def _art(rows: tuple, mirror: bool = False) -> list[tuple[int, int, int, int, str]]:
+    """Pixel art (a letter per pixel, ``.`` empty) as rectangles (x, y, w, h, letter): one per run, equal runs in
+    consecutive rows joined."""
+    out: list[tuple[int, int, int, int, str]] = []
+    growing: dict = {}
+    for y, row in enumerate(rows):
+        if mirror:
+            row = row[::-1]
+        x, now = 0, {}
+        while x < len(row):
+            end = x + 1
+            while end < len(row) and row[end] == row[x]:
+                end += 1
+            if row[x] != ".":
+                key = (x, end - x, row[x])
+                now[key] = growing.pop(key, y)
+            x = end
+        out += [(x, y0, w, y - y0, ch) for (x, w, ch), y0 in growing.items()]
+        growing = now
+    out += [(x, y0, w, len(rows) - y0, ch) for (x, w, ch), y0 in growing.items()]
+    return out
+
+
+def _stamp(out: list, art: list, x: int, y: int, s: int, pix: dict) -> None:
+    out += [(x + ax * s, y + ay * s, aw * s, ah * s, pix[ch]) for ax, ay, aw, ah, ch in art]
+
+
+# our own pixel art, facing right: b body, f fins and tail, e eye
+_FISH_ART = (
+    ("f........bbbbbb.....", "ff.....bbbbbbbbbb...", "fff...bbbbbbbbbbbb..", ".fff.bbbbbbbbbbbebb.", "..fffbbbbbbbbbbbbbbb",
+     ".fff.bbbbbbbbbbbbbb.", "fff...bbbbbbbbbbbb..", "ff.....bbbbbbbbbb...", "f........bbbbbb....."),
+    (".........ff.....", "........ffff....", "f......bbbbbb...", "ff....bbbbbbbb..", "fff..bbbbbbbbbb.",
+     ".fffbbbbbbbbbebb", "..ffbbbbbbbbbbbb", ".fffbbbbbbbbbbb.", "fff..bbbbbbbbbb.", "ff....bbbbbbbb..",
+     "f......bbbbbb...", "........ffff....", ".........ff....."),
+    ("f.......bbbbbbbbbbbb....", "fff..bbbbbbbbbbbbbbbbb..", ".ffbbbbbbbbbbbbbbbbbebb.", ".ffbbbbbbbbbbbbbbbbbbbbb",
+     "fff..bbbbbbbbbbbbbbbbb..", "f.......ffbbbbbbbbb....."),
+)
+_WHALE_ART = (
+    "ff.........ffff...........", ".ff......bbbbbbbbbbbbbb...", "..fff..bbbbbbbbbbbbbbbbbb.",
+    "...ffbbbbbbbbbbbbbbbbebbbb", "..fff..bbbbbbbbbbbbbbbbbbb", ".ff......bbbbffbbbbbbbbbb.",
+    "ff............fff.........",
+)
+
+
+class AquariumSaver(_Composed):
+    """Fish of several shapes swim both ways, bubbles rise, weed sways, now and then a larger visitor."""
+
+    def start(self) -> None:
+        self.invalidate()
+        r = self.rng
+        self.t = 0.0
+        self.arts = [[[_art(a, m), _art(tuple("." + row[1:] for row in a), m)] for m in (False, True)]
+                     for a in _FISH_ART + (_WHALE_ART,)]
+        self.fish: list[list] = []
+        self.count = max(4, min(14, self.w * self.h // 90000))
+        for _ in range(self.count):
+            self._spawn(r.random() * self.w)
+        self.bubbles: list[list[float]] = []
+        self.weed = [(int((i + 0.2 + 0.6 * r.random()) * self.w / 12), 3 + r.randrange(max(1, self.h // (20 * self.u))),
+                      r.random() * 6.28) for i in range(12)]
+        self.shades = [self.cv.colour(self.rgb(c)) for c in (14, 11, 13, 12, 10, 15)]
+        self.dim = [self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.6)) for c in (14, 11, 13, 12, 10, 15)]
+        self.green = self.cv.colour(_mix((0, 0, 0), self.rgb(2), 0.8))
+        self.glass = self.cv.colour(_mix((0, 0, 0), self.rgb(14), 0.6))
+        self.eye = self.cv.colour((0, 0, 0))
+
+    def _spawn(self, x: "float | None" = None, kind: int = -1) -> None:
+        r = self.rng
+        kind = r.randrange(len(_FISH_ART)) if kind < 0 else kind
+        big = kind == len(_FISH_ART)
+        s = self.u * (4 if big else 2 + r.randrange(2))
+        wide = len((_FISH_ART + (_WHALE_ART,))[kind][0]) * s
+        d = r.choice((1, -1))
+        if x is None:
+            x = -float(wide) if d > 0 else float(self.w)
+        y = r.random() * max(1, self.h - 12 * s)
+        speed = (12 + 22 * r.random()) * self.u * (0.6 if big else 1.0)
+        self.fish.append([x, y, kind, d, speed, r.randrange(6), s, wide, r.random() * 6.28])
+
+    def shapes(self, dt: float) -> list:
+        r, u, h = self.rng, self.u, self.h
+        self.t += dt
+        for f in self.fish:
+            f[0] += f[3] * f[4] * dt
+        self.fish = [f for f in self.fish if -f[7] - 1 <= f[0] <= self.w + 1]
+        if dt:
+            if len(self.fish) < self.count and r.random() < dt:
+                self._spawn()
+            if r.random() < dt / 90:
+                self._spawn(kind=len(_FISH_ART))
+            if r.random() < dt * 2:
+                self.bubbles.append([r.random() * self.w, float(h - 6 * u), 2 + r.randrange(3)])
+        for b in self.bubbles:
+            b[1] -= 30 * u * dt
+        self.bubbles = [b for b in self.bubbles if b[1] >= 0]
+        out: list = []
+        seg = 8 * u
+        for x, n, phase in self.weed:
+            for j in range(n):
+                sway = int(math.sin(self.t * 0.9 + phase + j * 0.5) * 2 * u * j / 3)
+                out.append((x + sway, h - (j + 1) * seg, 2 * u, seg, self.green))
+        for x, y, size in self.bubbles:
+            x, y, d = int(x), int(y), size * u
+            out += [(x + u, y, d, u, self.glass), (x + u, y + d + u, d, u, self.glass), (x, y + u, u, d, self.glass),
+                    (x + d + u, y + u, u, d, self.glass)]
+        for x, y, kind, d, _speed, colour, s, _wide, phase in self.fish:
+            art = self.arts[kind][0 if d > 0 else 1][int(self.t * 3 + phase) % 2]
+            bob = int(math.sin(self.t * 1.3 + phase) * 2 * u)
+            _stamp(out, art, int(x), int(y) + 2 * u + bob, s,
+                   {"b": self.shades[colour], "f": self.dim[colour], "e": self.eye})
+        return out
+
+
+# flying home-lab hardware, our own art: b case, d detail, l a light; "w" is a wing
+_GEAR_ART = (
+    ("bbbbbbbbbbbbbbbbbbbb", "b..................b", "b.ddddddd...l..l...b", "b.ddddddd..........b",
+     "b..................b", "bbbbbbbbbbbbbbbbbbbb"),
+    ("bbbbbbbbbbbb", "b..........b", "b.dddddddd.b", "b..........b", "b.dddddddd.b", "b..........b", "b....ll....b",
+     "b..........b", "bbbbbbbbbbbb"),
+    ("bbbbbbbbbbbbb.", "b..ddddddd..bb", "b..dddd.dd...b", "b..ddddddd...b", "b............b", "b.bbbbbbbbbb.b",
+     "b.b........b.b", "b.b..dddd..b.b", "bbbbbbbbbbbbbb"),
+    ("bbbbbbbbbbbbbbbb", "b..............b", "b.dd...........b", "b.....ddd......b", "b..............b",
+     "b...........l..b", "bbbbbbbbbbbbbbbb", "......bbbb......", "...bbbbbbbbbb..."),
+    ("dd..bbbbbbbbbbbbbbbbbbbb", "..d.b..................b", "..d.b.ll.ll.ll.ll.ll...b", "...db..................b",
+     "....bbbbbbbbbbbbbbbbbbbb"),
+    ("...bbbbbbbbbbbb...", "bbbbbbbbbbbbbbbbbb", "b................b", "b..dddd.......l..b", "b................b",
+     "b..dddddddddddd..b", "bbbbbbbbbbbbbbbbbb"),
+)
+_WING_ART = ("w......", "www....", "wwwww..", ".wwwwww", "...wwww")
+
+
+class FlybySaver(_Composed):
+    """Hardware with little wings crosses the screen in three parallax layers over a sparse starfield."""
+
+    def start(self) -> None:
+        self.invalidate()
+        r = self.rng
+        self.t = 0.0
+        self.gear = [_art(a) for a in _GEAR_ART]
+        self.wings = [[_art(rows, mirror) for rows in (_WING_ART, _WING_ART[::-1])] for mirror in (False, True)]
+        white, dim = self.rgb(15), self.rgb(8)
+        self.colours = [{k: self.cv.colour(_mix((0, 0, 0), c, depth)) for k, c in
+                         (("b", self.rgb(base)), ("d", dim), ("l", self.rgb(10)), ("w", white))}
+                        for base, depth in ((8, 0.8), (6, 0.8), (7, 1.0))]
+        self.star = self.cv.colour(_mix((0, 0, 0), white, 0.45))
+        self.stars = [(r.randrange(self.w), r.randrange(self.h), r.random() * 6.28) for _ in range(self.w * self.h // 30000 + 8)]
+        self.count = max(3, min(9, self.w * self.h // 200000))
+        self.objects: list[list] = []
+        for _ in range(self.count):
+            self._spawn(r.random() * self.w)
+
+    def _spawn(self, x: "float | None" = None) -> None:
+        r = self.rng
+        ups = len(_GEAR_ART) - 1
+        kind, layer = r.randrange(len(_GEAR_ART)), r.randrange(3)
+        if kind == ups and any(o[2] == ups for o in self.objects):
+            kind = r.randrange(ups)     # they share one row and are slow: two would fly through each other
+        if kind == ups:
+            layer = 0      # the UPS flies lowest and slowest
+        s = max(1, self.u * (4, 6, 9)[layer] // 3)
+        wide, high = (len(_GEAR_ART[kind][0]) + 14) * s, (len(_GEAR_ART[kind]) + 4) * s
+        low = max(0, self.h - high)
+        y = float(low) if kind == ups else r.random() * low
+        speed = (14, 26, 44)[layer] * self.u * (0.6 if kind == ups else 0.85 + 0.3 * r.random())
+        self.objects.append([-float(wide) if x is None else x, y, kind, layer, speed, r.random() * 6.28, s, wide])
+
+    def shapes(self, dt: float) -> list:
+        u = self.u
+        self.t += dt
+        for o in self.objects:
+            o[0] += o[4] * dt
+        self.objects = [o for o in self.objects if o[0] <= self.w]
+        if dt and len(self.objects) < self.count and self.rng.random() < dt:
+            self._spawn()
+        out = [(x, y, u, u, self.star) for x, y, p in self.stars if math.sin(self.t * 0.7 + p) > -0.7]
+        for x, y, kind, layer, _speed, phase, s, _wide in sorted(self.objects, key=lambda o: o[3]):
+            pix = dict(self.colours[layer])
+            if math.sin(self.t * 3 + phase) < 0:
+                pix["l"] = pix["d"]
+            up = int(self.t * 4 + phase) % 2
+            bx, by = int(x) + 7 * s, int(y) + 3 * s
+            wy = by - 3 * s if up == 0 else by + s
+            # a wing's thick end is at the case
+            _stamp(out, self.wings[0][up], bx - 7 * s, wy, s, pix)
+            _stamp(out, self.wings[1][up], bx + len(_GEAR_ART[kind][0]) * s, wy, s, pix)
+            _stamp(out, self.gear[kind], bx, by, s, pix)
+        return out
+
+
+def _triangle(out: list, pts: list, step: int, pix: bytes) -> None:
+    """A filled triangle as rows ``step`` pixels high."""
+    top, bottom = min(p[1] for p in pts), max(p[1] for p in pts)
+    y = top
+    while y <= bottom:
+        at = y + step / 2
+        xs = [ax + (bx - ax) * (at - ay) / (by - ay) for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1])
+              if (ay <= at < by) or (by <= at < ay)]
+        if len(xs) >= 2:
+            out.append((int(min(xs)), int(y), max(1, int(max(xs) - min(xs))), step, pix))
+        y += step
+
+
+class BoidsSaver(_Composed):
+    """A flock: each bird keeps its distance, matches its neighbours' heading and drifts to their middle."""
+
+    def start(self) -> None:
+        self.invalidate()
+        r, u = self.rng, self.u
+        n = max(6, min(50, self.w * self.h // 36000))
+        self.birds = [[r.random() * self.w, r.random() * self.h, (r.random() - 0.5) * 60 * u, (r.random() - 0.5) * 60 * u,
+                       i % 3] for i in range(n)]
+        self.shades = [self.cv.colour(self.rgb(c)) for c in (14, 11, 15)]
+
+    def fly(self, dt: float) -> None:
+        r, u, w, h = self.rng, self.u, float(self.w), float(self.h)
+        see2, near2 = (50 * u) ** 2, (14 * u) ** 2
+        k = dt * 5      # the rules are tuned for five steps a second
+        new = []
+        for i, (x, y, vx, vy, col) in enumerate(self.birds):
+            n, cx, cy, ax, ay, sx, sy = 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            for j, o in enumerate(self.birds):
+                dx, dy = o[0] - x, o[1] - y
+                if i == j or not -50 * u < dx < 50 * u:
+                    continue
+                d2 = dx * dx + dy * dy
+                if d2 < see2:
+                    n += 1
+                    cx, cy, ax, ay = cx + dx, cy + dy, ax + o[2], ay + o[3]
+                    if d2 < near2:
+                        sx, sy = sx - dx, sy - dy
+            if n:
+                vx += (cx / n * 0.1 + (ax / n - vx) * 0.25 + sx * 0.6) * k
+                vy += (cy / n * 0.1 + (ay / n - vy) * 0.25 + sy * 0.6) * k
+            vx += (r.random() - 0.5) * 10 * u * k
+            vy += (r.random() - 0.5) * 10 * u * k
+            speed = math.hypot(vx, vy) or 0.001
+            keep = max(30 * u, min(60 * u, speed)) / speed
+            vx, vy = vx * keep, vy * keep
+            new.append([(x + vx * dt) % w, (y + vy * dt) % h, vx, vy, col])
+        self.birds = new
+
+    def shapes(self, dt: float) -> list:
+        if dt:
+            self.fly(dt)
+        u, out = self.u, []
+        for x, y, vx, vy, col in self.birds:
+            speed = math.hypot(vx, vy) or 0.001
+            dx, dy = vx / speed, vy / speed
+            pts = [(x + dx * 7 * u, y + dy * 7 * u), (x - dx * 4 * u - dy * 4 * u, y - dy * 4 * u + dx * 4 * u),
+                   (x - dx * 4 * u + dy * 4 * u, y - dy * 4 * u - dx * 4 * u)]
+            _triangle(out, pts, u, self.shades[col])
+        return out
+
+
+class PolylinesSaver(_Composed):
+    """Closed lines whose corners bounce off the edges, each leaving a short trail of its earlier shapes."""
+
+    EVERY = 0.35    # seconds between two kept shapes
+
+    def start(self) -> None:
+        self.invalidate()
+        r, u = self.rng, self.u
+        self.acc = 0.0
+        self.lines = []     # [corners [x, y, vx, vy], earlier outlines, shades]
+        for colour in (14, 13):
+            corners = [[r.random() * self.w, r.random() * self.h, r.choice((-1, 1)) * (20 + 40 * r.random()) * u,
+                        r.choice((-1, 1)) * (12 + 25 * r.random()) * u] for _ in range(4)]
+            shades = [self.cv.colour(_mix((0, 0, 0), self.rgb(colour), k)) for k in (0.3, 0.55, 1.0)]
+            self.lines.append([corners, [], shades])
+
+    def shapes(self, dt: float) -> list:
+        self.acc += dt
+        keep = self.acc >= self.EVERY
+        if keep:
+            self.acc %= self.EVERY
+        out: list = []
+        u = self.u
+        for corners, old, shades in self.lines:
+            if keep:
+                old.append([(int(c[0]), int(c[1])) for c in corners])
+                del old[:-2]
+            for c in corners:
+                for axis, size in ((0, self.w - 1), (1, self.h - 1)):
+                    c[axis] += c[axis + 2] * dt
+                    if not 0 <= c[axis] <= size:       # off the edge: come back
+                        c[axis] = max(0.0, min(float(size), c[axis]))
+                        c[axis + 2] = -c[axis + 2]
+            now = [(int(c[0]), int(c[1])) for c in corners]
+            for pts, pix in zip(old + [now], shades[2 - len(old):]):
+                for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+                    steps: list = []       # in units, so a long slope is a third of the rectangles
+                    _line(steps, ax // u, ay // u, bx // u, by // u, 1, pix)
+                    out += [(x * u, y * u, w * u, h * u, c) for x, y, w, h, c in steps]
+        return out
+
+
 _SAVERS: dict[str, type] = {"starfield": StarfieldSaver, "wireframe": WireframeSaver, "rain": RainSaver,
-                            "bounce": BounceSaver, "clock": ClockSaver, "fireworks": FireworksSaver, "snow": SnowSaver}
+                            "bounce": BounceSaver, "clock": ClockSaver, "fireworks": FireworksSaver, "snow": SnowSaver,
+                            "life": LifeSaver, "pipes": PipesSaver, "maze": MazeSaver, "aquarium": AquariumSaver,
+                            "flyby": FlybySaver, "boids": BoidsSaver, "polylines": PolylinesSaver, "ant": AntSaver,
+                            "sort": SortSaver}
 
 
 class LocalSaver:

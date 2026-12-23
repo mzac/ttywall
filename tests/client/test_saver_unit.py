@@ -13,7 +13,8 @@ from tests.client.gfxfake import make_display, make_fb
 GOLDEN = Path(__file__).resolve().parents[1] / "golden" / "client_savers"
 PALETTE = ["000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a", "d3d7cf",
            "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec"]
-STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow")
+STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
+          "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort")
 T0 = 1766400000.0      # 2025-12-22 10:40:00 UTC
 W, H = 192, 108
 
@@ -297,3 +298,22 @@ def test_the_red_palette_draws_only_red(tt, tmp_path, style):
     _, fb, path, _ = run(tt, tmp_path, style, colours=list(BUILTIN["red"].palette), crit=1, other=1)
     seen = {int.from_bytes(p, "little") for row in pixels(fb, path) for p in row}
     assert max(seen) > 0 and not any(v & 0x07FF for v in seen)          # rgb565: no green, no blue
+
+
+def test_flyby_has_one_ups_at_a_time(tt, tmp_path):
+    saver, *_ = run(tt, tmp_path, "flyby", w=1920, h=1080)
+    ups, most = len(tt._GEAR_ART) - 1, 0
+    for _ in range(3000):
+        saver.saver.shapes(0.5)
+        most = max(most, sum(o[2] == ups for o in saver.saver.objects))
+    assert most == 1
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_nothing_is_left_behind_over_many_rounds(tt, tmp_path, style):
+    """Five minutes of animation: boards are wiped and started again, charts are shuffled, things come and go."""
+    saver, fb, path, _ = run(tt, tmp_path, style, frames=600, dt=0.5, w=96, h=64, speed="fast")
+    incremental = path.read_bytes()
+    saver.invalidate()
+    saver.frame()
+    assert path.read_bytes() == incremental

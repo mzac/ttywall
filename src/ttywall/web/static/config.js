@@ -3453,6 +3453,7 @@
         $('assign-bell').value = info.bell || 'off';
         var sv = info.screensaver || {};
         keepSaver($('assign-ss-style'), sv.style || 'off');
+        ssOptBuild(sv.options);
         $('assign-ss-after').value = sv.style && sv.style !== 'off' ? sv.after : '';
         $('assign-ss-fps').value = sv.style && sv.style !== 'off' && sv.fps !== 5 ? sv.fps : '';
         $('assign-ss-kb').value = sv.style && sv.style !== 'off' && sv.max_kbytes !== 32 ? sv.max_kbytes : '';
@@ -3552,15 +3553,48 @@
       });
     });
     var ssPixelNote = function () {     // which styles a graphics display draws in pixels (#793)
-      var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow'];
-      $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws these in pixels: digital rain, starfield, wireframe, bouncing logo, clock, fireworks, snow; the others stay text.' :
+      var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow',
+        'life', 'pipes', 'maze', 'aquarium', 'flyby', 'boids', 'polylines', 'ant', 'sort'];
+      $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws all built-in styles in pixels except fire and plasma; those and savers of your own stay text.' :
         px.indexOf(st) >= 0 ? 'A display in graphics mode draws this one in pixels (frame rate and bandwidth cap apply to text only).' : 'This one is always drawn as text.';
     };
     $('assign-ss-style').addEventListener('change', ssPixelNote);
+    // #89: the options of external savers, a form made from each one's schema (the same generator as the source forms)
+    var ssOptSchemas = JSON.parse(($('assign-ss-options') || { dataset: {} }).dataset.savers || '{}'), ssOptStored = {};
+    function ssOptBuild(stored) {
+      var host = $('assign-ss-options');
+      ssOptStored = stored || {}; host.textContent = '';
+      Object.keys(ssOptSchemas).forEach(function (style) {
+        var sc = ssOptSchemas[style], has = ssOptStored[style] || {};
+        var det = el('details', { 'data-saver': style }, [el('summary', { text: 'Options of ' + sc.title })]);
+        Object.keys(sc.properties).forEach(function (k) {
+          var spec = Object.assign({ title: k }, sc.properties[k]);
+          det.appendChild(field('ss-' + style + '-' + k, spec, has[k], false));
+        });
+        det.open = style === $('assign-ss-style').value;
+        host.appendChild(det);
+      });
+    }
+    function ssOptOf(style) {   // what the form holds for one saver, under the option names
+      var det = $('assign-ss-options').querySelector('details[data-saver="' + style + '"]');
+      if (!det) return undefined;
+      var got = collect(det), out = {}, cut = ('ss-' + style + '-').length;
+      Object.keys(got).forEach(function (k) { out[k.slice(cut)] = got[k]; });
+      return out;
+    }
+    function ssOptAll() {   // the stored options of savers that are not installed stay as they are
+      var all = Object.assign({}, ssOptStored);
+      Object.keys(ssOptSchemas).forEach(function (style) { all[style] = ssOptOf(style); });
+      return all;
+    }
+    $('assign-ss-style').addEventListener('change', function () {
+      var det = $('assign-ss-options').querySelector('details[data-saver="' + this.value + '"]');
+      if (det) det.open = true;
+    });
     $('assign-ss-preview').addEventListener('click', function () {
       var id = this.dataset.id, pic = $('assign-ss-pic'), st = $('assign-ss-style').value, ps = $('assign-ss-pstyle');
       if (st !== 'off' && st !== 'random' && !ps.dataset.touched) keepSaver(ps, st);  // follow the style until one is picked here
-      var body = { style: ps.value, theme: $('assign-theme').value || null, display: id };
+      var body = { style: ps.value, theme: $('assign-theme').value || null, display: id, options: ssOptOf(ps.value) };
       function draw(d) { pic.hidden = false; drawRuns(pic, d.lines, d.palette); }
       api('POST', 'screensaver/preview', body).then(draw, function () {  // a display that has not reported a size: a usual one
         body.display = undefined; body.cols = 120; body.rows = 33;
@@ -3689,6 +3723,7 @@
         var bad = Array.prototype.filter.call(secPanel(SECS[i]).querySelectorAll('input[type=number]'), function (c) { return c.validity.rangeUnderflow || c.validity.rangeOverflow || c.validity.badInput; })[0];
         if (bad) {
           var lab = bad.closest('label'), name = lab ? lab.textContent.replace(/\s+/g, ' ').trim() : bad.id;
+          var folded = bad.closest('details'); if (folded) folded.open = true;
           secFail(SECS[i], name + ': ' + (bad.validationMessage || 'not a valid number')); bad.focus(); return false;
         }
       }
@@ -3729,6 +3764,7 @@
           blocked_by: $('assign-ss-acked').checked ? ['acked'] : null,
           with_problems: $('assign-ss-with').checked ? true : null,
           allow_heavy: $('assign-ss-heavy').checked ? true : null,
+          options: ssOptAll(),
           playlist: Array.prototype.filter.call(document.querySelectorAll('.assign-ss-pl'), function (c) { return c.checked; }).map(function (c) { return c.value; }) },
         bell_pattern: (function () { var o = {}; ['count', 'every', 'max'].forEach(function (k) { var v = $('assign-bp-' + k).value.trim(); if (v !== '') o[k] = Number(v); }); return Object.keys(o).length ? o : null; })(),
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },

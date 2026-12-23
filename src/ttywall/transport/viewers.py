@@ -1480,13 +1480,17 @@ class ViewerRegistry:
             if v.saver is not None and (v.saver_pixels is not None) != self._draws_pixels(v, v.saver.name):
                 v.saver = None  # the display's mode changed: from pixels to text or back
             density = savers.density_for(cfg.max_kbytes, ss.DEFAULT_KBYTES)
-            if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows) or v.saver.density != density):
-                v.saver = None  # another style, size or byte budget: a new saver for it
+            if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows) or v.saver.density != density
+                                        or v.saver.options != ss.option_values(v.saver.name, cfg.options.get(v.saver.name))[0]):
+                v.saver = None  # another style, size, byte budget or options: a new saver for it
             if v.saver is None:
                 name = style if style != "random" else ss.pick(cfg, int(now // (cfg.every * 60.0)) if cfg.every > 0 else int(now),
                                savers.heavy_names())
+                options, wrong = ss.option_values(name, cfg.options.get(name))
+                for why in wrong:
+                    log.warning("display %s: screensaver option ignored: %s", v.display_id, why)
                 v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now),
-                                      density=density, label=v.display_id.removeprefix("viewer:"))
+                                      density=density, label=v.display_id.removeprefix("viewer:"), options=options)
                 pixels = self._draws_pixels(v, name)
                 if not pixels:
                     self._saver_pixels_off(v)

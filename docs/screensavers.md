@@ -4,7 +4,7 @@ A display can show an animation instead of its dashboard while nothing needs att
 default**; nothing changes until you turn it on for a display.
 
 By default the server draws it: a saver is cells in the same grid as a page, sent as ordinary `D` frames through the per-viewer
-differ, and the display client draws it like a page. On a display in [graphics mode](display-device.md) seven styles are
+differ, and the display client draws it like a page. On a display in [graphics mode](display-device.md) all built-in styles but `fire` and `plasma` are
 [drawn in pixels by the client itself](#drawn-in-pixels) instead. One small wire addition (docs/wire.md 4.3a): while a saver shows, a client with the `keys` capability is asked to report every key press, so any key ends it, not only the keys of the display's key set; an older client or server keeps the old behaviour.
 
 ## Savers
@@ -39,12 +39,16 @@ All use only the 16 console colours, so the theme of the display (green, amber, 
 
 On a display whose mode is `graphics`, with a client that can do it, these styles are animated **on the display**, on
 its framebuffer: `rain` (fading tails), `starfield` (stars with streaks), `wireframe` (icosahedron, cube and
-octahedron with depth shading), `bounce`, `clock`, `fireworks` and `snow` (with a drift that piles up). All other
-styles, and every display in text mode or with an older client, show the text saver.
+octahedron with depth shading), `bounce`, `clock`, `fireworks`, `snow` (with a drift that piles up), `life`, `pipes`
+(shaded tubes), `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant` and `sort`. `fire`, `plasma`, savers of your
+own, every display in text mode and every client that does not list the style show the text saver: a client from before
+a style was added keeps the text version of that one until it is updated.
 
 ![Six screensavers drawn in pixels](images/screensavers-pixels.webp)
 
-And eight drawn as text (aquarium, pipes, maze, life, polylines, ant, sort, boids):
+![Eight more screensavers drawn in pixels](images/screensavers-pixels-2.webp)
+
+Some of them as text (aquarium, pipes, maze, life, polylines, ant, sort, boids):
 
 ![Eight text screensavers](images/screensavers-text.png)
 
@@ -57,13 +61,33 @@ And eight drawn as text (aquarium, pipes, maze, life, polylines, ant, sort, boid
   bottom every 10 minutes.
 - The text mirror and the Preview button show the text version.
 - A new style needs a client update; the Displays page shows when one is due.
-- `boids`, `life`, `pipes`, `maze`, `aquarium`, `flyby`, `polylines`, `ant`, `sort`, `fire`, `plasma` and savers of your own are text only so far (full-screen fire and
-  plasma are too much for Python at full resolution).
 
-Time to draw one frame at 1920x1080 on a desktop PC (x86_64, not a display device), and the CPU share of one core at
-30 frames per second: starfield 4.3 ms (13 %), wireframe 3.8 ms (12 %), snow 0.6 ms (2 %), rain 0.5 ms (2 %), bounce,
-clock and fireworks under 0.2 ms (under 1 %). A Raspberry Pi is several times slower (an early test on a Pi 4 needed
-10-15 ms for the two heavy ones). Not yet measured with this code on real hardware.
+Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a display device), from
+`scripts/saver-bench.py` (90 seconds of animation per style at 30 frames per second; about a minute to run):
+
+| Style | Mean | Slowest 1 % | Share of one core at 30 fps |
+|---|---|---|---|
+| `starfield` | 4.2 ms | 6.0 ms | 12.6 % |
+| `wireframe` | 6.2 ms | 15.6 ms | 18.7 % |
+| `rain` | 0.6 ms | 1.1 ms | 1.8 % |
+| `bounce` | 0.1 ms | 1.2 ms | 0.3 % |
+| `clock` | 0.1 ms | 0.1 ms | 0.2 % |
+| `fireworks` | 0.2 ms | 0.7 ms | 0.8 % |
+| `snow` | 0.7 ms | 1.2 ms | 2.0 % |
+| `life` | 0.3 ms | 2.5 ms | 0.9 % |
+| `pipes` | 0.0 ms | 0.1 ms | 0.0 % |
+| `maze` | 0.0 ms | 0.1 ms | 0.1 % |
+| `aquarium` | 2.1 ms | 3.3 ms | 6.2 % |
+| `flyby` | 0.7 ms | 1.1 ms | 2.1 % |
+| `boids` | 1.6 ms | 2.5 ms | 4.9 % |
+| `polylines` | 5.0 ms | 11.5 ms | 14.9 % |
+| `ant` | 0.0 ms | 0.0 ms | 0.0 % |
+| `sort` | 0.1 ms | 0.3 ms | 0.3 % |
+
+The slowest single frames are the ones that build a new picture (a new `life` start, a shuffled `sort` chart): under
+25 ms here. A Raspberry Pi is several times slower (an early test on a Pi 4 needed 10-15 ms for starfield and
+wireframe). Full-screen `fire` and `plasma` are too much for Python at full resolution and stay text. Not yet measured
+with this code on real hardware.
 
 ## Settings
 
@@ -84,6 +108,7 @@ displays:
       allow_heavy: false # savers marked heavy (fire, plasma) may be picked by "random"/the playlist; a style named directly always runs
       speed: normal      # slow | normal | fast, text and pixel savers
       pixel_fps: 30      # 5-60 frames per second of a saver the display draws in pixels
+      options: {}        # of your own savers: {x-name: {option: value}}
       playlist: []       # style random picks from these (default: all savers)
       every: 0           # minutes; with random the saver changes this often while showing (0 = once per start)
 ```
@@ -178,21 +203,24 @@ class Dot(Screensaver):
     name = "dot"        # a-z, 0-9, _ (24 at most); configured and shown as x-dot
     title = "one dot"
     heavy = False       # true: "random" only picks it with allow_heavy
+    options_schema = {"type": "object", "properties": {
+        "colour": {"type": "string", "title": "Colour", "enum": ["white", "green"], "default": "white"}}}
 
-    def start(self, ctx: SaverContext) -> None:   # ctx: cols, rows, glyphs, ascii, rng, density
+    def start(self, ctx: SaverContext) -> None:   # ctx: cols, rows, glyphs, ascii, rng, density, options
         self.ctx, self.x = ctx, 0
 
     def step(self) -> None:                       # one fixed tick: no clock, no I/O
         self.x = (self.x + 1) % self.ctx.cols
 
     def draw(self, canvas: Canvas) -> None:       # paint the whole state; the canvas starts empty
-        canvas.put(self.x, self.ctx.rows // 2, "*", 7, bold=True)
+        colour = 2 if self.ctx.options["colour"] == "green" else 7
+        canvas.put(self.x, self.ctx.rows // 2, "*", colour, bold=True)
 ```
 
 - It works like a built-in one: style, playlist, `random`, dashboards, schedules, the MQTT select, the preview, the byte
   budget. It needs at least 40x8 and is text only.
-- It is handed the area, the glyph set of the display's font, a seeded random number generator and the `density` hint.
-  It gets no settings, store, secrets, source data, display name or network access. It has no options of its own yet.
+- It is handed the area, the glyph set of the display's font, a seeded random number generator, the `density` hint and
+  its own options. It gets no other settings, no store, secrets, source data, display name or network access.
 - Only glyphs of the display's font (others show as `?`) and the 16 console colours reach the screen. Keep red out: red
   means a problem.
 - A saver that raises, or takes more than 50 ms a frame (100 ms when `heavy`) three frames in a row or 1 s once, hands
@@ -202,12 +230,34 @@ class Dot(Screensaver):
 - A setting that names a saver this server does not have stays valid; the display then shows its dashboard (the reason
   is "not installed").
 
-Check one with `scripts/plugin-check --saver dot --file my/dot.py`: it loads, imports only `ttywall.plugin_api` and
+### Options
+
+`options_schema` is a flat JSON schema object of at most 16 options, each with a `type` (`string`, `integer`, `number`
+or `boolean`) and optionally `title`, `description`, `default`, `enum`, `minimum`, `maximum` and `maxLength` (text is at
+most 200 characters). A saver with any other schema is refused and logged. The web interface makes a form from it
+(display settings, section Screensaver, "Options of ..."); Preview shows the form's values before they are saved. The
+values are kept per display:
+
+```yaml
+displays:
+  desk-1:
+    screensaver:
+      style: x-dot
+      options:
+        x-dot: { colour: green }
+```
+
+`ctx.options` holds the defaults and what the display sets. A value that does not fit is refused by the web interface and
+the API; one that reaches the server from a YAML file, or was saved before the saver changed, is left out with a warning
+in the log. Changing an option starts the saver again. Options are plain settings, readable and exported: never put a
+password or token in one.
+
+Check a saver with `scripts/plugin-check --saver dot --file my/dot.py`: it loads, imports only `ttywall.plugin_api` and
 harmless standard library modules, draws the same frames from the same seed, uses only the fonts' glyphs, and stays within
 the time and byte budgets.
 
 ## Not built yet
 
-Pixel versions of the other styles (aquarium, plasma, fire and the rest), a pixel preview in the web interface, options of
-an external saver (with their web form), and asking the client for every key while a saver shows on a client without the
-`keys` capability. Not run on real hardware: the load on the device's console is not measured.
+Pixel versions of `fire` and `plasma`, solid faces for the wireframe, a pixel preview in the web interface (Preview shows
+the text version) and asking the client for every key while a saver shows on a client without the `keys` capability. Not
+run on real hardware: the load on the device's console is not measured.
