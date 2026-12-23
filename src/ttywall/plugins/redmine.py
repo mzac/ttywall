@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Snapshot
 import ttywall.plugins._tickets as T
-from ttywall.plugins._common import parse_iso, read_capped
+from ttywall.plugins._common import parse_iso, read_capped, zone
 
 MAX_BODY = 8 * 1024 * 1024
 MAX_ROWS = 100
@@ -172,9 +172,9 @@ class RedminePlugin(Plugin):
             status = raw.get("status")
             closed = isinstance(status, dict) and status.get("is_closed") is True
             if due is not None and raw.get("due_date") and not closed:
-                now, within, zone = due
+                now, within, tz = due
                 end = date.fromisoformat(raw["due_date"]) + timedelta(days=1)  # the whole due day is in time
-                sla = T.due_state(datetime(end.year, end.month, end.day, tzinfo=zone).timestamp(), now, within)
+                sla = T.due_state(datetime(end.year, end.month, end.day, tzinfo=tz).timestamp(), now, within)
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             raise ValueError("unexpected answer from Redmine (issue list)") from None
         return T.Ticket(str(num), "ticket", T.priority_of([name], pmap), isinstance(who, dict), group,
@@ -207,7 +207,7 @@ class RedminePlugin(Plugin):
         o = self._options(ctx)
         queues = T.parse_queues(ctx.config.get("queues"), max_rows=MAX_ROWS)
         pmap = T.parse_priority_map(ctx.config.get("priority_map"), DEFAULT_PRIORITY_MAP)
-        due = ((now, T.sla_within(ctx.config, "1d"), ZoneInfo(str(ctx.config.get("timezone") or "UTC")))
+        due = ((now, T.sla_within(ctx.config, "1d"), zone(str(ctx.config.get("timezone") or "")))
                if ctx.config.get("sla") else None)
         items: list[Item] = []
         facts: dict[str, Any] = {}

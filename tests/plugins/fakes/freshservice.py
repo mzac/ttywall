@@ -33,6 +33,7 @@ class FakeFreshservice(FakeBase):
         self.params: list[dict[str, str]] = []
         self.answered: dict[int, str] = {}  # ticket -> first_responded_at
         self.looked_up: list[int] = []
+        self.single: dict[int, int] = {}  # ticket -> HTTP status instead of the ticket
 
     def allowed(self, method: str, path: str) -> bool:
         return method == "GET" and (path in PATHS or path.rsplit("/", 1)[0] == "/api/v2/tickets" and path[-1].isdigit())
@@ -46,6 +47,8 @@ class FakeFreshservice(FakeBase):
             number = int(request.path.rsplit("/", 1)[1])
             self.looked_up.append(number)
             assert request.query.get("include") == "stats"
+            if number in self.single:
+                return web.json_response({}, status=self.single[number], headers={"Retry-After": "60"})
             ticket_ = {"id": number, "description_text": "SECRET-BODY-TEXT",
                        "stats": {"first_responded_at": self.answered.get(number)}}
             return web.json_response({"ticket": ticket_} if self.wrapped else ticket_)

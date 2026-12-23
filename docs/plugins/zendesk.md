@@ -66,8 +66,10 @@ flash.
 With `sla: true` the SLA metrics are side-loaded with the tickets (`include=tickets(slas)` on the search,
 `include=slas` on a view; no extra request). A metric whose clock runs (not `paused`, `achieved` or `fulfilled`) is
 breached once its `breach_at` has passed and at risk within `sla_warn_within` (1h); either flashes even when the ticket
-is assigned. Pending and on-hold tickets are not judged. Zendesk documents SLA side-loading for the search and single
-tickets, not for views: if a view queue shows no SLA state, use a search query. With `sla`, the facts `sla_breached` and `sla_risk` count the listed tickets.
+is assigned. Pending, on-hold, solved and closed tickets are not judged, and only the listed tickets are (`max`, oldest
+first). Zendesk documents SLA side-loading for the search and single tickets, not for views: if a view queue shows no
+SLA state, use a search query. Group SLAs are not read. With `sla`, the facts `sla_breached` and `sla_risk` count the
+listed tickets.
 
 ## Privacy
 

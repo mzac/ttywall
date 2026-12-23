@@ -23,6 +23,7 @@ OTHER_TYPE_RE = re.compile(r"(?<!\w)type:(?!ticket(?!\w))", re.I)  # "ticket_typ
 
 DEFAULT_PRIORITY_MAP = {"urgent": "p1", "high": "p2", "normal": "p3", "low": "p4"}
 WAITING = ("pending", "hold")
+DONE = ("solved", "closed")
 STOPPED = ("paused", "achieved", "fulfilled")  # SLA metric stages with no running clock
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 
@@ -173,7 +174,7 @@ class ZendeskPlugin(Plugin):
             assigned = raw.get("assignee_id") is not None
             priority = T.priority_of([str(raw.get("priority") or "")], pmap)
             sla = ""
-            if due_within is not None and status not in WAITING:
+            if due_within is not None and status not in (*WAITING, *DONE):
                 sla = sla_state(raw.get("slas"), now, due_within)
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from Zendesk (ticket)") from None

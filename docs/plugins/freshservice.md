@@ -2,7 +2,8 @@
 
 Shows open Freshservice or Freshdesk tickets next to the monitoring sources: one queue per filter query, the priority
 as severity, unassigned tickets as unacknowledged. One source type for both products (option `product`). Read-only:
-only `GET` requests to the ticket filter (and, with `first_response`, to single tickets). Not yet tried against a real account.
+only `GET` requests to the ticket filter (and, with `first_response`, to single tickets). Not yet tried against a real
+account.
 
 ## The account and permission to create
 
@@ -74,13 +75,14 @@ even when assigned. Tickets on hold, resolved (4) or closed (5) are not judged.
 With `first_response: true` as well, `fr_due_by` is judged the same way for tickets nobody has answered. The filter does
 not say whether a ticket has been answered, so each listed ticket whose first-response time is passed or due soon is
 read on its own (`GET /api/v2/tickets/<id>?include=stats`, at most 20 per poll, the longest unread first) until
-`first_responded_at` is set; after that it is not read again. A ticket not read yet is not judged on its first response.
+`first_responded_at` is set; after that it is not read again. A ticket not read yet, or one the agent may
+not open, is not judged on its first response. A rate limit hit while reading them keeps the ticket list.
 These requests count against the plan's rate limit (on Freshworks an include costs extra credits).
 
 ## Privacy
 
-The filter cannot limit the fields, so subject, text and custom fields do arrive at ttywall; they are dropped on
-arrival. With `show: ids` (default) only the ticket number, priority, state and age are kept. `titles` keeps the
+Neither the filter nor a single ticket can limit the fields, so subject, text and custom fields do arrive at ttywall;
+they are dropped on arrival. With `show: ids` (default) only the ticket number, priority, state and age are kept. `titles` keeps the
 subject cut to 80 characters; `counts` creates no ticket items. No requester, agent name or group is ever shown.
 
 ## What counts as a problem

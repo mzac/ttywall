@@ -259,3 +259,23 @@ async def test_first_response_lookups_are_capped():
     finally:
         await f.stop()
     assert len(f.looked_up) == 40 and set(f.looked_up) == set(range(1, 26)) and two.facts["sla_breached"] == 25
+
+
+async def test_first_response_lookup_failures_keep_the_ticket_list():
+    f = FakeFreshservice()
+    f.filters["group_id:1"] = [ticket(n, "x", ago(1000 - n), fr_due=ago(100 - n)) for n in range(1, 26)]
+    f.single = {n: 403 if n % 2 else 404 for n in range(1, 21)}
+    await f.start()
+    try:
+        p = plugin()
+        one = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+        two = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+        limited = plugin()
+        f.single, f.looked_up = {3: 429}, []
+        three = await poll(limited, f, queues=QUEUES, sla=True, first_response=True)
+    finally:
+        await f.stop()
+    # tickets the agent may not open are no credential error and do not keep the others from being read
+    assert one.facts["sla_breached"] == 0 and two.facts["sla_breached"] == 5
+    assert len([i for i in one.items if i.key.startswith("ticket/")]) == 25
+    assert f.looked_up == [1, 2, 3] and three.facts["sla_breached"] == 2 and "rate_limited" not in three.facts

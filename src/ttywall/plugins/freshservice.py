@@ -1,6 +1,6 @@
 """freshservice plugin: Freshservice or Freshdesk tickets by filter query (docs/plugins/freshservice.md). Read-only: a
-closed allow-list of ``GET``
-requests (the two ticket filters and, for the first-response time, one ticket), checked before every request."""
+closed allow-list of ``GET`` requests (the two ticket filters and, for the first-response time, one ticket), checked
+before every request."""
 
 from __future__ import annotations
 
@@ -110,7 +110,8 @@ class FreshservicePlugin(Plugin):
         self._history: dict[str, list[int]] = {}
         self._backoff = T.Backoff("Freshworks")
         self._answered: set[str] = set()  # tickets with a first response: never read again (memory only)
-        self._asked: dict[str, float] = {}  # unanswered ticket -> when last read
+        self._waiting: set[str] = set()  # tickets last seen without a first response
+        self._asked: dict[str, float] = {}  # ticket not known as answered -> when last asked for
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
@@ -152,11 +153,14 @@ class FreshservicePlugin(Plugin):
                    "Authorization": "Basic " + base64.b64encode(f"{token}:X".encode()).decode()}
         base = str(ctx.config.get("url") or "").rstrip("/")
         async with ctx.http().get(f"{base}{path}", params=params, headers=headers) as r:
+            single = path[-1].isdigit()  # one ticket: gone or not visible to this agent is not a wrong API key
+            if single and r.status in (403, 404):
+                return r.status, None
             if r.status in (401, 403):
                 raise AuthError(f"the helpdesk rejected the credentials (HTTP {r.status})")
             if r.status == 429:
                 self._backoff.hit(r.headers.get("retry-after"), self.now())
-            if r.status == 400 or (r.status == 404 and path[-1].isdigit()):
+            if r.status == 400:
                 return r.status, None
             if r.status != 200:
                 raise ConnectionError(f"the helpdesk answered HTTP {r.status}")
@@ -229,14 +233,20 @@ class FreshservicePlugin(Plugin):
     async def _first_responses(self, ctx: Context, due: Mapping[str, float], now: float) -> dict[str, str]:
         """id -> "breached" | "risk" for the tickets of ``due`` (id -> fr_due_by, at stake) that nobody answered. The
         filter does not say so, so each is read once per poll until it is answered; over ``MAX_LOOKUPS`` the longest
-        unread go first and the others keep what was last seen (never read: not judged)."""
-        for gone in [k for k in self._asked if k not in due]:
-            del self._asked[gone]
+        unread go first and the others keep what was last seen (never read: not judged). A rate limit hit here ends the
+        reading, not the poll: the tickets themselves are already known."""
+        self._asked = {k: t for k, t in self._asked.items() if k in due}
+        self._waiting &= set(due)
         self._answered &= set(due)
         open_ = [k for k in due if k not in self._answered]
         for number in sorted(open_, key=lambda k: (self._asked.get(k, 0.0), due[k]))[:MAX_LOOKUPS]:
-            status, body = await self._get(ctx, TICKET_PATH.format(number), {"include": "stats"})
+            try:
+                status, body = await self._get(ctx, TICKET_PATH.format(number), {"include": "stats"})
+            except T.RateLimited:
+                break
+            self._asked[number] = now  # whatever the answer: an unreadable ticket must not keep the others waiting
             if status != 200:
+                self._waiting.discard(number)
                 continue
             ticket = body.get("ticket", body) if isinstance(body, dict) else None  # Freshservice wraps it
             if not isinstance(ticket, dict):
@@ -247,11 +257,12 @@ class FreshservicePlugin(Plugin):
                 continue  # unknown is not "unanswered"
             if stats["first_responded_at"]:
                 self._answered.add(number)
+                self._waiting.discard(number)
                 self._asked.pop(number, None)
             else:
-                self._asked[number] = now
+                self._waiting.add(number)
         within = T.sla_within(ctx.config)
-        return {k: T.due_state(due[k], now, within) for k in self._asked}
+        return {k: T.due_state(due[k], now, within) for k in self._waiting}
 
     async def _collect(self, ctx: Context, now: float) -> Snapshot:
         o = self._options(ctx)

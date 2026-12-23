@@ -66,7 +66,8 @@ unassigned.
 With `sla: true` a ticket's `escalation_at` (the next deadline of its Zammad SLA) is judged: passed is breached, within
 `sla_warn_within` (1h) is at risk; either flashes even when the ticket has an owner. A ticket without an
 `escalation_at` (no SLA applies) and a ticket in the state `pending reminder`, `pending close`, `closed` or `merged` is
-not judged. Only the listed tickets are judged (`max`, oldest first). With `sla`, the facts `sla_breached` and `sla_risk` count the listed tickets.
+not judged. Only the listed tickets are judged (`max`, oldest first). With `sla`, the facts `sla_breached` and `sla_risk`
+count the listed tickets.
 
 ## Privacy
 
