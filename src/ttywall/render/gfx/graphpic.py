@@ -84,6 +84,24 @@ class GraphData:
     colours: dict[str, RGB] = field(default_factory=dict)
 
 
+def typical_step(pts: Pts) -> float:
+    """The usual time between two points of a series (the lower median)."""
+    gaps = sorted(b[0] - a[0] for a, b in zip(pts, pts[1:]))
+    return gaps[(len(gaps) - 1) // 2] if gaps else 0.0
+
+
+def segments(pts: Pts) -> list[list[tuple[float, float]]]:
+    """A series cut where points are missing (more than 1.5 usual steps apart): nothing is drawn across a gap."""
+    step = typical_step(pts)
+    out: list[list[tuple[float, float]]] = []
+    for p in pts:
+        if out and (step <= 0 or p[0] - out[-1][-1][0] <= 1.5 * step):
+            out[-1].append(p)
+        else:
+            out.append([p])
+    return out
+
+
 def _font(size: float, bold: bool = False):  # noqa: ANN202
     return scene.font(max(7, round(size)), bold)
 
@@ -243,9 +261,13 @@ def _main(img: Image.Image, dr: ImageDraw.ImageDraw, k: float, box: tuple[int, i
     def poly(pts: Pts, Y, colour: RGB, alpha: int) -> None:  # noqa: ANN001
         if len(pts) < 2:
             return
-        xy = [((X(t) - lx0) * S, (Y(v) - ly0) * S) for t, v in pts]
-        ld.polygon([(xy[0][0], (axis - ly0) * S)] + xy + [(xy[-1][0], (axis - ly0) * S)], fill=colour + (alpha,))
-        ld.line(xy, fill=colour + (255,), width=max(2, round(3 * k * S)), joint="curve")
+        for part in segments(pts):
+            if len(part) == 1:          # a point between two gaps: a short stub
+                (t, v), q = part[0], typical_step(pts) / 4
+                part = [(max(t0, t - q), v), (min(t1, t + q), v)]
+            xy = [((X(t) - lx0) * S, (Y(v) - ly0) * S) for t, v in part]
+            ld.polygon([(xy[0][0], (axis - ly0) * S)] + xy + [(xy[-1][0], (axis - ly0) * S)], fill=colour + (alpha,))
+            ld.line(xy, fill=colour + (255,), width=max(2, round(3 * k * S)), joint="curve")
 
     poly(d.down_peak, Yd, c_down, 40)
     poly(d.down, Yd, c_down, 120)
@@ -257,7 +279,7 @@ def _main(img: Image.Image, dr: ImageDraw.ImageDraw, k: float, box: tuple[int, i
     img.paste(layer, (lx0, ly0), layer)
     dr = ImageDraw.Draw(img)
     dr.line((px0, axis, px1, axis), fill=AXIS, width=max(1, round(2 * k)))
-    dr.text((px1 - 10 * k, top + 6 * k), "▲ download  (bright = avg, faint = 5-min peak)", font=fl, fill=c_down, anchor="ra")
+    dr.text((px1 - 10 * k, top + 6 * k), f"▲ download  (bright = avg, faint = {max(1, round(d.step / 60))}-min peak)", font=fl, fill=c_down, anchor="ra")
     dr.text((px1 - 10 * k, bot - 30 * k), "▼ upload", font=fl, fill=c_up, anchor="ra")
 
 
@@ -280,8 +302,10 @@ def _strip(dr: ImageDraw.ImageDraw, k: float, box: tuple[int, int, int, int], pl
     def X(t: float) -> float:
         return px0 + (t - t0) / (t1 - t0) * (px1 - px0)
 
-    pts = [(X(t), ly1 - 14 * k - (v / lmax) * (ly1 - ly0 - 40 * k)) for t, v in ping]
-    dr.line(pts, fill=c_lat, width=max(1, round(3 * k)), joint="curve")
+    for part in segments(ping):
+        pts = [(X(t), ly1 - 14 * k - (v / lmax) * (ly1 - ly0 - 40 * k)) for t, v in part]
+        if len(pts) > 1:
+            dr.line(pts, fill=c_lat, width=max(1, round(3 * k)), joint="curve")
     for t, lo in d.loss:
         if lo >= LOSS_MIN:
             dr.line((X(t), ly1 - 30 * k, X(t), ly1 - 8 * k), fill=c_loss, width=max(1, round(3 * k)))

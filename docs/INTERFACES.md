@@ -1613,7 +1613,8 @@ The page editor shows these options as a form when a `note` box is selected (#20
 
 `core/state.py`: `Series(name, unit, points)` (points `(epoch s, value)`, sorted, finite, newest `MAX_SERIES_POINTS` = 2000 kept),
 `Snapshot.series` (at most `MAX_SERIES` = 32; `partial` merges by name, else replaces), `Store._series`, `SourceView.series`
-(read-only mapping). In memory only: not in the runtime state, backups or MQTT. `render/graphwidget.py` `GraphWidget` is a core
+(read-only mapping). In memory only: not in the runtime state, backups or MQTT. A gap is missing points: the widget draws
+nothing across two points more than 1.5 usual steps of that series apart (`graphpic.segments`). `render/graphwidget.py` `GraphWidget` is a core
 widget a plugin lists in `widgets` (`unifi`, `selftest` do); its options are `OPTIONS_SCHEMA` (checked by `core/pageoptions.py`
 like any plugin widget). It is a `PixelBox`: `pixel_state` is a token of the series' lengths/last points, the minute, the
 zone, the options and `PixelEnv.colours`, so a quiet page redraws nothing and a minute tick redraws once;
@@ -1624,6 +1625,9 @@ mirrored graph from `PixelCanvas`, a time axis under it from 8 graph rows, a lat
 `unifi` (classic API, option `wan_history`, default on) publishes `wan.rx`, `wan.rx_max`, `wan.tx`, `wan.tx_max` (bit/s),
 `wan.latency`, `wan.latency_max` (ms) and `wan.loss` (%) from `GET <base>/v2/api/site/<site>/aggregated-dashboard?historySeconds=86400`
 every 5 minutes; a failing or forbidden history never fails the source.
+`snmp` and `mikrotik` (options `graphs` = `name=pattern` lines, `graph_step` 60-900 s, `sample_interval` 5-300 s) sample
+octet counters themselves (`plugins/_rates.py`): series `<name>.rx`, `<name>.tx` (average per step) and `<name>.rx_max`,
+`<name>.tx_max`. With `sample_interval` the source publishes partial snapshots holding only series between its polls.
 `promql` (option `graphs`, `GET /api/v1/query_range`) and `influxdb` (InfluxQL, Flux, SQL) publish one series per
 configured `name | options | query` line (`plugins/_series.py`: at most 16 lines; name `a` or `a.b`; the newest value is the fact
 `<name>`). `influxdb` passes every query through `plugins/_influxguard.py` (reads only) in `check_config` and again before

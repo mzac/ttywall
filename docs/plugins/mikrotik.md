@@ -42,6 +42,9 @@ server's address (`/user set ttywall address=192.0.2.10/32`).
 | `severity.interface_flapping` | `ok` / `info` / `warn` / `crit` | `"warn"` | **interface flapping.** |
 | `severity.bgp_down` | `ok` / `info` / `warn` / `crit` | `"crit"` | **bgp down.** |
 | `severity.ospf_down` | `ok` / `info` / `warn` / `crit` | `"warn"` | **ospf down.** |
+| `graphs` | list of text |  | **Traffic graphs.** Interfaces to keep a traffic history of for the graph box, one name=pattern per line (wan=ether1). The first matching interface is used; wan is what the graph box shows without options |
+| `graph_step` | integer | `60` | **Graph resolution.** Seconds one point of the graph averages; 2000 points are kept (s) *Advanced.* |
+| `sample_interval` | integer |  | **Sampling interval.** Read the counters of the graphed interfaces this often, between polls (at least 5 s). Empty: once per poll (s) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -92,11 +95,26 @@ Notes:
 | `routing` | BGP sessions and OSPF neighbours, worst first. Option `max` |
 | `bgp` | BGP sessions only, down first: state, peer address and AS, then how many are established. Option `max` |
 | `problems` | The problems of this source |
+| `graph` | Traffic of the interfaces named in `graphs`, download above and upload below ([Graphs](../graph.md)) |
+
+## Traffic graphs
+
+`graphs` keeps a traffic history of chosen interfaces for the core `graph` box, at most 8 lines of `name=pattern` (the
+first enabled interface whose name matches):
+
+```yaml
+graphs: ["wan=ether1"]     # series wan.rx, wan.tx, wan.rx_max, wan.tx_max in bit/s
+sample_interval: 10        # optional, at least 5 s; empty: once per poll
+```
+
+Put `{widget: router1.graph, at: [0, 0, 12, 12], options: {strip: false}}` on a page. Details and gaps:
+[Graphs](../graph.md).
 
 ## Request rate
 
 Up to six `GET` requests per poll (default every 30 seconds): resource, health, interface, and the BGP, OSPF and DHCP
 lease tables unless switched off.
+With `graphs` and `sample_interval`, one more `GET /rest/interface` (four columns) every that many seconds.
 
 ## Facts
 

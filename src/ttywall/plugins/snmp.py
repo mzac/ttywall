@@ -13,10 +13,12 @@ import re
 import shlex
 import time
 from collections import deque
+from dataclasses import replace
 from typing import Any, Callable, Mapping, Sequence
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SizeHints, SourceView
-from ttywall.plugin_api import TermProfile
+from ttywall.plugin_api import GraphWidget, TermProfile
+import ttywall.plugins._rates as R
 import ttywall.plugins._snmp as S
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, SEV_WORD, V_SPARK, Cell, draw_big,
                                      draw_table, fmt_age, fmt_num, notice, parse_options, plan_columns, spark,
@@ -236,6 +238,7 @@ class SnmpPlugin(Plugin):
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
                          "x-ttywall": {"order": 26, "advanced": True}},
+            **R.schema(27),
         },
     }
 
@@ -259,7 +262,9 @@ class SnmpPlugin(Plugin):
             return (["profiles"], "unknown-profile")
         if not (profiles or options.get("oids")):
             return (["profiles"], "nothing-to-read")
-        return None
+        if options.get("graphs") and "if_mib" not in (profiles or []):
+            return (["graphs"], "needs-if_mib")
+        return R.check_graphs(options)
 
     def __init__(self, now: Callable[[], float] = time.time, client_factory: Callable[..., S.SnmpClient] = S.SnmpClient) -> None:
         self._now = now
@@ -267,6 +272,60 @@ class SnmpPlugin(Plugin):
         self._ctr: dict[str, tuple[float, int, int]] = {}      # counter key -> (time, value, bits)
         self._hist: dict[str, deque[float]] = {}
         self._static: tuple[float, dict[str, dict[S.Oid, Any]]] | None = None
+        self._graphs: R.RateGraphs | None = None
+        self._graph_if: dict[str, tuple[S.Oid, float | None]] = {}   # graph name -> (ifIndex, speed in bit/s)
+        self._boot: int | None = None                                # last sysUpTime, to see a reboot
+
+    # ---- traffic graphs
+
+    def _rate_graphs(self, ctx: Context) -> R.RateGraphs:
+        if self._graphs is None:
+            self._graphs = R.RateGraphs(ctx.config.get("graphs"), int(ctx.config.get("graph_step", R.DEFAULT_STEP)))
+        return self._graphs
+
+    def _graph_reset(self) -> None:
+        if self._graphs is not None:
+            self._graphs.reset()
+
+    async def _graph_read(self, ctx: Context, cl: S.SnmpClient) -> None:
+        """One reading of the graphed interfaces' octet counters (GET): 64-bit, else 32-bit."""
+        graphs = self._rate_graphs(ctx)
+        if not self._graph_if:
+            return
+        oids = [SYSTEM["uptime"]]
+        for idx, _speed in self._graph_if.values():
+            oids += [base + idx for base in (IF_HC_IN, IF_HC_OUT, IF_IN, IF_OUT)]
+        got = await cl.get(oids)
+        now = self._now()
+        up = got.get(SYSTEM["uptime"])
+        if isinstance(up, int):
+            if self._boot is not None and up < self._boot:
+                graphs.reset()                      # the agent restarted: its counters did too
+            self._boot = int(up)
+        period = float(ctx.config.get("sample_interval") or ctx.interval)
+        for name, (idx, speed) in self._graph_if.items():
+            for direction, high, low in (("rx", IF_HC_IN, IF_IN), ("tx", IF_HC_OUT, IF_OUT)):
+                wide = got.get(high + idx)
+                value = wide if isinstance(wide, int) else got.get(low + idx)
+                graphs.add(name, direction, now, value if isinstance(value, int) else None, R.max_gap(period),
+                           wrap_bits=None if isinstance(wide, int) else 32, speed_bps=speed)
+
+    async def _sample(self, ctx: Context) -> Snapshot | None:
+        if not self._graph_if:
+            return None
+        cl = self._client(ctx)
+        try:
+            await self._graph_read(ctx, cl)
+        except S.SnmpAuthError as e:
+            raise AuthError(f"the device rejected the SNMP credentials: {e}") from None
+        finally:
+            cl.close()
+        series = self._rate_graphs(ctx).series()
+        return Snapshot(partial=True, series=series) if series else None
+
+    async def run(self, ctx: Context) -> None:
+        every = ctx.config.get("sample_interval") if ctx.config.get("graphs") else None
+        await R.sample_loop(self, ctx, float(every) if every else None, self._sample, self._graph_reset)
 
     # ---- client
 
@@ -293,7 +352,11 @@ class SnmpPlugin(Plugin):
         customs = [parse_custom(str(x), n) for n, x in enumerate(ctx.config.get("oids") or [], 1)]
         cl = self._client(ctx)
         try:
-            return await self._poll(ctx, cl, customs)
+            snap = await self._poll(ctx, cl, customs)
+            if ctx.config.get("graphs"):
+                await self._graph_read(ctx, cl)
+                snap = replace(snap, series=self._rate_graphs(ctx).series())
+            return snap
         except S.SnmpAuthError as e:
             raise AuthError(f"the device rejected the SNMP credentials: {e}") from None
         except S.SnmpError as e:
@@ -405,6 +468,14 @@ class SnmpPlugin(Plugin):
                 continue
             pick.append(idx)
         pick = pick[:200]
+        candidates = [(idx, tuple(text(st[k].get(idx)) for k in ("name", "descr", "alias"))) for idx in sorted(oper)]
+        self._graph_if = {}
+        for name, pattern in R.parse_graphs(cfg.get("graphs")):
+            idx = R.first_match(pattern, candidates)
+            if idx is not None:
+                high = st["high"].get(idx)
+                speed = float(high) * 1e6 if isinstance(high, int) and high else float(st["speed"].get(idx) or 0)
+                self._graph_if[name] = (idx, speed or None)
         hc_in = by_index(await cl.walk(IF_HC_IN), IF_HC_IN)
         hc_out = by_index(await cl.walk(IF_HC_OUT), IF_HC_OUT)
         # 32-bit counters only when some shown interface has no 64-bit one (old agents, some virtual interfaces)
@@ -765,7 +836,7 @@ class ValueWidget:
         canvas.text_ellipsis(0, 1, val, canvas.w, fg, bold=True)
 
 
-SnmpPlugin.widgets = {"interfaces": InterfacesWidget, "table": TableWidget, "value": ValueWidget}
+SnmpPlugin.widgets = {"interfaces": InterfacesWidget, "table": TableWidget, "value": ValueWidget, "graph": GraphWidget}
 InterfacesWidget.size_hints = SizeHints((32, 8), (70, 16), None, "both")
 TableWidget.size_hints = SizeHints((30, 4), (50, 10), None, "both")
 ValueWidget.size_hints = SizeHints((14, 3), (24, 8), (40, 12), "both")

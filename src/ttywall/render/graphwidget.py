@@ -97,8 +97,7 @@ class GraphWidget:
             setattr(d, p, tuple(x for x in pts if x[0] >= lo))
         main = d.down or d.up
         if len(main) >= 2:
-            gaps = sorted(b[0] - a[0] for a, b in zip(main, main[1:]))
-            d.step = gaps[len(gaps) // 2] or 300.0
+            d.step = G.typical_step(main) or 300.0
         hrs = self.hours
         span = f"{hrs:g} h"
         ip = self._ips(view)
@@ -267,11 +266,12 @@ class GraphWidget:
             """The series value at each pixel column (the nearest point at or before it)."""
             out = [0.0] * pw
             j = 0
+            reach = 1.5 * G.typical_step(sr) if len(sr) > 1 else span    # further away is a gap
             for cx in range(pw):
                 t = t0 + span * cx / max(1, pw - 1)
                 while j + 1 < len(sr) and sr[j + 1][0] <= t:
                     j += 1
-                out[cx] = sr[j][1] if sr else 0.0
+                out[cx] = sr[j][1] if sr and -reach <= t - sr[j][0] <= reach else 0.0
             return out
 
         for sr, peak, c, up in ((d.down, d.down_peak, W.C_CYAN, False), (d.up, d.up_peak, W.C_AMBER, True)):
