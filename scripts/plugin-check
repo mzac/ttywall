@@ -326,7 +326,7 @@ def gen_signatures() -> str:
             if m.__qualname__.split(".")[0] != cls.__name__:
                 continue
             out.append(f"    {'async ' if inspect.iscoroutinefunction(m) or inspect.isasyncgenfunction(m) else ''}def {n}{inspect.signature(m)}")
-        attrs = [a for a in ("api", "name", "title", "category", "summary", "keywords", "config_schema", "secrets", "default_interval", "widgets")
+        attrs = [a for a in ("api", "name", "title", "category", "summary", "keywords", "page_scenes", "config_schema", "secrets", "default_interval", "widgets")
                  if cls is api.Plugin and hasattr(cls, a)]
         for a in attrs:
             out.append(f"    {a} = {getattr(cls, a)!r}")

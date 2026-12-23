@@ -3,16 +3,25 @@
 // (#756) and is a drop-down on a phone. A group without a type does not show.
 //
 //   TTYSourcePicker.open({types, refused, counts, onPick(type)})
-//     types    [{type, title, category, category_label, category_heading, category_order, summary, keywords, requires: [{name, present, when: {field, pattern}|null}], external}]   (GET /api/v1/plugin-types)
+//     types    [{type, title, category, category_label, category_heading, category_order, summary, keywords, requires: [{name, present, when: {field, pattern}|null}], external,
+//                page_scenes: [{scene, name, text}]}]   (GET /api/v1/plugin-types)
 //     refused  {type: reason}   types that could not be loaded: shown greyed, not pickable
 //     counts   {type: n}        instances already configured
 //   The search box has the focus on open and matches title, type, category, summary and keywords (every word must
 //   match). Enter picks the first match; Down moves from the search box into the tiles, arrows move between them,
 //   Enter or Space picks. Recently used types come first (localStorage `ttywall.recentSources`, per browser).
+//   A type with full-screen graphics pages (#796) has a badge and a card with an example picture of each page
+//   (static/preview-<scene>.webp, loaded only when shown): on hover and on keyboard focus after a short delay, and on
+//   touch screens with a "Preview" button on the tile. The card stays while the pointer is on it and Esc closes it
+//   (WCAG 1.4.13). TTYSourcePicker.preview(page_scenes) is the same content for the source form.
 //   Text goes through textContent only.
 (function () {
   'use strict';
   var RECENT_KEY = 'ttywall.recentSources', RECENT_MAX = 6;
+  var SHOW_MS = 400, HIDE_MS = 250, GAP = 6, EDGE = 8;
+  // the version of the static files; the picture URLs are relative to the page like the others (ingress path)
+  var ASSET = document.currentScript ? (document.currentScript.getAttribute('src').split('?')[1] || '') : '';
+  var NOTE = 'Graphics are an option per display; text displays show the text version.';
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -29,6 +38,130 @@
     catch (e) { /* storage blocked: no recent list */ }
   }
 
+  // the pictures of a type's full-screen pages, each with the page name and one line, and the note
+  function preview(scenes) {
+    var box = el('div', 'sp-prev');
+    scenes.forEach(function (s) {
+      var f = el('figure'), img = el('img');
+      img.width = 480; img.height = 270; img.alt = 'Example of the ' + s.name + ' page';
+      img.src = 'static/preview-' + encodeURIComponent(s.scene) + '.webp' + (ASSET ? '?' + ASSET : '');
+      var cap = el('figcaption'); cap.appendChild(el('strong', null, s.name)); cap.appendChild(document.createTextNode(' - ' + s.text));
+      f.appendChild(img); f.appendChild(cap); box.appendChild(f);
+    });
+    box.appendChild(el('p', 'sp-prevnote dim', NOTE));
+    return box;
+  }
+  function screenIcon() {
+    var NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 14'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    svg.setAttribute('class', 'sp-screen');
+    var path = document.createElementNS(NS, 'path'); path.setAttribute('d', 'M1 1h14v9H1z M8 10v3 M4 13h8');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  // the one card of a picker: how = 'hover' | 'focus' | 'button'
+  function cards() {
+    var host = null, card = null, cur = null, showT = 0, hideT = 0;
+    function cancel() { clearTimeout(showT); clearTimeout(hideT); showT = hideT = 0; }
+    function hide() {
+      cancel();
+      if (!card) return;
+      card.remove(); card = null;
+      cur.tile.removeAttribute('aria-describedby');
+      if (cur.button) cur.button.setAttribute('aria-expanded', 'false');
+      cur = null;
+    }
+    function place() {
+      var r = cur.tile.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+      var w = card.offsetWidth, h = card.offsetHeight, x, y;
+      function clamp(v, max) { return Math.max(EDGE, Math.min(v, max - EDGE)); }
+      if (r.right + GAP + w <= vw - EDGE) { x = r.right + GAP; y = clamp(r.top, vh - h); }
+      else if (r.left - GAP - w >= EDGE) { x = r.left - GAP - w; y = clamp(r.top, vh - h); }
+      else {  // below or above, whichever has the room
+        x = clamp(r.left, vw - w);
+        y = clamp(r.bottom + GAP + h <= vh - EDGE || r.top < vh - r.bottom ? r.bottom + GAP : r.top - GAP - h, vh - h);
+      }
+      card.style.left = x + 'px'; card.style.top = y + 'px';
+    }
+    function show(what) {
+      hide();
+      if (!what.tile.isConnected || !host || !host.isConnected) return;
+      cur = what;
+      card = el('div', 'sp-card' + (what.scenes.length > 1 ? ' sp-card-multi' : ''));
+      card.id = 'sp-card';
+      card.setAttribute('role', what.how === 'button' ? 'group' : 'tooltip');
+      card.setAttribute('aria-label', 'Full-screen page of ' + what.title);
+      var close = null;
+      if (what.how === 'button') {
+        close = el('button', 'sp-card-close', 'Close preview'); close.type = 'button';
+        close.addEventListener('click', function () { var b = cur.button; hide(); b.focus(); });
+        card.appendChild(close);
+      }
+      card.appendChild(preview(what.scenes));
+      card.addEventListener('pointerenter', function () { clearTimeout(hideT); });
+      card.addEventListener('pointerleave', function (ev) { if (ev.pointerType !== 'touch') leave(what.tile); });
+      host.appendChild(card);
+      place();
+      what.tile.setAttribute('aria-describedby', card.id);
+      if (what.button) what.button.setAttribute('aria-expanded', 'true');
+      if (close) close.focus();
+    }
+    function later(what) {
+      clearTimeout(hideT);
+      if (cur && cur.tile === what.tile) return;
+      clearTimeout(showT);
+      showT = setTimeout(function () { show(what); }, SHOW_MS);
+    }
+    function leave(tile) {
+      clearTimeout(showT);
+      if (!cur || cur.tile !== tile || cur.how === 'button') return;
+      clearTimeout(hideT);
+      hideT = setTimeout(hide, HIDE_MS);
+    }
+    function key(ev) {  // Esc closes the card only, not the dialog (the window hears it before modal.js)
+      if (ev.key !== 'Escape') return;
+      if (!card) { cancel(); return; }
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      var b = cur.how === 'button' ? cur.button : null;
+      hide();
+      if (b) b.focus();
+    }
+    function press(ev) { if (card && !card.contains(ev.target) && ev.target !== cur.button) hide(); }
+    function scrolled(ev) {  // the card follows its tile and goes when the tile leaves the screen
+      if (!card || card.contains(ev.target)) return;
+      var r = cur.tile.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) hide(); else place();
+    }
+    window.addEventListener('keydown', key, true);
+    document.addEventListener('pointerdown', press, true);
+    window.addEventListener('scroll', scrolled, true);
+    window.addEventListener('resize', hide);
+    return {
+      attach: function (node) { host = node; },
+      hide: hide,
+      // a tile with scenes and its Preview button
+      bind: function (cell, tile, button, title, scenes) {
+        function what(how) { return { tile: tile, button: button, title: title, scenes: scenes, how: how }; }
+        cell.addEventListener('pointerenter', function (ev) { if (ev.pointerType !== 'touch') later(what('hover')); });
+        cell.addEventListener('pointerleave', function (ev) { if (ev.pointerType !== 'touch') leave(tile); });
+        tile.addEventListener('focus', function () { if (tile.matches(':focus-visible')) later(what('focus')); });
+        tile.addEventListener('blur', function () { leave(tile); });
+        button.addEventListener('click', function () {
+          if (cur && cur.button === button && cur.how === 'button') hide(); else show(what('button'));
+        });
+      },
+      destroy: function () {
+        hide();
+        window.removeEventListener('keydown', key, true);
+        document.removeEventListener('pointerdown', press, true);
+        window.removeEventListener('scroll', scrolled, true);
+        window.removeEventListener('resize', hide);
+      },
+    };
+  }
+
   function open(o) {
     var M = window.TTYModal;
     var counts = o.counts || {}, refused = o.refused || {};
@@ -36,10 +169,12 @@
       return { type: t.type, title: t.title || t.type, cat: t.category || 'generic', catLabel: t.category_label || 'Generic',
                heading: t.category_heading || '', rank: t.category_order == null ? 998 : t.category_order,
                summary: t.summary || '', requires: t.requires || [], external: !!t.external, off: null,
-               hay: [t.title, t.type, t.category_label, t.category, t.summary].concat(t.keywords || []).join(' ').toLowerCase() };
+               scenes: t.page_scenes || [],
+               hay: [t.title, t.type, t.category_label, t.category, t.summary].concat(t.keywords || [],
+                     (t.page_scenes || []).length ? ['graphics full screen full-screen page'].concat(t.page_scenes.map(function (s) { return s.name; })) : []).join(' ').toLowerCase() };
     });
     Object.keys(refused).forEach(function (n) {
-      items.push({ type: n, title: n, cat: 'unavailable', catLabel: 'Unavailable', heading: '', rank: 999, summary: '', external: false, requires: [], off: String(refused[n]),
+      items.push({ type: n, title: n, cat: 'unavailable', catLabel: 'Unavailable', heading: '', rank: 999, summary: '', external: false, requires: [], scenes: [], off: String(refused[n]),
                    hay: (n + ' unavailable ' + refused[n]).toLowerCase() });
     });
     items.sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : a.title.toLowerCase() > b.title.toLowerCase() ? 1 : 0; });
@@ -59,10 +194,14 @@
     var list = el('div', 'sp-list'); list.id = 'sp-list';
     var status = el('p', 'note sp-status'); status.setAttribute('role', 'status');
     var sel = el('select', 'sp-catsel'); sel.setAttribute('aria-label', 'Categories'); sel.setAttribute('aria-controls', 'sp-list');
+    var only = el('input'); only.type = 'checkbox'; only.setAttribute('data-nodirty', '');
+    var onlyLabel = el('label', 'sp-only'); onlyLabel.appendChild(only); onlyLabel.appendChild(document.createTextNode(' With full-screen page'));
+    var bar = el('div', 'sp-bar'); bar.appendChild(q); bar.appendChild(onlyLabel);
+    var card = cards();
     var side = el('div', 'sp-side'); side.appendChild(nav); side.appendChild(sel);
     var main = el('div', 'sp-main'); main.appendChild(list);
     var body = el('div', 'sp');
-    body.appendChild(q); body.appendChild(el('div', 'sp-cols')); body.lastChild.appendChild(side); body.lastChild.appendChild(main); body.appendChild(status);
+    body.appendChild(bar); body.appendChild(el('div', 'sp-cols')); body.lastChild.appendChild(side); body.lastChild.appendChild(main); body.appendChild(status);
 
     var m = null;
     function pick(i) {
@@ -75,6 +214,7 @@
       var words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       return items.filter(function (i) {
         if (cat && i.cat !== cat) return false;
+        if (only.checked && !i.scenes.length) return false;
         return words.every(function (w) { return i.hay.indexOf(w) >= 0; });
       });
     }
@@ -94,6 +234,10 @@
       b.appendChild(el('span', 'sp-type dim', i.type));
       if (i.summary) b.appendChild(el('span', 'sp-sum', i.summary));
       var badges = el('span', 'sp-badges');
+      if (i.scenes.length) {
+        var pb = el('span', 'sp-badge sp-badge-page'); pb.appendChild(screenIcon()); pb.appendChild(document.createTextNode('Full-screen page'));
+        badges.appendChild(pb);
+      }
       if (i.off) badges.appendChild(el('span', 'sp-badge sp-badge-off', 'unavailable: ' + i.off));
       if (counts[i.type]) badges.appendChild(el('span', 'sp-badge', 'added: ' + counts[i.type]));
       i.requires.forEach(function (r) {
@@ -105,7 +249,14 @@
       if (i.external) badges.appendChild(el('span', 'sp-badge', 'external plugin'));
       if (badges.childNodes.length) b.appendChild(badges);
       b.addEventListener('click', function () { pick(i); });
-      return b;
+      var cell = el('div', 'sp-cell'); cell.appendChild(b);
+      if (i.scenes.length) {
+        var pv = el('button', 'sp-preview', 'Preview'); pv.type = 'button';
+        pv.setAttribute('aria-label', 'Preview the full-screen page of ' + i.title); pv.setAttribute('aria-expanded', 'false');
+        cell.classList.add('sp-has-preview'); cell.appendChild(pv);
+        card.bind(cell, b, pv, i.title, i.scenes);
+      }
+      return cell;
     }
     function group(title, rows) {
       var g = el('section', 'sp-group'); g.appendChild(el('h3', null, title));
@@ -120,9 +271,10 @@
         var best = {}; vis.forEach(function (i) { if (best[i.cat] == null) best[i.cat] = sc[i.type]; });
         order = catOrder.slice().sort(function (a, b) { return (best[a] == null ? 9 : best[a]) - (best[b] == null ? 9 : best[b]); });
       } else order = catOrder;
+      card.hide();
       list.textContent = '';
       if (!searching && !cat) {
-        var rec = recent().map(function (t) { return byType[t]; }).filter(function (i) { return i && !i.off; });
+        var rec = recent().map(function (t) { return byType[t]; }).filter(function (i) { return i && !i.off && (!only.checked || i.scenes.length); });
         if (rec.length) group('Recently used', rec);
       }
       order.forEach(function (c) {
@@ -162,6 +314,7 @@
     function tiles() { return Array.prototype.slice.call(list.querySelectorAll('.sp-tile')); }
     function enabledFirst() { var t = tiles().filter(function (b) { return b.getAttribute('aria-disabled') !== 'true'; }); return t[0] || null; }
     q.addEventListener('input', render);
+    only.addEventListener('change', render);
     q.addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter') {
         ev.preventDefault(); var f = enabledFirst(); if (f) f.click();
@@ -195,9 +348,10 @@
       ev.preventDefault();
       to.focus();
     });
-    m = M.open({ title: 'Add a source', body: body, wide: true, dirty: function () { return false; }, focus: q, cls: 'sp-modal' });
+    m = M.open({ title: 'Add a source', body: body, wide: true, dirty: function () { return false; }, focus: q, cls: 'sp-modal', onClose: card.destroy });
+    card.attach(m.dlg);
     render();
     return m;
   }
-  window.TTYSourcePicker = { open: open, recent: recent };
+  window.TTYSourcePicker = { open: open, recent: recent, preview: preview };
 })();

@@ -289,6 +289,7 @@ class HomeAssistantPlugin(Plugin):
     name = "homeassistant"
     title = "Home Assistant"
     category = "home"
+    page_scenes = ("cameras", "weather")
     summary = "Entities and problems from Home Assistant."
     keywords = ('hass', 'sensors', 'smart home', 'automation')
     provides = ("weather",)   # from the weather_entity, see docs/weather-contract.md

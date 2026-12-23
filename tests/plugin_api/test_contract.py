@@ -17,7 +17,7 @@ PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "C
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 14)
+    assert api.API_VERSION == (1, 15)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)
@@ -25,6 +25,7 @@ def test_version_and_names():
 
 def test_plugin_attributes_and_methods():
     P = api.Plugin
+    assert P.page_scenes == ()
     assert P.api is None and P.name == "" and P.title == "" and P.default_interval == 30.0
     assert dict(P.secrets) == {} and dict(P.widgets) == {} and dict(P.config_schema) == {"type": "object"}
     sigs = {n: str(inspect.signature(getattr(P, n))) for n in ("run", "collect", "poll", "test")}

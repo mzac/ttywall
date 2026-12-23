@@ -63,6 +63,7 @@ class EnergyPlugin(Plugin):
     name = "energy"
     title = "Energy (solar, battery, grid)"
     category = "energy"
+    page_scenes = ("energy",)
     summary = "Solar, battery and grid power flow from the energy sensors of a Home Assistant source."
     keywords = ("solar", "pv", "battery", "grid", "inverter", "power", "electricity")
     default_interval = 10.0

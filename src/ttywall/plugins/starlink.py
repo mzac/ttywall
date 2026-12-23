@@ -60,6 +60,7 @@ class StarlinkPlugin(Plugin):
     name = "starlink"
     title = "Starlink dish"
     category = "network"
+    page_scenes = ("starlink",)
     summary = "Link state, throughput, latency, obstruction and outages of a Starlink dish."
     keywords = ("satellite", "internet", "dish", "isp")
     default_interval = 30.0

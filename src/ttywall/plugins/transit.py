@@ -102,6 +102,7 @@ class TransitPlugin(Plugin):
     name = "transit"
     title = "Transit departures (GTFS-realtime)"
     category = "transport"
+    page_scenes = ("transit",)
     summary = "Next departures, delays, cancellations and service alerts for your stops (GTFS-realtime)."
     keywords = ("bus", "train", "tram", "metro", "gtfs", "departures", "timetable", "public transport", "delay")
     default_interval = 30.0
