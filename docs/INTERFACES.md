@@ -1827,6 +1827,25 @@ degrees, no coordinate of the observer (all are for the position rounded to 0.1 
   end?, moon_sep}`; `planets`: the same without `type`/`const`/`mag`, plus `rise?`, `set?`;
 - `name`, `tz` (empty: the server's), `hour_format`, `min_altitude`, `bortle?`, `sqm?`.
 
+### 31.2 The sky forecast (`plugins/skycast.py`, #798; user documentation in `docs/plugins/skycast.md`)
+
+GET only, closed host list (`skycast.HOSTS`, no URL option): Open-Meteo forecast and air quality (`_openmeteo.py`
+picks the customer hosts when there is an `api_key`), 7Timer ASTRO, GeoMet `GetFeatureInfo`. The position is rounded
+to two decimals for the providers. Facts of a `skycast` source (the contract for the full-screen page #800):
+
+- `hourly`: lists of 84 entries, `t` (whole UTC hours, epoch seconds) from the mean solar noon before the running
+  night (never after the current hour), `cloud`, `cloud_low`, `cloud_mid`, `cloud_high`, `temp`, `dew`, `margin`,
+  `rh`, `wind`, `gust`, `jet`, `aod`, `ok` (every limit holds: true/false/null), with a seeing provider `seeing_index`
+  and `transparency`, with 7timer `seeing_arcsec` (`[low, high]`, null = open end). Null = nobody said; nothing is
+  derived. Units: `temp_unit`, `wind_unit`; `margin` in degrees of `temp_unit`.
+- `good` (`[{start, end}]`, not cut to darkness: the page combines it with a `sky` source), `limits`, `now` (the
+  current hour of `hourly` at poll time), flat `cloud`/`wind`/`temp`/`dew_margin`/`jet`.
+- `updated` (epoch of the forecast; older than 12 h = old), `seeing_from` (`7timer`, `geomet` or null),
+  `seeing_scale` (`{seeing: [min, max], transparency: [min, max]}`; 7timer 1 is best, geomet 5 is best),
+  `seeing_updated`, `errors`, `attribution`, `credit`, `name`, `tz`, `hour_format`, `nights`.
+- The last forecast is kept in the plugin state (values only, no position) and published once after a restart when
+  Open-Meteo cannot be read, then the source fails.
+
 ## 32. Rename (#230)
 
 Names are the ids, so a rename rewrites every place that names the object. `settings/rename.py`
