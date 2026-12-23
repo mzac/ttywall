@@ -115,7 +115,7 @@ Built and tested:
   The server renders them and streams changed rectangles with a bandwidth cap per display; the client stays one
   stdlib-only file, and every other viewer shows the page's text layout ([gallery](docs/gallery.md),
   [docs](docs/display-device.md)).
-- **Optional screensavers** (a display setting, off by default): digital rain, a starfield, wireframe solids, flying hardware, a bouncing logo, life, pipes, fire, plasma, a maze, an aquarium, fireworks, snow, a flock of boids or a big clock after a quiet time, or on a schedule or
+- **Optional screensavers** (a display setting, off by default): digital rain, a starfield, wireframe solids, flying hardware, a bouncing logo, life, pipes, fire, plasma, a maze, an aquarium, fireworks, snow, a flock of boids, bouncing polylines, Langton's ant, sorting bars, a saver of your own or a big clock after a quiet time, or on a schedule or
   by MQTT; drawn by the server as ordinary text frames at a few frames per second and a byte cap, ended at once by a problem, a
   message or a key; on a display in graphics mode seven of them are drawn in pixels by the display itself ([docs](docs/screensavers.md)).
 - **A game page** (snake, paddle ball and maze chase, [docs](docs/games.md)): `game: {name: snake}` on a page, played from the display's keyboard, drawn as

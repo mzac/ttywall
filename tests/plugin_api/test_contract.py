@@ -12,12 +12,12 @@ import pytest
 
 import ttywall.plugin_api as api
 
-PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "Context", "GraphWidget", "Item", "PixelBox", "PixelCanvas", "PixelEnv", "Plugin", "Series", "Severity",
+PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "Context", "GraphWidget", "Item", "PixelBox", "PixelCanvas", "PixelEnv", "Plugin", "SaverContext", "Screensaver", "Series", "Severity",
                 "SizeHints", "Snapshot", "SourceHealth", "SourceView", "TermProfile", "big_number", "big_size", "fit_scale"]
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 15)
+    assert api.API_VERSION == (1, 16)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)
@@ -35,6 +35,15 @@ def test_plugin_attributes_and_methods():
         "poll": "(self, ctx: 'Context') -> 'Snapshot'",
         "test": "(self, ctx: 'Context') -> 'str'",
     }
+
+
+def test_screensaver_surface():
+    S = api.Screensaver
+    assert S.api == 0 and S.name == "" and S.title == "" and S.heavy is False
+    assert {n: str(inspect.signature(getattr(S, n))) for n in ("start", "step", "draw")} == {
+        "start": "(self, ctx: 'SaverContext') -> 'None'", "step": "(self) -> 'None'",
+        "draw": "(self, canvas: 'Canvas') -> 'None'"}
+    assert [f.name for f in dataclasses.fields(api.SaverContext)] == ["cols", "rows", "glyphs", "ascii", "rng", "density"]
 
 
 def test_context_surface():

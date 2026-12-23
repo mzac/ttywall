@@ -244,7 +244,8 @@ def test_maze_is_solved_then_restarts():
 # The display's byte cap (max_kbytes, default 32) skips frames above it: tests/transport/test_screensaver.py.
 KBPS_CEILING = {"rain": 29, "starfield": 35, "wireframe": 24, "flyby": 4, "bounce": 1, "life": 43, "pipes": 1.5,
                 "fire": 44, "plasma": 40, "maze": 1.5, "aquarium": 4.5, "clock": 0.6,
-                "fireworks": 5, "snow": 7.5, "boids": 4}
+                "fireworks": 5, "snow": 7.5, "boids": 4,
+                "polylines": 31, "ant": 1, "sort": 11}
 
 
 def _kbps(name, glyphs, fps=5):
@@ -273,10 +274,10 @@ def test_bandwidth_is_pinned(name):
 
 
 def test_density_hint_thins_the_busy_savers():
-    for name in ("rain", "starfield", "flyby", "fireworks", "snow", "boids"):
+    for name in ("rain", "starfield", "flyby", "fireworks", "snow", "boids", "ant"):
         full = savers.make(name, 120, 40, LINUX_GLYPHS, seed=1)
         thin = savers.make(name, 120, 40, LINUX_GLYPHS, seed=1, density=0.3)
-        attr = {"rain": "active", "starfield": "stars", "snow": "flakes", "boids": "birds"}.get(name)
+        attr = {"rain": "active", "starfield": "stars", "snow": "flakes", "boids": "birds", "ant": "ants"}.get(name)
         n = lambda s: (s.max_rockets if name == "fireworks" else s.want() if name == "flyby"
                        else sum(getattr(s, attr)) if name == "rain" else len(getattr(s, attr)))
         assert n(thin) < n(full), name
@@ -291,3 +292,42 @@ def test_flyby_terminal_shows_the_display_name_and_nothing_else_unsafe():
     s.draw(g, 1)
     text = "".join(chr(c) for c in g.cp)
     assert s.label in text
+
+
+def test_polylines_stay_on_screen_and_keep_a_trail():
+    s = savers.make("polylines", 80, 23, UNICODE_GLYPHS, seed=1)
+    assert s.h == 46
+    for _ in range(2000):
+        s.step()
+        for corners, old, _colour in s.shapes:
+            assert all(0 <= c[0] <= s.w - 1 and 0 <= c[1] <= s.h - 1 for c in corners)
+            assert len(old) < s.trail
+
+
+def test_ant_follows_langtons_rule_and_starts_again():
+    s = savers.make("ant", 40, 8, LINUX_GLYPHS, seed=1)
+    s.painted, s.ants = {}, [[10, 4, 0, 6]]
+    s.STEPS = 1
+    s.step()  # empty cell: paint it, turn right, walk
+    assert s.painted == {(10, 4): 6} and s.ants[0][:3] == [11, 4, 1]
+    s.painted[(11, 4)] = 2
+    s.step()  # painted: clear it, turn left, walk
+    assert (11, 4) not in s.painted and s.ants[0][:3] == [11, 3, 0]
+    s.age = s.LIMIT - 1
+    s.step()
+    assert s.age == 0 and not s.painted
+
+
+@pytest.mark.parametrize("algorithm", range(4))
+def test_sort_sorts_and_shuffles_again(algorithm):
+    s = savers.make("sort", 240, 66, LINUX_GLYPHS, seed=1)
+    s.algorithm = algorithm
+    s._shuffle()
+    for ticks in range(1, 2000):
+        s.step()
+        if s.hold:
+            break
+    assert s.hold and s.values == sorted(s.values) and ticks < 2 * s.RUN
+    for _ in range(s.HOLD + 1):
+        s.step()
+    assert s.values != sorted(s.values) and s.algorithm == (algorithm + 1) % 4

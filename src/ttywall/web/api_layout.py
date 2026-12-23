@@ -11,6 +11,7 @@ store, as rows of styled text runs plus the theme's 16 colours: what a display o
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Mapping
@@ -32,6 +33,8 @@ from ttywall.web.api_write import _audit, _changed, _fail, grid_runs, guard_lock
 from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX
 from ttywall.web.pending import PENDING, PendingSecrets
+
+log = logging.getLogger("ttywall.web")
 
 OBJ_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 PREVIEW_MIN, PREVIEW_MAX_COLS, PREVIEW_MAX_ROWS = (20, 6), 500, 200
@@ -1016,6 +1019,7 @@ async def font_preview(request: web.Request) -> web.Response:
         "X-Cell": f"{cell[0]}x{cell[1]}", "X-Sample-Grid": f"{FP.SAMPLE_COLS}x{FP.SAMPLE_ROWS}"})
 
 
+SAVER_PREVIEW_SECONDS = 2.0  # at most, for all of them
 SAVER_PREVIEW_TICKS = 60  # ticks run before the picture is drawn, so streams and stars have spread over the area
 
 
@@ -1029,8 +1033,8 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     body = await read_json(request)
     style = body.get("style")
-    if style not in ss.SAVERS:
-        raise ApiError(422, "invalid", "style is one of: " + ", ".join(ss.SAVERS))
+    if style not in ss.available():
+        raise ApiError(422, "invalid", "style is one of: " + ", ".join(ss.available()))
     cols, rows = _size(body, ctx)
     if cols < savers.Saver.min_size[0] or rows < savers.Saver.min_size[1] + 1:
         raise ApiError(422, "invalid", f"a screensaver needs at least {savers.Saver.min_size[0]}x{savers.Saver.min_size[1] + 1}")
@@ -1047,18 +1051,25 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     if body.get("display") is not None:  # the display's byte budget thins the saver there: show it as it will look
         did = str(body["display"])
         density = savers.density_for(ss.settings(ctx.config_getter(), did, ctx.store.display_state(did)).max_kbytes, ss.DEFAULT_KBYTES)
-    saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, density=density, label=str(body.get("display") or ""))
-    for _ in range(SAVER_PREVIEW_TICKS):
-        saver.step()
-    grid = Grid(cols, rows)
-    cfg = ctx.config_getter()
-    from ttywall.render import widgets as W
+    try:  # an external saver is code of the operator's: it may raise or be too slow
+        saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, density=density, label=str(body.get("display") or ""))
+        end = time.monotonic() + SAVER_PREVIEW_SECONDS
+        for _ in range(SAVER_PREVIEW_TICKS):
+            saver.step()
+            if time.monotonic() > end:  # this runs in the server's event loop
+                raise TimeoutError("too slow")
+        grid = Grid(cols, rows)
+        cfg = ctx.config_getter()
+        from ttywall.render import widgets as W
 
-    t = ctx.store.clock()
-    saver.clock_text = W.format_hhmm(t, cfg.timezone, cfg.time_format)
-    saver.date_text = W.format_date(t, cfg.timezone)
-    saver.draw(grid, 1)
-    savers.status_row(grid, 0, 0, f"{W.format_hhmm(t, cfg.timezone, cfg.time_format)}  all clear since {W.format_hhmm(t, cfg.timezone, cfg.time_format)}")
+        t = ctx.store.clock()
+        saver.clock_text = W.format_hhmm(t, cfg.timezone, cfg.time_format)
+        saver.date_text = W.format_date(t, cfg.timezone)
+        saver.draw(grid, 1)
+        savers.status_row(grid, 0, 0, f"{W.format_hhmm(t, cfg.timezone, cfg.time_format)}  all clear since {W.format_hhmm(t, cfg.timezone, cfg.time_format)}")
+    except Exception as e:  # noqa: BLE001
+        log.warning("screensaver preview of %s failed: %s", style, e)
+        raise ApiError(422, "invalid", f"the screensaver {style} failed; see the server log") from None
     grid = T.recolour(grid, theme.remap())
     return web.json_response({"cols": cols, "rows": rows, "lines": grid_runs(grid), "palette": list(theme.palette),
                               "theme": theme.id, "style": style})

@@ -18,6 +18,7 @@ from markupsafe import Markup
 from aiohttp import web
 
 from ttywall import __version__
+from ttywall.core.screensaver import installed as external_savers
 from ttywall.config import builtin_self_wanted, fallback_timezone
 from ttywall.core.keyboard import key_rules
 from ttywall.web.api_config import (builtin_source_doc, page_docs, plugin_type_docs, source_docs, system_doc,
@@ -133,6 +134,7 @@ def make_env() -> jinja2.Environment:
         return f"{v}s"
 
     env.filters["ts"], env.filters["age"] = ts, age
+    env.globals["external_savers"] = external_savers  # #89: saver options beside the built-in ones
     # an identifier sent back to the API as-is (a problem key): HTML-escaped but NOT made visible, else a key
     # holding a control character would no longer match
     env.filters["ident"] = lambda v: Markup.escape(str(v))

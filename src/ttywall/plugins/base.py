@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 15)
+API_VERSION: tuple[int, int] = (1, 16)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -745,6 +745,9 @@ class PluginRegistry:
                 except Exception as e:  # noqa: BLE001
                     log.error("plugin file %s failed to load: %s", f, e)
                     continue
+                from ttywall.render import extsaver  # a file may also hold screensavers (#89)
+
+                extsaver.register_module(mod, self._origin)
                 for obj in vars(mod).values():
                     if (
                         inspect.isclass(obj)
@@ -762,5 +765,8 @@ def load_registry(plugin_dirs: list[str] | tuple[str, ...] = ()) -> PluginRegist
     reg = PluginRegistry()
     reg.load_builtins()
     reg.load_entry_points()
+    from ttywall.render import extsaver
+
+    extsaver.load_entry_points()
     reg.load_dirs(plugin_dirs)
     return reg

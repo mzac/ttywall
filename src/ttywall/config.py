@@ -26,7 +26,7 @@ from ttywall.core.dashboards import FONT_NAME, Dashboard, _bindings, _goto_key, 
 from ttywall.core.keyboard import KeyBinding
 from ttywall.core import walls as _walls
 from ttywall.core.walls import SCHEMA as _WALLS_SCHEMA, Wall
-from ttywall.core.screensaver import SCHEMA as _SCREENSAVER_SCHEMA, STYLES as _SS_STYLES, ScreensaverConfig, parse as parse_screensaver
+from ttywall.core.screensaver import SCHEMA as _SCREENSAVER_SCHEMA, STYLE_SCHEMA as _SS_STYLE, ScreensaverConfig, parse as parse_screensaver
 from ttywall.core.schedules import DAYS, HHMM, Schedule, normalise_set, parse_schedule
 from ttywall.core.severity import Severity
 from ttywall.core.state import DisplayAlertPolicy, FlashPolicy, ProblemsPolicy, SourceAlertPolicy
@@ -340,7 +340,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "dwell": {"type": "object", "additionalProperties": {"$ref": "#/$defs/duration"}},
                     "rotate_pages": {"type": "array", "items": {"type": "string"}},
                     "hold_on_problem": {"type": "boolean"},
-                    "screensaver": {"enum": list(_SS_STYLES)},  # #556: the saver of displays that set none themselves
+                    "screensaver": _SS_STYLE,  # #556: the saver of displays that set none themselves
                     "theme": {"type": "string", "minLength": 1},
                     "keys": _KEYS_SCHEMA,
                     "goto_key": _GOTO_KEY_SCHEMA,
@@ -378,7 +378,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "theme": {"type": "string", "minLength": 1},
                             "rotate": {"type": "boolean"},
                             "flash": {"type": "boolean"},
-                            "screensaver": {"enum": list(_SS_STYLES)},
+                            "screensaver": _SS_STYLE,
                             "night": {"enum": ["off", "red", False]},
                             "brightness": {"type": "integer", "minimum": 10, "maximum": 100},
                         },

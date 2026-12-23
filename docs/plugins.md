@@ -263,11 +263,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 15)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 16)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 15)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 16)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring and metrics', 'servers': 'Servers and virtual machines', 'storage': 'Storage and backup', 'containers': 'Containers and Kubernetes', 'network': 'Network', 'dns': 'DNS and domains', 'security': 'Security and updates', 'cloud': 'Cloud and status pages', 'ticketing': 'Tickets and on-call', 'code': 'Code and builds', 'chat': 'Chat', 'time': 'Calendar and time', 'home': 'Smart home and sensors', 'energy': 'Energy and power', 'cameras': 'Cameras', 'media': 'Media', 'weather': 'Weather and nature', 'transport': 'Transport', 'space': 'Space and radio', 'generic': 'Generic and scripts', 'builtin': 'Built in'}`: the source type groups: key to label |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -279,6 +279,8 @@ internal and changes without notice.
 | `PixelCanvas` | class | `w` x `h` cells of pixels: `w` x `2h` on half-block profiles, `w` x `h` otherwise. |
 | `PixelEnv` | class | What a pixel box (`PixelBox`) is told about where it is drawn (plugin API 1.4). |
 | `Plugin` | class | Base class for source plugins. |
+| `SaverContext` | class | All a screensaver is told. |
+| `Screensaver` | class | Base class of an external screensaver (plugin API 1.16). |
 | `Series` | class | A bounded time series a source publishes next to its items and facts (plugin API 1.8): `name` (unique in the source, e.g. |
 | `Severity` | class | Ordered severity. |
 | `SizeHints` | class | What size a widget wants in the page editor, in characters (additive, plugin API stays 1). |

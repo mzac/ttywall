@@ -1204,7 +1204,7 @@ class ViewerRegistry:
 
     def saver_state(self, display: str) -> dict[str, Any]:
         """What the screensaver of a display is doing, for the web interface: ``style`` in force, ``showing`` and
-        ``reason`` it is not (``off``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,
+        ``reason`` it is not (``off``, ``not_installed``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,
         ``failed``)."""
         st = self.store.display_state(display)
         style, _ = ss.effective(self.config, st, display)
@@ -1212,6 +1212,8 @@ class ViewerRegistry:
         out: dict[str, Any] = {"style": style, "showing": bool(v and v.saver is not None), "reason": ""}
         if style == "off":
             out["reason"] = "off"
+        elif style != "random" and not savers.known(style):
+            out["reason"] = "not_installed"
         elif v is None:
             out["reason"] = "not_connected"
         elif v.ss_failed:
@@ -1267,6 +1269,8 @@ class ViewerRegistry:
         """True when a saver is showing on this viewer (this pass is then fully handled). A problem, a message, a
         key or a change of setting ends it: the same pass paints the dashboard in full."""
         style, forced = ss.effective(self.config, dstate, v.display_id)
+        if style != "random" and not savers.known(style):  # "off", or an external saver this server does not have
+            style = "off"
         if style == "off":  # the common case: no problem scan, and the quiet time starts when a saver is turned on
             v.ss_since = None
             if v.saver is not None:
@@ -1300,8 +1304,8 @@ class ViewerRegistry:
             if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows) or v.saver.density != density):
                 v.saver = None  # another style, size or byte budget: a new saver for it
             if v.saver is None:
-                name = style if style in ss.SAVERS else ss.pick(cfg, int(now // (cfg.every * 60.0)) if cfg.every > 0 else int(now),
-                               frozenset(n for n, c in savers.REGISTRY.items() if c.heavy))
+                name = style if style != "random" else ss.pick(cfg, int(now // (cfg.every * 60.0)) if cfg.every > 0 else int(now),
+                               savers.heavy_names())
                 v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now),
                                       density=density, label=v.display_id.removeprefix("viewer:"))
                 pixels = self._draws_pixels(v, name)
