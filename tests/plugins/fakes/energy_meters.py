@@ -47,10 +47,12 @@ class FakeShelly(FakeBase):
 
     def _digest_ok(self, request: web.Request) -> bool:
         import hashlib
-        import re
+        from urllib.request import parse_http_list, parse_keqv_list
         auth = request.headers.get("Authorization", "")
-        a = {k: v.strip('"') for k, v in re.findall(r'(\w+)=("[^"]*"|[^,\s]+)', auth)}
-        if not auth.startswith("Digest ") or a.get("nonce") != self.nonce or a.get("username") != "admin":
+        if not auth.startswith("Digest "):
+            return False
+        a = parse_keqv_list(parse_http_list(auth[len("Digest "):]))
+        if a.get("nonce") != self.nonce or a.get("username") != "admin":
             return False
         h = lambda s: hashlib.sha256(s.encode()).hexdigest()  # noqa: E731
         ha1, ha2 = h(f"admin:shellypro-synthetic:{self.password}"), h(f"GET:{a.get('uri')}")
