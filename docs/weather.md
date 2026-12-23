@@ -31,7 +31,7 @@ The two styles (synthetic data; the mockups named above are the designs, these a
 |---|---|---|
 | `scene` | `weather` | |
 | `style` | `dashboard` (default), `pro` | `dashboard`: the cards of the first mockup (temperature, wind with compass and windsock, barometer, humidity, rainfall, UV, sun and moon, lightning, the next five days, the last hours). `pro`: the professional page of the second mockup (air temperature, wind instrument with limits, station plot, pressure with the WMO tendency, a meteogram, observation table, forecast, rain, sun/UV/moon, lightning, a METAR-style line and a quality line) |
-| `source` | a source id | The weather source (any source that fills the data contract: `weatherflow`, `weather`, `homeassistant`, ...). Required |
+| `source` | a source id | The weather source (any source that fills the data contract: `weatherflow`, `weather`, `homeassistant`, `metno`, `nws`, `ecowitt`, `weatherlink`, ...). Required |
 | `forecast` | a source id | A second source for the forecast days and the condition, when `source` is a station without a forecast (a station and `weather` together) |
 | `fallback` | a source id or a list of up to 3 | Sources that fill the fields `source` lacks, in order (for example a Tempest as `source` and `weather` or a Home Assistant source for cloud cover, UV or humidity). A field is only taken when its unit agrees with what the page already has from `source` (see [weather-contract.md](weather-contract.md)) |
 | `title` | text, at most 40 characters | The place label in the header. It is **never taken from the source**: a source's location stays private. Empty shows `Weather` |

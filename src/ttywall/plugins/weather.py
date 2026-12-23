@@ -605,6 +605,14 @@ def _val(v: Any, unit: str = "", digits: int = 0) -> str:
     return "-" if v is None else f"{_fmt(v, digits)}{unit}"
 
 
+def _rain_now(f: Mapping[str, Any]) -> str:
+    """The rain now: the amount, or a station's rate when it has no amount."""
+    unit, rate = str(f["rain_unit"]), f.get("rain_rate")
+    if f.get("precipitation") is None and rate is not None:
+        return _val(rate, f" {unit}/h", _rain_digits(unit))
+    return _val(f.get("precipitation"), " " + unit, _rain_digits(unit))
+
+
 def _rain_today(f: Mapping[str, Any]) -> list[tuple[str, int, bool]]:
     """Today's rain amount (the contract's ``rain_today``) and the chance of rain, after the rain now."""
     parts: list[tuple[str, int, bool]] = []
@@ -631,6 +639,8 @@ class CurrentWidget:
             return
         tu = f["temp_unit"]
         text, tag, colour = describe(f.get("weather_code"))
+        if "weather_code" not in f:   # a local station reports no sky condition: say nothing, not "Unknown"
+            text = ""
         feels = wx.get(f, "feels_like")
         lines: list[list[tuple[str, int, bool]]] = [
             [(str(f["place"]), C_DIM, False)],
@@ -639,8 +649,7 @@ class CurrentWidget:
              (_val(f.get("humidity"), "%"), C_WHITE, False)],
             [("wind ", C_DIM, False), (f"{_val(f.get('wind'))} {f['wind_unit']} {compass(f.get('wind_dir'))}".rstrip(), C_WHITE, False)]
             + ([(f"  gust {_val(f['wind_gust'])}", C_DIM, False)] if f.get("wind_gust") is not None else []),
-            [("rain ", C_DIM, False), (_val(f.get("precipitation"), " " + f["rain_unit"], _rain_digits(f["rain_unit"])), C_WHITE, False)]
-            + _rain_today(f),
+            [("rain ", C_DIM, False), (_rain_now(f), C_WHITE, False)] + _rain_today(f),
             [("today ", C_DIM, False), ("high ", C_WHITE, False), (_val(f.get("high"), tu), temp_colour(f.get("high"), tu), False),
              ("  low ", C_WHITE, False), (_val(f.get("low"), tu), temp_colour(f.get("low"), tu), False)],
         ]

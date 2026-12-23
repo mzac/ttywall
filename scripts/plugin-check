@@ -93,6 +93,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._statusformats",
     "ttywall.plugins._syslog",
     "ttywall.plugins._syslog_rules",
+    "ttywall.plugins._station",
     "ttywall.plugins._tailscaled",
     "ttywall.plugins._tempest",
     "ttywall.plugins._tempest_api",
