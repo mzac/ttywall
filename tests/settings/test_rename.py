@@ -99,6 +99,8 @@ def build(st):
     st.put_object("pages", "boxes", {"grid": {"cols": 12, "rows": rows}, "boxes": boxes})
     st.put_object("pages", "weather", {"graphics": {"scene": "weather", "source": OLD, "forecast": OLD,
                                                     "fallback": [OLD]}})
+    st.put_object("pages", "night", {"graphics": {"scene": "tonight", "source": OLD, "conditions": OLD,
+                                                  "satellites": OLD, "space": OLD}})
     st.put_object("pages", "clock", {"graphics": {"scene": "clock", "lamps": [
         {"label": "a", "source": OLD, "fact": "a"}]}})
     st.put_object("pages", "cams", {"graphics": {"scene": "cameras", "cameras": [

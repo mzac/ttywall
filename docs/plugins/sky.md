@@ -34,8 +34,35 @@ None. The default interval of 1 minute only updates "where is it now"; the night
 | `sky.planets` | Best time, altitude, rise and set; Jupiter's moons as `1`-`4` (Io to Callisto) around `O`, east left |
 | `sky.altitude` | Altitude curves over the night for your targets, a dotted line at `min_altitude`, a column for now |
 | `sky.problems` | The source's items (only the darkness notice) |
+| `sky.tonight` | The night in brief: on graphics displays a picture (time to darkness, Moon, the night as a bar, up to six targets), else the text of `sky.night`; `pixels: off` keeps the text |
 
 All draw from 40x8. Each takes `hour_format` (`inherit`, `24h`, `12h`); `sky.altitude` also `max` (curves, 1 to 6).
+
+
+## The Tonight page
+
+A full-screen planning page for graphics displays (Dashboards > Pages > **New Tonight page**): the time to darkness and
+the Moon, the night chart (twilight steps, the Moon, the brightest planet and up to five targets), the sky conditions
+hour by hour on the same time axis, and the targets.
+
+```yaml
+pages:
+  tonight:
+    graphics:
+      scene: tonight
+      source: sky1                # a sky source: required
+      conditions: cast1           # optional, a skycast source: cloud, seeing, wind, dew and the "worth it" lane
+      satellites: sats1           # optional: the next visible pass as a pill
+      space: hazards1             # optional: Kp as a pill when high
+      pinned: [M 42, M 45]        # optional: at most 5 curves; default: the first of the source's list
+      title: Tonight
+      hour_format: inherit        # or 24h, 12h
+```
+
+Without `conditions` the lower card is a larger target table that says so. A dew pill appears only when the skycast
+source has `dew_warn` set. "Worth it" shows the dark hours within your own skycast limits and names what ends them; it
+is not a rating. During the night it names the longest good stretch still ahead, and "was good" once all are over. Text displays, the mirror and `/view` show the sources' own boxes (`sky.night`, `sky.altitude`,
+`sky.targets`, and `skycast.hours` when named). The position is never shown.
 
 ## Targets
 

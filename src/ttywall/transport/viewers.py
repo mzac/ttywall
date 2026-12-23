@@ -2020,6 +2020,7 @@ class ViewerRegistry:
         opts = {**opts, "tc": self.base_theme_for(v.display_id).scene_colours()}
         if scene_name in ("energy", "observatory"):      # named in the header even when there is no such source
             opts["source"] = src
+        companions = pagescenes.PAGE_SCENES[scene_name].companions
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
@@ -2066,6 +2067,9 @@ class ViewerRegistry:
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
             scene.set_data(view)
+            if companions:
+                scene.set_companions({k: self.store.view(opts[k]) if opts[k] in self.store.source_ids() else None
+                                      for k in companions if opts[k]})
             if opts.get("show_position"):
                 scene.set_home(home_of(src))     # memory only, as for the radar's map (#775)
 
