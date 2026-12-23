@@ -45,6 +45,8 @@ def _timer_schema() -> dict[str, Any]:
             "start": {"type": "string", "title": "Bar starts", "description":
                       "Countdown (no repeat): when the progress bar starts, e.g. 2026-12-24 08:00"},
             "repeat": {"enum": list(T.REPEATS), "default": "none", "title": "Repeat"},
+            "days": {"type": "string", "title": "Weekdays", "description":
+                     "Countdown with repeat daily: only on these days, e.g. mon,tue,wed,thu,fri (empty = every day)"},
             "duration": {"type": ["string", "number"], "title": "Duration", "description":
                          "Timer: 90, 25m, 1h30m or 1:30:00"},
             "timezone": {"type": "string", "format": "timezone", "title": "Time zone"},

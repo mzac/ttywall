@@ -160,6 +160,28 @@ def test_weekly_and_series_start():
     assert w.prev is None and datetime.fromtimestamp(w.end, tz).day == 10
 
 
+
+def test_daily_on_some_weekdays():
+    tz = ZoneInfo("UTC")
+    d = make_def("t", {"id": "s", "kind": "countdown", "target": "09:30", "repeat": "daily",
+                       "days": "mon,tue,wed,thu,fri"})
+    assert d.days == ("mon", "tue", "wed", "thu", "fri")
+    fri = datetime(2027, 6, 4, 10, 0, tzinfo=tz).timestamp()             # a Friday, after the moment
+    w = countdown_window(d, fri)
+    assert datetime.fromtimestamp(w.prev, tz).strftime("%a %H:%M") == "Fri 09:30"
+    assert datetime.fromtimestamp(w.end, tz).strftime("%a %d %H:%M") == "Mon 07 09:30"
+    sun = datetime(2027, 6, 6, 9, 30, tzinfo=tz).timestamp()
+    assert countdown_window(d, sun) == w
+    mon = countdown_window(d, w.end)                                      # on the moment: the next one
+    assert mon.prev == w.end and datetime.fromtimestamp(mon.end, tz).strftime("%a %d") == "Tue 08"
+    later = make_def("t", {"id": "s", "kind": "countdown", "target": "2027-07-01 09:30", "repeat": "daily",
+                           "days": "sat"})
+    w = countdown_window(later, fri)
+    assert w.prev is None and datetime.fromtimestamp(w.end, tz).strftime("%a %m-%d") == "Sat 07-03"
+    for bad in ({"days": "monday"}, {"days": ["mon"]}, {"days": "mon", "repeat": "weekly", "target": "mon 09:30"}):
+        with pytest.raises(ValueError, match="days"):
+            make_def("t", {"id": "s", "kind": "countdown", "target": "09:30", "repeat": "daily", **bad})
+
 def test_repeat_fires_and_shows_finished_briefly():
     e, clk = eng()
     clk.t = datetime(2027, 6, 2, 17, 59, 0, tzinfo=ZoneInfo("UTC")).timestamp()

@@ -113,3 +113,19 @@ def test_state_survives_a_restart():
     e2.configure("tm", T.parse_defs("tm", {"timers": TIMERS}))
     assert T.describe(e2.row(e2.get("tm/tea")), clk[0])["value"] == 240
     st.close()
+
+
+async def test_viewer_menu_and_where_shown(tenv):
+    """#204: a viewer gets the menu without the definitions; the page says which boxes show the timers."""
+    tenv.add_user("view", "viewer", "viewer password 1")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    c2 = TestClient(TestServer(tenv.app))
+    await c2.start_server()
+    await tenv.login("view", "viewer password 1", client=c2)
+    html = await (await c2.get("/timers")).text()
+    await c2.close()
+    assert 'data-tab="running"' in html and 'data-tab="quick"' in html and 'data-tab="ha"' in html
+    assert 'data-tab="countdowns"' not in html and 'id="def-box"' not in html
+    html = await (await tenv.client.get("/timers")).text()
+    assert 'data-tab="countdowns"' in html and 'id="def-box"' in html and '"boxes": []' in html

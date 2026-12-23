@@ -1,53 +1,125 @@
 {% extends "base.html" %}
 {% block body %}
+{% from "_sidenav.html" import sidenav %}
 <h1>Timers</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
 <script type="application/json" id="timers-data">{{ data|tojson }}</script>
 
-<section>
-<h2>Now</h2>
-<p class="dim">Countdowns, timers and stopwatches. Start, pause and cancel here, from Home Assistant (MQTT) or with the API; the walls show them with the <code>timer.big</code>, <code>timer.list</code> and <code>timer.tile</code> boxes.</p>
-<table id="timers"><thead><tr><th>Name</th><th>Kind</th><th>State</th><th>Time</th><th>Progress</th><th>Last command</th><th></th></tr></thead><tbody></tbody></table>
+<div class="sidenav-layout">
+{{ sidenav(menus, {"Timers": "timers-tabs"}, "running") }}
+
+<section id="tab-running" data-tabpanel="running" role="tabpanel" aria-labelledby="tabl-running">
+<h2>Running now</h2>
+<div id="timer-empty" class="timer-empty" hidden>
+<p>Timers count down or up on the wall: tea that is ready in five minutes, a maintenance window that ends at 18:00,
+the daily stand-up, a stopwatch for a test run.</p>
+<p class="actions">{% if data.can_control %}<button type="button" id="empty-quick" class="primary">Start a 5-minute timer</button>{% endif %}
+{% if data.can_admin %}<button type="button" id="empty-countdown" class="cfg">Add a countdown</button>{% endif %}</p>
+</div>
+<p id="timer-none" class="dim" hidden>No timer is set up yet. Ask an administrator to add one.</p>
+<div id="live" class="live"></div>
 </section>
 
-<section id="quick-box">
+{% if data.can_control %}
+<section id="tab-quick" data-tabpanel="quick" role="tabpanel" aria-labelledby="tabl-quick" hidden>
 <h2>Quick timer</h2>
-<form id="quick-form" novalidate>
-<p class="actions"><label>Label <input id="quick-label" type="text" maxlength="60" size="20" value="Timer" aria-label="quick timer label"></label>
-<label>Minutes <input id="quick-minutes" type="number" min="1" max="1440" step="1" value="5" aria-label="quick timer minutes"></label>
-<button type="submit" class="cfg">Start</button></p>
-<p class="dim">A quick timer is kept until ten minutes after it finishes. Home Assistant can start one with the "Start quick timer" button.</p>
+<p class="dim">A one-off countdown that starts now. It is removed ten minutes after it finishes. It shows in every timer
+box that is not limited to certain timers; there is no choice per display.</p>
+<form id="quick-form" class="stack" novalidate>
+<div class="checks" id="quick-presets" role="group" aria-label="quick lengths"></div>
+<label>What is it for? <input id="quick-label" type="text" maxlength="60" value="Timer" placeholder="Pasta"></label>
+<label>Minutes <input id="quick-minutes" type="number" min="1" max="1440" step="1" value="5"></label>
+<p class="actions"><button type="submit" class="cfg primary">Start</button></p>
 </form>
 </section>
+{% endif %}
 
-<section id="defs-box" hidden>
-<h2>Definitions</h2>
-<p class="dim">Kept in the options of a <code>timer</code> source. A countdown needs a moment, a timer a duration. Moments are in the source's time zone (<span id="tz"></span>); a repeat keeps the wall-clock time across daylight saving changes.</p>
-<p class="actions"><label>Source <select id="def-source" aria-label="timer source"></select></label>
-<button type="button" id="def-new" class="cfg">New timer</button> <button type="button" id="src-new">New timer source</button></p>
-<table id="defs"><thead><tr><th>Id</th><th>Label</th><th>Kind</th><th>When or how long</th><th>Items</th><th></th></tr></thead><tbody></tbody></table>
+{% if data.can_admin %}
+<section id="tab-countdowns" data-tabpanel="countdowns" role="tabpanel" aria-labelledby="tabl-countdowns" hidden>
+<h2>Countdowns</h2>
+<p class="dim">A countdown runs by itself to a moment, once or on the same weekdays every week. Times are in
+<span class="tz"></span>.</p>
+<p><button type="button" class="def-add cfg" data-kind="countdown">Add a countdown</button></p>
+<table id="countdowns" class="cards"><thead><tr><th>Name</th><th>When</th><th>Next</th><th>Shown on</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
 </section>
 
-<section id="def-edit" hidden>
+<section id="tab-stopwatches" data-tabpanel="stopwatches" role="tabpanel" aria-labelledby="tabl-stopwatches" hidden>
+<h2>Timers and stopwatches</h2>
+<p class="dim">A timer has a length and you start it. A stopwatch counts up from zero. Both are started under Running now.</p>
+<p><button type="button" class="def-add cfg" data-kind="timer">Add a timer</button>
+<button type="button" class="def-add cfg" data-kind="stopwatch">Add a stopwatch</button></p>
+<table id="durations" class="cards"><thead><tr><th>Name</th><th>Kind</th><th>Length</th><th>Shown on</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
+<details class="fold"><summary>Timer sources</summary>
+<p class="dim">Timers are kept in a <code>timer</code> source (see <a href="sources">Sources</a>). One is enough; it is
+created for you with the first timer.</p>
+<p><button type="button" id="src-new" class="cfg">Add another timer source</button></p>
+</details>
+</section>
+
+<section id="tab-show" data-tabpanel="show" role="tabpanel" aria-labelledby="tabl-show" hidden>
+<h2>Show on a display</h2>
+<p>A timer appears on a display through a box on a page.</p>
+<ol>
+<li>Open <a href="displays#pages">Pages</a> and edit a page (or add one).</li>
+<li>Add a box and choose your timer source, then <strong>big</strong> (one timer in big digits),
+<strong>list</strong> (a row per timer) or <strong>tile</strong> (a tile per timer).</li>
+<li>To show only some timers, set the box option <strong>timers</strong> to their ids.</li>
+<li>Give the page to a display under <a href="displays">Displays</a>.</li>
+</ol>
+<h3>Timer boxes there are now</h3>
+<table id="boxes" class="cards"><thead><tr><th>Page</th><th>Box</th><th>Shows</th><th>Displays</th></tr></thead><tbody></tbody></table>
+</section>
+{% endif %}
+
+<section id="tab-ha" data-tabpanel="ha" role="tabpanel" aria-labelledby="tabl-ha" hidden>
+<h2>Home Assistant timers</h2>
+<p class="dim">Home Assistant's own <code>timer.*</code> entities, date and time helpers and timestamp sensors can be
+shown in a timer box. They are read only: ttywall never starts or pauses them. Select the entities in a
+<code>homeassistant</code> source, then set the box option <code>from</code> to that source.</p>
+<table id="ha-rows" class="cards"><thead><tr><th>Name</th><th>Source</th><th>State</th><th>Time left</th><th>Shown on</th></tr></thead><tbody></tbody></table>
+</section>
+</div>
+
+{% if data.can_admin %}
+<section id="def-box" hidden>
 <h2 id="def-title">Timer</h2>
-<form id="def-form" novalidate>
-<p class="actions"><label>Id <input id="d-id" type="text" maxlength="40" size="14" aria-label="timer id"></label>
-<label>Label <input id="d-label" type="text" maxlength="60" size="24" aria-label="timer label"></label>
-<label>Kind <select id="d-kind" aria-label="kind"><option value="timer">timer (a duration)</option><option value="countdown">countdown (to a moment)</option><option value="stopwatch">stopwatch (counts up)</option></select></label></p>
-<p class="actions" data-for="timer"><label>Duration <input id="d-duration" type="text" size="10" placeholder="25m" aria-label="duration"></label></p>
-<p class="actions" data-for="countdown"><label>Moment <input id="d-target" type="text" size="20" placeholder="2026-12-24 18:00" aria-label="moment"></label>
-<label>Bar starts <input id="d-start" type="text" size="20" placeholder="optional" aria-label="bar starts"></label>
-<label>Repeat <select id="d-repeat" aria-label="repeat"><option value="none">no</option><option value="daily">daily (time only: 18:00)</option><option value="weekly">weekly (mon 18:00)</option></select></label></p>
-<p class="actions"><label>Colour <select id="d-role" aria-label="colour"><option>accent</option><option>ok</option><option>info</option><option>warn</option><option>crit</option></select></label>
-<label><input id="d-seconds" type="checkbox" checked> Show seconds</label>
-<label><input id="d-bell" type="checkbox"> Ring the bell when finished</label></p>
-<fieldset><legend>Problems (off by default)</legend>
-<p class="actions"><label>When finished <select id="d-finish" aria-label="when finished"><option value="off">no item</option><option value="info">info</option><option value="warn">warning</option><option value="crit">critical</option></select></label>
-<label>stays for <input id="d-hold" type="number" min="0" step="1" value="10" aria-label="finished item minutes"> minutes (0 = until started again)</label></p>
-<p class="actions"><label>In the last <input id="d-last" type="number" min="0" step="1" value="0" aria-label="last minutes"> minutes (0 = off)</label>
-<label>raise <select id="d-last-sev" aria-label="last minutes severity"><option value="info">info</option><option value="warn">warning</option></select></label></p></fieldset>
-<p><button type="submit" class="cfg">Save timer</button> <button type="button" id="def-cancel">Cancel</button></p>
+<form id="def-form" class="stack" novalidate>
+<label id="d-source-wrap" hidden>Timer source <select id="d-source"></select></label>
+<label>Name <input id="d-label" type="text" maxlength="60" autocomplete="off"></label>
+
+<fieldset data-for="timer"><legend>Length</legend>
+<div class="now-row"><label>Hours <input id="d-hours" type="number" min="0" max="8784" step="1" inputmode="numeric"></label>
+<label>Minutes <input id="d-min" type="number" min="0" step="1" inputmode="numeric"></label>
+<label>Seconds <input id="d-sec" type="number" min="0" step="1" inputmode="numeric"></label></div>
+</fieldset>
+
+<fieldset data-for="countdown"><legend>When</legend>
+<label>Repeats <select id="d-mode"><option value="once">no, once</option><option value="week">every week, on the days picked</option></select></label>
+<div id="d-days-wrap" hidden>
+<div class="checks" id="d-days" role="group" aria-label="weekdays"></div>
+<p class="actions"><button type="button" id="d-all">Every day</button> <button type="button" id="d-weekdays">Weekdays</button></p>
+</div>
+<div class="now-row"><label id="d-date-wrap"><span id="d-date-label">Date</span> <input id="d-date" type="date"></label>
+<label>Time <input id="d-time" type="time"></label></div>
+<p id="d-preview" class="field-help" role="status"></p>
+</fieldset>
+
+<details class="fold" id="d-more"><summary>More options</summary>
+<label>Id <input id="d-id" type="text" maxlength="40" autocomplete="off" placeholder="made from the name"><span class="field-help">Used by box options, Home Assistant and the API. It cannot be changed later.</span></label>
+<label>Colour <select id="d-role"><option value="accent">accent</option><option value="ok">green</option><option value="info">info</option><option value="warn">amber</option><option value="crit">red</option></select></label>
+<label class="inline"><input id="d-seconds" type="checkbox" checked> Show seconds</label>
+<label data-for="countdown" id="d-start-wrap">Progress bar starts (optional) <input id="d-start" type="datetime-local"></label>
+<fieldset data-for="timer countdown"><legend>Alerts (off by default)</legend>
+<label class="inline"><input id="d-bell" type="checkbox"> Ring the bell when finished</label>
+<label>When finished <select id="d-finish"><option value="off">nothing</option><option value="info">list an info item</option><option value="warn">raise a warning</option><option value="crit">raise a critical problem</option></select></label>
+<label>It stays for (minutes, 0 = until started again) <input id="d-hold" type="number" min="0" step="1" value="10"></label>
+<label>Warn during the last (minutes, 0 = off) <input id="d-last" type="number" min="0" step="1" value="0"></label>
+<label>With severity <select id="d-last-sev"><option value="info">info</option><option value="warn">warning</option></select></label>
+</fieldset>
+</details>
+<p class="modal-actions"><button type="button" id="def-cancel">Cancel</button> <button type="submit" id="def-save" class="primary">Save</button></p>
 </form>
 </section>
+{% endif %}
 {% endblock %}
