@@ -4,7 +4,8 @@ Shows the recent messages of the Slack channels you choose, as a feed (`feed` wi
 (`channels` widget), and can turn a message that contains a word you choose (`@here`, a service name) into a
 problem so it flashes the wall. Read-only, in both senses: ttywall only sends `GET` requests to
 `conversations.history`, `conversations.info` and `users.info` (checked before every request), and it never posts,
-joins a channel or marks anything read. Slack's Socket Mode (live push) is not used; the source polls.
+joins a channel or marks anything read. With live updates (below) it also sends the one `POST`
+`apps.connections.open`, which only hands out a websocket address.
 
 Privacy: a chat on a wall is visible to anyone in the room. Only the channels you list are read, direct messages
 and group chats are refused, message text is kept in memory only (never in `/metrics`, MQTT or logs; a matching
@@ -21,6 +22,16 @@ A Slack app with a **bot token** (`xoxb-...`, the secret `token`) and only the s
 Invite the bot to each channel (`/invite @name`): Slack lets a bot read the history only of channels it is in. The
 channel id is in the channel's details (starts with `C` or `G`). Without `users:read` names fall back to user ids.
 
+## Live updates (optional)
+
+Without more setup the source polls. For new messages to show within seconds, switch on **Socket Mode** in the Slack
+app, subscribe the bot to the events `message.channels` (and `message.groups` for private channels), create an
+**app-level token** (`xapp-...`) with only `connections:write`, and give it as the secret `app_token`. No public
+address is needed. On the websocket ttywall sends nothing but the acknowledgement of each event. An event only says
+which channel changed; its messages are then fetched as above. If the connection cannot be opened or drops, the
+source keeps polling and tries again. Use an app of its own: Slack spreads events over all connections of an app.
+`live: false` switches it off.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->
@@ -35,6 +46,7 @@ channel id is in the channel's details (starts with `C` or `G`). Without `users:
 | `mentions` | list of text |  | **Words that raise a problem.** A message containing one of these (case-insensitive), such as @here or a name, becomes a problem item so it can flash the wall; empty: never |
 | `mention_severity` | `info` / `warn` / `crit` | `"info"` | **Severity of a match.** *Advanced.* |
 | `mention_for` | string | `"1h"` | **A match counts for.** A matching message older than this is an ordinary message again *Advanced.* |
+| `live` | boolean | `true` | **Live updates.** With an app-level token set, use Socket Mode so new messages show at once. Polling continues either way |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -43,6 +55,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Secret | Description | Bootstrap file |
 |---|---|---|
 | `token` | Slack bot token (xoxb-...) with channels:history, channels:read, users:read only | `token_file: /path` or `token_env: VARIABLE` |
+| `app_token` | Optional app-level token (xapp-...) with connections:write only, for live updates | `app_token_file: /path` or `app_token_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## Channels, mentions, problems
@@ -73,4 +86,6 @@ the next channel, a channel whose request is rate-limited keeps its last message
 channel answers. Under such a limit each poll refreshes at least one channel, so with N channels a channel's
 messages are at most N polls old.
 
-Matrix and Discord have the same feed: [matrix.md](matrix.md), [discord.md](discord.md). Not built: Socket Mode, IRC, threads, reactions, files, sending (needs an owner decision, #136).
+Matrix, Discord, Mattermost and IRC have the same feed: [matrix.md](matrix.md), [discord.md](discord.md),
+[mattermost.md](mattermost.md), [irc.md](irc.md). Not built: threads, reactions, files, sending (needs an owner
+decision, #136).

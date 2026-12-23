@@ -1,20 +1,28 @@
-"""Shared part of the chat feed plugins (``slack``, ``mattermost``, ``matrix``, ``discord``; issue #136): the options, the privacy
+"""Shared part of the chat feed plugins (``slack``, ``mattermost``, ``matrix``, ``discord``, ``irc``; issue #136): the options, the privacy
 rules, the message model, items/facts and the ``feed`` and ``channels`` widgets.
 
 Read-only: a subclass only fetches (HTTP ``GET``) and returns messages; nothing is ever posted. Message text is
 untrusted (printable characters only, cut); it lives in memory only and reaches no metric, MQTT topic or log.
+
+Live updates (``live_events``): the service's push connection is only a wake-up call. It names the channel that
+changed; the messages themselves are fetched with the same ``GET`` requests as when polling, so privacy and parsing
+are the same, and when the connection is down the source simply polls every ``interval``.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 import textwrap
 import time
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, AsyncIterator, Mapping
 
-from ttywall.plugin_api import (Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView,
-                                TermProfile)
+import aiohttp
+
+from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot,
+                                SourceView, TermProfile)
 from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, draw_table, fmt_age, notice,
                                      parse_options)
 from ttywall.plugins._tickets import clean, parse_duration
@@ -90,6 +98,36 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:24] or "channel"
 
 
+def live_schema(order: int, default: bool, description: str) -> dict[str, Any]:
+    return {"type": "boolean", "default": default, "title": "Live updates", "description": description,
+            "x-ttywall": {"order": order}}
+
+
+def socket_url(url: Any, base: str, host_suffix: str = "") -> str:
+    """A push URL the service handed out: ``wss`` only (``ws`` when the configured API URL itself is plain HTTP, such
+    as a local proxy), and on ``host_suffix`` when one is given."""
+    u = str(url or "")
+    m = re.fullmatch(r"(wss?)://([^/?#\s@]+)([/?]\S*)?", u)
+    if not m or (m.group(1) == "ws" and not base.startswith("http://")):
+        raise ConnectionError("the service gave no usable push address")
+    if host_suffix and not m.group(2).split(":")[0].endswith(host_suffix):
+        raise ConnectionError("the service gave a push address on another host")
+    return u
+
+
+async def socket_json(ws: Any) -> AsyncIterator[dict[str, Any]]:
+    """The JSON objects a websocket delivers, until it closes."""
+    async for m in ws:
+        if m.type != aiohttp.WSMsgType.TEXT:
+            break
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            continue
+        if isinstance(d, dict):
+            yield d
+
+
 def common_schema(first_order: int = 2, id_regex: str = r"[A-Za-z0-9_-]{1,40}",
                   id_name: str = "channel id") -> dict[str, Any]:
     """``id_regex``: what a service's channel id looks like (no anchors); ``id_name``: what the form calls it."""
@@ -134,6 +172,8 @@ class ChatPlugin(Plugin):
     category = "chat"
     default_interval = 60.0
     channel_id = CHANNEL_ID  # what a configured channel id must look like
+    live_backoff = (5.0, 300.0)  # first and longest pause before the push connection is opened again
+    live_gap = 3.0  # events are collected this long before the changed channels are fetched
 
     def __init__(self) -> None:
         self.now = time.time
@@ -148,6 +188,73 @@ class ChatPlugin(Plugin):
 
     async def history(self, ctx: Context, cid: str, limit: int, oldest: float, names: str) -> list[Msg]:
         raise NotImplementedError
+
+    def live_enabled(self, ctx: Context) -> bool:
+        return False
+
+    def live_events(self, ctx: Context) -> AsyncIterator[str | None]:
+        """An async generator over one push connection: the id of each channel that changed, ``None`` once the
+        connection is up (anything may have changed before). It returns or raises when the connection is gone."""
+        raise NotImplementedError
+
+    # ---- running ----------------------------------------------------------------------------------------------
+
+    async def run(self, ctx: Context) -> None:
+        if not self.live_enabled(ctx):
+            await super().run(ctx)
+            return
+        wake = asyncio.Event()
+        changed: set[str | None] = set()
+
+        def note(cid: str | None) -> None:
+            if cid is None or cid in {c.id for c in parse_channels(ctx.config.get("channels"), self.channel_id)}:
+                changed.add(cid)
+                wake.set()
+
+        loop = asyncio.get_running_loop()
+        listener = asyncio.create_task(self._listen(ctx, note))
+        try:
+            due = loop.time()
+            while True:
+                if loop.time() < due:
+                    try:
+                        await asyncio.wait_for(wake.wait(), due - loop.time())
+                        await asyncio.sleep(self.live_gap)
+                    except TimeoutError:
+                        pass
+                only = None if None in changed or loop.time() >= due else {c for c in changed if c is not None}
+                if loop.time() >= due:
+                    due = loop.time() + ctx.interval
+                changed.clear()
+                wake.clear()
+                try:
+                    ctx.publish(await self.poll(ctx, only))
+                except ConnectionError:
+                    if only is None:
+                        raise  # a full poll failed: the source is down
+        finally:
+            listener.cancel()
+            await asyncio.gather(listener, return_exceptions=True)
+
+    async def _listen(self, ctx: Context, note: Any) -> None:
+        """Keep the push connection open. Never fails the source: without it the source polls."""
+        first, longest = self.live_backoff
+        pause = first
+        loop = asyncio.get_running_loop()
+        while True:
+            started = loop.time()
+            try:
+                async for cid in self.live_events(ctx):
+                    note(cid)
+            except AuthError:
+                ctx.logger.warning("live updates refused (check the credentials and permissions); polling only")
+                return
+            except Exception as e:  # noqa: BLE001 the class name only: the text may hold a URL with a ticket
+                ctx.logger.warning("live updates interrupted (%s); polling meanwhile", type(e).__name__)
+            if loop.time() - started >= 60:
+                pause = first
+            await asyncio.sleep(pause)
+            pause = min(pause * 2, longest)
 
     # ---- configuration ----------------------------------------------------------------------------------------
 
@@ -168,7 +275,8 @@ class ChatPlugin(Plugin):
 
     # ---- the poll -----------------------------------------------------------------------------------------------
 
-    async def poll(self, ctx: Context) -> Snapshot:
+    async def poll(self, ctx: Context, only: set[str] | None = None) -> Snapshot:
+        """``only``: the channels to fetch again (live updates); the others keep their last answer."""
         cfg = ctx.config
         lines = parse_channels(cfg.get("channels"), self.channel_id)
         if not lines:
@@ -196,6 +304,8 @@ class ChatPlugin(Plugin):
         fetched: dict[str, list[Msg]] = {}
         error: ConnectionError | None = None
         for line in lines[start:] + lines[:start]:
+            if only is not None and line.id not in only and line.id in self._last:
+                continue
             try:
                 # counts mode: authors are never looked up (the text is dropped below anyway)
                 fetched[line.id] = await self.history(ctx, line.id, limit, now - max_age,

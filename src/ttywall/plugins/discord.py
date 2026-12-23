@@ -1,28 +1,44 @@
 """discord plugin: recent messages of chosen channels (docs/plugins/discord.md). Read-only: ``GET`` requests to
 ``/channels/<id>`` and ``/channels/<id>/messages`` only, checked before every request, with a bot token (never a
-user token). The gateway is not used, so the bot shows no presence."""
+user token). With ``live`` the gateway is used too: identify (as invisible, message events only) and heartbeat are
+the only frames ever sent, and no privileged intent is needed."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import random
 import re
 from datetime import datetime
-from typing import Any
+from typing import Any, AsyncIterator
 
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, common_schema, person
+from ttywall.plugins._chat import (TEXT_MAX, WIDGETS, ChatPlugin, Msg, common_schema, live_schema, person, socket_json,
+                                   socket_url)
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._tickets import clean
 
 DEFAULT_URL = "https://discord.com/api/v10"
 MAX_BODY = 4 * 1024 * 1024
 CHANNEL = r"\d{1,25}"
-ALLOWED = (re.compile(rf"/channels/{CHANNEL}"), re.compile(rf"/channels/{CHANNEL}/messages"))
+ALLOWED = (re.compile(rf"/channels/{CHANNEL}"), re.compile(rf"/channels/{CHANNEL}/messages"),
+           re.compile(r"/gateway"))
 DIRECT_TYPES = (1, 3)
 # text, voice (its text chat), announcement, threads, stage
 TEXT_TYPES = (0, 2, 5, 10, 11, 12, 13)
 # default, reply, slash command, context menu command: what a person or bot wrote
 MESSAGE_TYPES = (0, 19, 20, 23)
+
+
+HEARTBEAT, IDENTIFY = 1, 2
+SENT_OPS = (HEARTBEAT, IDENTIFY)  # everything the gateway is ever sent
+INTENT_GUILD_MESSAGES = 1 << 9    # that a message exists; its content is fetched by GET
+
+
+async def _send(ws: Any, op: int, data: Any) -> None:
+    if op not in SENT_OPS:  # read-only
+        raise RuntimeError("gateway operation outside the read-only allow-list")
+    await ws.send_json({"op": op, "d": data})
 
 
 def _name(user: Any) -> str:
@@ -61,6 +77,7 @@ class DiscordPlugin(ChatPlugin):
     summary = "Recent messages and mentions of chosen Discord channels (read-only bot)."
     keywords = ("chat", "messages", "channel", "bot", "guild")
     channel_id = re.compile(CHANNEL)
+    live_backoff = (90.0, 900.0)  # Discord allows 1000 identifies a day
     secrets = {"token": "Discord bot token (never a user token) of a bot that can only view and read the channels"}
     config_schema = {
         "type": "object", "additionalProperties": False,
@@ -69,6 +86,8 @@ class DiscordPlugin(ChatPlugin):
                     "description": "https://discord.com/api/v10 (change only for a proxy)",
                     "x-ttywall": {"order": 1, "advanced": True}},
             **common_schema(2, CHANNEL, "channel id (a number)"),
+            "live": live_schema(10, True, "Use the gateway so new messages show at once (the bot stays invisible). "
+                                         "Polling continues either way"),
         },
         "required": ["channels"],
     }
@@ -103,6 +122,63 @@ class DiscordPlugin(ChatPlugin):
             return json.loads(raw)
         except ValueError:
             raise ValueError("Discord answered non-JSON") from None
+
+    def live_enabled(self, ctx: Context) -> bool:
+        return bool(ctx.config.get("live", True))
+
+    async def live_events(self, ctx: Context) -> AsyncIterator[str | None]:
+        base = str(ctx.config.get("url") or DEFAULT_URL).rstrip("/")
+        answer = await self._get(ctx, "/gateway")
+        url = socket_url(answer.get("url") if isinstance(answer, dict) else None, base,
+                         ".discord.gg" if base == DEFAULT_URL else "")  # the token is sent there
+        ws = await ctx.http().ws_connect(url.rstrip("/") + "/?v=10&encoding=json", max_msg_size=1024 * 1024)
+        beat: asyncio.Task | None = None
+        state: dict[str, Any] = {"seq": None, "acked": True}
+
+        async def heartbeat(every: float) -> None:
+            await asyncio.sleep(every * random.random())
+            while state["acked"]:
+                state["acked"] = False
+                await _send(ws, HEARTBEAT, state["seq"])
+                await asyncio.sleep(every)
+            await ws.close()  # no answer: a dead connection
+
+        try:
+            async for frame in socket_json(ws):
+                op, data = frame.get("op"), frame.get("d")
+                data = data if isinstance(data, dict) else {}
+                if isinstance(frame.get("s"), int):
+                    state["seq"] = frame["s"]
+                if op == 10 and beat is None:  # hello
+                    every = data.get("heartbeat_interval")
+                    if not isinstance(every, (int, float)) or every <= 0:
+                        raise ConnectionError("unexpected answer from the gateway")
+                    await _send(ws, IDENTIFY, {
+                        "token": ctx.secret("token"), "intents": INTENT_GUILD_MESSAGES,
+                        "properties": {"os": "linux", "browser": "ttywall", "device": "ttywall"},
+                        "presence": {"status": "invisible", "activities": [], "since": None, "afk": False}})
+                    beat = asyncio.create_task(heartbeat(max(every / 1000.0, 0.05)))
+                elif op == 11:
+                    state["acked"] = True
+                elif op == HEARTBEAT:
+                    await _send(ws, HEARTBEAT, state["seq"])
+                elif op in (7, 9):  # reconnect, invalid session
+                    return
+                elif op == 0:
+                    kind = frame.get("t")
+                    if kind == "READY":
+                        yield None
+                    elif kind in ("MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE"):
+                        cid = data.get("channel_id")
+                        if isinstance(cid, str) and cid:
+                            yield cid
+            if ws.close_code in (4004, 4013, 4014):  # bad token or intents
+                raise AuthError(f"the Discord gateway refused the bot (close code {ws.close_code})")
+        finally:
+            if beat is not None:
+                beat.cancel()
+                await asyncio.gather(beat, return_exceptions=True)
+            await ws.close()
 
     async def channel_title(self, ctx: Context, cid: str) -> str:
         if cid not in self._titles:

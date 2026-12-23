@@ -155,6 +155,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `discord` | [Discord](plugins/discord.md) | Recent messages and mentions of chosen Discord channels (read-only bot). |
+| `irc` | [IRC](plugins/irc.md) | Messages and mentions of chosen IRC channels, as they arrive (joins and listens only). |
 | `matrix` | [Matrix](plugins/matrix.md) | Recent messages and mentions of chosen Matrix rooms (read-only account, unencrypted rooms). |
 | `mattermost` | [Mattermost](plugins/mattermost.md) | Recent posts and mentions of chosen Mattermost channels (read-only account). |
 | `slack` | [Slack](plugins/slack.md) | Recent messages and mentions of chosen Slack channels (read-only bot). |

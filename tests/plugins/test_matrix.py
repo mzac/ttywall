@@ -117,7 +117,7 @@ async def test_matrix_allow_list(mx):
     p = MatrixPlugin()
     h = Harness(p, {"url": mx.url, "channels": [OPS]}, {"token": TOKEN})
     try:
-        for path in ("/join/x", "/rooms/x/send/m.room.message", "/rooms/x/receipt/m.read/y", "/sync",
+        for path in ("/join/x", "/rooms/x/send/m.room.message", "/rooms/x/receipt/m.read/y", "/presence/x/status",
                      "/rooms/x/messages/../join"):
             with pytest.raises(RuntimeError):
                 await p._get(h.ctx, path)

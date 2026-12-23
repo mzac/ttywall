@@ -57,7 +57,7 @@ CH = ["C01 | title=ops", "C02"]
 def test_schemas_and_check_config():
     for cls in (SlackPlugin,):
         jsonschema.Draft202012Validator.check_schema(cls.config_schema)
-        assert set(cls.secrets) == {"token"}
+        assert set(cls.secrets) == ({"token", "app_token"} if cls.name == "slack" else {"token"})
     base = {"id": "s", "type": "slack", "channels": CH}
     validate_options(SlackPlugin, base)
     for bad in ({"id": "s", "type": "slack"}, {**base, "channels": ["bad id"]}, {**base, "channels": ["C1 | show=all"]},
