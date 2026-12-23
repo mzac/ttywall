@@ -1,5 +1,6 @@
 """freshservice plugin: Freshservice or Freshdesk tickets by filter query (docs/plugins/freshservice.md). Read-only: a
-closed allow-list of ``GET`` requests (the two ticket filters), checked before every request."""
+closed allow-list of ``GET``
+requests (the two ticket filters and, for the first-response time, one ticket), checked before every request."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import base64
 import json
 import re
 import time
+from dataclasses import replace
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Snapshot
@@ -20,7 +22,10 @@ PRODUCTS = {
     "freshservice": ("/api/v2/tickets/filter", "tickets", 100, 5, {"per_page": "100"}),
     "freshdesk": ("/api/v2/search/tickets", "results", 30, 10, {}),  # fixed page size, at most 10 pages
 }
-ALLOWED = tuple(re.compile("^" + re.escape(p[0]) + "$") for p in PRODUCTS.values())
+TICKET_PATH = "/api/v2/tickets/{}"  # both products; with include=stats it says when the first response was given
+ALLOWED = (*(re.compile("^" + re.escape(p[0]) + "$") for p in PRODUCTS.values()),
+           re.compile(r"^/api/v2/tickets/[0-9]{1,20}$"))
+MAX_LOOKUPS = 20  # single tickets read per poll for the first response
 
 # the API's numbers: 1 low, 2 medium, 3 high, 4 urgent
 DEFAULT_PRIORITY_MAP = {"1": "p4", "2": "p3", "3": "p2", "4": "p1"}
@@ -72,15 +77,19 @@ class FreshservicePlugin(Plugin):
             "sla_warn_within": {"type": "string", "default": "1h", "pattern": r"^\s*(\d+(\.\d+)?\s*[smhd]?)?\s*$",
                                 "title": "Due soon within", "description": "e.g. 30m or 4h",
                                 "x-ttywall": {"order": 9, "advanced": True}},
+            "first_response": {"type": "boolean", "default": False, "title": "Judge the first response time",
+                               "description": "With the due time: a ticket past or close to fr_due_by that nobody "
+                                              "has answered. One more request per such ticket (at most 20 per poll)",
+                               "x-ttywall": {"order": 10, "advanced": True}},
             "on_hold_statuses": {"type": "array", "maxItems": 20,
                                  "items": {"type": "string", "pattern": r"^\s*\d{1,6}\s*$"}, "title": "Waiting statuses",
                                  "description": "Status numbers that count as waiting, one per line. Empty: 3 "
-                                                "(Freshdesk: 3, 6, 7)", "x-ttywall": {"order": 10, "advanced": True}},
+                                                "(Freshdesk: 3, 6, 7)", "x-ttywall": {"order": 11, "advanced": True}},
             "priority_map": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 100},
                              "title": "Priority numbers",
                              "description": "One per line: number = p1 (p1 to p5); changes the defaults "
                                             "(4 = p1, 3 = p2, 2 = p3, 1 = p4)",
-                             "x-ttywall": {"order": 11, "advanced": True}},
+                             "x-ttywall": {"order": 12, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {
@@ -90,7 +99,7 @@ class FreshservicePlugin(Plugin):
                                                  "title": "unassigned for too long"},
                              "sla_breached": {"enum": SEV_CHOICES, "default": "crit", "title": "due time passed"},
                              "sla_risk": {"enum": SEV_CHOICES, "default": "warn", "title": "due soon"}},
-                         "x-ttywall": {"order": 12, "advanced": True}},
+                         "x-ttywall": {"order": 13, "advanced": True}},
         },
         "required": ["url"],
     }
@@ -100,6 +109,8 @@ class FreshservicePlugin(Plugin):
         self.now = time.time
         self._history: dict[str, list[int]] = {}
         self._backoff = T.Backoff("Freshworks")
+        self._answered: set[str] = set()  # tickets with a first response: never read again (memory only)
+        self._asked: dict[str, float] = {}  # unanswered ticket -> when last read
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
@@ -145,7 +156,7 @@ class FreshservicePlugin(Plugin):
                 raise AuthError(f"the helpdesk rejected the credentials (HTTP {r.status})")
             if r.status == 429:
                 self._backoff.hit(r.headers.get("retry-after"), self.now())
-            if r.status == 400:
+            if r.status == 400 or (r.status == 404 and path[-1].isdigit()):
                 return r.status, None
             if r.status != 200:
                 raise ConnectionError(f"the helpdesk answered HTTP {r.status}")
@@ -172,11 +183,22 @@ class FreshservicePlugin(Plugin):
             due = parse_iso(raw.get("due_by")) if ctx.config.get("sla") and not on_hold and status not in DONE else None
             if due is not None:
                 within = T.parse_duration(str(ctx.config.get("sla_warn_within") or "").strip() or "1h")
-                left = due.timestamp() - now
-                sla = "breached" if left < 0 else "risk" if left <= within else ""
+                sla = T.due_state(due.timestamp(), now, within)
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from the helpdesk (ticket)") from None
         return T.Ticket(number, "ticket", priority, assigned, "", opened.timestamp(), title, sla=sla, on_hold=on_hold)
+
+    def _first_due(self, ctx: Context, rows: list[Any], ids: set[str], now: float) -> dict[str, float]:
+        """id -> fr_due_by of the tickets ``ids`` whose first response is overdue or due soon (and not finished)."""
+        out: dict[str, float] = {}
+        within = T.sla_within(ctx.config)
+        for raw in rows:
+            number = str(raw["id"])
+            if number in ids and raw.get("status") not in DONE:
+                due = parse_iso(raw.get("fr_due_by"))
+                if due is not None and T.due_state(due.timestamp(), now, within):
+                    out[number] = due.timestamp()
+        return out
 
     async def _search(self, ctx: Context, q: T.Queue) -> tuple[list[Any], int, bool]:
         """(rows read, total, total is a lower bound); total -1: query rejected. The filter cannot sort, so the pages are
@@ -204,6 +226,33 @@ class FreshservicePlugin(Plugin):
             return rows, max(total, len(rows)), False
         return rows, len(rows), not done
 
+    async def _first_responses(self, ctx: Context, due: Mapping[str, float], now: float) -> dict[str, str]:
+        """id -> "breached" | "risk" for the tickets of ``due`` (id -> fr_due_by, at stake) that nobody answered. The
+        filter does not say so, so each is read once per poll until it is answered; over ``MAX_LOOKUPS`` the longest
+        unread go first and the others keep what was last seen (never read: not judged)."""
+        for gone in [k for k in self._asked if k not in due]:
+            del self._asked[gone]
+        self._answered &= set(due)
+        open_ = [k for k in due if k not in self._answered]
+        for number in sorted(open_, key=lambda k: (self._asked.get(k, 0.0), due[k]))[:MAX_LOOKUPS]:
+            status, body = await self._get(ctx, TICKET_PATH.format(number), {"include": "stats"})
+            if status != 200:
+                continue
+            ticket = body.get("ticket", body) if isinstance(body, dict) else None  # Freshservice wraps it
+            if not isinstance(ticket, dict):
+                raise ValueError("unexpected answer from the helpdesk (ticket)")
+            stats = ticket.get("stats")
+            stats = stats if isinstance(stats, dict) else ticket
+            if "first_responded_at" not in stats:
+                continue  # unknown is not "unanswered"
+            if stats["first_responded_at"]:
+                self._answered.add(number)
+                self._asked.pop(number, None)
+            else:
+                self._asked[number] = now
+        within = T.sla_within(ctx.config)
+        return {k: T.due_state(due[k], now, within) for k in self._asked}
+
     async def _collect(self, ctx: Context, now: float) -> Snapshot:
         o = self._options(ctx)
         queues = T.parse_queues(ctx.config.get("queues"), max_rows=MAX_ROWS)
@@ -212,26 +261,37 @@ class FreshservicePlugin(Plugin):
         facts: dict[str, Any] = {}
         results = []
         taken: set[str] = set()
+        capped_queues = []
+        first_due: dict[str, float] = {}  # listed tickets whose first response time is at stake
+        judge_first = bool(ctx.config.get("sla") and ctx.config.get("first_response"))
         for q in queues:
             rows, total, capped = await self._search(ctx, q)
             if total < 0:
-                res = T.QueueResult(q, error="query rejected")
-            else:
-                show = T.effective_show(q, o)
-                tickets = [] if q.count_only else [self._ticket(x, show, ctx, now, pmap) for x in rows]
-                tickets.sort(key=lambda t: (t.opened, int(t.id)))  # oldest first
-                res = T.QueueResult(q, tickets[: q.max], total)
-            results.append(res)
+                results.append(T.QueueResult(q, error="query rejected"))
+                continue
+            show = T.effective_show(q, o)
+            tickets = [] if q.count_only else [self._ticket(x, show, ctx, now, pmap) for x in rows]
+            tickets.sort(key=lambda t: (t.opened, int(t.id)))  # oldest first
+            tickets = tickets[: q.max]
+            results.append(T.QueueResult(q, tickets, total))
+            if capped:
+                capped_queues.append(q.name)
+            if judge_first:
+                first_due.update(self._first_due(ctx, rows, {t.id for t in tickets if not t.on_hold}, now))
+        first = await self._first_responses(ctx, first_due, now) if judge_first else {}
+        for res in results:
+            if first:
+                res.tickets = [replace(t, sla=T.worst_sla(t.sla, first[t.id])) if first.get(t.id) else t
+                               for t in res.tickets]
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
             facts.update(qf)
-            if capped and not res.error:
-                facts[f"{q.name}_capped"] = 1
+        for name in capped_queues:
+            facts[f"{name}_capped"] = 1
         T.totals(results, facts)
         T.record_history(self._history, results, facts)
         if ctx.config.get("sla"):
-            facts["sla_breached"] = sum(1 for i in items if i.labels.get("sla") == "breached")
-            facts["sla_risk"] = sum(1 for i in items if i.labels.get("sla") == "risk")
+            T.sla_facts(items, facts)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def poll(self, ctx: Context) -> Snapshot:

@@ -14,8 +14,10 @@ EMAIL = "agent@example.com"
 
 
 def ticket(number: int, subject: str, created: str, priority: str | None = "normal", assignee: int | None = None,
-           status: str = "open") -> dict[str, Any]:
-    return {"id": number, "subject": subject, "created_at": created, "priority": priority, "assignee_id": assignee,
+           status: str = "open", slas: list[tuple[str, str, str]] | None = None) -> dict[str, Any]:
+    """``slas``: (metric, stage, breach_at)."""
+    metrics = [{"metric": m, "stage": s, "breach_at": b} for m, s, b in slas or []]
+    return {"slas": {"policy_metrics": metrics}, "id": number, "subject": subject, "created_at": created, "priority": priority, "assignee_id": assignee,
             "status": status, "requester_id": 900001, "description": "SECRET-BODY-TEXT", "result_type": "ticket",
             "via": {"source": {"from": {"name": "SECRET-CUSTOMER"}}}}
 
@@ -30,6 +32,7 @@ class FakeZendesk(FakeBase):
         self.limited: str | None = None  # Retry-After of a 429
         self.anonymous = False
         self.queries: list[str] = []
+        self.includes: list[str | None] = []
         self.auth: list[str] = []
 
     def allowed(self, method: str, path: str) -> bool:
@@ -49,15 +52,20 @@ class FakeZendesk(FakeBase):
         if self.raw is not None:
             return web.json_response(self.raw)
         per = int(request.query["per_page"])
+        include = request.query.get("include")
+        self.includes.append(include)
+        view = request.path.startswith("/api/v2/views/")
+        side = include == ("slas" if view else "tickets(slas)")  # SLAs only come when asked for
+        strip = lambda rows: rows if side else [{k: v for k, v in r.items() if k != "slas"} for r in rows]  # noqa: E731
         if request.path.startswith("/api/v2/views/"):
             vid = int(request.path.split("/")[4])
             if vid not in self.views:
                 return web.json_response({"error": "RecordNotFound"}, status=404)
             found = self.views[vid]
-            return web.json_response({"tickets": found[:per], "count": len(found), "next_page": None})
+            return web.json_response({"tickets": strip(found[:per]), "count": len(found), "next_page": None})
         q = request.query["query"]
         self.queries.append(q)
         if any(b in q for b in self.bad):
             return web.json_response({"error": "invalid"}, status=422)
         found = next((v for k, v in self.searches.items() if k in q), [])
-        return web.json_response({"results": found[:per], "count": len(found), "next_page": None})
+        return web.json_response({"results": strip(found[:per]), "count": len(found), "next_page": None})

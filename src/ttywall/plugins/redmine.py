@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import date, datetime, timedelta
 from typing import Any, Mapping
 from urllib.parse import parse_qsl
+from zoneinfo import ZoneInfo
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Snapshot
 import ttywall.plugins._tickets as T
@@ -75,14 +77,20 @@ class RedminePlugin(Plugin):
                              "description": "One per line: Redmine priority name = p1 (p1 to p5); adds to the defaults "
                                             "(Immediate, Urgent = p1; High = p2; Normal = p3; Low = p4)",
                              "x-ttywall": {"order": 7, "advanced": True}},
+            **T.sla_properties(8, "Judge the due date",
+                               "An open issue past its due date is breached, one close to it at risk (the date ends "
+                               "at midnight)", within="1d"),
+            "timezone": {"type": "string", "format": "timezone", "default": "UTC", "title": "Time zone of due dates",
+                         "x-ttywall": {"order": 10, "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {
                              "p1": {"enum": SEV_CHOICES, "default": "crit", "title": "priority p1"},
                              "p2": {"enum": SEV_CHOICES, "default": "warn", "title": "priority p2"},
                              "unassigned_long": {"enum": SEV_CHOICES, "default": "warn",
-                                                 "title": "unassigned for too long"}},
-                         "x-ttywall": {"order": 8, "advanced": True}},
+                                                 "title": "unassigned for too long"},
+                             **T.sla_severities()},
+                         "x-ttywall": {"order": 11, "advanced": True}},
         },
         "required": ["url"],
     }
@@ -107,12 +115,13 @@ class RedminePlugin(Plugin):
                 parse_filter(q.query)
             except ValueError as e:
                 return ["queues"], f"queues line {n}: {e}"
-        text = str(options.get("unassigned_after") or "").strip()
-        if text:
-            try:
-                T.parse_duration(text)
-            except ValueError as e:
-                return ["unassigned_after"], str(e)
+        for field in ("unassigned_after", "sla_warn_within"):
+            text = str(options.get(field) or "").strip()
+            if text:
+                try:
+                    T.parse_duration(text)
+                except ValueError as e:
+                    return [field], str(e)
         return None
 
     def _options(self, ctx: Context) -> T.Options:
@@ -143,7 +152,8 @@ class RedminePlugin(Plugin):
         except ValueError:
             raise ValueError("unexpected answer from Redmine (not JSON)") from None
 
-    def _ticket(self, raw: Any, show: str, o: T.Options, pmap: Mapping[str, str]) -> T.Ticket:
+    def _ticket(self, raw: Any, show: str, o: T.Options, pmap: Mapping[str, str],
+                due: tuple[float, float, ZoneInfo] | None) -> T.Ticket:
         try:
             num = raw["id"]
             if not isinstance(num, int) or isinstance(num, bool):
@@ -158,12 +168,20 @@ class RedminePlugin(Plugin):
             group = T.clean(project.get("name") or "", 40) if isinstance(project, dict) else ""
             title = str(raw.get("subject") or "") if show == "titles" else ""
             person = T.clean(who.get("name") or "", 40) if o.show_assignee and isinstance(who, dict) else ""
-        except (KeyError, TypeError, ValueError, AttributeError):
+            sla = ""
+            status = raw.get("status")
+            closed = isinstance(status, dict) and status.get("is_closed") is True
+            if due is not None and raw.get("due_date") and not closed:
+                now, within, zone = due
+                end = date.fromisoformat(raw["due_date"]) + timedelta(days=1)  # the whole due day is in time
+                sla = T.due_state(datetime(end.year, end.month, end.day, tzinfo=zone).timestamp(), now, within)
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             raise ValueError("unexpected answer from Redmine (issue list)") from None
         return T.Ticket(str(num), "ticket", T.priority_of([name], pmap), isinstance(who, dict), group,
-                        opened.timestamp(), title, person)
+                        opened.timestamp(), title, person, sla)
 
-    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str]) -> T.QueueResult:
+    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str],
+                     due: tuple[float, float, ZoneInfo] | None) -> T.QueueResult:
         try:
             params = parse_filter(q.query)
         except ValueError:  # check_config refuses it on save; a bootstrap file may still carry one
@@ -181,7 +199,7 @@ class RedminePlugin(Plugin):
         except (KeyError, TypeError, ValueError):
             raise ValueError("unexpected answer from Redmine (issue list)") from None
         show = T.effective_show(q, o)
-        tickets = [] if q.count_only else [self._ticket(x, show, o, pmap) for x in issues[: q.max]]
+        tickets = [] if q.count_only else [self._ticket(x, show, o, pmap, due) for x in issues[: q.max]]
         return T.QueueResult(q, tickets, total)
 
     async def poll(self, ctx: Context) -> Snapshot:
@@ -189,18 +207,22 @@ class RedminePlugin(Plugin):
         o = self._options(ctx)
         queues = T.parse_queues(ctx.config.get("queues"), max_rows=MAX_ROWS)
         pmap = T.parse_priority_map(ctx.config.get("priority_map"), DEFAULT_PRIORITY_MAP)
+        due = ((now, T.sla_within(ctx.config, "1d"), ZoneInfo(str(ctx.config.get("timezone") or "UTC")))
+               if ctx.config.get("sla") else None)
         items: list[Item] = []
         facts: dict[str, Any] = {}
         results = []
         taken: set[str] = set()
         for q in queues:
-            res = await self._queue(ctx, q, o, pmap)
+            res = await self._queue(ctx, q, o, pmap, due)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
             facts.update(qf)
         T.totals(results, facts)
         T.record_history(self._history, results, facts)
+        if ctx.config.get("sla"):
+            T.sla_facts(items, facts)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:

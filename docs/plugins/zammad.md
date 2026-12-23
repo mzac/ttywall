@@ -22,10 +22,14 @@ is never used to write.
 | `unassigned_after` | string |  | **Unassigned too long after.** e.g. 4h or 1d; empty: off *Advanced.* |
 | `show_assignee` | boolean | `false` | **Show the owner.** *Advanced.* |
 | `priority_map` | list of text |  | **Priority names.** One per line: Zammad priority name = p1 (p1 to p5); adds to the defaults (1 low = p4, 2 normal = p3, 3 high = p2, 4 very high = p1) *Advanced.* |
+| `sla` | boolean | `false` | **Judge the escalation time.** A ticket past its escalation_at (Zammad SLAs) is breached, one close to it at risk *Advanced.* |
+| `sla_warn_within` | string | `"1h"` | **Due soon within.** e.g. 30m, 4h or 2d *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.p1` | `ok` / `info` / `warn` / `crit` | `"crit"` | **priority p1.** |
 | `severity.p2` | `ok` / `info` / `warn` / `crit` | `"warn"` | **priority p2.** |
 | `severity.unassigned_long` | `ok` / `info` / `warn` / `crit` | `"warn"` | **unassigned for too long.** |
+| `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **due time passed.** |
+| `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **due soon.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -57,6 +61,13 @@ Zammad's priority name is mapped (case-insensitive): `1 low` = p4, `2 normal` = 
 Rename or add with `priority_map` (`Name = p1`). A ticket whose owner is Zammad's placeholder user ("nobody") is
 unassigned.
 
+## Escalation time
+
+With `sla: true` a ticket's `escalation_at` (the next deadline of its Zammad SLA) is judged: passed is breached, within
+`sla_warn_within` (1h) is at risk; either flashes even when the ticket has an owner. A ticket without an
+`escalation_at` (no SLA applies) and a ticket in the state `pending reminder`, `pending close`, `closed` or `merged` is
+not judged. Only the listed tickets are judged (`max`, oldest first). With `sla`, the facts `sla_breached` and `sla_risk` count the listed tickets.
+
 ## Privacy
 
 Zammad cannot limit the fields of a search, so title, customer and text do arrive at ttywall; they are dropped on
@@ -72,6 +83,7 @@ cut to 80 characters; `counts` creates no ticket items. The owner only with `sho
 | Priority p1 / p2 | crit (`p1`) / warn (`p2`) |
 | Other tickets | info |
 | Unassigned longer than `unassigned_after` | warn (`unassigned_long`) |
+| Past the due time / due soon (with `sla`) | crit (`sla_breached`) / warn (`sla_risk`) |
 | Queue open count at `warn=` / `crit=`, or oldest unassigned past `oldest=` | warn / crit |
 | A search Zammad rejects (400, 422) | that queue is unknown, the others keep working |
 | Credentials rejected (401, 403) | `auth failed`, not retried quickly |

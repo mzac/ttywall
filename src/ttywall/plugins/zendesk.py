@@ -23,7 +23,21 @@ OTHER_TYPE_RE = re.compile(r"(?<!\w)type:(?!ticket(?!\w))", re.I)  # "ticket_typ
 
 DEFAULT_PRIORITY_MAP = {"urgent": "p1", "high": "p2", "normal": "p3", "low": "p4"}
 WAITING = ("pending", "hold")
+STOPPED = ("paused", "achieved", "fulfilled")  # SLA metric stages with no running clock
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
+
+
+def sla_state(slas: Any, now: float, within: float) -> str:
+    """A ticket's side-loaded ``slas`` -> "", "risk" or "breached": the worst of the metrics whose clock runs."""
+    metrics = slas.get("policy_metrics") if isinstance(slas, dict) else None
+    states = []
+    for m in metrics if isinstance(metrics, list) else ():
+        if not isinstance(m, dict) or str(m.get("stage") or "").lower() in STOPPED:
+            continue
+        due = parse_iso(m.get("breach_at"))
+        if due is not None:
+            states.append(T.due_state(due.timestamp(), now, within))
+    return T.worst_sla(*states)
 
 
 class ZendeskPlugin(Plugin):
@@ -65,14 +79,18 @@ class ZendeskPlugin(Plugin):
                              "description": "One per line: Zendesk priority = p1 (p1 to p5); replaces the defaults "
                                             "(urgent = p1, high = p2, normal = p3, low = p4) name by name",
                              "x-ttywall": {"order": 7, "advanced": True}},
+            **T.sla_properties(8, "Read the SLA policies",
+                               "A ticket with a running SLA metric past its breach time is breached, one close to it "
+                               "at risk (side-loaded with the tickets; not while waiting)"),
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {
                              "p1": {"enum": SEV_CHOICES, "default": "crit", "title": "priority p1"},
                              "p2": {"enum": SEV_CHOICES, "default": "warn", "title": "priority p2"},
                              "unassigned_long": {"enum": SEV_CHOICES, "default": "warn",
-                                                 "title": "unassigned for too long"}},
-                         "x-ttywall": {"order": 8, "advanced": True}},
+                                                 "title": "unassigned for too long"},
+                             **T.sla_severities()},
+                         "x-ttywall": {"order": 10, "advanced": True}},
         },
         "required": ["url"],
     }
@@ -100,12 +118,13 @@ class ZendeskPlugin(Plugin):
             T.parse_priority_map(options.get("priority_map"), {})
         except ValueError as e:
             return ["priority_map"], str(e)
-        text = str(options.get("unassigned_after") or "").strip()
-        if text:
-            try:
-                T.parse_duration(text)
-            except ValueError as e:
-                return ["unassigned_after"], str(e)
+        for field in ("unassigned_after", "sla_warn_within"):
+            text = str(options.get(field) or "").strip()
+            if text:
+                try:
+                    T.parse_duration(text)
+                except ValueError as e:
+                    return [field], str(e)
         return None
 
     def _options(self, ctx: Context) -> T.Options:
@@ -142,7 +161,8 @@ class ZendeskPlugin(Plugin):
         except ValueError:
             raise ValueError("unexpected answer from Zendesk (not JSON)") from None
 
-    def _ticket(self, raw: Any, show: str, pmap: Mapping[str, str]) -> T.Ticket:
+    def _ticket(self, raw: Any, show: str, pmap: Mapping[str, str], due_within: float | None,
+                now: float) -> T.Ticket:
         try:
             number = str(raw["id"])
             opened = parse_iso(raw["created_at"])
@@ -152,22 +172,30 @@ class ZendeskPlugin(Plugin):
             title = str(raw.get("subject") or "") if show == "titles" else ""
             assigned = raw.get("assignee_id") is not None
             priority = T.priority_of([str(raw.get("priority") or "")], pmap)
+            sla = ""
+            if due_within is not None and status not in WAITING:
+                sla = sla_state(raw.get("slas"), now, due_within)
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from Zendesk (ticket)") from None
         return T.Ticket(number, "ticket", priority, assigned, "", opened.timestamp(), title,
-                        on_hold=status in WAITING)
+                        sla=sla, on_hold=status in WAITING)
 
-    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str]) -> T.QueueResult:
+    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str],
+                     now: float) -> T.QueueResult:
         params = {"per_page": "1" if q.count_only else str(q.max), "sort_by": "created_at", "sort_order": "asc"}
         view = VIEW_RE.match(q.query)
         if view:
             path, key = f"/api/v2/views/{view.group(1)}/tickets.json", "tickets"
             params["sort_by"] = "created"  # a view sorts by its column names, the search by field names
+            if ctx.config.get("sla"):
+                params["include"] = "slas"
         else:
             if OTHER_TYPE_RE.search(q.query):
                 return T.QueueResult(q, error="query rejected")
             path, key = "/api/v2/search.json", "results"
             params["query"] = f"type:ticket {q.query}"
+            if ctx.config.get("sla"):
+                params["include"] = "tickets(slas)"  # the search names side-loads per result type
         status, body = await self._get(ctx, path, params)
         if status != 200:
             return T.QueueResult(q, error="query rejected")
@@ -176,7 +204,8 @@ class ZendeskPlugin(Plugin):
         if not isinstance(rows, list) or not isinstance(total, int) or isinstance(total, bool) or total < 0:
             raise ValueError("unexpected answer from Zendesk (tickets)")
         show = T.effective_show(q, o)
-        tickets = [] if q.count_only else [self._ticket(x, show, pmap) for x in rows[: q.max]]
+        within = T.sla_within(ctx.config) if ctx.config.get("sla") else None
+        tickets = [] if q.count_only else [self._ticket(x, show, pmap, within, now) for x in rows[: q.max]]
         return T.QueueResult(q, tickets, total)
 
     async def _collect(self, ctx: Context, now: float) -> Snapshot:
@@ -188,13 +217,15 @@ class ZendeskPlugin(Plugin):
         results = []
         taken: set[str] = set()
         for q in queues:
-            res = await self._queue(ctx, q, o, pmap)
+            res = await self._queue(ctx, q, o, pmap, now)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
             facts.update(qf)
         T.totals(results, facts)
         T.record_history(self._history, results, facts)
+        if ctx.config.get("sla"):
+            T.sla_facts(items, facts)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def poll(self, ctx: Context) -> Snapshot:

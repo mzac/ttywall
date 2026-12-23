@@ -182,3 +182,27 @@ async def test_golden_frames():
     check_golden("zammad_queues", T.QueuesWidget({}), v)
     check_golden("zammad_tiles", T.TilesWidget({}), v)
     check_golden("zammad_problems", T.widgets()["problems"]({}), v)
+
+
+async def test_escalation_time_as_sla():
+    f = FakeZammad()
+    f.searches["state"] = [
+        ticket(1, "a", ago(900), owner_id=7, escalation=ago(60)),
+        ticket(2, "b", ago(800), escalation=ago(-1800)),
+        ticket(3, "c", ago(700), escalation=ago(-86400)),
+        ticket(4, "d", ago(600), escalation=ago(60), state="pending reminder"),
+        ticket(5, "e", ago(500), escalation=ago(60), state="closed"),
+        ticket(6, "f", ago(400))]
+    await f.start()
+    try:
+        off = await poll(plugin(), f, queues=["s | | state.name:open"])
+        snap = await poll(plugin(), f, queues=["s | | state.name:open"], sla=True)
+    finally:
+        await f.stop()
+    assert "sla_breached" not in off.facts and all("sla" not in i.labels for i in off.items)
+    k = by_key(snap)
+    assert {n: k[f"ticket/{n}"].labels.get("sla", "") for n in range(1, 7)} == {
+        1: "breached", 2: "risk", 3: "", 4: "", 5: "", 6: ""}
+    assert k["ticket/1"].severity is Severity.CRIT and not k["ticket/1"].upstream_ack  # flashes although owned
+    assert k["ticket/2"].severity is Severity.WARN and "SLA at risk" in k["ticket/2"].detail
+    assert snap.facts["sla_breached"] == 1 and snap.facts["sla_risk"] == 1

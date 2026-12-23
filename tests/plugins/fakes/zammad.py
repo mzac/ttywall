@@ -12,8 +12,8 @@ TOKEN = "SYNTHETIC-ZAMMAD-TOKEN-0001"
 
 
 def ticket(number: int, title: str, created: str, priority: str = "2 normal", owner_id: int = 1,
-           group: str = "Support") -> dict[str, Any]:
-    return {"id": number + 1000, "number": str(number), "title": title, "created_at": created, "priority": priority,
+           group: str = "Support", escalation: str | None = None, state: str = "open") -> dict[str, Any]:
+    return {"escalation_at": escalation, "state": state, "id": number + 1000, "number": str(number), "title": title, "created_at": created, "priority": priority,
             "owner_id": owner_id, "owner": "agent.smith@example.com" if owner_id > 1 else "-", "group": group,
             "customer": "SECRET-CUSTOMER", "note": "SECRET-BODY-TEXT"}
 

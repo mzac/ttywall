@@ -198,3 +198,30 @@ async def test_golden_frames():
     check_golden("zendesk_queues", T.QueuesWidget({}), v)
     check_golden("zendesk_tiles", T.TilesWidget({}), v)
     check_golden("zendesk_problems", T.widgets()["problems"]({}), v)
+
+
+async def test_sla_policies():
+    f = FakeZendesk()
+    f.searches["group:Support"] = f.views[77] = [
+        ticket(1, "a", ago(900), assignee=7, slas=[("first_reply_time", "achieved", ago(60)),
+                                                   ("requester_wait_time", "active", ago(60))]),
+        ticket(2, "b", ago(800), slas=[("first_reply_time", "active", ago(-1800))]),
+        ticket(3, "c", ago(700), slas=[("first_reply_time", "achieved", ago(60)),
+                                       ("agent_work_time", "paused", ago(60))]),
+        ticket(4, "d", ago(600), status="pending", slas=[("first_reply_time", "active", ago(60))]),
+        ticket(5, "e", ago(500), slas=[])]
+    await f.start()
+    try:
+        off = await poll(plugin(), f, queues=["s | | group:Support"])
+        searched = await poll(plugin(), f, queues=["s | | group:Support"], sla=True)
+        viewed = await poll(plugin(), f, queues=["v | | view:77"], sla=True)
+    finally:
+        await f.stop()
+    assert f.includes == [None, "tickets(slas)", "slas"]
+    assert "sla_breached" not in off.facts and all("sla" not in i.labels for i in off.items)
+    for snap in (searched, viewed):
+        k = by_key(snap)
+        assert {n: k[f"ticket/{n}"].labels.get("sla", "") for n in range(1, 6)} == {
+            1: "breached", 2: "risk", 3: "", 4: "", 5: ""}
+        assert k["ticket/1"].severity is Severity.CRIT and not k["ticket/1"].upstream_ack
+        assert snap.facts["sla_breached"] == 1 and snap.facts["sla_risk"] == 1

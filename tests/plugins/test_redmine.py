@@ -182,3 +182,31 @@ async def test_golden_frames():
     check_golden("redmine_queues", T.QueuesWidget({}), v)
     check_golden("redmine_tiles", T.TilesWidget({}), v)
     check_golden("redmine_problems", T.widgets()["problems"]({}), v)
+
+
+async def test_due_date_as_sla():
+    f = FakeRedmine()
+    day = lambda offset: datetime.fromtimestamp(NOW + offset * 86400, timezone.utc).date().isoformat()  # noqa: E731
+    f.searches["ops"] = [
+        issue(1, "a", ago(900), assignee="Agent", due=day(-1)),
+        issue(2, "b", ago(800), due=day(0)),
+        issue(3, "c", ago(700), due=day(5)),
+        issue(4, "d", ago(600), due=day(-1), closed=True),
+        issue(5, "e", ago(500))]
+    await f.start()
+    try:
+        off = await poll(plugin(), f, queues=["o | | project_id=ops"])
+        snap = await poll(plugin(), f, queues=["o | | project_id=ops"], sla=True)
+        # in a zone 14 hours ahead the due day of "today" may already be over, never later than in UTC
+        ahead = await poll(plugin(), f, queues=["o | | project_id=ops"], sla=True, timezone="Pacific/Kiritimati")
+    finally:
+        await f.stop()
+    assert "sla_breached" not in off.facts and all("sla" not in i.labels for i in off.items)
+    k = by_key(snap)
+    assert {n: k[f"ticket/{n}"].labels.get("sla", "") for n in range(1, 6)} == {
+        1: "breached", 2: "risk", 3: "", 4: "", 5: ""}
+    assert k["ticket/1"].severity is Severity.CRIT and not k["ticket/1"].upstream_ack
+    assert snap.facts["sla_breached"] == 1 and snap.facts["sla_risk"] == 1
+    end_utc = (int(NOW) // 86400 + 1) * 86400
+    want = "breached" if end_utc - 14 * 3600 <= NOW else "risk"
+    assert by_key(ahead)["ticket/2"].labels["sla"] == want
