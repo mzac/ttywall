@@ -16,7 +16,7 @@ from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX
 
 DEFAULT_SIZE = (160, 45)  # a member that never reported a size, in the preview
-COMMANDS = ("screen", "page", "next_page", "prev_page", "identify")
+COMMANDS = ("screen", "page", "next_page", "prev_page", "rotate", "identify")
 
 
 def _known_size(ctx, display: str) -> tuple[int, int, bool] | None:
@@ -118,8 +118,9 @@ async def wall_preview(request: web.Request) -> web.Response:
 
 @require("control")
 async def wall_command(request: web.Request) -> web.Response:
-    """``{"command": "screen", "on": true}``, ``"page"`` (+ ``"page": name``), ``"next_page"``, ``"prev_page"`` or
-    ``"identify"`` for every member of the wall. A wall with a fixed page refuses page commands (409)."""
+    """``{"command": "screen", "on": true}``, ``"page"`` (+ ``"page": name``), ``"next_page"``, ``"prev_page"``,
+    ``"rotate"`` (+ ``"on"``) or ``"identify"`` for every member of the wall. A wall with a fixed page refuses page
+    and rotate commands (409)."""
     ctx, p = request.app[CTX], request[PRINCIPAL]
     wall = ctx.config_getter().walls.get(request.match_info["id"])
     if wall is None or not wall.enabled:
@@ -129,9 +130,9 @@ async def wall_command(request: web.Request) -> web.Response:
     if cmd not in COMMANDS:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
     value: Any = None
-    if cmd == "screen":
+    if cmd in ("screen", "rotate"):
         if not isinstance(body.get("on"), bool):
-            raise ApiError(400, "bad_request", 'send {"command": "screen", "on": true|false}')
+            raise ApiError(400, "bad_request", 'send {"command": "%s", "on": true|false}' % cmd)
         value = body["on"]
     elif cmd == "page":
         value = body.get("page")

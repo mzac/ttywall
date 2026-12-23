@@ -1,12 +1,15 @@
 """Video walls (#134): one page across several displays."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from tests.conftest import FakeClock
 from ttywall.config import ConfigError, build_config
+from ttywall.control.controller import StoreController
 from ttywall.core import walls as W
-from ttywall.core.state import Store
+from ttywall.core.state import Snapshot, Store
 from ttywall.render.cells import Grid
 from ttywall.render.term import XTERM
 from ttywall.transport.viewers import Viewer, ViewerRegistry
@@ -243,3 +246,182 @@ def test_the_leads_kpi_strip_spans_the_wall():
     r.store.publish("nas", Snapshot(items=[], facts={"a": 11, "b": 99}))
     r.pass_()
     assert "99" in r.text("d2")[1]
+
+
+# ---- rotation and keyboard per wall ---------------------------------------------------------------------------------
+
+def rot_cfg(**wall):
+    base = {**BASE, "displays": {"d1": {"pages": ["p1", "p2"], "rotate": "10s", "keyboard": {"mode": "navigate"}},
+                                 "d2": {"rotate": "3s", "keyboard": {"mode": "off"}}}}
+    return build_config({**base, "walls": {"w": {"grid": [["d1", "d2"]], **wall}}})
+
+
+class KeyRig(Rig):
+    def join(self, i, size=(40, 12)):
+        self.out[i], self.sent = [], getattr(self, "sent", {})
+        self.sent[i] = []
+        self.v[i] = Viewer(i, size[0], size[1], XTERM, "", self.out[i].append, self.sent[i].append, caps=("keys",),
+                           framed=True)
+        self.reg.add(self.v[i])
+
+    def key(self, display, name):
+        assert self.reg.keyboard.on_key(self.v[display], name) == "accepted"
+        self.pass_()
+
+
+def test_the_wall_rotates_as_one_with_the_leads_setting():
+    r = KeyRig(rot_cfg(), ["d2", "d1"])  # the lead attaches last and takes over what the wall shows
+    r.pass_(4.0)  # d2's own 3 s does not count inside the wall
+    assert {v.page for v in r.v.values()} == {"p1"}
+    r.pass_(7.0)
+    assert {v.page for v in r.v.values()} == {"p2"} and "SECOND" in r.text("d1")[1]
+    r.reg.remove(r.v["d1"])
+    r.pass_(11.0)  # the lead is away: the other member goes on with the wall's pages and the lead's time
+    assert r.v["d2"].page == "p1"
+    r.join("d1")
+    assert r.v["d1"].page == "p1"
+
+
+def test_rotate_command_switches_the_whole_wall_and_a_fixed_page_does_not_rotate():
+    r = KeyRig(rot_cfg(), ["d1", "d2"])
+    ctl = StoreController(r.store, r.reg)
+    ctl.wall_command(r.config.walls["w"], "rotate", False)
+    r.pass_(30.0)
+    assert {v.page for v in r.v.values()} == {"p1"} and not any(v.rotating for v in r.v.values())
+    r = KeyRig(rot_cfg(page="p2"), ["d1", "d2"])
+    r.pass_(30.0)
+    assert {v.page for v in r.v.values()} == {"p2"}
+    with pytest.raises(ValueError, match="fixed page"):
+        StoreController(r.store, r.reg).wall_command(r.config.walls["w"], "rotate", True)
+    r.key("d2", "right")
+    assert {v.page for v in r.v.values()} == {"p2"} and r.v["d1"].keys.message == "the wall shows a fixed page"
+
+
+def test_a_key_on_any_member_acts_on_the_whole_wall():
+    r = KeyRig(rot_cfg(), ["d1", "d2"])
+    assert r.v["d2"].keys is r.v["d1"].keys  # the lead's keyboard setting, one state
+    assert r.sent["d2"][-1 if "keys" in r.sent["d2"][-1] else 0]["keys"]["send"]  # asked for keys although its own is off
+    r.key("d2", "right")
+    assert {v.page for v in r.v.values()} == {"p2"} and "SECOND" in r.text("d1")[1]
+    assert r.store.display_state("d1")["page"] == r.store.display_state("d2")["page"] == "p2"
+    r.key("d2", "?")  # the help overlay is drawn once, across both screens
+    both = [a + b for a, b in zip(r.text("d1"), r.text("d2"))]
+    assert any("HELP" in row for row in both)
+    r.key("d1", "esc")
+    r.key("d2", "b")
+    assert not r.v["d1"].screen_on and not r.v["d2"].screen_on
+    r.key("d1", "enter")
+    assert r.v["d1"].screen_on and r.v["d2"].screen_on
+
+
+# ---- graphics across a wall ----------------------------------------------------------------------------------------
+
+def gfx_cfg(second="graphics", bezel=None):
+    return build_config({
+        "pages": {"studio": {"boxes": [], "graphics": {"scene": "clock"}}},
+        "displays": {"d1": {"mode": "graphics"}, "d2": {"mode": second}},
+        "walls": {"w": {"grid": [["d1", "d2"]], **({"bezel": {"cols": bezel}} if bezel else {})}},
+    })
+
+
+class GfxRig(Rig):
+    def __init__(self, config, rotate=0, fmt2="rgb565"):
+        self.sessions, self.pumps = {}, {}
+        self.rotate, self.fmt2 = rotate, fmt2
+        super().__init__(config, ["d1", "d2"], size=(40, 12))
+
+    def join(self, i, size=(40, 12)):
+        from tests.transport.test_camera_pages import Session
+        from ttywall.transport.gfxpump import GfxPump
+
+        s = self.sessions[i] = Session(320, 192, fmt=self.fmt2 if i == "d2" else "rgb565")
+        if i == "d2" and self.rotate:
+            s.gfx.update(w=192, h=320, rotate=self.rotate)
+        self.out[i] = []
+        v = self.v[i] = Viewer(i, size[0], size[1], XTERM, "", self.out[i].append, lambda o: None)
+        v.gfx = s.gfx
+
+        def start(make, fps=15.0, max_kbs=0.0, scale=1, tolerance=8):
+            p = self.pumps[i] = GfxPump(s, make, fps=fps, scale=scale, max_kbs=max_kbs, tolerance=tolerance,
+                                        wall=lambda: self.clock.now if hasattr(self.clock, "now") else self.clock())
+            p._task = asyncio.get_running_loop().create_future()  # ticked by the test, "running" to the registry
+            return p
+
+        v.gfx_start = start
+        v.gfx_stop = lambda: s.frames.append(("g", b""))
+        self.reg.add(v)
+
+
+async def test_one_scene_at_the_combined_size_and_each_member_its_slice():
+    r = GfxRig(gfx_cfg(bezel=2))
+    a, b = r.pumps["d1"], r.pumps["d2"]
+    shared = a.scene._shared
+    assert b.scene._shared is shared and a.lock is b.lock
+    assert shared.scene.size == (320 * 2 + 2 * 8, 192)  # a bezel of 2 cells of 8 pixels
+    assert await a.tick() and await b.tick()
+    assert shared.renders == 1 and r.sessions["d1"].kinds() == "GP" and r.sessions["d2"].kinds() == "GP"
+    assert a._last_img.size == b._last_img.size == (320, 192)
+    assert a._last_img.tobytes() == shared.image.crop((0, 0, 320, 192)).tobytes()
+    assert b._last_img.tobytes() == shared.image.crop((336, 0, 656, 192)).tobytes()
+    assert r.out["d1"] == [b"A"]  # no text was painted
+    r.pass_()
+    assert r.pumps["d1"] is a  # nothing changed: the pumps stay
+
+
+async def test_a_turned_console_gets_the_upright_part():
+    r = GfxRig(gfx_cfg(), rotate=1)
+    a, b = r.pumps["d1"], r.pumps["d2"]
+    assert a.scene._shared.scene.size == (640, 192)
+    assert b.scene_size == (320, 192) and await b.tick()
+    assert b.size == (192, 320) and b._last_img.size == (320, 192)  # its own pump turns it for the console
+
+
+@pytest.mark.parametrize("kw", [{"second": "text"}, {"fmt2": "xrgb8888"}])
+async def test_a_member_without_the_same_graphics_keeps_the_whole_wall_in_text(kw):
+    r = GfxRig(gfx_cfg(kw.get("second", "graphics")), fmt2=kw.get("fmt2", "rgb565"))
+    assert not r.pumps and r.v["d1"].last_grid is not None and r.v["d2"].last_grid is not None
+
+
+async def test_the_wall_leaves_graphics_text_first_and_identify_takes_one_member_out():
+    r = GfxRig(gfx_cfg())
+    assert r.reg.command_identify("d2")
+    r.pass_()
+    assert r.v["d2"].gfx_pump is None and r.v["d1"].gfx_pump.running and r.v["d2"].last_grid is not None
+    r.pass_(6.0)
+    assert r.v["d2"].gfx_pump is r.pumps["d2"] and r.v["d2"].last_grid is None
+    r.reg.remove(r.v["d2"])
+    r.pass_()
+    assert (r.pumps["d1"].scene._shared.scene.size, r.v["d1"].gfx_pump) == ((640, 192), r.pumps["d1"])
+    r.join("d2")
+    r.v["d2"].gfx = None  # it comes back without a framebuffer
+    r.sessions["d1"].frames.clear()
+    r.pass_()
+    assert r.v["d1"].gfx_pump is None and r.v["d1"].last_grid is not None and r.sessions["d1"].kinds() == "g"
+
+
+async def test_radar_keys_on_a_member_move_the_one_picture_of_the_wall():
+    c = build_config({
+        "plugins": [{"id": "sky", "type": "adsb", "url": "http://192.0.2.10/tar1090"}],
+        "pages": {"radar": {"boxes": [], "graphics": {"scene": "radar", "source": "sky"}}},
+        "displays": {"d1": {"mode": "graphics", "keyboard": {"mode": "navigate"}}, "d2": {"mode": "graphics"}},
+        "walls": {"w": {"grid": [["d1", "d2"]]}},
+    })
+
+    class R(GfxRig):
+        def join(self, i, size=(40, 12)):
+            if "sky" not in self.store.source_ids():
+                self.store.register_source("sky", 2.0)
+                self.store.publish("sky", Snapshot(items=[], facts={"units": "aviation", "tracks": [], "names": [],
+                                                                    "trails": []}))
+            super().join(i, size)
+            self.reg.remove(self.v[i])
+            self.v[i].caps = ("keys",)
+            self.reg.add(self.v[i])
+
+    r = R(c)
+    r.pass_()
+    scene = r.pumps["d1"].scene._shared.scene
+    assert r.reg.keyboard.on_key(r.v["d2"], "+") == "accepted"
+    r.pass_()
+    r.pumps["d2"].with_scene(lambda sc: None)
+    assert r.v["d1"].keys.gfx.range_km is not None and scene.view_range

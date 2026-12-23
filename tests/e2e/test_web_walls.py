@@ -86,6 +86,8 @@ def test_walls_page(server, size):
             pg.wait_for_selector("#walls tbody tr:has-text('lobby')")
             assert "2 x 2" in pg.inner_text("#walls tbody")
             pg.locator("#walls tbody tr", has_text="lobby").locator("button:has-text('Screen off')").click()
+            with pg.expect_response(lambda r: r.url.endswith("/walls/lobby/command") and r.status == 200):
+                pg.locator("#walls tbody tr", has_text="lobby").locator("button:has-text('Rotation off')").click()
             with pg.expect_response(lambda r: r.url.endswith("/walls/preview")):  # the editor's preview already set the info
                 pg.locator("#walls tbody tr", has_text="lobby").locator("button:has-text('Preview')").click()
             pg.wait_for_selector("#wall-prev-info:has-text('cells')")

@@ -445,6 +445,8 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             command_topic=n.w_entity_set(w.id, "prev_page"), payload_press="PRESS", icon="mdi:page-previous")
         add("button", dev, wblock, "identify", "Identify", sa,
             command_topic=n.w_entity_set(w.id, "identify"), payload_press="PRESS", icon="mdi:identifier")
+        add("switch", dev, wblock, "rotate", "Rotation", sa, command_topic=n.w_entity_set(w.id, "rotate"),
+            state_topic=n.w_entity_state(w.id, "rotate"), payload_on="ON", payload_off="OFF", icon="mdi:rotate-right")
         add("sensor", dev, wblock, "members_connected", "Members connected", sa, state_topic=n.w_state(w.id),
             value_template="{{ value_json.connected }}", state_class="measurement", icon="mdi:monitor-multiple",
             json_attributes_topic=n.w_state(w.id),
@@ -723,6 +725,10 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         opts = wall_page_options(config, w)
         page = w.page or getattr(driver, "page", None) or store.display_state(w.lead).get("page") or ""
         out.append((n.w_entity_state(w.id, "page"), page if page in opts else (opts[0] if opts else ""), True))
+        rot = getattr(driver, "rotating", None)
+        if rot is None:
+            rot = bool(store.display_state(w.lead).get("rotate", False))
+        out.append((n.w_entity_state(w.id, "rotate"), _onoff(bool(rot) and not w.page), True))
     if timers is not None:
         out += timer_messages(config, timers, timer_minutes or {}, quick)
     return out
@@ -761,12 +767,12 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
                  "reset_radar_view"}
     elif len(parts) == 3 and parts[0] == "wall":
         wall = config.walls.get(parts[1])
-        if wall is None or not wall.enabled or parts[2] not in ("screen", "page", "next_page", "prev_page", "identify"):
+        if wall is None or not wall.enabled or parts[2] not in ("screen", "page", "next_page", "prev_page", "rotate", "identify"):
             return None
         p = payload.strip()
-        if parts[2] == "screen":
+        if parts[2] in ("screen", "rotate"):
             b = _bool(p)
-            return None if b is None else Command("wall", wall.id, ("screen", b))
+            return None if b is None else Command("wall", wall.id, (parts[2], b))
         if parts[2] == "page":
             return Command("wall", wall.id, ("page", p)) if p in wall_page_options(config, wall) else None
         return Command("wall", wall.id, (parts[2], None)) if p.upper() == "PRESS" else None
