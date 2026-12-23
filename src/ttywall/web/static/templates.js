@@ -1,9 +1,8 @@
-// "New from template" on Pages (#144): pick a built-in template, say which source fills each role, and the
+// "New from template" on Pages and in a display's settings (#144): pick a built-in template, say which source fills each role, and the
 // server creates normal, editable pages and a dashboard (POST /api/v1/templates/{id}/instantiate). Text through textContent only.
 (function () {
   'use strict';
-  var btn = document.getElementById('page-newtpl');
-  if (!btn || !window.TTYModal) return;
+  if (!window.TTYModal) return;
   var meta = document.querySelector('meta[name="csrf-token"]');
   var csrf = meta ? meta.content : '';
 
@@ -20,7 +19,7 @@
     });
   }
 
-  function dialog(templates, readonly) {
+  function dialog(templates, readonly, done) {
     var body = el('div', 'tpl-form'), err = el('p', 'error'), foot = el('div', 'actions');
     err.setAttribute('role', 'alert');
     var tsel = el('select'); tsel.id = 'tpl-pick'; tsel.setAttribute('aria-label', 'template');
@@ -30,7 +29,7 @@
     result.setAttribute('role', 'status');
     var tl = el('label', null, 'Template '); tl.appendChild(tsel);
     var nl = el('label', null, 'Name '); nl.appendChild(name);
-    nl.appendChild(el('span', 'field-help', 'The pages are called <name>-now and so on, the dashboard <name>.'));
+    nl.appendChild(el('span', 'field-help', 'The pages are called <name>-<page>, the dashboard <name>.'));
     body.appendChild(tl); body.appendChild(desc); body.appendChild(nl); body.appendChild(roles); body.appendChild(err); body.appendChild(result);
     var go = el('button', 'primary', 'Create pages'); go.type = 'button'; go.id = 'tpl-go';
     var cancel = el('button', null, 'Cancel'); cancel.type = 'button'; cancel.id = 'tpl-cancel';
@@ -44,10 +43,11 @@
       t.roles.forEach(function (r) {
         var l = el('label', null, r.label + ' '), s = el('select');
         s.dataset.role = r.role; s.setAttribute('aria-label', r.label);
-        var none = el('option', null, r.candidates.length ? 'none: leave these boxes out' : 'no such source yet: leave these boxes out'); none.value = '';
+        var missing = r.kind === 'entity' ? 'no such sensor seen yet' : 'no such source yet';
+        var none = el('option', null, (r.candidates.length ? 'none' : missing) + ': leave these boxes out'); none.value = '';
         s.appendChild(none);
-        r.candidates.forEach(function (c) { var o = el('option', null, c.id + (c.enabled ? '' : ' (disabled)')); o.value = c.id; s.appendChild(o); });
-        if (r.candidates.length) s.value = r.candidates[0].id;
+        r.candidates.forEach(function (c) { var o = el('option', null, (c.label || c.id) + (c.enabled ? '' : ' (disabled)')); o.value = c.id; s.appendChild(o); });
+        if (r.candidates.length && r.kind !== 'entity') s.value = r.candidates[0].id;   // which sensor is indoors is not guessed
         l.appendChild(s);
         if (r.help) l.appendChild(el('span', 'field-help', r.help));
         roles.appendChild(l);
@@ -64,14 +64,18 @@
       err.textContent = ''; go.disabled = true;
       api('POST', 'templates/' + encodeURIComponent(cur().id) + '/instantiate', { roles: chosen, name: name.value.trim() }).then(function (d) {
         TTYModal.close(m, true);
-        location.hash = '#pages';
-        location.reload();
+        done(d);
         return d;
       }).catch(function (e) { err.textContent = e.message; go.disabled = false; });
     });
   }
 
-  btn.addEventListener('click', function () {
-    api('GET', 'templates').then(function (d) { dialog(d.templates || [], !!d.readonly); }).catch(function (e) { window.alert(e.message); });
-  });
+  // done(answer) is called after the pages and the dashboard were created
+  function open(done) {
+    api('GET', 'templates').then(function (d) { dialog(d.templates || [], !!d.readonly, done); }).catch(function (e) { window.alert(e.message); });
+  }
+  window.TTYTemplates = { open: open };
+
+  var btn = document.getElementById('page-newtpl');
+  if (btn) btn.addEventListener('click', function () { open(function () { location.hash = '#pages'; location.reload(); }); });
 })();

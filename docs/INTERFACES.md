@@ -1380,7 +1380,7 @@ widget (step 2, section 17.1).
 
 `render/valuewidget.py` draws the core box `value` (like `problems`, handled in `render/layout.py` `_draw_value_box`, no
 source prefix). `OPTIONS_SCHEMA` is checked by `core/pageoptions.py` on writes and loads (`widget == "value"`). `read()`
-turns one spec (`source`, `fact`|`item`, `label`, `unit`, `digits`, `format`, `thresholds`, `min`/`max`, `trend`) into a
+turns one spec (`source`, `fact`|`item`, `label`, `unit`, `unit_fact`, `digits`, `format`, `thresholds`, `min`/`max`, `trend`) into a
 `Reading` (digits, text, unit, colour, dim, bar fraction, trend); `draw_single` fits the digits with
 `render/bignum.py` `fit_best` (unit beside, else below; label above; bar under); `values: [...]` draws
 `plugins/_common.draw_tile_grid` (one digit size for all tiles), or one text row each when the box is too small for

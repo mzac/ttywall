@@ -67,7 +67,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "temp_low": ("temp_unit", "today's low"),
     "temp_high_time": ("", "time of the high, HH:MM local"),
     "temp_low_time": ("", "time of the low, HH:MM local"),
-    "hourly": ("", "forecast hours: list of {time, temp, pop, code}"),
+    "hourly": ("", "forecast hours: list of {time, temp, pop, code}, optionally feels, rain, wind, gust"),
     "daily": ("", "forecast days: list of {date, high, low, rain, pop, code}"),
     "temp_history": ("temp_unit", "evenly spaced list ending now (meteogram)"),
     "pressure_history": ("pressure_unit", "evenly spaced list ending now"),
@@ -153,6 +153,13 @@ def tendency_from_series(p3: Any, p_mid: Any, p0: Any) -> tuple[int | None, floa
     return tendency_code(*nums), round(nums[2] - nums[0], 2)
 
 
+def without_wind(rows: Any) -> Any:
+    """Hourly rows without their wind speeds (used when they are in another unit than the source's ``wind_unit``)."""
+    if not isinstance(rows, list):
+        return rows
+    return [{k: v for k, v in r.items() if k not in ("wind", "gust")} if isinstance(r, Mapping) else r for r in rows]
+
+
 def declared_fields(cls: Any) -> frozenset[str]:
     return frozenset(getattr(cls, "weather_fields", ()) or ())
 
@@ -216,6 +223,8 @@ def merge(primary: Mapping[str, Any], *fallbacks: Mapping[str, Any]) -> dict[str
                     ok = False   # values in this group already, unit unknown: do not mix
             if not ok:
                 continue
+            if name == "hourly" and unit_key(out.get("wind_unit")) != unit_key(fb.get("wind_unit")):
+                v = without_wind(v)   # the rows' wind speeds would be read in the wrong unit
             out[name] = v
             for u in units:
                 if not out.get(u) and fb.get(u):

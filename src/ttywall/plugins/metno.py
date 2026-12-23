@@ -171,9 +171,16 @@ class MetNoPlugin(Plugin):
                 break
             ins = d["instant"]["details"]
             n1 = d.get("next_1_hours") or d.get("next_6_hours") or {}
-            hourly.append({"time": local(ts).strftime("%Y-%m-%dT%H:%M"), "temp": rnd(temp(_n(ins.get("air_temperature")))),
-                           "pop": (n1.get("details") or {}).get("probability_of_precipitation"),
-                           "code": wmo_of_symbol((n1.get("summary") or {}).get("symbol_code"))})
+            row = {"time": local(ts).strftime("%Y-%m-%dT%H:%M"), "temp": rnd(temp(_n(ins.get("air_temperature")))),
+                   "pop": (n1.get("details") or {}).get("probability_of_precipitation"),
+                   "code": wmo_of_symbol((n1.get("summary") or {}).get("symbol_code"))}
+            ms = _n(ins.get("wind_speed"))
+            amt = _n(((d.get("next_1_hours") or {}).get("details") or {}).get("precipitation_amount"))  # one hour only
+            if ms is not None:
+                row["wind"] = rnd(ms * MS_TO[wind])
+            if amt is not None:
+                row["rain"] = rnd(rain(amt), 2 if imp else 1)
+            hourly.append(row)
         per_day: dict[date, dict[str, Any]] = {}
         covered: datetime | None = None  # end of the last period whose rain was counted (periods may overlap)
         for ts, d in series:

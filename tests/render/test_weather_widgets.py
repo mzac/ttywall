@@ -255,3 +255,29 @@ def test_wind_labels_the_contract_averaging_period():
     assert "avg 1 min 14.2 km/h" in out
     _, out = draw("wind", mk_store(wind_period=600), {"source": "wx", "average": "mean"}, 60, 11)
     assert "mean 14.2" in out
+
+
+def _hours(n=48, **drop):
+    return [{k: v for k, v in {"time": f"2027-01-15T{i % 24:02d}:00", "temp": i % 9 - 3, "feels": i % 7 - 5, "pop": i * 2, "rain": 0.4,
+                               "wind": i % 30}.items() if k not in drop} for i in range(n)]
+
+
+def test_forecast_chart_rows_and_narrow_labels():
+    """Issue #144: one graph per quantity the source gives; in the smallest box the short names stay distinct."""
+    s = mk_store(hourly=_hours())
+    _, out = draw("forecast", s, {"source": "wx", "mode": "chart"}, 100, 20)
+    for word in ("Temperature", "Feels like", "Rain chance", "max 94%", "total 19.2 mm", "max 29 km/h"):
+        assert word in out
+    _, out = draw("forecast", s, {"source": "wx", "mode": "chart"}, 38, 6)
+    assert [ln[:7].strip() for ln in out.splitlines()[:5]] == ["Temp", "Feels", "Rain %", "Rain", "Wind"]
+    _, out = draw("forecast", mk_store(hourly=_hours(wind=1, feels=1)), {"source": "wx", "mode": "chart"}, 100, 20)
+    assert "Wind" not in out and "Feels" not in out and "Temperature" in out
+
+
+@pytest.mark.parametrize("hourly", [[], None, "x", [1, "a"], [{"time": 5, "temp": "x", "rain": None}],
+                                    [{"temp": 0, "rain": 0, "wind": 0, "pop": 0}], _hours(1)])
+def test_forecast_chart_survives_odd_rows_at_every_size(hourly):
+    s = mk_store(hourly=hourly)
+    for w in (1, 5, 20, 38, 56, 200):
+        for h in (1, 2, 3, 6, 11, 40):
+            draw("forecast", s, {"source": "wx", "mode": "chart"}, w, h)

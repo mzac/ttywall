@@ -173,6 +173,7 @@ async def test_weather_pages_with_data():
     expect = {"example-weather-now": ("Null Island", "Garden", "gust 32.8", "Kp", "Synthetic Warning 1"),
               "example-weather-hours": ("14:00", "Overcast", "pressure 1016", "Synthetic Warning 1"),
               "example-weather-days": ("Thu 17", "Example Ridge", "Geomagnetic storm", "Synthetic Warning 1"),
+              "example-weather-charts": ("Temperature", "Rain chance", "Wind", "Synthetic Warning 1"),
               "example-weather-around": ("07:51", "16:22", "falling", "Example Ridge", "Geomagnetic storm", "Synthetic Warning 1")}
     for name, words in expect.items():
         for cols, rows in ((240, 67), (160, 45), (80, 24), (40, 8)):
@@ -182,6 +183,8 @@ async def test_weather_pages_with_data():
                 assert bad not in text, f"{name} {cols}x{rows}: {bad}"
             if cols == 80:
                 check_golden(f"example_{name.removeprefix('example-')}_data_80x24", g)
+            elif cols >= 160 and name in ("example-weather-charts", "example-weather-around"):
+                check_golden(f"example_{name.removeprefix('example-')}_data_{cols}x{rows}", g)
             if cols >= 160:
                 assert all(w_ in text for w_ in words), (name, cols, [w_ for w_ in words if w_ not in text])
 
@@ -205,3 +208,40 @@ def test_weather_pro_page_with_data():
         if cols >= 160:
             for word in ("OBS GARD", "T/Td", "OBSERVATIONS", "RWY 24", "WIND LIMITS"):
                 assert word in text, (cols, word)
+
+
+async def test_weather_template_pages_with_optional_sources():
+    """Issue #144: the Around page with every optional part (indoor and outdoor sensors, air quality, moon) and the text
+    version of the graphics template from a weather source alone."""
+    from tests.plugins import test_weather as tw
+    from tests.plugins.fakes.weather import FakeWeather
+    from ttywall.core import templates as T
+
+    w = FakeWeather()
+    await w.start()
+    try:
+        snap = await tw.poll(w, air_quality=True, air_url=w.url)
+    finally:
+        await w.stop()
+    out = T.instantiate(T.get("weather"), {"weather": "wx", "indoor": "ha/sensor.hall", "outdoor": "ha/sensor.porch"}, "t",
+                        {"wx": {"air_quality": True}})
+    gfx = T.instantiate(T.get("weather-graphics"), {"weather": "wx"}, "g")
+    s = _store(FakeClock(T0))
+    s.pages = {**out["pages"], **gfx["pages"]}
+    s.register_source("ha", 60)
+    facts = {}
+    for eid, v in (("sensor.hall", 21.5), ("sensor.porch", 4.5)):
+        facts |= {f"entity/{eid}/value": v, f"entity/{eid}/unit": "°C"}
+    s.publish("ha", Snapshot(facts=facts))
+    s.publish("wx", snap)
+    s.tick()
+    for name, words in (("t-around", ("Indoor", "Outdoor", "AQI", "moon")), ("g-dashboard", ("TEMPERATURE",))):
+        for cols, rows in ((240, 67), (160, 45), (80, 24), (40, 8)):
+            g = render_page(s, name, cols, rows, LINUX, 0, info(page_name=name, page_count=1, now=s.clock()))
+            text = "\n".join(g.text_lines())
+            for bad in ("render error", "widget error", "does not exist", "no widget"):
+                assert bad not in text, f"{name} {cols}x{rows}: {bad}"
+            if cols >= 80:
+                check_golden(f"template_{name}_{cols}x{rows}", g)
+            if cols >= 160:
+                assert all(x.lower() in text.lower() for x in words), (name, cols, text)

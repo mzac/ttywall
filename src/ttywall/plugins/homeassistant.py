@@ -1110,6 +1110,8 @@ class HomeAssistantPlugin(Plugin):
             for name in [n for n in out if wx.FIELDS.get(n, ("",))[0] == ufact or
                          (ufact in ("temp_unit", "rain_unit") and n in ("hourly", "daily"))]:
                 del out[name]   # the entity's values are in another unit than the sensors'
+            if ufact == "wind_unit" and "hourly" in out:
+                out["hourly"] = wx.without_wind(out["hourly"])
             out[ufact] = unit
         out.update(taken)
 
@@ -1136,8 +1138,10 @@ class HomeAssistantPlugin(Plugin):
             for r in (self._forecasts.get(eid, {}).get(kind) or [])[:8]:
                 row: dict[str, Any] = {("date" if kind == "daily" else "time"): str(r.get("datetime", ""))[:35],
                                        "code": wx.condition_from_ha(r.get("condition"))}
+                extra = () if kind == "daily" else (("feels", "apparent_temperature"), ("wind", "wind_speed"),
+                                                    ("gust", "wind_gust_speed"))
                 for k, attr in (("high" if kind == "daily" else "temp", "temperature"), ("low", "templow"),
-                                ("pop", "precipitation_probability"), ("rain", "precipitation")):
+                                ("pop", "precipitation_probability"), ("rain", "precipitation"), *extra):
                     v = _num(r.get(attr))
                     if v is not None and not (kind == "hourly" and k == "low"):
                         row[k] = float(v)

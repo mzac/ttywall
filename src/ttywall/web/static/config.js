@@ -3531,6 +3531,26 @@
       $('assign-own').classList.toggle('muted', dash); $('assign-own-note').hidden = !dash;
     }
     $('assign-dashboard').addEventListener('change', ownPagesState);
+    // "New dashboard from a template" (#144): the pages and the dashboard are created at once, the choice is saved with
+    // the dialog's Save; the page is reloaded when the dialog closes, so that the lists show them
+    var tplCreated = false;
+    if ($('assign-newtpl')) $('assign-newtpl').addEventListener('click', function () {
+      window.TTYTemplates.open(function (made) {
+        var name = made.dashboards[0];
+        tplCreated = true;
+        if (!dd.pages.length) $('assign-pages').textContent = '';   // was "there are no pages yet"
+        made.pages.forEach(function (p) {
+          dd.pages.push(p);
+          $('assign-pages').appendChild(el('label', {}, [el('input', { type: 'checkbox', value: p }), p]));
+        });
+        dd.dashboards.push(name);
+        layout.dashboards.push({ id: name, doc: { pages: made.pages } });
+        [$('assign-dashboard'), $('kb-dashboards')].forEach(function (s) { s.appendChild(el('option', { value: name, text: name })); });
+        $('assign-dashboard').value = name;
+        $('assign-dashboard').dispatchEvent(new Event('change', { bubbles: true }));
+        $('assign-newtpl-info').textContent = visible('Created ' + name + ' (' + made.pages.length + (made.pages.length === 1 ? ' page' : ' pages') + '). Save to show it on this display.');
+      });
+    });
     var ssPixelNote = function () {     // which styles a graphics display draws in pixels (#793)
       var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow'];
       $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws these in pixels: digital rain, starfield, wireframe, bouncing logo, clock, fireworks, snow; the others stay text.' :
@@ -3626,7 +3646,11 @@
       history.replaceState(null, '', '#display=' + encodeURIComponent(id) + '&section=' + (SECS.indexOf(s) >= 0 ? s : 'content'));
       secShow(SECS.indexOf(s) >= 0 ? s : 'content');
     }
-    function dlgClosed() { history.replaceState(null, '', dlgPrevHash); }
+    function dlgClosed() {
+      history.replaceState(null, '', dlgPrevHash);
+      $('assign-newtpl-info').textContent = '';
+      if (tplCreated) { tplCreated = false; reload(); }
+    }
     $('assign-menu').addEventListener('click', function (ev) {
       var a = ev.target.closest('a[data-sec]'); if (!a) return;
       ev.preventDefault(); secShow(a.getAttribute('data-sec'), true);
@@ -3716,7 +3740,7 @@
           : $('assign-bright').value.trim() === '' ? null : Number($('assign-bright').value),
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
-        keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e), e); });
+        keyboard: kbd }).then(function () { tplCreated = false; dlgClosed(); reload(); }, function (e) { secFail(secOfError(e), e); });
     });
     $('assign-cancel').addEventListener('click', function () { M.close($('assign-box')); });
   }

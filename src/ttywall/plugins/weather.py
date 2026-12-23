@@ -90,6 +90,41 @@ def _rain_digits(unit: str) -> int:
     return 2 if unit.lower() in ("in", "inch") else 1
 
 
+def _hour(h: Mapping[str, Any], block: Any, rdig: int) -> dict[str, Any]:
+    """One forecast hour; feels-like, rain amount and wind only when the answer has them."""
+    out = {"time": h["time"], "temp": _round(h["temperature_2m"]), "pop": h["precipitation_probability"],
+           "code": h["weather_code"]}
+    at = block["time"].index(h["time"])
+    for key, name, digits in (("feels", "apparent_temperature", 1), ("rain", "precipitation", rdig),
+                              ("wind", "wind_speed_10m", 1), ("gust", "wind_gusts_10m", 1)):
+        col = block.get(name)
+        v = col[at] if isinstance(col, list) and at < len(col) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[key] = _round(v, digits)
+    return out
+
+
+def _sun_facts(daily: Any, offset: Any) -> dict[str, Any]:
+    """Today's ``sunrise_ts``/``sunset_ts`` and how the day's length changes (minutes, to tomorrow) from the daily
+    block's local times. Missing or odd values give nothing."""
+    off = offset if isinstance(offset, (int, float)) else 0
+    days = []
+    try:
+        for rise, sset in list(zip(daily["sunrise"], daily["sunset"]))[:2]:
+            a, b = (datetime.fromisoformat(x).replace(tzinfo=timezone.utc).timestamp() - off for x in (rise, sset))
+            if not a < b:
+                break
+            days.append((int(a), int(b)))
+    except (KeyError, TypeError, ValueError):
+        pass
+    if not days:
+        return {}
+    out: dict[str, Any] = {"sunrise_ts": days[0][0], "sunset_ts": days[0][1]}
+    if len(days) > 1:
+        out["day_length_change"] = round(((days[1][1] - days[1][0]) - (days[0][1] - days[0][0])) / 60)
+    return out
+
+
 def _series(block: Any, names: tuple[str, ...], limit: int) -> list[dict[str, Any]]:
     """Rows of an Open-Meteo column block ``{"time": [...], "<name>": [...]}``; missing values stay None."""
     if not isinstance(block, dict) or not isinstance(block.get("time"), list):
@@ -138,6 +173,7 @@ class WeatherPlugin(Plugin):
     weather_fields = frozenset({
         "temperature", "feels_like", "humidity", "pressure", "pressure_trend", "pressure_tendency", "wind", "wind_gust",
         "wind_dir", "rain_today", "cloud_cover", "condition", "condition_code", "observed_ts", "temp_high", "temp_low", "hourly", "daily",
+        "sunrise_ts", "sunset_ts", "day_length_change",
         "aqi", "aqi_scale", "pm2_5", "pm10", "ozone", "no2", "so2", "pollen_tree", "pollen_grass", "pollen_weed"})
     default_interval = 900.0
     config_schema = {
@@ -267,10 +303,11 @@ class WeatherPlugin(Plugin):
             "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": str(cfg.get("timezone") or "auto"),
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"
                        "pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover",
-            "hourly": "temperature_2m,precipitation_probability,weather_code,pressure_msl",
+            "hourly": "temperature_2m,precipitation_probability,weather_code,pressure_msl,apparent_temperature,"
+                      "precipitation,wind_speed_10m,wind_gusts_10m",
             "past_hours": "3",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
-                     "precipitation_probability_max",
+                     "precipitation_probability_max,sunrise,sunset",
             "temperature_unit": "fahrenheit" if units == "imperial" else "celsius", "wind_speed_unit": wind,
             "precipitation_unit": "inch" if units == "imperial" else "mm",
             "forecast_days": str(days), "forecast_hours": str(hours),
@@ -369,8 +406,7 @@ class WeatherPlugin(Plugin):
             "rain_chance": today.get("precipitation_probability_max"),
             "temp_unit": TEMP_UNITS[units], "wind_unit": WIND_UNITS[wind], "rain_unit": RAIN_UNITS[units],
             "observed": cur["time"],
-            "hourly": [{"time": h["time"], "temp": _round(h["temperature_2m"]), "pop": h["precipitation_probability"],
-                        "code": h["weather_code"]} for h in hourly],
+            "hourly": [_hour(h, body.get("hourly"), rdig) for h in hourly],
             "daily": [{"date": d["time"][:10], "high": _round(d["temperature_2m_max"]), "low": _round(d["temperature_2m_min"]),
                        "rain": _round(d["precipitation_sum"], rdig), "pop": d["precipitation_probability_max"],
                        "code": d["weather_code"]} for d in daily],
@@ -381,6 +417,7 @@ class WeatherPlugin(Plugin):
         if ptrend[0] is not None:
             facts.update(pressure_tendency=ptrend[0], pressure_trend=ptrend[1])
         offset = body.get("utc_offset_seconds")
+        facts.update(_sun_facts(body.get("daily"), offset))
         try:
             local = datetime.fromisoformat(cur["time"])
             facts["observed_ts"] = int(local.replace(tzinfo=timezone.utc).timestamp() - (offset if isinstance(offset, (int, float)) else 0))
