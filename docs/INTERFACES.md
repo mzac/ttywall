@@ -1489,6 +1489,27 @@ store (`core/backups.py`, `Store._effective`) turns such an item into a warn/cri
 - Tests: `tests/core/test_clientver.py`, `tests/web/test_displays_api.py`, `tests/control/test_mqtt.py`,
   `tests/transport/test_viewers.py`, `tests/client/test_unit.py`, `tests/e2e/test_web_displays.py`.
 
+### 18.1 Client updates (issue #279; docs/display-device.md "Updating from the web interface")
+
+- **Hint**: `ViewerRegistry.command_update_client(display)` -> `requested | not_allowed | not_connected | no_client |
+  up_to_date`; sends `C {"update": {version, sha256}}` (`version` = the `VERSION` line of the served file,
+  `ClientPack.info()["client_version"]`). One controller method `update_client(display, by, audit)` (actor audited as
+  `client_update`); the server never does more than this.
+- **Status**: `S update` cleaned by `clientver.clean_update` (closed states and reasons), `Viewer.update_note` holds the
+  server's `requested` / `not_allowed` until the client reports the same `sha256`; recorded in `last_status.update` at
+  once on a change. `clientver.update_text` is the line shown everywhere.
+- **API**: `POST /api/v1/displays/{id}/client-update` (admin): 200 `{ok, result: requested|not_allowed}`, 409
+  `not_connected | no_client | up_to_date`. `GET /api/v1/displays`: `client_update` `{state, reason, version, sha256,
+  method, time, text}` or null, and `update_allowed` (the client's hello lists `update`).
+- **MQTT**: per display button `update_client` and sensor `client_update` (`value_json.client_update`, `none` when
+  nothing to say).
+- **Web**: badge link `#display=<id>&section=update`, section "Client update" of the display settings dialog, More menu.
+- **Device files**: `/var/lib/ttywall/update/{client.new,request,connected}` (written by the client, hostile to the
+  helper); `request` = `{"id": hex, "version": "x.y.z", "sha256": hex}`; `connected` = sha256 of the client that reached
+  the server. `/var/lib/ttywall-update/{status.json,pending.json,previous,lock}` (root only). Units
+  `ttywall-update.path` (`PathExists` of `request` and `pending.json`) and `ttywall-update.service` (no arguments).
+- Tests: `tests/client/test_update.py`, `tests/installer/test_installer.py`.
+
 ## 19. Studio clock scene and the ntp source (issues #164, #165)
 
 - `core/clockopts.py`: the `graphics: {scene: clock}` option. `normalise(g, default_tz, where)` returns the scene's options (colours as RGB

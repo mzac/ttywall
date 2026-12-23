@@ -260,10 +260,17 @@
         else api('POST', 'pairing/requests/' + id + '/deny', {}).then(function () { tr.remove(); }, showError);
         return;
       }
+      b = ev.target.closest && ev.target.closest('button[data-update-client]');
+      if (b) {   // #279: only a hint to the device; it answers on the Displays page
+        b.disabled = true;
+        api('POST', 'displays/' + encodeURIComponent(b.getAttribute('data-update-client')) + '/client-update', {}).then(reload, showError);
+        return;
+      }
       b = ev.target.closest && ev.target.closest('#displays button.act');
       if (!b) return;
       var id2 = encodeURIComponent(b.closest('tr').dataset.id), act = b.dataset.act, p;
       if (act === 'identify' || act === 'reconnect') p = api('POST', 'displays/' + id2 + '/command', { command: act });
+      else if (act === 'update-client') p = api('POST', 'displays/' + id2 + '/client-update', {});
       else if (act === 'reset-radar') p = api('POST', 'displays/' + id2 + '/command', { command: 'reset_radar_view' });
       else if (act === 'rotate') p = api('POST', 'displays/' + id2 + '/key', {});
       else if (act === 'enable' || act === 'disable') p = api('PATCH', 'displays/' + id2, { enabled: act === 'enable' });

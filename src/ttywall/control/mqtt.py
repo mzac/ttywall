@@ -28,6 +28,7 @@ from ttywall import __version__
 from ttywall.config import Config, ConfigError, get_secret, get_value
 from ttywall.control.controller import Controller, StoreController, command_source
 from ttywall.control.metrics import Metrics
+from ttywall.core.clientver import update_text
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
 from ttywall.core.screensaver import styles as ss_styles, effective as ss_effective, settings as ss_settings
 from ttywall.core.dashboards import effective_bell, effective_look, effective_motion, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
@@ -409,6 +410,10 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("binary_sensor", dev, dev_block, "update_available", "Update available", both, state_topic=n.d_state(d),
             value_template="{{ value_json.update_available }}", payload_on="ON", payload_off="OFF",
             device_class="update", entity_category="diagnostic")
+        add("sensor", dev, dev_block, "client_update", "Client update", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.client_update }}", entity_category="diagnostic", icon="mdi:update")
+        add("button", dev, dev_block, "update_client", "Update client", both,
+            command_topic=n.d_entity_set(d, "update_client"), payload_press="PRESS", icon="mdi:download")
         for key, label in (("clock", "Clock check"), ("gateway", "Gateway check"), ("dns", "DNS check")):
             add("binary_sensor", dev, dev_block, f"net_{key}", label, both, state_topic=n.d_state(d),
                 value_template="{{ value_json.net_%s }}" % key, payload_on="ON", payload_off="OFF",
@@ -571,6 +576,12 @@ def _client_outdated(registry: Any, display: str) -> bool:
     return bool(upd and upd.get("outdated"))
 
 
+def _client_update_text(registry: Any, display: str) -> str:
+    """#279: what the last client update of a connected display did; "none" otherwise."""
+    fn = getattr(registry, "update_status", None) if registry is not None else None
+    return update_text(fn(display) if fn else None) or "none"
+
+
 def _quant(sec: float) -> int:
     """Seconds as published to Home Assistant: exact in the last minute, to 10 s up to ten minutes, else to the minute
     (the ``Ends at`` sensor carries the exact moment), so a running timer does not publish every second."""
@@ -677,6 +688,7 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
             "screensaver_showing": _onoff(bool(registry is not None and getattr(registry, "screensaver_showing", None)
                                                and registry.screensaver_showing(d))),
             "update_available": _onoff(_client_outdated(registry, d)),
+            "client_update": _client_update_text(registry, d),
             "clock_skew": _clock_skew(status if v is not None else {}),
             "rtt_ms": _rtt_ms(status if v is not None else {}),
             **_net_checks(status if v is not None else {}),
@@ -772,7 +784,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         entity = parts[2]
         valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "night", "brightness", "bell", "screensaver", "ss_after", "ss_resume_after", "ss_blocked_acked", "lock_vt", "motion", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
-                 "reset_radar_view"}
+                 "reset_radar_view", "update_client"}
     elif len(parts) == 3 and parts[0] == "wall":
         wall = config.walls.get(parts[1])
         if wall is None or not wall.enabled or parts[2] not in ("screen", "page", "next_page", "prev_page", "rotate", "identify"):
@@ -806,7 +818,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return None if b is None else Command(entity, display, b)
     if entity == "message":
         return _parse_message(display, payload)
-    if entity in ("next_page", "prev_page", "next_dashboard", "prev_dashboard", "identify", "reset_radar_view", "ack_all", "clear_messages"):
+    if entity in ("next_page", "prev_page", "next_dashboard", "prev_dashboard", "identify", "reset_radar_view", "update_client", "ack_all", "clear_messages"):
         return Command(entity, display) if p.upper() == "PRESS" else None
     if entity == "page":
         return Command(entity, display, p) if p in page_options(config, display or "") else None
@@ -1122,6 +1134,8 @@ class MqttBridge:
             c.identify(d)  # type: ignore[arg-type]
         elif cmd.name == "reset_radar_view":
             c.reset_radar_view(d)  # type: ignore[arg-type]
+        elif cmd.name == "update_client":
+            c.update_client(d)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "dashboard":
             c.set_dashboard(d, v)  # type: ignore[arg-type]
         elif cmd.name == "theme":

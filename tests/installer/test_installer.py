@@ -170,7 +170,7 @@ def test_upgrade_keeps_configuration(script, tmp_path):
     conf = r / "etc/ttywall/client.conf"
     conf.write_text(conf.read_text() + "dim_after = 60\n")
     (r / "usr/local/bin/ttywall-tty").write_text("old\n")
-    sh(script, r, "--upgrade", "--no-packages", "--yes", "--no-pair")
+    sh(script, r, "--upgrade", "--no-packages", "--no-pair", "--yes", "--no-pair")
     assert (r / "usr/local/bin/ttywall-tty").read_bytes() == (REPO / "client" / "ttywall-tty").read_bytes()
     assert "dim_after = 60" in conf.read_text() and PIN in conf.read_text()
 
@@ -718,3 +718,63 @@ def test_discover_and_auto_report_nothing_found(script, tmp_path):
     assert r.returncode in (3, 4) and "ttywall-client-install" in r.stderr
     r = sh(script, root, "--no-pair", "--no-packages", "--yes", "--server", "auto", "--dry-run", check=False)
     assert r.returncode in (3, 4)
+
+
+# -- client updates (#279) ---------------------------------------------------------------------------------------
+
+UPDATE_FILES = ("usr/local/sbin/ttywall-update", "etc/systemd/system/ttywall-update.service",
+                "etc/systemd/system/ttywall-update.path", "etc/systemd/system/multi-user.target.wants/ttywall-update.path")
+
+
+def _conf(root: Path) -> str:
+    return (root / "etc/ttywall/client.conf").read_text()
+
+
+def test_updates_are_off_by_default(script, tmp_path):
+    r = make_root(tmp_path)
+    out = sh(script, r, *COMMON).stdout
+    assert "--allow-updates" in out
+    assert not any(os.path.lexists(r / f) for f in UPDATE_FILES) and not (r / "var/lib/ttywall-update").exists()
+    assert "update" not in _conf(r)
+    assert "not allowed (--allow-updates)" in sh(script, r, "--status").stdout
+
+
+def test_allow_updates_installs_the_helper_upgrade_keeps_it_no_updates_removes_it(script, tmp_path):
+    r = make_root(tmp_path)
+    out = sh(script, r, *COMMON, "--allow-updates")
+    assert all(os.path.lexists(r / f) for f in UPDATE_FILES)
+    assert (r / "usr/local/sbin/ttywall-update").read_text().rstrip("\n") == (REPO / "client/ttywall-update").read_text().rstrip("\n")
+    assert os.access(r / "usr/local/sbin/ttywall-update", os.X_OK)
+    assert "update = yes" in _conf(r) and "update_trust_server" not in _conf(r) and "TRUST" not in out.stderr
+    unit = (r / "etc/systemd/system/ttywall-update.service").read_text()
+    assert "ExecStart=/usr/local/sbin/ttywall-update\n" in unit  # no arguments
+    assert "unchanged" in sh(script, r, "--upgrade", "--no-packages", "--no-pair").stdout
+    assert all(os.path.lexists(r / f) for f in UPDATE_FILES)
+    assert "TRUST THE SERVER" in sh(script, r, "--upgrade", "--no-packages", "--no-pair", "--update-trust-server").stderr
+    assert "update_trust_server = yes" in _conf(r)
+    assert "TRUSTS THE SERVER" in sh(script, r, "--status").stdout
+    sh(script, r, "--upgrade", "--no-packages", "--no-pair", "--no-updates")
+    assert not any(os.path.lexists(r / f) for f in UPDATE_FILES) and not (r / "var/lib/ttywall-update").exists()
+    assert "update = no" in _conf(r) and "update_trust_server = no" in _conf(r)
+
+
+def test_uninstall_after_allow_updates_restores_every_byte(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    sh(script, r, *COMMON, "--allow-updates")
+    (r / "var/lib/ttywall-update/status.json").write_text("{}")
+    (r / "var/lib/ttywall-update/previous").write_text("x")
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before
+
+
+def test_upgrade_does_not_write_the_build_id_through_a_link(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    build = r / "var/lib/ttywall/build"
+    build.unlink()
+    build.symlink_to(victim)
+    sh(script, r, "--upgrade", "--no-packages", "--no-pair")
+    assert victim.read_text() == "keep" and not build.is_symlink()

@@ -126,7 +126,7 @@ def test_display_state(world):
     d = json.loads(m["ttywall/display/desk-1/state"][0])
     assert {k: v for k, v in d.items() if not k.startswith("health_")} == {
         "connected": "ON", "size": "240x67", "temperature": 51.5, "undervoltage": "ON",
-        "keyboard_active": "OFF", "screensaver_showing": "OFF", "update_available": "OFF", "clock_skew": None,
+        "keyboard_active": "OFF", "screensaver_showing": "OFF", "update_available": "OFF", "client_update": "none", "clock_skew": None,
         "rtt_ms": None, "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None, "clock_source": None}
     assert d["health_cpu_pct"] is None and d["health_wifi_dbm"] is None  # not reported: unknown in Home Assistant
     assert m["ttywall/display/desk-1/screen/state"] == ("OFF", True)
@@ -508,3 +508,13 @@ def test_screensaver_showing_entity(world):  # #537
     reg.screensaver_showing = lambda d: d == "desk-1"
     d = json.loads(_by_topic(state_messages(cfg, store, reg, 15))["ttywall/display/desk-1/state"][0])
     assert d["screensaver_showing"] == "ON"
+
+
+def test_update_client_button_parses():
+    from ttywall.control.mqtt import parse_command
+
+    cfg = make_config()
+    d = next(iter(cfg.displays))
+    cmd = parse_command(cfg, f"ttywall/display/{d}/update_client/set", "PRESS")
+    assert cmd is not None and cmd.name == "update_client" and cmd.display == d
+    assert parse_command(cfg, f"ttywall/display/{d}/update_client/set", "ON") is None

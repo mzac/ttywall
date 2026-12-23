@@ -3645,7 +3645,7 @@
       return kb;
     }
     // ---- sections of the settings dialog (issue #298): one form, one Save, a left menu; marks for unsaved changes and errors
-    var SECS = ['content', 'screen', 'header', 'screensaver', 'messages', 'keyboard'];
+    var SECS = ['content', 'screen', 'header', 'screensaver', 'messages', 'keyboard', 'update'];
     var secBase = {}, secBad = {}, secCur = 'content', secWant = null;
     function secPanel(n) { return $('asec-' + n); }
     function secFinger(n) {
@@ -3680,6 +3680,7 @@
     }
     var dlgPrevHash = '#displays';
     function dlgOpen(id) {
+      document.querySelectorAll('#asec-update [data-upd]').forEach(function (n) { n.hidden = n.getAttribute('data-upd') !== id; });
       var h = location.hash || '';   // the hash before the dialog (a tab with its sort) comes back on close
       dlgPrevHash = /^#display=/.test(h) || !h ? '#displays' : h;
       var s = secWant; secWant = null;

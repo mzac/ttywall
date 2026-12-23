@@ -100,6 +100,7 @@ class Viewer:
     theme_key: tuple[str, str] | None = None
     pause_until: float = 0.0  # a page command pauses rotation (and hold-on-problem) until then
     identify_until: float = 0.0
+    update_note: dict | None = None  # #279: "requested" (or the answer for a client that cannot) until the client reports
     next_rotate: float = 0.0
     next_full: float = 0.0
     attached: bool = False
@@ -820,6 +821,38 @@ class ViewerRegistry:
             m.rotating = self._rotates(m.display_id)
             m.next_rotate = self.clock() + (self._rotate_interval(m.display_id, m.page) or 10.0)
             m.pause_until = 0.0
+
+    def command_update_client(self, display: str) -> str:
+        """#279: hint the display's client that the server has another client. The device decides and verifies.
+        Returns ``requested``, ``not_allowed`` (its client did not offer updates), ``not_connected``,
+        ``no_client`` (this server has no client files) or ``up_to_date`` (also: newer than the server)."""
+        from ttywall.core import clientver
+        from ttywall.web.clientpack import server_info
+
+        v = self._viewers.get(display)
+        if v is None or v.send_control is None or not getattr(v, "client_hello", None):
+            return "not_connected"
+        info = server_info()
+        if info is None:
+            return "no_client"
+        status = clientver.assess(v.client_hello, info)["status"]
+        if status not in (clientver.UPDATE, clientver.UNKNOWN):
+            return "up_to_date"
+        result = "requested" if "update" in v.caps else "not_allowed"
+        note = {"state": "requested" if result == "requested" else "refused", "version": info["client_version"],
+                "sha256": info["sha256"], "time": int(time.time())}
+        if result == "not_allowed":
+            note["reason"] = "not_allowed"
+        v.update_note = note
+        v.status = {**v.status, "update": note}
+        self._safe_control(v, {"update": {"version": info["client_version"], "sha256": info["sha256"]}})
+        self._wake.set()
+        return result
+
+    def update_status(self, display: str) -> dict | None:
+        """The last update state of a connected display (#279), else None."""
+        v = self._viewers.get(display)
+        return (v.status or {}).get("update") if v is not None else None
 
     def command_identify(self, display: str) -> bool:
         v = self._viewers.get(display)

@@ -185,6 +185,7 @@ class DisplaySession:
         self.close_code: int | None = None
         self.pending_key: tuple[str, str] | None = None  # (key id, hash) sent in a rekey, not yet confirmed
         self._last_record = 0.0
+        self._recorded_update: dict | None = None
         self._clock_samples: list[tuple[float, float, float]] = []  # (monotonic, offset, round trip) of recent S frames (#391)
         self._close_task: asyncio.Future | None = None
 
@@ -513,6 +514,13 @@ class DisplaySession:
     def _status(self, v: Viewer, st: dict[str, Any]) -> None:
         reg, ctx = self.ctx.registry, self.ctx
         st = _clean_status(st)
+        # #279: the client's report of an update; a report about an older attempt does not replace a fresh request
+        upd, note = st.get("update"), v.update_note
+        if upd is not None and note is not None and upd.get("sha256") == note.get("sha256"):
+            v.update_note = note = None
+        if note is not None:
+            st["update"] = note
+        changed = st.get("update") != v.status.get("update") or st.get("update") != self._recorded_update
         t = st.pop("time", None)  # the device's clock (#278): kept as its difference to ours at receipt
         hb = st.pop("hb", None)
         if t is not None:
@@ -542,10 +550,11 @@ class DisplaySession:
             if self.pending_key is not None and kid == self.pending_key[0]:
                 self.key_hash, self.pending_key = self.pending_key[1], None
         now = time.monotonic()
-        if now - self._last_record >= RECORD_EVERY:
+        if now - self._last_record >= RECORD_EVERY or (changed and "update" in st):
             self._last_record = now
+            self._recorded_update = st.get("update")
             safe = {k: st[k] for k in ("screen", "cols", "rows", "uptime", "link", "temp_c", "throttled", "font",
-                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", "clock_skew", "rtt_ms", "health", *HEALTH_KEYS) if k in st}
+                                       "font_error", "key_id", "blank_method", "glyphs", "gfx", "vt_lock", "vt_lock_local", "net", "clock_skew", "rtt_ms", "health", "update", *HEALTH_KEYS) if k in st}
             ctx.displays.record_seen(self.row.id, self.address, status=safe)
 
 
@@ -724,6 +733,12 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
             del st["net"]
         else:
             st["net"] = net
+    if "update" in st:
+        u = clientver.clean_update(st["update"])
+        if u is None or u["state"] == "requested":
+            del st["update"]
+        else:
+            st["update"] = u
     if "cell" in st and _clean_cell(st["cell"]) is None:
         del st["cell"]
     if "saver_error" in st:

@@ -127,6 +127,19 @@ def test_client_update_badge(server, size):  # noqa: F811
                 assert len(lines) == 3 and lines[0].startswith("curl ") and lines[2].endswith("--upgrade")
                 shot(pg, f"client-update-{size['width']}")
                 assert pg.evaluate(NOSCROLL)
+                # #279: this client did not offer updates; the badge leads to the dialog section, the button says so
+                assert "updates not allowed on this device" in row.inner_text()
+                row.locator("a.upd-link").click()
+                pg.wait_for_selector("#asec-update", state="visible")
+                assert "&section=update" in pg.evaluate("location.hash")
+                panel = pg.locator(f"#asec-update [data-upd]:not([hidden])")
+                assert panel.count() == 1 and "--allow-updates" in panel.inner_text()
+                shot(pg, f"client-update-section-{size['width']}")
+                assert pg.evaluate(NOSCROLL)
+                panel.locator("button[data-update-client]").click()
+                pg.wait_for_selector("#asec-update [data-upd]:not([hidden]) p.upd-state", timeout=10000)
+                assert "not allowed on this device" in pg.inner_text("#asec-update [data-upd]:not([hidden])")
+                shot(pg, f"client-update-refused-{size['width']}")
             finally:
                 stop.set()
         finally:

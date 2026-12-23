@@ -202,6 +202,9 @@ async def test_layout_and_display_responses_match_the_handlers(wenv):  # noqa: F
     await hit("GET", "/displays/{id}/screen", f"/displays/{did}/screen")
     await hit("POST", "/displays/{id}/command", f"/displays/{did}/command", json={"command": "dashboard",
                                                                                     "dashboard": "day"})
+    real, e.ctx.controller.update_client = e.ctx.controller.update_client, lambda *a, **k: "requested"  # no live client
+    await hit("POST", "/displays/{id}/client-update", f"/displays/{did}/client-update", json={})
+    e.ctx.controller.update_client = real
     await hit("POST", "/displays/{id}/key", f"/displays/{did}/key")
     await hit("DELETE", "/displays/{id}/key", f"/displays/{did}/key")
     await hit("DELETE", "/displays/{id}", f"/displays/{did}")

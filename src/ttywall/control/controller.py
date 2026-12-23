@@ -185,6 +185,15 @@ class StoreController:
         if self.viewers:
             self.viewers.command_rotate(display, on)
 
+    def update_client(self, display: str, *, by: str | None = None, audit: bool = True) -> str:
+        """#279: "a new client is available" to one display, a hint it may refuse. Returns what happened
+        (``ViewerRegistry.command_update_client``). The web API audits itself (``audit=False``)."""
+        fn = getattr(self.viewers, "command_update_client", None)
+        result = fn(display) if fn is not None else "not_connected"
+        if audit and self.audit is not None:
+            self.audit(self._by(by), "client_update", f"{display}: {result}")
+        return result
+
     def identify(self, display: str) -> None:
         if self.viewers:
             self.viewers.command_identify(display)
