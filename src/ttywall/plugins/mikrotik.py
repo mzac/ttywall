@@ -11,10 +11,12 @@ import fnmatch
 import re
 import time
 from collections import deque
+from dataclasses import replace
 from typing import Any, Callable, Mapping
 
-from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
-from ttywall.plugin_api import SizeHints
+from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Series, Severity, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import GraphWidget, SizeHints
+import ttywall.plugins._rates as R
 from ttywall.plugins._common import (C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, SEV_WORD, Cell, ProblemsWidget,
                                      draw_table, fmt_age, fmt_num, meter_row, notice, threshold_severity)
 
@@ -109,6 +111,7 @@ class MikrotikPlugin(Plugin):
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
                                         for k, d in SEVERITY_DEFAULTS.items()},
                          "x-ttywall": {"order": 14, "advanced": True}},
+            **R.schema(15),
         },
     }
 
@@ -116,6 +119,44 @@ class MikrotikPlugin(Plugin):
         self._now = now
         self._downs: dict[str, deque[tuple[float, int]]] = {}  # interface -> (time, link-downs counter)
         self._bytes: dict[str, tuple[float, int, int]] = {}  # interface -> (time, rx-byte, tx-byte) of the last poll
+        self._graphs: R.RateGraphs | None = None
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
+        return R.check_graphs(options)
+
+    # ---- traffic graphs
+
+    def _rate_graphs(self, ctx: Context) -> R.RateGraphs:
+        if self._graphs is None:
+            self._graphs = R.RateGraphs(ctx.config.get("graphs"), int(ctx.config.get("graph_step", R.DEFAULT_STEP)))
+        return self._graphs
+
+    def _graph_reset(self) -> None:
+        if self._graphs is not None:
+            self._graphs.reset()
+
+    def _graph_feed(self, ctx: Context, now: float, ifaces: Any) -> tuple[Series, ...]:
+        graphs = self._rate_graphs(ctx)
+        rows = {str(r["name"]): r for r in _rows(ifaces, "interface") if not _flag(r.get("disabled"))}
+        period = float(ctx.config.get("sample_interval") or ctx.interval)
+        for name, pattern in graphs.graphs:
+            found = R.first_match(pattern, [(n, (n,)) for n in rows])
+            if found is None:
+                continue
+            for direction, field in (("rx", "rx-byte"), ("tx", "tx-byte")):
+                v = _num(rows[found].get(field))
+                graphs.add(name, direction, now, None if v is None else int(v), R.max_gap(period), counter=found)
+        return graphs.series()
+
+    async def _sample(self, ctx: Context) -> Snapshot | None:
+        ifaces = await self._get(ctx, "/interface", params={".proplist": "name,disabled,rx-byte,tx-byte"})
+        series = self._graph_feed(ctx, self._now(), ifaces)
+        return Snapshot(partial=True, series=series) if series else None
+
+    async def run(self, ctx: Context) -> None:
+        every = ctx.config.get("sample_interval") if ctx.config.get("graphs") else None
+        await R.sample_loop(self, ctx, float(every) if every else None, self._sample, self._graph_reset)
 
     async def _get(self, ctx: Context, path: str, optional: bool = False, params: Mapping[str, str] | None = None) -> Any:
         pw = ctx.secret("password", required=True) or ""
@@ -140,13 +181,17 @@ class MikrotikPlugin(Plugin):
         res = await self._get(ctx, "/system/resource")
         health = await self._get(ctx, "/system/health", optional=True)
         ifaces = await self._get(ctx, "/interface")
+        read_at = self._now()     # the counters' own time: the requests below may take a while
         bgp = await self._get(ctx, "/routing/bgp/session", optional=True) if ctx.config.get("bgp", True) else None
         ospf = await self._get(ctx, "/routing/ospf/neighbor", optional=True) if ctx.config.get("ospf", True) else None
         # only the status column of each lease: a big lease table stays a small answer
         leases = (await self._get(ctx, "/ip/dhcp-server/lease", optional=True, params={".proplist": "status"})
                   if ctx.config.get("dhcp", True) else None)
         try:
-            return self._build(ctx, self._now(), res, health, ifaces, bgp, ospf, leases)
+            snap = self._build(ctx, self._now(), res, health, ifaces, bgp, ospf, leases)
+            if ctx.config.get("graphs"):
+                snap = replace(snap, series=self._graph_feed(ctx, read_at, ifaces))
+            return snap
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from RouterOS ({type(e).__name__})") from None
 
@@ -454,7 +499,7 @@ class BgpWidget:
 
 
 MikrotikPlugin.widgets = {"health": HealthWidget, "interfaces": InterfacesWidget, "routing": RoutingWidget,
-                          "bgp": BgpWidget, "problems": ProblemsWidget}
+                          "bgp": BgpWidget, "problems": ProblemsWidget, "graph": GraphWidget}
 
 HealthWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 InterfacesWidget.size_hints = SizeHints((32, 8), (60, 16), None, "both")

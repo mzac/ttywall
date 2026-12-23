@@ -28,6 +28,7 @@ One GET of the system group (name, description, uptime) per poll, plus the profi
 (20 rows per request), one column at a time: a 48-port switch with `if_mib` takes about 40 requests per poll, names,
 descriptions, aliases, types and speeds only every 10 minutes (those six walks are skipped in between). The default interval is 60
 seconds and never below 10 seconds; at most 200 interfaces and 4000 rows per column are read. Custom OIDs go ten to a request.
+With `graphs`, each poll adds one GET per two graphed interfaces for their counters; `sample_interval` repeats those every that many seconds.
 Each poll opens one socket and closes it; a request is sent twice before the device counts as silent (`timeout`, default 2 s).
 
 ## Options
@@ -66,6 +67,9 @@ Each poll opens one socket and closes it; a request is sent twice before the dev
 | `severity.on_battery` | `ok` / `info` / `warn` / `crit` | `"warn"` | **on battery.** |
 | `severity.battery_low` | `ok` / `info` / `warn` / `crit` | `"crit"` | **battery low.** |
 | `severity.printer_jam` | `ok` / `info` / `warn` / `crit` | `"crit"` | **printer jam.** |
+| `graphs` | list of text |  | **Traffic graphs.** Interfaces to keep a traffic history of for the graph box, one name=pattern per line (wan=ether1). The first matching interface is used; wan is what the graph box shows without options |
+| `graph_step` | integer | `60` | **Graph resolution.** Seconds one point of the graph averages; 2000 points are kept (s) *Advanced.* |
+| `sample_interval` | integer |  | **Sampling interval.** Read the counters of the graphed interfaces this often, between polls (at least 5 s). Empty: once per poll (s) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -97,6 +101,20 @@ is not up becomes a problem (`interface_down`, crit). With `watch` empty no inte
 switch ports are unused. Administratively disabled interfaces are never a problem. Errors and discards (in and out, summed) rising
 faster than `errors_per_min` (default 10 per minute, 0 turns it off) make the interface a warning (`interface_errors`);
 the warning clears when the counters stop rising.
+
+### Traffic graphs
+
+`graphs` keeps a traffic history of chosen interfaces for the core `graph` box (needs the `if_mib` profile; at most 8
+lines). A line is `name=pattern`; the pattern is matched like `interfaces` and the first interface that matches is used.
+
+```yaml
+graphs: ["wan=ether1"]     # series wan.rx, wan.tx, wan.rx_max, wan.tx_max in bit/s
+sample_interval: 10        # optional, at least 5 s; empty: once per poll
+graph_step: 60             # seconds per point of the graph (60 to 900)
+```
+
+The 64-bit octet counters are read (32-bit ones when there are no others), with one GET per two interfaces and sample. Details, gaps and a
+page example: [Graphs](../graph.md).
 
 ### Custom OIDs
 
@@ -151,6 +169,7 @@ widget can show any of the numeric facts.
 | `interfaces` | Interfaces, worst first: state, in and out rate (bits per second), and an activity sparkline from 72 columns. Option `max` |
 | `table` | The non-interface rows (CPU, disks, UPS, toner, trays, alerts, sensors, custom OIDs), worst first. Options `group` (`host`, `ups`, `supplies`, `trays`, `alerts`, `sensors`, `custom`; `interfaces` too), `max` |
 | `value` | One number in big digits. Option `metric` (the row's name, e.g. `Battery` or a custom OID's name) |
+| `graph` | Traffic of the interfaces named in `graphs`, download above and upload below ([Graphs](../graph.md)) |
 
 All render from 40x8; text from the device is cleaned of control characters and shortened. Traps are not received (a
 listener is a separate feature).

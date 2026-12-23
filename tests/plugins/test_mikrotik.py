@@ -287,3 +287,34 @@ async def test_widgets_survive_tiny_empty_and_stale_views(ros):
         for w in MikrotikPlugin.widgets.values():
             for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
                 render(w({}), view, *size, LINUX)
+
+
+async def test_traffic_graph_samples_between_polls(ros, monkeypatch):
+    import asyncio
+
+    from ttywall.plugins import _rates as R
+
+    clock = Clock()
+    real_sleep, octets = asyncio.sleep, [0]
+
+    async def sleep(seconds, *args):
+        if seconds >= 1:
+            clock.advance(seconds)
+            octets[0] += int(seconds) * 125_000                        # 1 Mbit/s
+            ros.interfaces = [dict(iface("ether1"), **{"rx-byte": str(octets[0]), "tx-byte": "0"})]
+            seconds = 0
+        await real_sleep(seconds, *args)
+
+    ros.interfaces = [dict(iface("ether1"), **{"rx-byte": "0", "tx-byte": "0"})]
+    monkeypatch.setattr(R.asyncio, "sleep", sleep)
+    h = make(ros, clock=clock, graphs=["wan=ether*"], sample_interval=5)
+    h.ctx.interval = 30.0
+    try:
+        h.start()
+        await h.until(lambda: len(h.snaps) > 8)
+        part = h.snaps[1]
+        assert part.partial and part.items == ()
+        rx = next(s for s in h.snaps[-1].series if s.name == "wan.rx")
+        assert rx.points and {v for _t, v in rx.points} == {1_000_000}
+    finally:
+        await h.stop()

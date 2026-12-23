@@ -4,7 +4,7 @@
 
 A source can publish **time series** (plugin API 1.8, [docs/plugins.md](plugins.md)); the core `graph` widget draws them.
 It is built for network traffic: the download above a centre axis, the upload below it with its own scale, the 5-minute
-average bright and the 5-minute peak faint, hourly gridlines with a time label every 3 hours, four big numbers on top
+average bright and the peak faint (5-minute points from UniFi), hourly gridlines with a time label every 3 hours, four big numbers on top
 (download now, upload now, latency, volume of the range) and a latency strip with red ticks for packet loss.
 
 ## Showing your internet connection (UniFi)
@@ -29,6 +29,41 @@ pages:
 The [`promql`](plugins/promql.md) source (range queries; also VictoriaMetrics, Thanos, Mimir) and the
 [`influxdb`](plugins/influxdb.md) source (1.x, 2.x, 3.x, with a Telegraf recipe for WAN counters) publish the series you
 name in their `graphs` lines; name them `wan.rx` and `wan.tx` and the widget needs no series options.
+
+## From SNMP or MikroTik (no time-series database)
+
+The [`snmp`](plugins/snmp.md) and [`mikrotik`](plugins/mikrotik.md) sources can keep the history themselves: name the
+interfaces in `graphs` lines (`name=pattern`). Each line publishes `<name>.rx`, `<name>.tx` (average over `graph_step`
+seconds, default 60) and `<name>.rx_max`, `<name>.tx_max` (highest sample), in bit/s. Call the WAN line `wan` and the
+widget needs no series options. A router at `192.0.2.1` whose WAN port is `ether1`:
+
+```yaml
+sources:
+  - id: edge
+    type: snmp
+    host: 192.0.2.1
+    profiles: [if_mib]
+    graphs: ["wan=ether1"]
+    sample_interval: 10          # optional: read these counters every 10 s, not only at each poll
+pages:
+  internet:
+    grid: {cols: 12, rows: 12}
+    boxes:
+      - {widget: edge.graph, at: [0, 0, 12, 12], options: {title: INTERNET, strip: false}}
+```
+
+There is no latency or packet loss in interface counters: `strip: false` leaves that panel out (the LATENCY number shows
+`--`, "not measured"). `rx` is what the device receives on that port, which on a WAN port is the download. For a port that faces your own
+network it is the other way round: set `down: lan.tx, up: lan.rx` (and `down_peak: lan.tx_max, up_peak: lan.rx_max`).
+
+- The history is in memory only: a restart, or a change to the source's settings, starts it again. 2000 points are kept
+  per series: 33 hours at 60 s, a week at 300 s (`graph_step`).
+- A stretch without a trustworthy rate is left empty, not bridged: a counter that went down (reset, reboot), a failed
+  poll or sample, another interface behind the same pattern, or a 32-bit counter on a link fast enough to run through it
+  more than once between two readings (a single wrap is corrected when the device reports the link speed).
+- `sample_interval` (5 to 300 s) reads only the counters of the graphed interfaces between polls: one SNMP GET per two
+  interfaces, or one `GET /rest/interface` on a MikroTik. Many switches refresh their counters only every few seconds;
+  sampling faster than that makes the peaks too high, so use 10 seconds or more there.
 
 ## Options
 
@@ -57,7 +92,3 @@ equal to its default is not written, other keys in the box options are kept.
 - **Text displays, the web mirror and `/view`**: the same structure in characters: big digits (from 26 rows and 56 columns,
   else one line of numbers), a half-block mirrored graph with a time label (HH:MM, local time) every 3 hours under it (from 8 graph rows), a latency
   line over the whole range (the highest value per column) with a red `!` where packets were lost ("! = loss"). It renders from 40x8 up.
-
-## Not yet
-
-SNMP interface rates sampled by ttywall itself (Telegraf or a Prometheus SNMP exporter can do it today).

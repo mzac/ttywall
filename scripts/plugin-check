@@ -81,6 +81,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._orbit",
     "ttywall.plugins._phd2",
     "ttywall.plugins._promtext",
+    "ttywall.plugins._rates",
     "ttywall.plugins._satellites_pixels",
     "ttywall.plugins._sbs",
     "ttywall.plugins._series",
