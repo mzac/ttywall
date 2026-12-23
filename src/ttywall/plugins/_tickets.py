@@ -189,6 +189,43 @@ class RateLimited(Exception):
 GRACE_POLLS = 3  # a rate-limited source keeps its last picture for this many intervals
 
 
+def due_state(due: float, now: float, warn_within: float) -> str:
+    """A deadline (epoch seconds) -> "breached" once passed, "risk" within ``warn_within`` seconds of it, else ""."""
+    left = due - now
+    return "breached" if left <= 0 else "risk" if left <= warn_within else ""
+
+
+def worst_sla(*states: str) -> str:
+    return "breached" if "breached" in states else "risk" if "risk" in states else ""
+
+
+def sla_properties(order: int, title: str, description: str, within: str = "1h") -> dict[str, Any]:
+    """The options ``sla`` (opt-in) and ``sla_warn_within`` of a source with due times."""
+    return {
+        "sla": {"type": "boolean", "default": False, "title": title, "description": description,
+                "x-ttywall": {"order": order, "advanced": True}},
+        "sla_warn_within": {"type": "string", "default": within, "pattern": r"^\s*(\d+(\.\d+)?\s*[smhd]?)?\s*$",
+                            "title": "Due soon within", "description": "e.g. 30m, 4h or 2d",
+                            "x-ttywall": {"order": order + 1, "advanced": True}},
+    }
+
+
+def sla_severities() -> dict[str, Any]:
+    """The two SLA entries of a ``severity`` option."""
+    return {k: {"enum": ["ok", "info", "warn", "crit"], "default": SEVERITY_DEFAULTS[k], "title": t}
+            for k, t in (("sla_breached", "due time passed"), ("sla_risk", "due soon"))}
+
+
+def sla_within(config: Mapping[str, Any], default: str = "1h") -> float:
+    return parse_duration(str(config.get("sla_warn_within") or "").strip() or default)
+
+
+def sla_facts(items: Sequence[Item], facts: dict[str, Any]) -> None:
+    """Totals over the listed tickets."""
+    for word in ("breached", "risk"):
+        facts[f"sla_{word}"] = sum(1 for i in items if i.labels.get("sla") == word)
+
+
 def common_properties(order: int = 10) -> dict[str, Any]:
     """The options every ticket queue adapter has, for its ``config_schema`` (``order``: of the first)."""
     return {

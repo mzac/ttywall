@@ -12,9 +12,13 @@ KEY = "SYNTHETIC-REDMINE-API-KEY-0001"
 
 
 def issue(num: int, subject: str, created: str, priority: str | None = "Normal", assignee: str | None = None,
-          project: str = "Operations") -> dict[str, Any]:
+          project: str = "Operations", due: str | None = None,
+          closed: bool = False) -> dict[str, Any]:
     out: dict[str, Any] = {"id": num, "subject": subject, "created_on": created, "project": {"id": 1, "name": project},
                            "description": "SECRET-BODY-TEXT", "author": {"id": 9, "name": "SECRET-AUTHOR"}}
+    out["status"] = {"id": 5 if closed else 1, "name": "Closed" if closed else "New", "is_closed": closed}
+    if due:
+        out["due_date"] = due
     if priority:
         out["priority"] = {"id": 2, "name": priority}
     if assignee:

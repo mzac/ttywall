@@ -190,7 +190,7 @@ async def test_read_only_allow_list_secret_leak_and_test_button(fresh, caplog):
     try:
         msg = await p.test(h.ctx)
         with pytest.raises(RuntimeError):
-            await p._get(h.ctx, "/api/v2/tickets/1", {})
+            await p._get(h.ctx, "/api/v2/tickets/1/reply", {})
         fresh.bad.add("group_id")
         with pytest.raises(ValueError):
             await p.test(h.ctx)
@@ -214,3 +214,68 @@ async def test_golden_frames():
     check_golden("freshservice_queues", T.QueuesWidget({}), v)
     check_golden("freshservice_tiles", T.TilesWidget({}), v)
     check_golden("freshservice_problems", T.widgets()["problems"]({}), v)
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+async def test_first_response_time(wrapped):
+    f = FakeFreshservice()
+    f.wrapped = wrapped
+    f.filters["group_id:1"] = [
+        ticket(1, "a", ago(900), responder=7, fr_due=ago(60)),
+        ticket(2, "b", ago(800), fr_due=ago(-1800)),
+        ticket(3, "c", ago(700), fr_due=ago(60)),
+        ticket(4, "d", ago(600), fr_due=ago(-7 * 86400)),
+        ticket(5, "e", ago(500), status=3, fr_due=ago(60))]
+    f.answered[3] = ago(120)
+    await f.start()
+    try:
+        off = await poll(plugin(), f, queues=QUEUES, sla=True)
+        assert f.looked_up == [] and off.facts["sla_breached"] == 0
+        p = plugin()
+        snap = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+        first, f.looked_up = sorted(f.looked_up), []
+        again = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+    finally:
+        await f.stop()
+    assert first == [1, 2, 3] and sorted(f.looked_up) == [1, 2]  # an answered ticket is never read again
+    for s in (snap, again):
+        k = by_key(s)
+        assert {n: k[f"ticket/{n}"].labels.get("sla", "") for n in range(1, 6)} == {
+            1: "breached", 2: "risk", 3: "", 4: "", 5: ""}
+        assert k["ticket/1"].severity is Severity.CRIT and not k["ticket/1"].upstream_ack
+        assert s.facts["sla_breached"] == 1 and s.facts["sla_risk"] == 1
+    assert "SECRET-BODY-TEXT" not in repr(snap) and f.violations == []
+
+
+async def test_first_response_lookups_are_capped():
+    f = FakeFreshservice()
+    f.filters["group_id:1"] = [ticket(n, "x", ago(1000 - n), fr_due=ago(100 - n)) for n in range(1, 26)]
+    await f.start()
+    try:
+        p = plugin()
+        one = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+        assert len(f.looked_up) == 20 and one.facts["sla_breached"] == 20
+        two = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+    finally:
+        await f.stop()
+    assert len(f.looked_up) == 40 and set(f.looked_up) == set(range(1, 26)) and two.facts["sla_breached"] == 25
+
+
+async def test_first_response_lookup_failures_keep_the_ticket_list():
+    f = FakeFreshservice()
+    f.filters["group_id:1"] = [ticket(n, "x", ago(1000 - n), fr_due=ago(100 - n)) for n in range(1, 26)]
+    f.single = {n: 403 if n % 2 else 404 for n in range(1, 21)}
+    await f.start()
+    try:
+        p = plugin()
+        one = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+        two = await poll(p, f, queues=QUEUES, sla=True, first_response=True)
+        limited = plugin()
+        f.single, f.looked_up = {3: 429}, []
+        three = await poll(limited, f, queues=QUEUES, sla=True, first_response=True)
+    finally:
+        await f.stop()
+    # tickets the agent may not open are no credential error and do not keep the others from being read
+    assert one.facts["sla_breached"] == 0 and two.facts["sla_breached"] == 5
+    assert len([i for i in one.items if i.key.startswith("ticket/")]) == 25
+    assert f.looked_up == [1, 2, 3] and three.facts["sla_breached"] == 2 and "rate_limited" not in three.facts

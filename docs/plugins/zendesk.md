@@ -22,10 +22,14 @@ to a dedicated light agent. ttywall only reads with either.
 | `acked_when` | `assigned` / `never` | `"assigned"` | **Counts as acknowledged.** assigned: a ticket with an assignee does not flash *Advanced.* |
 | `unassigned_after` | string |  | **Unassigned too long after.** e.g. 4h or 1d; empty: off *Advanced.* |
 | `priority_map` | list of text |  | **Priority names.** One per line: Zendesk priority = p1 (p1 to p5); replaces the defaults (urgent = p1, high = p2, normal = p3, low = p4) name by name *Advanced.* |
+| `sla` | boolean | `false` | **Read the SLA policies.** A ticket with a running SLA metric past its breach time is breached, one close to it at risk (side-loaded with the tickets; not while waiting) *Advanced.* |
+| `sla_warn_within` | string | `"1h"` | **Due soon within.** e.g. 30m, 4h or 2d *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.p1` | `ok` / `info` / `warn` / `crit` | `"crit"` | **priority p1.** |
 | `severity.p2` | `ok` / `info` / `warn` / `crit` | `"warn"` | **priority p2.** |
 | `severity.unassigned_long` | `ok` / `info` / `warn` / `crit` | `"warn"` | **unassigned for too long.** |
+| `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **due time passed.** |
+| `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **due soon.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -57,6 +61,16 @@ and unassigned counts cover the listed tickets only.
 A ticket with an assignee counts as acknowledged (`acked_when`); `pending` and `hold` are shown as on hold and do not
 flash.
 
+## SLA policies
+
+With `sla: true` the SLA metrics are side-loaded with the tickets (`include=tickets(slas)` on the search,
+`include=slas` on a view; no extra request). A metric whose clock runs (not `paused`, `achieved` or `fulfilled`) is
+breached once its `breach_at` has passed and at risk within `sla_warn_within` (1h); either flashes even when the ticket
+is assigned. Pending, on-hold, solved and closed tickets are not judged, and only the listed tickets are (`max`, oldest
+first). Zendesk documents SLA side-loading for the search and single tickets, not for views: if a view queue shows no
+SLA state, use a search query. Group SLAs are not read. With `sla`, the facts `sla_breached` and `sla_risk` count the
+listed tickets.
+
 ## Privacy
 
 The search cannot limit the fields, so subject and text do arrive at ttywall; they are dropped on arrival. With
@@ -70,6 +84,7 @@ characters; `counts` creates no ticket items. No requester, assignee name or gro
 | Priority p1 / p2 | crit (`p1`) / warn (`p2`) |
 | Other tickets | info |
 | Unassigned longer than `unassigned_after` | warn (`unassigned_long`) |
+| Past the due time / due soon (with `sla`) | crit (`sla_breached`) / warn (`sla_risk`) |
 | Queue open count at `warn=` / `crit=`, or oldest unassigned past `oldest=` | warn / crit |
 | A search Zendesk rejects (400, 422) or a view it does not find | that queue is unknown, the others keep working |
 | Credentials rejected (401, 403) | `auth failed`, not retried quickly |
@@ -89,4 +104,4 @@ for three intervals (fact `rate_limited`), then the source counts as failed.
 
 ## Not yet
 
-SLA policies (`include=slas`) are not read, and group names are not shown.
+Group names are not shown.

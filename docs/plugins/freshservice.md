@@ -2,7 +2,8 @@
 
 Shows open Freshservice or Freshdesk tickets next to the monitoring sources: one queue per filter query, the priority
 as severity, unassigned tickets as unacknowledged. One source type for both products (option `product`). Read-only:
-only `GET` requests to the ticket filter. Not yet tried against a real account.
+only `GET` requests to the ticket filter (and, with `first_response`, to single tickets). Not yet tried against a real
+account.
 
 ## The account and permission to create
 
@@ -23,6 +24,7 @@ It is the secret `token`, sent as the user name of basic authentication. ttywall
 | `unassigned_after` | string |  | **Unassigned too long after.** e.g. 4h or 1d; empty: off *Advanced.* |
 | `sla` | boolean | `false` | **Judge the due time.** A ticket past its due_by is breached, one close to it at risk (not while waiting) *Advanced.* |
 | `sla_warn_within` | string | `"1h"` | **Due soon within.** e.g. 30m or 4h *Advanced.* |
+| `first_response` | boolean | `false` | **Judge the first response time.** With the due time: a ticket past or close to fr_due_by that nobody has answered. One more request per such ticket (at most 20 per poll) *Advanced.* |
 | `on_hold_statuses` | list of text |  | **Waiting statuses.** Status numbers that count as waiting, one per line. Empty: 3 (Freshdesk: 3, 6, 7) *Advanced.* |
 | `priority_map` | list of text |  | **Priority numbers.** One per line: number = p1 (p1 to p5); changes the defaults (4 = p1, 3 = p2, 2 = p3, 1 = p4) *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
@@ -68,13 +70,19 @@ an agent (`responder_id`) counts as acknowledged (`acked_when`). Status 3 (pendi
 also 6 and 7. Set `on_hold_statuses` if your helpdesk uses other numbers.
 
 With `sla: true`, a ticket past `due_by` is breached and one within `sla_warn_within` (1h) is at risk; either flashes
-even when assigned. Tickets on hold, resolved (4) or closed (5) are not judged. The first-response time (`fr_due_by`) is not used: the filter does
-not say whether the ticket has been answered.
+even when assigned. Tickets on hold, resolved (4) or closed (5) are not judged.
+
+With `first_response: true` as well, `fr_due_by` is judged the same way for tickets nobody has answered. The filter does
+not say whether a ticket has been answered, so each listed ticket whose first-response time is passed or due soon is
+read on its own (`GET /api/v2/tickets/<id>?include=stats`, at most 20 per poll, the longest unread first) until
+`first_responded_at` is set; after that it is not read again. A ticket not read yet, or one the agent may
+not open, is not judged on its first response. A rate limit hit while reading them keeps the ticket list.
+These requests count against the plan's rate limit (on Freshworks an include costs extra credits).
 
 ## Privacy
 
-The filter cannot limit the fields, so subject, text and custom fields do arrive at ttywall; they are dropped on
-arrival. With `show: ids` (default) only the ticket number, priority, state and age are kept. `titles` keeps the
+Neither the filter nor a single ticket can limit the fields, so subject, text and custom fields do arrive at ttywall;
+they are dropped on arrival. With `show: ids` (default) only the ticket number, priority, state and age are kept. `titles` keeps the
 subject cut to 80 characters; `counts` creates no ticket items. No requester, agent name or group is ever shown.
 
 ## What counts as a problem
@@ -99,7 +107,8 @@ The shared ticket widgets (`tickets`, `queues`, `tiles`, `problems`), as for Git
 
 ## Request rate
 
-Per poll (default 120 s): one `GET` per page of each queue (100 tickets per page for Freshservice, 30 for Freshdesk).
+Per poll (default 120 s): one `GET` per page of each queue (100 tickets per page for Freshservice, 30 for Freshdesk),
+plus with `first_response` at most 20 single-ticket reads.
 The plans limit requests per minute; raise the interval for many or long queues. Test runs the first queue's filter.
 A `429` is not an authentication failure: nothing is asked again before `Retry-After`, the last good answer is kept
 for three intervals (fact `rate_limited`), then the source counts as failed.

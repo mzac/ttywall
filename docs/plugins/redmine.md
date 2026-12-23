@@ -20,10 +20,15 @@ give the user's API access key (My account) as the secret `api_key` (sent as `X-
 | `unassigned_after` | string |  | **Unassigned too long after.** e.g. 4h or 1d; empty: off *Advanced.* |
 | `show_assignee` | boolean | `false` | **Show the assignee.** *Advanced.* |
 | `priority_map` | list of text |  | **Priority names.** One per line: Redmine priority name = p1 (p1 to p5); adds to the defaults (Immediate, Urgent = p1; High = p2; Normal = p3; Low = p4) *Advanced.* |
+| `sla` | boolean | `false` | **Judge the due date.** An open issue past its due date is breached, one close to it at risk (the date ends at midnight) *Advanced.* |
+| `sla_warn_within` | string | `"1d"` | **Due soon within.** e.g. 30m, 4h or 2d *Advanced.* |
+| `timezone` | string | `"UTC"` | **Time zone of due dates.** *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
 | `severity.p1` | `ok` / `info` / `warn` / `crit` | `"crit"` | **priority p1.** |
 | `severity.p2` | `ok` / `info` / `warn` / `crit` | `"warn"` | **priority p2.** |
 | `severity.unassigned_long` | `ok` / `info` / `warn` / `crit` | `"warn"` | **unassigned for too long.** |
+| `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **due time passed.** |
+| `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **due soon.** |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -54,6 +59,14 @@ answers `total_count`, so the open count is exact.
 Redmine's priority name is mapped (case-insensitive): Immediate and Urgent = p1, High = p2, Normal = p3, Low = p4.
 Rename or add with `priority_map` (`Name = p1`).
 
+## Due date
+
+With `sla: true` an open issue's `due_date` is judged. A due date is a whole day: the issue is breached once that day is
+over in `timezone` (default UTC), and at risk within `sla_warn_within` of the end of the day (default `1d`: during the
+due day). Either flashes even when somebody is assigned. Closed issues (`status.is_closed`) and issues without a due
+date are not judged. Only the listed issues are judged (`max`, oldest first); `sort=due_date:asc` in the filter lists
+the most urgent first. With `sla`, the facts `sla_breached` and `sla_risk` count the listed tickets.
+
 ## Privacy
 
 Redmine cannot limit the fields of the list, so subject and description do arrive at ttywall and are dropped on
@@ -68,6 +81,7 @@ reports only "credentials accepted".
 | Priority p1 / p2 | crit (`p1`) / warn (`p2`) |
 | Other tickets | info |
 | Unassigned longer than `unassigned_after` | warn (`unassigned_long`) |
+| Past the due time / due soon (with `sla`) | crit (`sla_breached`) / warn (`sla_risk`) |
 | Queue open count at `warn=` / `crit=`, or oldest unassigned past `oldest=` | warn / crit |
 | A filter Redmine rejects (422) or ttywall refuses | that queue is unknown, the others keep working |
 | Credentials rejected (401, 403) | `auth failed`, not retried quickly |

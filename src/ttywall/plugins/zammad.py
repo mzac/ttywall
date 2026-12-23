@@ -16,6 +16,8 @@ MAX_BODY = 8 * 1024 * 1024
 MAX_ROWS = 100
 PAGE = 100
 COUNT_CAP = 500  # the search has no total: count up to this many (5 pages), then say "500+"
+# default states in which a due time no longer counts (finished) or is stopped (pending)
+NO_DUE_STATES = ("closed", "merged", "pending reminder", "pending close")
 SYSTEM_USER = 1  # Zammad's owner of a ticket nobody has taken
 
 ALLOWED = (re.compile(r"^/api/v1/tickets/search$"), re.compile(r"^/api/v1/users/me$"))
@@ -64,14 +66,17 @@ class ZammadPlugin(Plugin):
                              "description": "One per line: Zammad priority name = p1 (p1 to p5); adds to the defaults "
                                             "(1 low = p4, 2 normal = p3, 3 high = p2, 4 very high = p1)",
                              "x-ttywall": {"order": 7, "advanced": True}},
+            **T.sla_properties(8, "Judge the escalation time",
+                               "A ticket past its escalation_at (Zammad SLAs) is breached, one close to it at risk"),
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {
                              "p1": {"enum": SEV_CHOICES, "default": "crit", "title": "priority p1"},
                              "p2": {"enum": SEV_CHOICES, "default": "warn", "title": "priority p2"},
                              "unassigned_long": {"enum": SEV_CHOICES, "default": "warn",
-                                                 "title": "unassigned for too long"}},
-                         "x-ttywall": {"order": 8, "advanced": True}},
+                                                 "title": "unassigned for too long"},
+                             **T.sla_severities()},
+                         "x-ttywall": {"order": 10, "advanced": True}},
         },
         "required": ["url"],
     }
@@ -91,12 +96,13 @@ class ZammadPlugin(Plugin):
                 return [field], str(e)
         if not options.get("queues"):
             return ["queues"], "give at least one queue"
-        text = str(options.get("unassigned_after") or "").strip()
-        if text:
-            try:
-                T.parse_duration(text)
-            except ValueError as e:
-                return ["unassigned_after"], str(e)
+        for field in ("unassigned_after", "sla_warn_within"):
+            text = str(options.get(field) or "").strip()
+            if text:
+                try:
+                    T.parse_duration(text)
+                except ValueError as e:
+                    return [field], str(e)
         return None
 
     def _options(self, ctx: Context) -> T.Options:
@@ -127,7 +133,8 @@ class ZammadPlugin(Plugin):
         except ValueError:
             raise ValueError("unexpected answer from Zammad (not JSON)") from None
 
-    def _ticket(self, raw: Any, show: str, o: T.Options, pmap: Mapping[str, str]) -> T.Ticket:
+    def _ticket(self, raw: Any, show: str, o: T.Options, pmap: Mapping[str, str],
+                due_within: float | None, now: float) -> T.Ticket:
         try:
             number = str(raw["number"])
             opened = parse_iso(raw["created_at"])
@@ -140,10 +147,15 @@ class ZammadPlugin(Plugin):
             title = str(raw.get("title") or "") if show == "titles" else ""
             # expand=true gives the owner's login, often an e-mail address: only the part before "@" is kept
             who = str(raw.get("owner") or "").split("@", 1)[0] if o.show_assignee and assigned else ""
+            sla = ""
+            state = str(raw.get("state") or "").strip().lower()  # the name, with expand=true
+            if due_within is not None and state not in NO_DUE_STATES:
+                due = parse_iso(raw.get("escalation_at"))  # null: nothing is due
+                sla = T.due_state(due.timestamp(), now, due_within) if due else ""
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError("unexpected answer from Zammad (ticket search)") from None
         return T.Ticket(number, "ticket", T.priority_of([str(pri or "")], pmap), assigned,
-                        T.clean(group, 40) if isinstance(group, str) else "", opened.timestamp(), title, who)
+                        T.clean(group, 40) if isinstance(group, str) else "", opened.timestamp(), title, who, sla)
 
     async def _search(self, ctx: Context, q: T.Queue) -> tuple[list[Any], int, bool]:
         issues: list[Any] = []
@@ -168,6 +180,7 @@ class ZammadPlugin(Plugin):
         o = self._options(ctx)
         queues = T.parse_queues(ctx.config.get("queues"), max_rows=MAX_ROWS)
         pmap = T.parse_priority_map(ctx.config.get("priority_map"), DEFAULT_PRIORITY_MAP)
+        within = T.sla_within(ctx.config) if ctx.config.get("sla") else None
         items: list[Item] = []
         facts: dict[str, Any] = {}
         results = []
@@ -178,7 +191,7 @@ class ZammadPlugin(Plugin):
                 res = T.QueueResult(q, error="query rejected")
             else:
                 show = T.effective_show(q, o)
-                tickets = [] if q.count_only else [self._ticket(x, show, o, pmap) for x in found]
+                tickets = [] if q.count_only else [self._ticket(x, show, o, pmap, within, now) for x in found]
                 res = T.QueueResult(q, tickets, total)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
@@ -188,6 +201,8 @@ class ZammadPlugin(Plugin):
                 facts[f"{q.name}_capped"] = 1
         T.totals(results, facts)
         T.record_history(self._history, results, facts)
+        if ctx.config.get("sla"):
+            T.sla_facts(items, facts)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
