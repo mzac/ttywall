@@ -17,7 +17,7 @@ from ttywall.core.state import SourceState
 from ttywall.plugin_api import AuthError, Item, Severity, Snapshot
 from ttywall.plugins._common import private_url
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.weather import WeatherPlugin, compass, describe
+from ttywall.plugins.weather import WeatherPlugin, compass, describe, forecast_items
 
 
 @pytest.fixture
@@ -275,3 +275,41 @@ async def test_air_quality_failure_keeps_the_weather(wx):
 async def test_location_as_grid_square(wx):
     snap = await poll(wx, location="JJ00aa")
     assert snap.items or snap.facts
+
+
+async def test_forecast_thresholds_are_opt_in_items(wx):
+    snap = await poll(wx)
+    assert [i.key for i in snap.items] == ["current"]
+    snap = await poll(wx, warn_temp_above=20, crit_temp_above=40, warn_temp_below=-10, warn_wind=20, crit_wind=24,
+                      warn_gust=100, warn_rain=1.0)
+    k = {i.key: i for i in snap.items if i.key.startswith("forecast/")}
+    assert {key: i.severity for key, i in k.items()} == {
+        "forecast/heat": Severity.WARN, "forecast/cold": Severity.OK, "forecast/wind": Severity.CRIT,
+        "forecast/gust": Severity.OK, "forecast/rain": Severity.WARN}
+    assert k["forecast/heat"].detail.endswith("(next 24 h)") and " C at " in k["forecast/heat"].detail
+    assert k["forecast/rain"].detail == f"{sum(h.get('rain', 0) for h in snap.facts['hourly']):.1f} mm (next 24 h)"
+    assert all(i.labels["kind"] == "forecast" for i in k.values()) and "alerts" not in snap.facts
+
+
+def test_forecast_window_and_missing_values():
+    facts = {"temp_unit": "C", "hourly": [{"time": "2026-12-17T14:00", "temp": 1.0}, {"time": "2026-12-17T15:00", "temp": -5.0}]}
+    [item] = forecast_items({"warn_temp_below": 0}, facts)
+    assert item.severity is Severity.WARN and item.detail == "-5.0 C at 15:00 (next 2 h)"
+    [item] = forecast_items({"warn_temp_below": 0, "warn_hours": 1}, facts)
+    assert item.severity is Severity.OK
+    rain = {"rain_unit": "mm", "hourly": [{"time": "2026-12-17T14:00", "rain": 0.1}] * 10}
+    [item] = forecast_items({"warn_rain": 1.0}, rain)
+    assert item.severity is Severity.WARN and item.detail == "1.0 mm (next 10 h)"
+    [item] = forecast_items({"warn_gust": 50}, facts)
+    assert item.severity is Severity.UNKNOWN
+
+
+async def test_nws_event_filter(wx):
+    wx.alerts = [alert(1), alert(2), alert(3)]
+    keys = lambda snap: sorted(i.title for i in snap.items if i.key.startswith("alert/"))  # noqa: E731
+    assert len(keys(await poll(wx, alerts="nws"))) == 3
+    assert keys(await poll(wx, alerts="nws", nws_events=["synthetic warning 1", "*3"])) == [
+        "Synthetic Warning 1", "Synthetic Warning 3"]
+    assert keys(await poll(wx, alerts="nws", nws_events=["synthetic*"], nws_events_ignore=["*2"])) == [
+        "Synthetic Warning 1", "Synthetic Warning 3"]
+    assert keys(await poll(wx, alerts="nws", nws_events=["Tornado Warning"])) == []

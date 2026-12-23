@@ -88,7 +88,11 @@ class QueueResult:
 
 
 class RateLimited(Exception):
-    """The source answered 429. Not an authentication failure."""
+    """The source asked to wait (HTTP 429 or the like). Not an authentication failure."""
+
+    def __init__(self, until: float = 0.0) -> None:
+        super().__init__("rate limited")
+        self.until = until
 
 
 class Backoff:
@@ -104,12 +108,12 @@ class Backoff:
         text = (retry_after or "").strip()
         wait = float(text) if text.isdigit() else 60.0
         self.not_before = now + min(3600.0, max(5.0, wait))
-        raise RateLimited(f"rate limited by {self.what}")
+        raise RateLimited(self.not_before)
 
     async def run(self, now: float, interval: float, collect: Callable[[], Awaitable[Snapshot]]) -> Snapshot:
         try:
             if self.not_before > now:
-                raise RateLimited(f"rate limited by {self.what}")
+                raise RateLimited(self.not_before)
             snap = await collect()
         except RateLimited:
             if self._last is not None and now - self._last[1] < GRACE_POLLS * interval:
@@ -176,17 +180,6 @@ def priority_of(labels: Sequence[str], pmap: Mapping[str, str]) -> str:
     """The most urgent mapped priority among ``labels`` ('' when none maps)."""
     found = [pmap[x.lower()] for x in labels if x.lower() in pmap]
     return min(found) if found else ""
-
-
-class RateLimited(Exception):
-    """The server asked to wait. Not an authentication failure."""
-
-    def __init__(self, until: float) -> None:
-        super().__init__("rate limited")
-        self.until = until
-
-
-GRACE_POLLS = 3  # a rate-limited source keeps its last picture for this many intervals
 
 
 def due_state(due: float, now: float, warn_within: float) -> str:
@@ -386,7 +379,7 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
 
 
 def record_history(store: dict[str, list[int]], results: Sequence[QueueResult], facts: dict[str, Any]) -> None:
-    """Append each good queue's open count to ``store`` (kept by the adapter, memory only) and publish the last
+    """Append each good queue's open count to ``store`` (kept by the adapter, which may save it: ``load_history``) and publish the last
     ``HISTORY_POINTS`` as the fact ``<queue>_history``. A queue no longer configured is forgotten."""
     names = {r.queue.name for r in results}
     for gone in [k for k in store if k not in names]:
@@ -398,6 +391,15 @@ def record_history(store: dict[str, list[int]], results: Sequence[QueueResult], 
             del h[:-HISTORY_POINTS]
         if h:
             facts[f"{r.queue.name}_history"] = list(h)
+
+
+def load_history(saved: Any) -> dict[str, list[int]]:
+    """The history ``record_history`` filled, as read back from ``ctx.load_state()``; anything odd is dropped."""
+    out: dict[str, list[int]] = {}
+    for name, points in (saved.items() if isinstance(saved, dict) else ()):
+        if isinstance(name, str) and isinstance(points, list):
+            out[name] = [p for p in points if isinstance(p, int) and not isinstance(p, bool) and p >= 0][-HISTORY_POINTS:]
+    return out
 
 
 def totals(results: Sequence[QueueResult], facts: dict[str, Any]) -> None:
@@ -536,9 +538,20 @@ class QueuesWidget:
         draw_table(canvas, QUEUE_COLUMNS, rows)
 
 
+def tile_note(facts: Mapping[str, Any], name: str) -> str:
+    """The note line of a queue's tile: ``3 unassigned, oldest 4d`` (nothing for a queue that only counts)."""
+    bits = []
+    unassigned, oldest = facts.get(f"{name}_unassigned"), facts.get(f"{name}_oldest_age")
+    if unassigned:
+        bits.append(f"{unassigned} unassigned")
+    if oldest:
+        bits.append(f"oldest {fmt_age(oldest)}")
+    return ", ".join(bits)
+
+
 class TilesWidget:
     """One tile per queue: the open count, coloured by the queue's severity, with its history. Options: ``queue``
-    (only this one), ``max``, ``size`` (auto|small|big)."""
+    (only this one), ``max``, ``size`` (auto|small|big), ``note`` (a line with the unassigned count and the oldest age)."""
 
     size_hints = SizeHints((24, 4), (80, 12), None, "both")
 
@@ -547,6 +560,7 @@ class TilesWidget:
         self.queue = str(o.get("queue") or "")
         self.max = _opt_int(o, "max")
         self.size = o.get("size") if o.get("size") in ("auto", "small", "big") else "auto"
+        self.note = bool(o.get("note"))
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         qs = [i for i in view.items if i.labels.get("kind") == "queue"]
@@ -568,7 +582,7 @@ class TilesWidget:
             p1 = int(view.facts.get(f"{n}_p1", 0) or 0)
             hist = [float(v) for v in view.facts.get(f"{n}_history") or () if isinstance(v, (int, float))]
             tiles.append(KpiTile(f"{i.title} ({p1} P1)" if p1 else i.title, str(total), fg, number=str(total),
-                                 series=hist))
+                                 series=hist, note=tile_note(view.facts, n) if self.note else ""))
         draw_tile_grid(canvas, tiles, min_w=20, size=self.size)
 
 

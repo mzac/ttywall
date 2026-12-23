@@ -50,10 +50,29 @@ ALERTS = [
 ]
 
 
+def disaster(code: str, eid: int, level: str, lat: float, lon: float, name: str, *, current: bool = True,
+             start: str = "2026-12-18T06:00:00", end: str = "2026-12-19T06:00:00") -> dict[str, Any]:
+    return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
+            "properties": {"eventtype": code, "eventid": eid, "name": name, "alertlevel": level, "country": "Testland",
+                           "iscurrent": "true" if current else "false", "fromdate": start, "todate": end}}
+
+
+GDACS = {"type": "FeatureCollection", "features": [
+    disaster("FL", 1, "Orange", 12.0, 22.0, "Flood in Testland"),
+    disaster("TC", 2, "Red", -20.0, 80.0, "Tropical Cyclone EXAMPLE-26"),
+    disaster("VO", 3, "Green", 11.0, 21.0, "Eruption Example Peak"),
+    disaster("TC", 4, "Orange", 10.0, 20.0, "Tropical Cyclone OLD-26", current=False,
+             start="2026-11-01T00:00:00", end="2026-11-03T00:00:00"),
+    disaster("EQ", 5, "Red", 10.0, 20.0, "An earthquake"),
+    {"type": "Feature", "properties": None},
+]}
+
+
 class FakeHazards(FakeBase):
     def __init__(self) -> None:
         super().__init__()
-        self.docs: dict[str, Any] = copy.deepcopy({"feed": feed(), "scales": SCALES, "kp": KP, "alerts": ALERTS})
+        self.docs: dict[str, Any] = copy.deepcopy({"feed": feed(), "scales": SCALES, "kp": KP, "alerts": ALERTS, "gdacs": GDACS})
+        self.queries: list[dict[str, str]] = []
         self.status: dict[str, int] = {}
         self.raw: dict[str, str] = {}
 
@@ -64,13 +83,15 @@ class FakeHazards(FakeBase):
     def _part(path: str) -> str | None:
         if path.startswith("/earthquakes/feed/v1.0/summary/"):
             return "feed"
-        return {"/products/noaa-scales.json": "scales", "/products/noaa-planetary-k-index.json": "kp",
+        return {"/gdacsapi/api/events/geteventlist/SEARCH": "gdacs", "/products/noaa-scales.json": "scales", "/products/noaa-planetary-k-index.json": "kp",
                 "/products/alerts.json": "alerts"}.get(path)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         part = self._part(request.path)
         if part is None:
             return web.Response(status=404)
+        if part == "gdacs":
+            self.queries.append(dict(request.query))
         if part in self.status:
             return web.Response(status=self.status[part])
         if part in self.raw:

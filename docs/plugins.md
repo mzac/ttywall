@@ -214,7 +214,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
-| `hazards` | [Hazards (earthquakes, space weather)](plugins/hazards.md) | Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales. |
+| `hazards` | [Hazards (earthquakes, space weather, disasters)](plugins/hazards.md) | Earthquakes near you, space weather and, optionally, floods, cyclones and volcanoes. |
 | `metno` | [Weather (MET Norway)](plugins/metno.md) | Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key. |
 | `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts. |
 | `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API. |

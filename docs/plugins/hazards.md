@@ -9,7 +9,10 @@ quakes, or about radio, GPS and ADS-B conditions (the Kp index, geomagnetic stor
 threshold (`warn_magnitude`, `warn_kp`, `warn_scale`, ...): a wall that cried wolf about every M4 on the other side of
 your continent would be ignored.
 
-Read-only: only `GET` requests to the two services. No key, no account.
+Optionally (`gdacs: true`) also floods, tropical cyclones and volcanoes from
+[GDACS](https://www.gdacs.org/).
+
+Read-only: only `GET` requests. No key, no account.
 
 ## The account to create
 
@@ -54,6 +57,16 @@ for space weather (Kp index, scales, alerts; the alerts request is skipped with 
 | `max_quakes` | integer | `20` | **Most quakes listed.** *Advanced.* |
 | `usgs_url` | string (uri) | `"https://earthquake.usgs.gov"` | **USGS URL.** Change only for a mirror or a test server *Advanced.* |
 | `swpc_url` | string (uri) | `"https://services.swpc.noaa.gov"` | **SWPC URL.** Change only for a mirror or a test server *Advanced.* |
+| `gdacs` | boolean | `false` | **Disasters (GDACS).** Floods, tropical cyclones and volcanoes from GDACS (UN / European Commission) |
+| `gdacs_min_level` | `green` / `orange` / `red` | `"orange"` | **Lowest GDACS alert level.** green lists many small floods |
+| `warn_gdacs_level` | `green` / `orange` / `red` |  | **Warn from GDACS level.** Unset: no disaster is ever a problem |
+| `crit_gdacs_level` | `green` / `orange` / `red` |  | **Critical from GDACS level.** |
+| `gdacs_radius_km` | integer | `0` | **Disaster radius.** Only events whose centre is this close to the location secret; 0 or no location = worldwide (km) |
+| `gdacs_days` | integer | `3` | **Keep ended events for.** Current events are always listed (days) |
+| `gdacs_floods` | boolean | `true` | **Floods.** *Advanced.* |
+| `gdacs_cyclones` | boolean | `true` | **Tropical cyclones.** *Advanced.* |
+| `gdacs_volcanoes` | boolean | `true` | **Volcanoes.** *Advanced.* |
+| `gdacs_url` | string (uri) | `"https://www.gdacs.org"` | **GDACS URL.** Change only for a mirror or a test server *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -61,12 +74,31 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Your position as 'lat,lon' or a grid square (locator, such as JJ00aa), used only to filter quakes by distance and to show the distance (never published, logged or shown). Without it quakes are worldwide, without a distance | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | Your position as 'lat,lon' or a grid square (locator, such as JJ00aa), used only to filter quakes (and disasters) by distance and to show the distance (never published, logged or shown). Without it quakes are worldwide, without a distance | `location_file: /path` or `location_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 Choose `feed` at or below `min_magnitude`: the `2.5` feed cannot contain a quake of magnitude 2.0. `significant`
 is USGS' own selection (large or widely felt) and ignores `min_magnitude` for what USGS leaves out. Only events of
 type `earthquake` are listed (quarry blasts and explosions are not).
+
+## Floods, cyclones and volcanoes (GDACS)
+
+Off by default. With `gdacs: true` one more request per poll,
+`GET <gdacs_url>/gdacsapi/api/events/geteventlist/SEARCH`, asks for the chosen types (`gdacs_floods`,
+`gdacs_cyclones`, `gdacs_volcanoes`) of at least `gdacs_min_level` (default `orange`) that are current or ended within
+`gdacs_days` (it asks for at least the last 7 days, because a current event can go days without a new bulletin). The request holds no position: your `location` is only used here, on your machine, for the distance to the
+event's centre point (rounded to **50 km**) and for `gdacs_radius_km`. An event can reach far from its centre, so keep
+the radius generous. GDACS returns at most 100 events per request, so `green` with a long `gdacs_days` may be cut off;
+at most `max_quakes` are listed.
+
+Nothing is a problem until `warn_gdacs_level` or `crit_gdacs_level` is set.
+
+**Terms and attribution.** GDACS is a framework of the United Nations and the European Commission. Its
+[disclaimer and terms of use](https://www.gdacs.org/About/termofuse.aspx) say the data is automatic and indicative, has
+no warranty, and must not be used for decisions without confirmation from the responsible authority. European Union
+content is reusable under CC BY 4.0 with credit (the
+[Commission's legal notice](https://commission.europa.eu/legal-notice_en#copyright-notice)); the `disasters` widget
+credits GDACS. If you show the events in another way, credit it yourself. Do not rely on a wall display for your safety.
 
 ## What counts as a problem
 
@@ -76,6 +108,7 @@ type `earthquake` are listed (quarry blasts and explosions are not).
 | The latest Kp index from `warn_kp` / `crit_kp` (Kp 5 is a G1 storm, Kp 9 a G5) | warn / crit |
 | A NOAA scale in force now (G geomagnetic storm, R radio blackout, S radiation storm) at `warn_scale` / `crit_scale` or above | warn / crit |
 | A SWPC alert issued within `alert_hours` | `alert_severity` (default `ok`) |
+| A GDACS event at `warn_gdacs_level` / `crit_gdacs_level` or above | warn / crit |
 | One of the feeds cannot be read (the others can) | a grey `unknown` row named after it; all failing makes the source `failed` |
 
 A quake row clears when the event leaves the feed's period (`period`, default one day); the Kp and scale rows clear when
@@ -88,9 +121,11 @@ printable ASCII.
 |---|---|
 | `quakes` | Magnitude, distance, age and place of the quakes in range, newest first. Renders from 32x4; narrow widths drop the distance and place. Option `max` (1-100) limits the rows |
 | `space` | The Kp index as a 0-9 bar, the G/R/S scales now in force with their text, and the recent SWPC alerts. Renders from 32x4; no options |
+| `disasters` | GDACS events: alert level, type, distance, age and name, highest level first, with the GDACS credit on the last line. Option `max` |
 | `problems` | The warn/crit rows only, worst first |
 
 Facts (for value widgets and rules): `quakes` (count in range), `quake_max_mag`, `quake_latest_mag`, `quake_latest_at`
-(epoch), `quake_nearest_km`, `kp`, `kp_at`, `g`, `r`, `s` (scale levels 0-5), `alerts`.
+(epoch), `quake_nearest_km`, `kp`, `kp_at`, `g`, `r`, `s` (scale levels 0-5), `alerts`, and with `gdacs`: `disasters`,
+`disasters_red`, `disaster_nearest_km`.
 
-Not built yet: a region map of the quakes (waits for the raster helper of #103) and the optional GDACS feed.
+Not built yet: a region map of the quakes (waits for the raster helper of #103).

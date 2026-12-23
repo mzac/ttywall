@@ -443,6 +443,36 @@ async def test_golden_frames(gh):
     check_golden("github_tickets_more", T.TicketsWidget({}), more)
 
 
+async def test_history_survives_a_restart(gh):
+    saved: list = []
+    for total in (2, 3, 5):
+        gh.totals["label:incident"] = total
+        p = plugin()  # a new instance each time, as after a restart
+        h = Harness(p, {"url": gh.url, "queues": QUEUES}, {"token": TOKEN}, interval=60.0)
+        h.ctx._state_mem = saved[-1] if saved else None
+        try:
+            snap = await p.poll(h.ctx)
+        finally:
+            await h.sessions.close()
+        saved.append(h.ctx.load_state())
+    assert snap.facts["incidents_history"] == [2, 3, 5]
+    assert T.load_history({"a": [1, "x", -1, True, 2], "b": 5, 3: [1]}) == {"a": [1, 2]}
+
+
+def test_tile_note():
+    facts = {"a_unassigned": 3, "a_oldest_age": 4 * 86400, "b_unassigned": 0, "b_oldest_age": 0}
+    assert T.tile_note(facts, "a") == "3 unassigned, oldest 4d"
+    assert T.tile_note(facts, "b") == "" and T.tile_note({}, "c") == ""
+
+
+async def test_tile_note_is_opt_in(gh):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+    v = await _view(gh, queues=QUEUES)
+    assert "oldest" not in render(T.TilesWidget({}), v, 60, 8, LINUX)
+    assert "oldest" in render(T.TilesWidget({"note": True}), v, 60, 8, LINUX)
+
+
 async def test_widgets_options(gh):
     v = await _view(gh, queues=QUEUES, show="titles")
     from tests.plugins.harness import render

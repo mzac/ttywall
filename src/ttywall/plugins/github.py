@@ -156,7 +156,7 @@ class GitHubPlugin(Plugin):
         self._last: tuple[Snapshot, float] | None = None
         self._expiry: str = ""
         self._remaining: dict[str, int] = {}
-        self._history: dict[str, list[int]] = {}
+        self._history: dict[str, list[int]] | None = None  # loaded from the saved state at the first poll
         self._default_branch: dict[str, tuple[str, float]] = {}  # repo -> (branch, looked up at)
 
     # ---- configuration --------------------------------------------------------------------------------------
@@ -436,7 +436,13 @@ class GitHubPlugin(Plugin):
             items += qi
             facts.update(qf)
         T.totals(results, facts)
+        if self._history is None:
+            saved = ctx.load_state()
+            self._history = T.load_history(saved.get("history") if isinstance(saved, dict) else None)
+        before = {k: list(v) for k, v in self._history.items()}
         T.record_history(self._history, results, facts)
+        if self._history != before:
+            ctx.save_state({"history": self._history})
         runs: list[Item] = []
         for line in actions:
             runs += await self._runs(ctx, line, o)

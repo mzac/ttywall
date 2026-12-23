@@ -8,7 +8,7 @@ import logging
 import jsonschema
 import pytest
 
-from tests.plugins.fakes.hazards import HOME, T0_MS, FakeHazards
+from tests.plugins.fakes.hazards import HOME, T0_MS, FakeHazards, disaster
 from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import Severity
 from ttywall.plugins.base import validate_options
@@ -26,7 +26,8 @@ async def hz():
 
 
 def make(hz, secrets=None, **config):
-    return Harness(HazardsPlugin(now=lambda: NOW), {"usgs_url": hz.url, "swpc_url": hz.url, **config},
+    return Harness(HazardsPlugin(now=lambda: NOW),
+                   {"usgs_url": hz.url, "swpc_url": hz.url, "gdacs_url": hz.url, **config},
                    secrets={"location": HOME} if secrets is None else secrets)
 
 
@@ -247,3 +248,58 @@ def test_widget_options_schemas():
 
 def test_location_as_grid_square():
     assert parse_location("JJ00aa") == pytest.approx((1 / 48, 1 / 24))
+
+
+async def test_gdacs_is_off_by_default(hz):
+    snap = await poll(hz)
+    assert hz.count("gdacs") == 0 and "disasters" not in snap.facts
+
+
+async def test_gdacs_events_levels_distance_and_no_position(hz):
+    snap = await poll(hz, quakes=False, space=False, gdacs=True)
+    k = by_key(snap)
+    assert list(k) == ["gdacs/TC2", "gdacs/FL1"]  # green, ended long ago, earthquake and the broken one are out
+    assert all(i.severity is Severity.OK for i in snap.items)
+    assert int(k["gdacs/FL1"].labels["distance_km"]) % 50 == 0
+    assert snap.facts["disasters"] == 2 and snap.facts["disasters_red"] == 1 and snap.facts["disaster_nearest_km"]
+    q = hz.queries[0]
+    assert q == {"eventlist": "FL;TC;VO", "alertlevel": "Orange;Red", "fromdate": "2026-12-12", "todate": "2026-12-19"}
+    assert hz.violations == []
+    blob = json.dumps([i.__dict__ for i in snap.items], default=str)
+    assert "-20.0" not in blob and "22.0" not in blob  # no coordinate of an event, none of yours
+
+
+async def test_gdacs_thresholds_radius_types_and_no_location(hz):
+    k = by_key(await poll(hz, quakes=False, space=False, gdacs=True, gdacs_min_level="green",
+                          warn_gdacs_level="orange", crit_gdacs_level="red"))
+    assert k["gdacs/TC2"].severity is Severity.CRIT and k["gdacs/FL1"].severity is Severity.WARN
+    assert k["gdacs/VO3"].severity is Severity.OK
+    k = by_key(await poll(hz, quakes=False, space=False, gdacs=True, gdacs_radius_km=1000, gdacs_cyclones=False))
+    assert list(k) == ["gdacs/FL1"]
+    snap = await poll(hz, secrets={}, quakes=False, space=False, gdacs=True, gdacs_radius_km=1000)
+    assert len(snap.items) == 2 and all(i.labels["distance_km"] == "" for i in snap.items)
+
+
+async def test_gdacs_keeps_current_events_with_an_old_bulletin(hz):
+    hz.docs["gdacs"]["features"] = [
+        disaster("FL", 7, "Orange", 1.0, 2.0, "Current flood", start="2026-11-20T01:00:00", end="2026-12-15T01:00:00"),
+        disaster("FL", 8, "Orange", 1.0, 2.0, "Ended flood", current=False, end="2026-12-17T01:00:00")]
+    snap = await poll(hz, quakes=False, space=False, gdacs=True, gdacs_days=0)
+    assert list(by_key(snap)) == ["gdacs/FL7"] and hz.queries[-1]["fromdate"] == "2026-12-12"
+    await poll(hz, quakes=False, space=False, gdacs=True, gdacs_days=30)
+    assert hz.queries[-1]["fromdate"] == "2026-11-19"
+
+
+async def test_gdacs_empty_answer_and_failure(hz):
+    hz.status = {"gdacs": 204}
+    snap = await poll(hz, space=False, gdacs=True)
+    assert snap.facts["disasters"] == 0 and "gdacs/error" not in by_key(snap)
+    hz.status = {"gdacs": 503}
+    assert by_key(await poll(hz, space=False, gdacs=True))["gdacs/error"].severity is Severity.UNKNOWN
+    with pytest.raises(ConnectionError):
+        await poll(hz, quakes=False, space=False, gdacs=True)
+
+
+async def test_golden_disasters(hz):
+    snap = await poll(hz, quakes=False, space=False, gdacs=True, warn_gdacs_level="orange", crit_gdacs_level="red")
+    check_golden("hazards_disasters", HazardsPlugin.widgets["disasters"]({}), view_of(snap, now=NOW))
