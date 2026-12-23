@@ -236,7 +236,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | POST | `/pages/clock-preview` | admin | Studio clock picture for the page editor |
 | POST | `/pages/delete` | admin | Delete several unused pages as one change (ids; pages in use or managed by the file are skipped) |
 | POST | `/pages/layout` | admin | Layout rules of the page editor |
-| POST | `/pages/preview` | admin | Server-rendered preview of a page document |
+| POST | `/pages/preview` | admin | Server-rendered preview of a page document: text, or the picture a graphics display shows |
 | POST | `/pages/template-preview` | admin | Filled text of a template box from the live state, with the mistakes of each placeholder |
 | PUT | `/pages/{id}` | admin | Create or replace a page |
 | DELETE | `/pages/{id}` | admin | Delete a page |
@@ -259,9 +259,9 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /pages/layout` returns 200: `box`, `at`, `leftover`
 
-`POST /pages/preview` body: `page` (required), `page_id`, `cols`, `rows`, `theme`
+`POST /pages/preview` body: `page` (required), `page_id`, `mode`, `display`, `width`, `height`, `cameras`, `cols`, `rows`, `theme`
 
-`POST /pages/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `layout_problems`, `area`
+`POST /pages/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `layout_problems`, `area`, `image`, `width`, `height`, `cell`, `region`, `scene`, `cameras`
 
 `POST /pages/template-preview` body: `text` (required)
 

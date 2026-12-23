@@ -295,3 +295,54 @@ def _render_psf(font: PsfFont, palette: tuple[str, ...]) -> bytes:
     out = io.BytesIO()
     im.save(out, "PNG", optimize=True)
     return out.getvalue()
+
+
+# ---- a whole cell grid (the page editor's graphics preview, #243) ------------------------------------------------
+
+
+@lru_cache(maxsize=4096)
+def _mask(name: str, cell: tuple[int, int], ch: str) -> Any:
+    """The lit pixels of ``ch`` in cell ``cell`` as an "L" image: the bitmaps of the bundled font ``name``, else the
+    approximation of ``render_png``."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    cw, chh = cell
+    im = Image.new("L", cell, 0)
+    psf = load_psf(name) if name else None
+    if psf is not None:
+        lit = glyph_pixels(psf, ch)
+        im.putdata([255 if x < psf.w and y < psf.h and lit(x, y) else 0 for y in range(chh) for x in range(cw)])
+        return im
+    from ttywall.render.gfx.scene import FONT_REGULAR
+
+    d = ImageDraw.Draw(im)
+    d.fontmode = "1"
+    if not _lines(d, ch, 0, 0, cw, chh, 255):
+        f = ImageFont.truetype(str(FONT_REGULAR), max(6, min(round(chh * 0.78), int(cw / 0.602))))
+        asc, desc = f.getmetrics()
+        d.text((int((cw - f.getlength("M")) // 2), (chh - asc - desc) // 2), ch, font=f, fill=255, anchor="la")
+    return im
+
+
+def draw_grid(grid: Any, font_name: str, cell: tuple[int, int], palette: tuple[str, ...]) -> Any:
+    """``grid`` (``render.cells.Grid``, already in the theme's slots) as the Linux console shows it: bold takes the
+    bright variant of colours 0-7, backgrounds are the first eight."""
+    from PIL import Image
+
+    cw, chh = cell
+    pal = [_rgb(c) for c in palette]
+    im = Image.new("RGB", (max(1, grid.cols * cw), max(1, grid.rows * chh)), pal[0])
+    for y in range(grid.rows):
+        for x in range(grid.cols):
+            i = y * grid.cols + x
+            fg, bg = grid.fg[i] % 16, grid.bg[i] % 16
+            if grid.attrs[i] & 1 and fg < 8:
+                fg += 8
+            bg %= 8
+            box = (x * cw, y * chh, (x + 1) * cw, (y + 1) * chh)
+            if bg:
+                im.paste(pal[bg], box)
+            cp = grid.cp[i]
+            if cp != 32 and cp >= 32:
+                im.paste(pal[fg], box, _mask(font_name, cell, chr(cp)))
+    return im

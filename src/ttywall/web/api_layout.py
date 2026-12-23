@@ -12,6 +12,7 @@ store, as rows of styled text runs plus the theme's 16 colours: what a display o
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -568,6 +569,7 @@ def render_preview(ctx, page_doc: dict[str, Any], cols: int, rows: int, theme: T
                    rotating: bool = False, page_name: str = "preview", banner: tuple = (),
                    messages: tuple | None = None, header: Mapping[str, Any] | None = None,
                    kpi: tuple = ()) -> dict[str, Any]:
+    """The page as styled text runs, what a text display of this size shows."""
     from ttywall.render.layout import render_page
 
     store = _PreviewStore(ctx.store, {"preview": page_doc})
@@ -632,20 +634,126 @@ def _page_arg(ctx, body: dict[str, Any], request: web.Request | None = None) -> 
     return doc
 
 
+def _preview_service(ctx):
+    from ttywall.web import gfxpreview
+
+    if ctx.preview is None:
+        ctx.preview = gfxpreview.PreviewService()
+    return ctx.preview
+
+
+def _screen_arg(ctx, body: dict[str, Any]):
+    """The graphics screen asked for: a display's (what its client reported) or ``width`` x ``height`` pixels."""
+    from ttywall.web import gfxpreview as G
+
+    did = body.get("display")
+    if did is None:
+        w, h = body.get("width", 1920), body.get("height", 1080)
+        cell = grid = None
+        font, caps = "", {}
+    else:
+        v = ctx.registry.get(str(did)) if ctx.registry is not None else None
+        row = ctx.displays.get(str(did))
+        hello = row.hello if row is not None else {}
+        gfx = getattr(v, "gfx", None) or hello.get("gfx")
+        if not isinstance(gfx, dict):
+            raise ApiError(404, "not_found", "that display has not reported a framebuffer: choose a screen size")
+        w, h = gfx.get("w"), gfx.get("h")
+        if gfx.get("rotate") in (1, 3):  # a console turned on its side: the picture is as seen
+            w, h = h, w
+        if v is not None:
+            cols, rows, font = v.cols, v.rows, v.status.get("font") or v.font
+        else:
+            cols, rows, font = hello.get("cols"), hello.get("rows"), hello.get("font") or ""
+        cell = tuple(gfx["cell"]) if gfx.get("cell") else None
+        grid = (cols, rows) if cols and rows else None
+        # what its client can show: a rotated console has no pixel boxes, an old client no true-colour scenes
+        caps = {"layer": bool(gfx.get("layer")), "truecolour": bool(gfx.get("tc")) or len(gfx.get("enc", ())) > 1}
+    (mw, mh), (xw, xh) = G.MIN_SIZE, G.MAX_SIZE
+    if isinstance(w, bool) or isinstance(h, bool) or not isinstance(w, int) or not isinstance(h, int) \
+            or not (mw <= w <= xw and mh <= h <= xh):
+        raise ApiError(422, "invalid", f"size: width {mw}-{xw}, height {mh}-{xh} pixels")
+    return G.screen_of(w, h, cell, grid, font, **caps)
+
+
+def _graphics_options(ctx, page: dict[str, Any]) -> None:
+    """The scene's own checks (the same ones a display applies): a bad value is a 422 here, not a text picture."""
+    from ttywall.core import clockopts, pagescenes, weatheropts
+
+    g = page.get("graphics")
+    if not isinstance(g, dict):
+        return
+    tz = ctx.config_getter().timezone
+    check = {"clock": clockopts.normalise, "weather": weatheropts.normalise}.get(g.get("scene"))
+    if check is None and g.get("scene") in pagescenes.PAGE_SCENES:
+        check = pagescenes.normalise
+    if check is None:
+        return
+    try:
+        check(g, tz)
+    except ValueError as e:
+        raise ApiError(422, "invalid", str(e)[:300]) from None
+
+
+async def _picture(request: web.Request, page: dict[str, Any], screen, theme: T.Theme, *, live: bool = False,
+                   cache: bool = True, kind: str = "page") -> dict[str, Any]:
+    """The graphics picture of ``page`` through the session's queue and the cache (web/gfxpreview.py)."""
+    from ttywall.web import gfxpreview as G
+
+    ctx = request.app[CTX]
+    service = _preview_service(ctx)
+    p = request[PRINCIPAL]
+    session = p.session_hash or f"{p.kind}:{p.name}"
+    hub = getattr(ctx.registry, "cameras", None)
+    cfg = ctx.config_getter()
+    key = None
+    if cache and not live:
+        key = G.cache_key(page, screen, theme, (getattr(ctx.store, "_version", 0), id(cfg)))
+
+    async def draw() -> dict[str, Any]:
+        out = service.cached(key) if key else None
+        if out is None:
+            store = _PreviewStore(ctx.store, {G.PREVIEW_PAGE: page})
+            out = await G.render(store, cfg, page, screen, theme, cameras=hub, live=live, clock=time.time)
+            if key:
+                service.keep(key, out)
+        return out
+
+    try:
+        return await service.turn(session, kind, draw)
+    except G.Superseded:
+        raise ApiError(409, "superseded", "a newer preview was asked for") from None
+    except RuntimeError as e:
+        raise ApiError(503, "unavailable", str(e)[:200]) from None
+
+
 @require("admin")
 async def preview(request: web.Request) -> web.Response:
+    """A page as a display shows it: text runs; with ``"mode": "graphics"`` also the picture a graphics display of
+    that screen shows (#243). Camera pictures are placeholders unless ``"cameras": "live"`` is asked for by a
+    signed-in administrator."""
     ctx = request.app[CTX]
     body = await read_json(request)
-    cols, rows = _size(body, ctx)
+    mode = body.get("mode", "text")
+    if mode not in ("text", "graphics"):
+        raise ApiError(422, "invalid", "mode: text or graphics")
+    screen = _screen_arg(ctx, body) if mode == "graphics" else None
+    cols, rows = (screen.cols, screen.rows) if screen is not None else _size(body, ctx)
     page = _page_arg(ctx, body, request)
     pid = body.get("page_id")
     pend = _pending(request).values(_pending_owner(request), pid) if isinstance(pid, str) \
         and ctx.settings.get_object("pages", pid) is None else {}  # a page not saved yet draws its qr with the typed password
     from ttywall.render import qrwidget
 
+    theme = _theme_arg(ctx, body)
     tok = qrwidget.preview_pending(pend)
     try:
-        out = render_preview(ctx, page, cols, rows, _theme_arg(ctx, body))
+        out = render_preview(ctx, page, cols, rows, theme)
+        if screen is not None:
+            _graphics_options(ctx, page)
+            # an API token never gets camera pictures: only a person signed in (and, here, an administrator)
+            live = body.get("cameras") == "live" and request[PRINCIPAL].kind == "session"
+            out.update(await _picture(request, page, screen, theme, live=live, cache=not pend))
     finally:
         qrwidget.reset_preview_pending(tok)
     out["layout_problems"] = PL.problems(page)  # a preview still draws an overlapping page; saving refuses it
@@ -836,41 +944,24 @@ def font_options(hello: dict[str, Any], status: dict[str, Any], cols: int | None
 @require("admin")
 async def clock_preview(request: web.Request) -> web.Response:
     """#164: the studio clock picture for the page editor's clock form, now, as a data URL (``{"graphics": {...},
-    "width": 640}``; 16:9). The lamps show the live state of their sources (read-only)."""
-    import base64
-    import io
-    import time
-
-    from ttywall.core import clockopts
-    from ttywall.core.lamps import lamp_state
+    "width": 640}``; 16:9): the graphics preview of a page that is only that clock."""
+    from ttywall.web import gfxpreview as G
 
     ctx = request.app[CTX]
     body = await read_json(request)
     g = body.get("graphics")
     if not isinstance(g, dict):
         raise ApiError(400, "bad_request", 'send {"graphics": {"scene": "clock", ...}, "width": 640}')
-    cfg = ctx.config_getter()
-    try:
-        o = clockopts.normalise(g, cfg.timezone)
-    except ValueError as e:
-        raise ApiError(422, "invalid", str(e)[:300]) from None
-    if o["hour_format"] == "inherit":
-        o["hour_format"] = "12h" if cfg.time_format == "12h" else "24h"
+    page = {"grid": {"cols": 1, "rows": 1}, "boxes": [], "graphics": {**g, "scene": "clock"}}
+    _graphics_options(ctx, page)
     try:
         w = min(1280, max(160, int(body.get("width") or 640)))
     except (TypeError, ValueError):
         raise ApiError(400, "bad_request", "width: a number of pixels") from None
-    try:
-        from ttywall.render import gfx
-
-        scene = gfx.make_scene("clock", w, w * 9 // 16, fmt="xrgb8888", **o)
-    except (ImportError, RuntimeError):
-        raise ApiError(503, "unavailable", "previews need Pillow") from None
-    scene.set_lamps([lamp_state(ctx.store, lp[1], lp[2], lp[3], lp[4]) for lp in o["lamps"]])
-    buf = io.BytesIO()
-    scene.render(time.time()).save(buf, "PNG", optimize=False, compress_level=6)
-    return web.json_response({"png": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"),
-                              "width": w, "height": w * 9 // 16})
+    out = await _picture(request, page, G.screen_of(w, w * 9 // 16), T.resolve(ctx.config_getter().theme,
+                                                                              ctx.config_getter().themes),
+                         kind="clock")
+    return web.json_response({"png": out["image"], "width": w, "height": w * 9 // 16})
 
 
 @require("admin")

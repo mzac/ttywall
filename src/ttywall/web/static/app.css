@@ -240,14 +240,18 @@ button.primary { color:var(--on-accent); background:var(--green); }
 .pe-stage { position:relative; flex:none; }
 .pe-stage pre.mirror, .modal .pe-stage pre.mirror { display:block; width:max-content; max-width:none; padding:0; border:0; overflow:hidden; line-height:1.2; font-size:6px; }
 .pe-overlay { position:absolute; inset:0; }
+/* the graphics preview (#243): the picture under the boxes, its spare pixels beyond the text grid */
+.pe-img { position:absolute; top:0; left:0; max-width:none; }
+.pe-stage pre.mirror[hidden] { display:none; }
+.pe-stage.gfx .pe-overlay.cam-ov { left:var(--pv-left,0); right:var(--pv-right,0); }
 .pe-b { position:absolute; border:1px solid rgba(86,212,221,.85); background:rgba(86,212,221,.07); color:#fff; font-size:11px; line-height:1.2; cursor:move; touch-action:pan-y; user-select:none; -webkit-user-select:none; transition:left .15s, top .15s, width .15s, height .15s; }
 .pe-b.sel { touch-action:none; }
 .pe-b.locked { cursor:default; }
 .pe-b.lift { z-index:3; opacity:.85; box-shadow:0 4px 14px rgba(0,0,0,.6); transition:none; }
 .pe-ph { position:absolute; box-sizing:border-box; border:2px dashed var(--green); background:rgba(61,220,104,.18); pointer-events:none; transition:left .15s, top .15s, width .15s, height .15s; }
 .pe-ph.blocked { border-color:var(--red); background:rgba(255,82,82,.16); }
-.pe-stage.dragging pre.mirror { opacity:.25; }
-.pe-stage.pv-stale pre.mirror { opacity:.25; transition:opacity .15s; }
+.pe-stage.dragging pre.mirror, .pe-stage.dragging .pe-img { opacity:.25; }
+.pe-stage.pv-stale pre.mirror, .pe-stage.pv-stale .pe-img { opacity:.25; transition:opacity .15s; }
 .pe-stage.dragging .pe-b:not(.lift) { background:rgba(13,17,23,.92); }
 .pe-stage.dragging .pe-b.cam-b:not(.lift) { background:#12303a; }   /* camera tiles drawn in the browser while a box is dragged */
 .pe-stage.blocked .pe-b.lift { cursor:not-allowed; }

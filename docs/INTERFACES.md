@@ -940,7 +940,17 @@ Design: architecture.md sections 9 (M11) and 17.
 - **`web/api_layout.py`** (admin writes): `PUT|DELETE /pages|dashboards|themes|schedules/{id}` (body = the object document, same shape as the
   bootstrap file; 409 `managed_by_file`/read-only as in M10; a theme palette is stored as bare `rrggbb`), `GET /dashboards|schedules|themes`, `GET /widgets` (read scope),
   `GET /schedules/status` (the "why" table; per display `timeline`: `from`/`to` of the local day, `now`, `hours` (`[h, ts]` axis marks for 00/06/12/18/24, so a 23 or 25 hour day is drawn true), and per applicable schedule a lane of today's windows clipped to the day with `starts`/`ends`/`cut_before`/`cut_after`, drawn as a 24 hour bar above the table; also drawn in a display's settings on the Displays page from the same data, and a bar opens that schedule: in the editor on the Schedules page, `schedules#schedule=<id>` from the Displays page), `POST /pages/layout` (see Page editor below), `POST /pages/preview` and `POST /themes/preview` (`page` doc or name, `cols`+`rows` or `display`, `theme` or
-  `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `GET /view?dashboard=NAME|page=NAME&index=&cols=&rows=&theme=` (any signed-in
+  `theme_doc`; answer `lines` as styled runs `[text, fg, bg, bold]` plus `palette`). `POST /pages/preview` with `"mode": "graphics"` (#243) takes the
+  screen as `display` (what its client reported: framebuffer, cell, grid, font, pixel boxes and true colour or not; 404 without one) or `width`+`height` pixels
+  (320x200 to 3840x2160, default 1920x1080, 8x16 cells) and `cameras: "placeholder"|"live"` (default placeholder), and adds `image` (data
+  URL; PNG, JPEG with live pictures), `width`, `height`, `cell` `[cw, ch]`, `scene` (a scene name, `boxes` or `text`), `region` (pixels of
+  the page's grid; the camera scene's picture area) and `cameras` (`live|placeholder|null`). `web/gfxpreview.py` runs the
+  display's own code (`ViewerRegistry._graphics` / `_layer_env` / `_layer`) on a throwaway registry with a made-up display and a
+  stand-in pump, and draws text with `fontpreview.draw_grid` (bundled Terminus). Bounds: one render per session at a time (a waiting
+  older request answers 409 `superseded`), one worker thread, a 5 s cache keyed on page document, screen, theme and store version
+  (not used for live pictures or typed-but-unsaved passwords). `live` is honoured only for a signed-in session (never an API
+  token), leaves two hub streams to the displays, waits up to 3 s for first pictures, and nothing is stored. A bad scene option is 422,
+  no Pillow 503. `GET /view?dashboard=NAME|page=NAME&index=&cols=&rows=&theme=` (any signed-in
   user, issue #10) renders one page of a stored dashboard like the text mirror and adds `pages`, `index`, `dwell` (seconds per page, 0 = not rotating) for the
   browser to rotate; the header names the page, the status line says `display browser`. The HTML page `/view?dashboard=|page=&size=COLSxROWS` (`web/static/view.js`;
   Open links on Pages (its Pages and Dashboards) and on Displays (the display's dashboard, else its page, at its size); architecture D25) polls it every 2 s and picks cols/rows that
@@ -1449,8 +1459,8 @@ store (`core/backups.py`, `Store._effective`) turns such an item into a warn/cri
   on every pass. `Keyboard.picture(v)` is `"clock"`; `core/keyboard.py` `clock_hints`, `gfx_key_help(..., clock=True)`.
 - Web: the page editor's clock form (`web/static/clockpage.js`, kind `clock`, button "New clock page") edits the `graphics` option and
   keeps keys it does not show (zones, lamps, countdown). `POST /api/v1/pages/clock-preview` (admin, CSRF) `{"graphics": {...}, "width":
-  160..1280}` -> `{"png": "data:image/png;base64,...", "width", "height"}`: the scene at 16:9, now, lamps from the live store; a bad option
-  is 422 `invalid` with the option's path, no Pillow is 503.
+  160..1280}` -> `{"png": "data:image/png;base64,...", "width", "height"}`: the graphics preview (#243, `POST /pages/preview`) of a page that
+  is only that clock, at 16:9; a bad option is 422 `invalid` with the option's path, no Pillow is 503.
 - Text version: `render/studiotext.py` `draw_clock_text`, used by `render_page` for a clock page without boxes (text displays, mirror, `/view`,
   the web preview).
 - `ntp` source (`plugins/ntp.py`, `plugins/_sntp.py`; docs/plugins/ntp.md): facts `targets` (rows), `lock` (`locked|free-run|unknown`),

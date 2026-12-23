@@ -144,7 +144,13 @@ _PAIRING = obj("window requests server now", window=obj("open seconds", open=BOO
                           client_build=STR, upgrade_command=nullable(STR)), now=NUM)
 COMPONENTS.update({
     "Lines": _LINES,
-    "Preview": obj("cols rows lines", **_SCREEN, layout_problems=arr({}), area=arr(INT)),
+    "Preview": obj("cols rows lines", **_SCREEN, layout_problems=arr({}), area=arr(INT),
+                   image={"type": "string", "description": "mode graphics: the picture as a data URL (PNG; JPEG with "
+                          "live camera pictures)"},
+                   width=INT, height=INT, cell=arr(INT), region=arr(INT),
+                   scene={"type": "string", "description": "mode graphics: the scene name, \"boxes\" (text with "
+                          "pixel boxes) or \"text\""},
+                   cameras=nullable({"type": "string", "enum": ["live", "placeholder"]})),
     "Section": obj("section", **_SECTION),
     "PairRequest": _PAIR_REQUEST,
     "Backup": _BACKUP,
@@ -427,7 +433,11 @@ REQUESTS: dict[str, Schema] = {
     "POST /pages/{id}/pending-secrets/move": obj("to", to=STR),
     "PUT /pages/{id}/secrets/{name}": _VALUE,
     "POST /pages/preview": obj("page", page={"description": "A page document, or the name of a stored page"},
-                               page_id=STR, **_SIZE),
+                               page_id=STR, mode={"type": "string", "enum": ["text", "graphics"]},
+                               display=STR, width=INT, height=INT,
+                               cameras={"type": "string", "enum": ["placeholder", "live"],
+                                        "description": "mode graphics: live pictures only for a signed-in administrator"},
+                               **_SIZE),
     "POST /pages/clock-preview": obj("graphics", graphics=_Y, width=INT),
     "POST /pages/template-preview": obj("text", text=STR),
     "POST /templates/{id}/instantiate": obj("", roles=_Y, name=STR, dry_run=BOOL),

@@ -43,6 +43,7 @@ class WebContext:
 
     webhooks: Any = None  # core.webhooks.WebhookHub (made on first use, #151)
     schedule_engine: Any = None  # core.schedules.ScheduleEngine (the Schedules page asks it "why")
+    preview: Any = None  # web.gfxpreview.PreviewService (made on first use, #243)
 
     # M12: backups. ``restart()`` makes the server stop (the platform starts it again) after a restore was staged
     restart: Callable[[], Any] | None = None

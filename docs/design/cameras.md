@@ -331,9 +331,9 @@ plugins:
 - `run()`: publishes the `cameras` fact; with `monitor: true` one snapshot/grab per camera per interval and an
   item `camera/<name>` (`ok`, or `severity.no_picture`, default warn: "no picture for 3 min").
 - `test()`: fetches one picture of up to four cameras and returns sizes only:
-  `Driveway: 1920x1080 JPEG 412 kB in 0.3 s`. **The web interface never shows a camera picture** (the safer
-  choice: no image endpoint exists, so no session, token or proxy can leak one); `/view` and the text mirror show
-  the placeholder line.
+  `Driveway: 1920x1080 JPEG 412 kB in 0.3 s`. The web interface shows no camera picture, with one exception
+  since #243: the page editor's Graphics preview when a signed-in administrator ticks **Live camera pictures** (never
+  for an API token, `Cache-Control: no-store`, nothing kept); `/view` and the text mirror show the placeholder line.
 
 ### 3.3 `protect` (new source, `plugins/protect.py`, docs `docs/plugins/protect.md`)
 

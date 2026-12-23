@@ -1882,7 +1882,7 @@
     function confirmMove(base, i, a, edge) {
       var doc; try { doc = collectPage(); } catch (e) { return; }
       doc.boxes.forEach(function (bx, k) { bx.at = base[k].slice(); });
-      var body = sizeBody($('prev-size').value); body.op = 'move'; body.page = doc; body.index = i; body.at = a; body.gravity = floatOn();
+      var body = curSize(); body.op = 'move'; body.page = doc; body.index = i; body.at = a; body.gravity = floatOn();
       if (edge) body.edge = edge;
       var mine = allAt().join('|'), seq = ++moveSeq, ul = pundo.length;
       api('POST', 'pages/layout', body).then(function (d) {
@@ -2617,6 +2617,49 @@
       });
       return doc;
     }
+    // #243: the preview is the text a text display shows, or the picture a graphics display shows (drawn by the server)
+    var SCREENS = ['1920x1080', '1280x720', '800x480'], pvGfx = null;  // pvGfx: the picture now shown (null = text)
+    function gfxMode() { return $('prev-mode').value === 'graphics'; }
+    function screenOptions() {
+      return (layout.displays || []).filter(function (d) { return d.screen; }).map(function (d) {
+        return { value: 'display:' + d.id, label: (d.name || d.id) + ' (' + d.screen[0] + 'x' + d.screen[1] + ')' };
+      }).concat(SCREENS.map(function (s) { return { value: s, label: s.replace('x', ' x ') }; }));
+    }
+    function screenBody() {
+      var v = $('prev-screen').value;
+      if (v.indexOf('display:') === 0) return { display: v.slice(8) };
+      var p = v.split('x'); return { width: Number(p[0]), height: Number(p[1]) };
+    }
+    // the grid the layout rules are asked for: the picture's own in graphics mode
+    function curSize() { return gfxMode() ? { cols: pvCols, rows: pvRows } : sizeBody($('prev-size').value); }
+    function syncMode() {
+      var g = gfxMode();
+      $('prev-size-l').hidden = g; $('prev-screen-l').hidden = !g; $('prev-live-l').hidden = !g;
+    }
+    function showPicture(d) {
+      var st = $('pe-stage'), img = $('preview-img');
+      pvGfx = d && d.image ? d : null;
+      st.classList.toggle('gfx', !!pvGfx); $('preview').hidden = !!pvGfx;
+      if (!pvGfx) { if (img) img.remove(); return; }
+      if (!img) {  // only there in graphics mode: the text preview never holds a picture
+        img = el('img', { id: 'preview-img', 'class': 'pe-img', alt: 'the page as a graphics display shows it' });
+        st.insertBefore(img, $('preview').nextSibling);
+      }
+      img.src = d.image;
+      // the stage is the text grid (what the boxes are laid out on); the picture's spare pixels reach beyond it
+      img.style.width = (100 * d.width / (d.cols * d.cell[0])) + '%';
+      img.style.height = (100 * d.height / (d.rows * d.cell[1])) + '%';
+    }
+    // where the camera boxes go: the page's area of the text preview, or the camera scene's area in the picture
+    function pageArea(d) {
+      var st = $('pe-stage').style, l = 0, r = 0, t = 1 / pvRows, b = 1 / pvRows;
+      if (pvGfx) {
+        var w = d.cols * d.cell[0], h = d.rows * d.cell[1], a = d.region;
+        l = a[0] / w; t = a[1] / h; r = 1 - (a[0] + a[2]) / w; b = 1 - (a[1] + a[3]) / h;
+      }
+      st.setProperty('--pv-left', (100 * l) + '%'); st.setProperty('--pv-right', (100 * r) + '%');
+      st.setProperty('--pv-top', (100 * t) + '%'); st.setProperty('--pv-bot', (100 * b) + '%');
+    }
     var previewSeq = 0;
     // camera pages (#334): the preview's placeholder tiles stay dimmed from a change until the preview for it is drawn,
     // so they never show other places than the boxes over them (the 300 ms wait plus the round trip)
@@ -2626,15 +2669,20 @@
       if (pdrag) return;  // the preview does not change under a drag; one refresh follows the drop
       var doc;
       try { doc = collectPage(); } catch (e) { pvStale(false); $('prev-info').textContent = visible(e.message); return; }
-      var body = sizeBody($('prev-size').value); body.page = doc; body.theme = $('prev-theme').value || null; if ($('page-id').value.trim()) body.page_id = $('page-id').value.trim();
+      var body = gfxMode() ? screenBody() : sizeBody($('prev-size').value);
+      if (gfxMode()) { body.mode = 'graphics'; body.cameras = $('prev-live').checked ? 'live' : 'placeholder'; }
+      body.page = doc; body.theme = $('prev-theme').value || null; if ($('page-id').value.trim()) body.page_id = $('page-id').value.trim();
       var seq = ++previewSeq;
       api('POST', 'pages/preview', body).then(function (d) {
         if (seq !== previewSeq) return;  // an answer to an older layout: a newer request is on its way (no stale boxes)
         pvCols = d.cols; pvRows = d.rows;
-        $('prev-info').textContent = visible(d.cols + 'x' + d.rows + ', theme ' + d.theme + (d.layout_problems && d.layout_problems.length ? ' - ' + d.layout_problems.join('; ') : ''));
+        var what = d.image ? d.width + 'x' + d.height + ' pixels (' + (d.scene === 'text' ? 'this page shows as text' : d.scene === 'boxes' ? 'text with pixel boxes' : d.scene + ' scene') +
+          (d.cameras === 'placeholder' ? ', camera placeholders' : d.cameras === 'live' ? ', live camera pictures' : '') + '), ' : '';
+        $('prev-info').textContent = visible(what + d.cols + 'x' + d.rows + ', theme ' + d.theme + (d.layout_problems && d.layout_problems.length ? ' - ' + d.layout_problems.join('; ') : ''));
         drawRuns($('preview'), d.lines, d.palette);
+        showPicture(d);
         // the page's area is the preview without its header and footer rows: the camera boxes (#173) use it too
-        var st = $('pe-stage').style; st.setProperty('--pv-top', (100 / pvRows) + '%'); st.setProperty('--pv-bot', (100 / pvRows) + '%');
+        pageArea(d);
         fit(); syncOverlay(); pvStale(false);
       }, function (e) { if (seq === previewSeq) { pvStale(false); $('prev-info').textContent = visible(e.message); } });
     }
@@ -2645,6 +2693,12 @@
       var area = $('pe-fit'), pre = $('preview'), stage = $('pe-stage');
       var narrow = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
       var pad = 2 * parseFloat(getComputedStyle(area).paddingLeft || 0), aw = area.clientWidth - pad, ah = (narrow ? Math.round(window.innerHeight * 0.6) : area.clientHeight) - pad;  // room for the handles
+      if (pvGfx) {  // the whole picture fits; the stage is its text grid
+        if (!aw || !ah) return;
+        var s = Math.min(aw / pvGfx.width, ah / pvGfx.height);
+        stage.style.width = (s * pvGfx.cols * pvGfx.cell[0]) + 'px'; stage.style.height = (s * pvGfx.rows * pvGfx.cell[1]) + 'px';
+        return;
+      }
       if (!aw || !ah || !pre.firstChild) return;
       var f = 8;
       pre.style.fontSize = f + 'px';
@@ -2683,6 +2737,8 @@
       pundo = []; predo = []; psel = -1; pdrag = null; fitLate = false; $('pe-status').textContent = '';
       fillSelect($('prev-size'), sizeOptions(layout.displays), '240x67'); syncPvSize();
       fillSelect($('prev-theme'), themeOpts(true), '');
+      $('prev-mode').value = 'text'; fillSelect($('prev-screen'), screenOptions(), '1920x1080'); $('prev-live').checked = false;
+      syncMode(); showPicture(null);
       fillSelect($('pe-widget'), widgetNames(), widgetNames()[0]);
       fillSelect($('pe-newwidget'), widgetNames(), 'problems');
       $('pe-adv').open = false; $('preview').textContent = '';
@@ -2792,7 +2848,7 @@
     function relayout(op, done, extra) {
       clearErr(); var doc; try { doc = collectPage(); } catch (e) { return err(e); }
       var before = snapshot();
-      var body = sizeBody($('prev-size').value); body.op = op; body.page = doc;
+      var body = curSize(); body.op = op; body.page = doc;
       Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
       api('POST', 'pages/layout', body).then(function (d) {
         if (snapshot() !== before || d.at.length !== pbox.length) return say('the boxes changed meanwhile: try again');
@@ -2817,7 +2873,19 @@
       var v = $('prev-size').value, m = /^(\d+)x(\d+)$/.exec(v), dsp = v.indexOf('display:') === 0 ? layout.displays.filter(function (x) { return x.id === v.slice(8); })[0] : null;
       if (m) { pvCols = Number(m[1]); pvRows = Number(m[2]); } else if (dsp && dsp.size) { pvCols = dsp.size[0]; pvRows = dsp.size[1]; }
     }
-    $('prev-size').addEventListener('change', function () { syncPvSize(); schedulePreview(); });
+    $('prev-size').addEventListener('change', function () {
+      var v = $('prev-size').value, d = (layout.displays || []).filter(function (x) { return 'display:' + x.id === v; })[0];
+      if (d && d.screen && d.mode === 'graphics') {  // a graphics display: show what it shows
+        $('prev-mode').value = 'graphics'; $('prev-screen').value = v; syncMode();
+      }
+      syncPvSize(); schedulePreview();
+    });
+    $('prev-mode').addEventListener('change', function () {
+      syncMode(); if (!gfxMode()) { showPicture(null); syncPvSize(); fit(); }
+      schedulePreview();
+    });
+    $('prev-screen').addEventListener('change', schedulePreview);
+    $('prev-live').addEventListener('change', schedulePreview);
     $('prev-theme').addEventListener('change', schedulePreview);
     $('prev-go').addEventListener('click', preview);
     // the server names the refused setting as boxes.<n from 0>[.at|widget|title|options...]: select that box and mark its
