@@ -230,12 +230,19 @@ class DisplaySession:
         through ``pump.with_scene``."""
         if self.gfx is None or self.dead:
             return None
+        was_on = self.gfx_pump is not None and self.gfx_pump.on
         self.stop_graphics(send_off=False)  # replaced in graphics: the console must not show the text in between
         from ttywall.transport.gfxpump import GfxPump
 
         scale = scale if scale in self.gfx["scale"] else 1
-        self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale, max_kbs=max_kbs, tolerance=tolerance,
-                                layer=layer, cell=cell)
+        try:
+            self.gfx_pump = GfxPump(self, make_scene, fps=fps, scale=scale, max_kbs=max_kbs, tolerance=tolerance,
+                                    layer=layer, cell=cell)
+        except Exception:
+            if was_on:  # the text that follows must be visible
+                self.send_frame("G", GfxPump._g_off())
+            raise
+        self.gfx_pump.on = was_on  # the client is still in graphics: a stop before the first picture must send G off
         self.gfx_pump.start()
         return self.gfx_pump
 

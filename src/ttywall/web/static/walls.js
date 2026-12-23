@@ -50,6 +50,7 @@
         acts.push(btn('Screen on', function () { command(w, { command: 'screen', on: true }); }));
         acts.push(btn('Screen off', function () { command(w, { command: 'screen', on: false }); }));
         acts.push(btn('Identify', function () { command(w, { command: 'identify' }); }));
+        if (!w.page) { acts.push(btn('Rotation on', function () { command(w, { command: 'rotate', on: true }); })); acts.push(btn('Rotation off', function () { command(w, { command: 'rotate', on: false }); })); }
         if (!w.page) { acts.push(btn('Previous page', function () { command(w, { command: 'prev_page' }); })); acts.push(btn('Next page', function () { command(w, { command: 'next_page' }); })); }
       }
       var cells = w.grid.length + ' x ' + w.grid[0].length;

@@ -217,6 +217,7 @@ class Keyboard:
     # ---- configuration ---------------------------------------------------------------------------------------
 
     def config_for(self, display_id: str) -> KeyboardConfig:
+        display_id = self.reg.lead_of(display_id)  # a wall has one keyboard setting: the lead's (#134)
         if display_id.startswith(K.VIEWER_PREFIX):  # an SSH pty viewer: the mode is that of its viewer key (#266)
             mode = self.reg.viewer_modes().get(display_id[len(K.VIEWER_PREFIX):], K.OFF)
             return KeyboardConfig(mode=mode if mode in K.MODES else K.OFF)
@@ -267,9 +268,17 @@ class Keyboard:
             return
         names = self._names(v, cfg)
         old = v.keys
-        ks = KeyState(cfg=cfg, sent=frozenset(names), tokens=BURST, token_at=self.reg.clock())
-        if old is not None and old.cfg.mode == cfg.mode:
-            ks.__dict__.update({k: val for k, val in old.__dict__.items() if k not in ("cfg", "sent")})
+        peers = self.reg._wall_peers(v)
+        if old is not None and any(m.keys is old and not any(m is p for p in peers) for m in self.reg.viewers() if m is not v):
+            old = None  # the wall it shared this state with is gone: two displays never move each other's selection
+        ks = next((m.keys for m in peers  # the members of a wall share one view state (#134)
+                   if m is not v and m.keys is not None and m.keys.cfg == cfg), None)
+        if ks is not None:
+            ks.sent = frozenset(names)
+        else:
+            ks = KeyState(cfg=cfg, sent=frozenset(names), tokens=BURST, token_at=self.reg.clock())
+            if old is not None and old.cfg.mode == cfg.mode:
+                ks.__dict__.update({k: val for k, val in old.__dict__.items() if k not in ("cfg", "sent")})
         v.keys = ks
         if tuple(names) != v.sent_keys:
             v.sent_keys = tuple(names)
@@ -319,6 +328,8 @@ class Keyboard:
         ks = v.keys
         if ks is None or ks.cfg.mode == K.OFF or name not in ks.sent or name not in K.NAMES:
             return self._count(v, "ignored")
+        dark = not v.screen_on
+        v = self.reg.keyboard_host(v)  # a key on any member of a wall acts on the whole wall (#134)
         now = self.reg.clock()
         ks.tokens = min(BURST, ks.tokens + (now - ks.token_at) * RATE)
         ks.token_at = now
@@ -329,7 +340,7 @@ class Keyboard:
         was_active = ks.active(now)
         ks.last_key = now
         ks.last_key_wall = time.time()
-        if not v.screen_on:
+        if dark or not v.screen_on:
             self._wake(v, ks, now)
             self._poke(v, was_active)
             return "accepted"
@@ -357,13 +368,22 @@ class Keyboard:
             self.reg.store.notify()
         self.reg._wake.set()
 
+    def _displays(self, v: "Viewer") -> list[str]:
+        """What a keyboard command acts on: the display, or every member of its wall."""
+        wall = self.reg.wall_for(v.display_id)
+        return wall.members() if wall is not None else [v.display_id]
+
+    def _screen(self, v: "Viewer", on: bool, by: str, at: float | None = None) -> None:
+        for d in self._displays(v):
+            self.reg.command_by_keyboard(lambda c, d=d: c.set_screen(d, on, by=by, **({} if at is None else {"at": at})))
+
     def _wake(self, v: "Viewer", ks: KeyState, now: float) -> None:
         if not ks.cfg.wake:
             return
         by = self.origin(v)
         ks.wake = (by, now)
         ks.wake_deadline = now + ks.cfg.wake_for if ks.cfg.wake_for > 0 else 0.0
-        self.reg.command_by_keyboard(lambda c: c.set_screen(v.display_id, True, by=by, at=now))
+        self._screen(v, True, by, now)
         self._audit(v, "screen_on", v.display_id)
 
     # ---- timers ----------------------------------------------------------------------------------------------
@@ -373,7 +393,8 @@ class Keyboard:
         if ks is None:
             return
         if ks.sent != frozenset(self._names(v, ks.cfg)):  # the dashboard changed: other custom keys (#155)
-            self.attach(v)
+            for m in self.reg._wall_peers(v):
+                self.attach(m)
             ks = v.keys
             if ks is None:
                 return
@@ -394,7 +415,7 @@ class Keyboard:
             prov = self.reg.store.display_prov(v.display_id).get("screen")
             if prov and prov.get("by") == by and prov.get("at") == at and v.screen_on:
                 # nobody said anything about the screen since the keyboard woke it: end the wake (17.8)
-                self.reg.command_by_keyboard(lambda c: c.set_screen(v.display_id, False, by=by))
+                self._screen(v, False, by)
                 self._audit(v, "screen_off", v.display_id)
         active = ks.active(now)
         if active != ks.active_seen:
@@ -541,20 +562,24 @@ class Keyboard:
                 return
             cur = self.reg.dashboard_for(did)
             if cur is None or cur.id != b.arg:
-                self.reg.command_by_keyboard(lambda c: c.set_dashboard(did, b.arg, by=by))
+                for d in self._displays(v):
+                    self.reg.command_by_keyboard(lambda c, d=d: c.set_dashboard(d, b.arg, by=by))
                 self._say(ks, f"dashboard {b.arg}", now)
         elif b.kind == "screen":
             on = (not v.screen_on) if b.arg == "toggle" else b.arg == "on"
             if on != v.screen_on:
                 if not on:
                     ks.wake = None
-                self.reg.command_by_keyboard(lambda c: c.set_screen(did, on, by=by))
+                self._screen(v, on, by)
+        elif b.kind == "rotate" and self.reg._fixed_wall(did):
+            self._say(ks, "the wall shows a fixed page", now)
         elif b.kind == "rotate":
             on = (not v.rotating) if b.arg == "toggle" else b.arg == "on"
             self.reg.command_by_keyboard(lambda c: c.rotate(did, on, by=by))
             self._say(ks, "rotation on" if on else "rotation off", now)
         elif b.kind == "identify":
-            self.reg.command_by_keyboard(lambda c: c.identify(did))
+            for d in self._displays(v):
+                self.reg.command_by_keyboard(lambda c, d=d: c.identify(d))
         self._audit(v, f"key {key}", f"{b.kind} {b.arg}".strip())
 
     def _do_fkey(self, v, ks, now, key: str, action: str) -> None:
@@ -566,12 +591,14 @@ class Keyboard:
         elif action == "night":  # #799: the look of the display one stands at
             did, by = v.display_id, self.origin(v)
             want = "off" if self.reg.look_for(did).red else "red"
-            self.reg.command_by_keyboard(lambda c: c.set_night(did, want, by=by))
+            for d in self._displays(v):
+                self.reg.command_by_keyboard(lambda c, d=d: c.set_night(d, want, by=by))
             self._audit(v, f"key {key}", f"night {want}")
             self._say(ks, "night look on" if want == "red" else "night look off", now)
         elif action == "identify":
             did = v.display_id
-            self.reg.command_by_keyboard(lambda c: c.identify(did))
+            for d in self._displays(v):
+                self.reg.command_by_keyboard(lambda c, d=d: c.identify(d))
             self._audit(v, f"key {key}", "identify")
         else:
             n = int(action.rsplit("_", 1)[1])
@@ -590,7 +617,8 @@ class Keyboard:
 
     # -- page
     def _fit_pages(self, v: "Viewer") -> list[str]:
-        return [n for n in self.reg.pages_for(v.display_id) if dash.page_fits(self.reg.config, n, v.cols, v.rows)]
+        cols, rows = self.reg.view_size(v)
+        return [n for n in self.reg.pages_for(v.display_id) if dash.page_fits(self.reg.config, n, cols, rows)]
 
     def _do_msg_dismiss(self, v, ks, now, a) -> None:
         """``x`` (or Esc while a banner is shown): the banner message on screen is dismissed on this display only."""
@@ -599,8 +627,11 @@ class Keyboard:
             self._audit(v, "key x", "dismiss message")
 
     def _go(self, v: "Viewer", page: str) -> None:
-        if not self.reg.in_wall(v):  # on a wall member a page key changes nothing and must not clear the wall's banner
-            self.reg.dismiss_messages(v)   # a banner is a local note: going to another page puts it away
+        if self.reg._fixed_wall(v.display_id):  # the key changes nothing and must not clear the wall's banner
+            if v.keys is not None:
+                self._say(v.keys, "the wall shows a fixed page", self.reg.clock())
+            return
+        self.reg.dismiss_messages(v)   # a banner is a local note: going to another page puts it away
         self.reg.command_by_keyboard(lambda c: c.set_page(v.display_id, page, by=self.origin(v)))
 
     def _do_page_prev(self, v, ks, now, action) -> None:
@@ -754,7 +785,7 @@ class Keyboard:
         """The game of ``v`` (created on first use, in the ready state); None when this is no game page, the keyboard is
         off or the screen is too small."""
         ks, opts = v.keys, self.game_opts(v)
-        size = field_size(v.cols, v.rows, opts["name"]) if opts is not None else None
+        size = field_size(*self.reg.view_size(v), opts["name"]) if opts is not None else None
         if ks is None or opts is None or size is None:
             return None
         g = ks.game
@@ -1075,8 +1106,8 @@ class Keyboard:
         """Rows the list shows at once (a page step moves this far): the overlay's rows on a text page, at most 20
         on a picture."""
         if self.picture(v) is None:
-            return max(1, O.overlay_rect(v.cols, v.rows)[3] - 2)
-        return max(3, min(v.rows - 6, 20))
+            return max(1, O.overlay_rect(*self.reg.view_size(v))[3] - 2)
+        return max(3, min(self.reg.view_size(v)[1] - 6, 20))
 
     def _goto_page(self, v, ks, now, index: int) -> None:
         ov, ks.overlay = ks.overlay, None
@@ -1118,8 +1149,9 @@ class Keyboard:
             if b.kind == "page":
                 keys.setdefault(b.arg, []).append(K.key_text(k))
         conf = self.reg.config
+        cols, rows = self.reg.view_size(v)
         return [(str((conf.pages.get(n) or {}).get("title") or n), ",".join(keys.get(n, ())), n == v.page,
-                 not dash.page_fits(conf, n, v.cols, v.rows)) for n in self.reg.pages_for(v.display_id)]
+                 not dash.page_fits(conf, n, cols, rows)) for n in self.reg.pages_for(v.display_id)]
 
     def page_note(self, v, ks, now: float) -> str:
         if ks.held(now):
@@ -1335,7 +1367,8 @@ class Keyboard:
     def _do_repaint(self, v, ks, now, a) -> None:
         if now - ks.last_repaint >= REPAINT_GAP:
             ks.last_repaint = now
-            self.reg.request_repaint(v)
+            for m in self.reg._wall_peers(v):
+                self.reg.request_repaint(m)
 
     # -- overlays
     def _do_scroll(self, ks, how: str) -> None:
@@ -1400,7 +1433,8 @@ class Keyboard:
         cur = self.reg.dashboard_for(v.display_id)
         if cur is not None and cur.id == name:
             return
-        self.reg.command_by_keyboard(lambda c: c.set_dashboard(v.display_id, name, by=self.origin(v)))
+        for d in self._displays(v):
+            self.reg.command_by_keyboard(lambda c, d=d: c.set_dashboard(d, name, by=self.origin(v)))
         self._audit(v, "dashboard", f"{v.display_id} {name}")
         self._say(ks, f"dashboard {name}", now)
 
@@ -1471,7 +1505,7 @@ class Keyboard:
 
     def _do_screen_off(self, v, ks, now, a) -> None:
         ks.wake = None
-        self.reg.command_by_keyboard(lambda c: c.set_screen(v.display_id, False, by=self.origin(v)))
+        self._screen(v, False, self.origin(v))
         self._audit(v, "screen_off", v.display_id)
 
     # ---- the footer and the layer ----------------------------------------------------------------------------
@@ -1555,8 +1589,10 @@ class Keyboard:
         if ks.focus is not None and ks.focus not in by_idx:
             ks.focus = None
 
-    def layer(self, v: "Viewer", grid: Grid, now: float, *, tz: str = "UTC", page_no: int = 1, pages: int = 1) -> Grid:
-        """The page with selection, focus and the open overlay drawn on a copy of it."""
+    def layer(self, v: "Viewer", grid: Grid, now: float, *, tz: str = "UTC", page_no: int = 1, pages: int = 1,
+              profile: Any = None) -> Grid:
+        """The page with selection, focus and the open overlay drawn on a copy of it (``profile``: the terminal profile of
+        ``grid`` when it is not that of ``v``: a wall of mixed terminals)."""
         ks = v.keys
         if ks is None or not ks.has_view():
             return grid
@@ -1570,11 +1606,11 @@ class Keyboard:
             O.draw_focus(out, by_idx[ks.focus])
         ov = ks.overlay
         if ov is not None and out.rows >= 3:
-            self._draw_overlay(v, ks, ov, out, now, tz, page_no, pages, by_idx)
+            self._draw_overlay(v, ks, ov, out, now, tz, page_no, pages, by_idx, profile or v.profile)
         return out
 
-    def _draw_overlay(self, v, ks, ov, out, now, tz, page_no, pages, by_idx) -> None:
-        store, prof = self.reg.store, v.profile
+    def _draw_overlay(self, v, ks, ov, out, now, tz, page_no, pages, by_idx, prof) -> None:
+        store = self.reg.store
         title, right, lines, selected = "", "", [], None
         if ov.kind == K.HELP:
             d = self.reg.dashboard_for(v.display_id)

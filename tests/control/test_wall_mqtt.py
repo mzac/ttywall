@@ -39,6 +39,7 @@ def test_commands_parse():
     assert parse_command(CFG, "ttywall/wall/lobby/page/set", "nope") is None
     assert parse_command(CFG, "ttywall/wall/lobby/identify/set", "PRESS").value == ("identify", None)
     assert parse_command(CFG, "ttywall/wall/lobby/identify/set", "x") is None
+    assert parse_command(CFG, "ttywall/wall/lobby/rotate/set", "OFF").value == ("rotate", False)
     assert parse_command(CFG, "ttywall/wall/off/screen/set", "ON") is None
     assert parse_command(CFG, "ttywall/wall/none/screen/set", "ON") is None
     assert parse_command(CFG, "ttywall/wall/lobby/theme/set", "dark16") is None

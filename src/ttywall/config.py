@@ -887,7 +887,9 @@ class Config:
 
     def page_names_for(self, display_id: str, dashboard: str | None = None) -> list[str]:
         """The pages a display can show: ``dashboard`` (an override), else its assigned dashboard, else its own
-        ``pages`` list, else every page."""
+        ``pages`` list, else every page. A member of a video wall: those of the wall's lead."""
+        if (wall := _walls.wall_of(self.walls, display_id)) is not None:
+            display_id = wall.lead  # the members of a video wall show the lead's pages (#134)
         d = self.displays.get(display_id)
         for name in (dashboard, d.dashboard if d is not None else None):
             if name and name in self.dashboards:

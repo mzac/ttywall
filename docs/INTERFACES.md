@@ -1966,3 +1966,13 @@ rewritten.
   `{checked, matched, too_slow, lines}` over the newest 200, audited as `syslog_regex_test`. Page: `/syslog?source=id`.
 - Keyboard scroll-back: the tail sets `BoxMark.moves` (`up|down|pgup|pgdn|home|end` -> scroll value, 0 = live); the
   box's scroll value (`KeyState.scroll`, part of the render cache key) is the line number at its bottom.
+
+## 35. Video walls (#134)
+
+`core/walls.py`: the `walls` setting and the geometry. `ViewerRegistry`: `wall_for`, `lead_of` (whose pages, dashboard,
+rotation and keyboard setting count), `view_size` (the cells a page is laid out in), `keyboard_host` (the member a wall's
+keys act as; members share one `KeyState`). `_set_page` and `command_rotate` apply to every member. `Controller.wall_command`
+takes `screen`, `page`, `next_page`, `prev_page`, `rotate`, `identify`. Graphics (`transport/wallgfx.py`): the scene code
+of one display runs on a stand-in `Viewer` of the combined pixel size whose "pump" is `WallPumps`, one `GfxPump` per
+member over one `SharedScene` (one lock, rendered once per frame period at the slowest member's rate), each pump's scene
+a `SliceScene`. The wire protocol and the client are unchanged. Rules for users: docs/video-wall.md.

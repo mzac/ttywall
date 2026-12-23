@@ -37,7 +37,9 @@ from ttywall.render.cells import Grid
 from ttywall.render.jitter import jitter_offset, shift_grid
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
+from ttywall.transport import wallgfx
 from ttywall.transport.keysession import GfxView, Keyboard
+from ttywall.transport.wallgfx import pixel_layout, upright
 
 log = logging.getLogger(__name__)
 
@@ -225,6 +227,8 @@ class ViewerRegistry:
         self.passes = 0  # number of completed render passes (for tests)
         m = metrics or Metrics()
         self.metrics = m
+        self._wall_views: dict[str, Viewer] = {}  # #134: per wall, the stand-in viewer of its graphics pictures
+        self._wall_shapes: dict[str, tuple] = {}
         self._m_viewers = m.gauge("ttywall_viewers", "Attached viewers")
         self._m_render = m.histogram("ttywall_render_seconds", "Render pass duration")
         self._m_bytes = m.counter("ttywall_tx_bytes_total", "Bytes sent to viewers", ["display"])
@@ -310,6 +314,8 @@ class ViewerRegistry:
         Returns the ids of displays that changed page or were closed."""
         self.config = config
         self.max_viewers = config.max_viewers
+        for wid in [w for w in self._wall_views if w not in config.walls or not config.walls[w].enabled]:  # the others: next pass
+            del self._wall_views[wid], self._wall_shapes[wid]
         touched: list[str] = []
         for v in list(self._viewers.values()):
             if v.display_id not in config.displays and not v.display_id.startswith("viewer:"):
@@ -333,6 +339,12 @@ class ViewerRegistry:
             if v.page not in self.pages_for(v.display_id):
                 self._set_page(v, self.initial_page(v.display_id))
                 touched.append(v.display_id)
+            wall = self.wall_for(v.display_id)
+            if wall is not None:
+                v.cam_override = None  # a camera shown by command does not outlive joining a wall: it would hold the rotation
+                host = self.keyboard_host(v)
+                if wall.page or host.page != v.page:
+                    self._set_page(host, host.page)
             v.last_grid = None  # page definitions may have changed: full repaint
             self.sync_font(v)
             self.sync_vt_lock(v)
@@ -353,9 +365,11 @@ class ViewerRegistry:
     def pages_for(self, display_id: str) -> list[str]:
         """The pages a display can show now: its dashboard (a command's or schedule's override, else the
         assignment), else its own list, else all pages."""
+        display_id = self.lead_of(display_id)
         return self.config.page_names_for(display_id, dashboard=self.store.display_state(display_id).get("dashboard"))
 
     def dashboard_for(self, display_id: str) -> dash.Dashboard | None:
+        display_id = self.lead_of(display_id)
         return dash.effective_dashboard(self.config, self.store.display_state(display_id), display_id)
 
     def look_for(self, display_id: str) -> night.Look:
@@ -383,7 +397,8 @@ class ViewerRegistry:
         d = self.dashboard_for(v.display_id)
         names = list(d.rotation_pages()) if d else self.pages_for(v.display_id)
         names = [n for n in names if n in self.config.pages or not self.config.pages]
-        return [n for n in names if dash.page_fits(self.config, n, v.cols, v.rows)]
+        cols, rows = self.view_size(v)
+        return [n for n in names if dash.page_fits(self.config, n, cols, rows)]
 
     def initial_page(self, display_id: str) -> str:
         pages = self.pages_for(display_id)
@@ -412,9 +427,10 @@ class ViewerRegistry:
         v.screen_on = bool(st.get("screen", True))
         v.connected_since = v.connected_since or now
         rot = self._rotate_interval(v.display_id, v.page)
-        v.rotating = bool(st["rotate"]) if "rotate" in st else self._rotate_interval(v.display_id) > 0
+        v.rotating = self._rotates(v.display_id)
         v.next_rotate = now + rot
         v.next_full = now + FULL_REPAINT_EVERY
+        self._wall_join(v)
         v.base_profile = v.base_profile or v.profile
         th = self.theme_for(v.display_id)
         v.profile, v.theme_key = themes.apply_profile(v.base_profile, th), th.key
@@ -565,19 +581,31 @@ class ViewerRegistry:
         d = self.dashboard_for(display_id)
         if d is not None:
             return d.dwell_for(page) if page else d.every
-        c = self.config.displays.get(display_id)
+        c = self.config.displays.get(self.lead_of(display_id))
         return c.rotate if c else 0.0
 
+    def _rotates(self, display_id: str) -> bool:
+        """Rotation on or off: the last command, else on when the dashboard or display has an interval."""
+        st = self.store.display_state(self.lead_of(display_id))
+        return bool(st["rotate"]) if "rotate" in st else self._rotate_interval(display_id) > 0
+
     def _set_page(self, v: Viewer, page: str, *, manual: bool = False) -> None:
-        if page != v.page:
-            v.page = page
-            v.last_grid = None
-            self.store.set_display_state(v.display_id, page=page)
+        wall = self.wall_for(v.display_id)
+        if wall is not None and wall.page:
+            page = wall.page
+        changed = page != v.page
         now = self.clock()
-        v.next_rotate = now + self._rotate_interval(v.display_id, page)
-        if manual:  # a command shows the page and pauses rotation for one period (17.2)
-            v.pause_until = v.next_rotate
-            v.cam_override = None  # the latest command wins: a page ends a shown camera
+        for m in self._wall_peers(v):  # a wall has one page and one rotation clock (#134)
+            if page != m.page:
+                m.page = page
+                m.last_grid = None
+            m.next_rotate = now + self._rotate_interval(m.display_id, page)
+            if manual:  # a command shows the page and pauses rotation for one period (17.2)
+                m.pause_until = m.next_rotate
+                m.cam_override = None  # the latest command wins: a page ends a shown camera
+        if changed:
+            for d in wall.members() if wall is not None else (v.display_id,):
+                self.store.set_display_state(d, page=page)
         self._wake.set()
 
     def select_page_index(self, v: Viewer, index: int) -> bool:
@@ -627,6 +655,8 @@ class ViewerRegistry:
         if v is None:
             raise camctl.CameraRefused("not_connected", "the display is not connected")
         secs = camctl.check_seconds(seconds)
+        if self.wall_for(display) is not None:
+            raise camctl.CameraRefused("not_graphics", "a display in a video wall cannot show a camera by command")
         if dash.effective_mode(self.config, self.store.display_state(display), display) != "graphics" or v.gfx is None:
             raise camctl.CameraRefused("not_graphics", "this display shows text pages: set its mode to graphics (and use "
                                        "a client with a framebuffer) to show a camera picture")
@@ -716,7 +746,7 @@ class ViewerRegistry:
 
     def command_page(self, display: str, page: str) -> bool:
         v = self._viewers.get(display)
-        if v is None or page not in self.pages_for(display):
+        if v is None or page not in self.pages_for(display) or self._fixed_wall(display):
             return False
         self._foreign_command(v)
         self._set_page(v, page, manual=True)
@@ -729,7 +759,7 @@ class ViewerRegistry:
 
     def command_next_page(self, display: str) -> bool:
         v = self._viewers.get(display)
-        if v is None:
+        if v is None or self._fixed_wall(display):
             return False
         self._foreign_command(v)
         self.next_page(v)
@@ -737,7 +767,7 @@ class ViewerRegistry:
 
     def command_prev_page(self, display: str) -> bool:
         v = self._viewers.get(display)
-        if v is None:
+        if v is None or self._fixed_wall(display):
             return False
         self._foreign_command(v)
         self.next_page(v, -1)
@@ -755,32 +785,40 @@ class ViewerRegistry:
         if v is None:
             return False
         self._foreign_command(v)
-        v.rotating = on
-        v.next_rotate = self.clock() + (self._rotate_interval(display, v.page) or 10.0)
-        v.pause_until = 0.0
+        for m in self._wall_peers(v):
+            m.rotating = on
+            m.next_rotate = self.clock() + (self._rotate_interval(m.display_id, m.page) or 10.0)
+            m.pause_until = 0.0
+        wall = self.wall_for(display)
+        for d in wall.members() if wall is not None else ():
+            if d != display:
+                self.store.set_display_state(d, rotate=on)  # whichever member drives the wall after a restart
         self._wake.set()
         return True
 
     def refresh(self, display: str) -> bool:
         """A dashboard, theme, flash or rotation override changed (command or schedule): the next pass picks up
         the theme and flashing; pages and rotation are re-read here."""
-        v = self._viewers.get(display)
+        wall = self.wall_for(display)
+        v = self._viewers.get(display) or (self._wall_driver(wall) if wall is not None and wall.lead == display else None)
         if v is None:
             return False
-        self._reselect(v)
+        self._reselect(v, clock=wall is None or wall.lead == display)
         self.sync_vt_lock(v)
         self._wake.set()
         return True
 
-    def _reselect(self, v: Viewer) -> None:
+    def _reselect(self, v: Viewer, *, clock: bool = True) -> None:
         """After a dashboard change: stay on the page when the new dashboard has it, else go to its first page;
-        take the rotation setting again."""
-        st = self.store.display_state(v.display_id)
+        take the rotation setting again (``clock``; not for an override of a wall member other than the lead)."""
         if v.page not in self.pages_for(v.display_id):
             self._set_page(v, self.initial_page(v.display_id))
-        v.rotating = bool(st["rotate"]) if "rotate" in st else self._rotate_interval(v.display_id) > 0
-        v.next_rotate = self.clock() + (self._rotate_interval(v.display_id, v.page) or 10.0)
-        v.pause_until = 0.0
+        if not clock:
+            return
+        for m in self._wall_peers(v):
+            m.rotating = self._rotates(m.display_id)
+            m.next_rotate = self.clock() + (self._rotate_interval(m.display_id, m.page) or 10.0)
+            m.pause_until = 0.0
 
     def command_identify(self, display: str) -> bool:
         v = self._viewers.get(display)
@@ -866,6 +904,9 @@ class ViewerRegistry:
         for v in list(self._viewers.values()):
             if not v.rotating or now < v.pause_until:
                 continue
+            wall = self.wall_for(v.display_id)
+            if wall is not None and (wall.page or v is not self.keyboard_host(v)):
+                continue  # the wall rotates once, as its host; a fixed page does not rotate
             ks = v.keys
             if self.keyboard.picture(v) == "cameras" and (
                     v.cam_override is not None or (ks is not None and ks.cam.full)):
@@ -878,8 +919,9 @@ class ViewerRegistry:
             kb_held = ks is not None and ks.held(now)
             d = self.dashboard_for(v.display_id)
             if d is not None and d.hold_on_problem:
+                cols, rows = self.view_size(v)
                 held = dash.holding_pages(self.store, self.config, [
-                    n for n in d.pages if dash.page_fits(self.config, n, v.cols, v.rows)])
+                    n for n in d.pages if dash.page_fits(self.config, n, cols, rows)])
                 if held:
                     if v.page not in held:
                         self._set_page(v, held[0])
@@ -915,13 +957,14 @@ class ViewerRegistry:
             self.prune_unknown_displays()
         crit = self._bell_crit()
         cache: dict[tuple, Grid] = {}
+        walls: dict[tuple, Any] = {}  # per pass: a wall's graphics decision and keyboard layer are worked out once
         bodies: dict[tuple, Any] = {}  # page bodies shared by displays that differ only in header/footer/banner (#543)
         for v in list(self._viewers.values()):
             self._bell_tick(v, now, crit)
             ov = v.cam_override
             if ov is not None and ov.until and now >= ov.until:
                 v.cam_override, v.last_grid = None, None  # the camera command ran out: the page shows again
-            if v.keys is not None:
+            if v.keys is not None and (not self.in_wall(v) or v is self.keyboard_host(v)):
                 try:
                     self.keyboard.tick(v, now)
                 except Exception:
@@ -944,13 +987,14 @@ class ViewerRegistry:
                 if theme.key != v.theme_key:
                     self._retheme(v, theme)
                 self.sync_font(v)
-                msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
-                wall = W_.wall_of(self.config.walls, v.display_id) if self.config.walls else None
-                if wall is not None:  # #134: this display shows its slice of the wall's page (text)
-                    if v.saver_pixels is not None:
+                wall = self.wall_for(v.display_id)
+                if wall is not None:  # #134: this display shows its slice of the wall's page
+                    if v.saver is not None:
                         self._saver_end(v)
-                    self._wall_send(v, wall, now, phase, theme, cache, bodies)
+                    self.keyboard.sync_any(v)
+                    self._wall_pass(v, wall, now, phase, theme, cache, bodies, walls)
                     continue
+                msgs, banner = self._messages(v, now, bool(dp and dp.never_flash) or dstate.get("flash") is False)
                 showing = self._screensaver(v, now, msgs, dstate, theme)
                 self.keyboard.sync_any(v)
                 if showing:
@@ -1051,6 +1095,44 @@ class ViewerRegistry:
         d = self.config.displays.get(display_id)
         return bool(d and d.jitter)
 
+    def wall_for(self, display_id: str) -> W_.Wall | None:
+        return W_.wall_of(self.config.walls, display_id) if self.config.walls else None
+
+    def lead_of(self, display_id: str) -> str:
+        """The display whose pages, dashboard, rotation and keyboard setting count: the lead of its wall, else itself."""
+        wall = self.wall_for(display_id)
+        return wall.lead if wall is not None else display_id
+
+    def _fixed_wall(self, display_id: str) -> bool:
+        wall = self.wall_for(display_id)
+        return wall is not None and bool(wall.page)
+
+    def view_size(self, v: Viewer) -> tuple[int, int]:
+        """The cells a page is laid out in for ``v``: its screen, or the whole wall it belongs to."""
+        wall = self.wall_for(v.display_id)
+        lay = self.wall_layout(wall) if wall is not None else None
+        return (lay.cols, lay.rows) if lay is not None else (v.cols, v.rows)
+
+    def keyboard_host(self, v: Viewer) -> Viewer:
+        """The one viewer a wall's keys act as: the first connected member in reading order that has a keyboard state
+        (the lead, normally), else the first connected one. ``v`` itself outside a wall. Members share one state."""
+        wall = self.wall_for(v.display_id)
+        if wall is None:
+            return v
+        members = [m for d in wall.members() if (m := self._viewers.get(d)) is not None]
+        return next((m for m in members if m.keys is not None), members[0] if members else v)
+
+    def _wall_join(self, v: Viewer) -> None:
+        """A member that attaches takes over the page and rotation the wall already has."""
+        wall = self.wall_for(v.display_id)
+        if wall is None:
+            return
+        peer = next((m for d in wall.members() if d != v.display_id and (m := self._viewers.get(d)) is not None), None)
+        if peer is not None:
+            v.page, v.rotating, v.next_rotate, v.pause_until = peer.page, peer.rotating, peer.next_rotate, peer.pause_until
+        if wall.page:
+            v.page, v.rotating = wall.page, False
+
     def wall_layout(self, wall: W_.Wall) -> W_.Layout | None:
         """Combined size of the wall from the displays connected now (None while none is)."""
         sizes = {d: (v.cols, v.rows) for d in wall.members() if (v := self._viewers.get(d)) is not None}
@@ -1077,7 +1159,8 @@ class ViewerRegistry:
             m.msg_banner = ()
         if mode == "off":
             return (), ()
-        targets = [(d, dash.id if (dash := self.dashboard_for(d)) else None) for d in wall.members()]
+        targets = [(d, own.id if (own := dash.effective_dashboard(self.config, self.store.display_state(d), d)) else None)
+                   for d in wall.members()]
         msgs = tuple(m for m in self.store.messages.active(now) if any(m.matches(d, b) for d, b in targets))
         if mode != "banner":
             return msgs, ()
@@ -1115,47 +1198,143 @@ class ViewerRegistry:
             self._safe_send(v, data)
         v.last_grid, v.last_key, v.last_version = grid, key, ()
 
-    def _wall_send(self, v: Viewer, wall: W_.Wall, now: float, phase: int, theme: themes.Theme,
-                   cache: dict, bodies: dict) -> None:
-        """Draw the wall's page once at the combined size (shared by its members through ``cache``) and send ``v``
-        its slice. Text only: a display in graphics mode shows the text version while it belongs to a wall."""
-        if v.gfx_pump is not None or self._is_layer(v):
+    def _wall_pass(self, v: Viewer, wall: W_.Wall, now: float, phase: int, theme: themes.Theme,
+                   cache: dict, bodies: dict, done: dict) -> None:
+        """One member of a wall in a render pass: pictures when the whole wall can show them, else its text slice."""
+        if self._is_layer(v):
             self._gfx_stop(v)
             v.last_grid = None
+        if wall.id not in done:
+            done[wall.id] = self._wall_graphics(wall, now)
+        pixels = done[wall.id] and now >= v.identify_until
+        if not pixels or (now < v.mirror_wanted_until and (v.mirror_grid is None or now >= v.mirror_at + 1.0)):
+            self._wall_send(v, wall, now, phase, theme, cache, bodies, done, mirror=pixels)
+        if pixels:
+            v.last_grid = None  # a full paint when the wall leaves graphics
+        elif v.gfx_pump is not None and v.last_grid is not None:
+            self._gfx_stop(v)  # the text is queued (the console keeps it invisibly), now G off shows it
+
+    def _wall_graphics(self, wall: W_.Wall, now: float) -> bool:
+        """Graphics pages across a wall (#134). The safe rule: pixels only when EVERY connected member is in graphics
+        mode with a framebuffer of the same pixel format; else the whole wall shows text. The scene is built by the same
+        code as for one display, given a stand-in viewer of the combined size whose "pump" is one pump per member."""
+        members = [(d, m) for d in wall.members() if (m := self._viewers.get(d)) is not None]
+        wv = self._wall_views.get(wall.id)
+        able = bool(members) and all(
+            m.gfx is not None and m.gfx_start is not None
+            and dash.effective_mode(self.config, self.store.display_state(d), d) == "graphics" for d, m in members
+        ) and len({m.gfx["fmt"] for _, m in members}) == 1
+        if able:
+            lay = pixel_layout(wall, members)
+            able = lay.cols * lay.rows <= wallgfx.MAX_PIXELS  # the picture is held in memory several times
+        host = self.keyboard_host(members[0][1]) if members else None
+        page = (wall.page or host.page) if host is not None else ""
+        if not able or page not in self.config.pages or dash.page_graphics(self.config, page) is None:
+            if wv is not None:
+                wv.gfx_pump = wv.gfx_key = None
+            return False
+        gfx = [m.gfx for _, m in members]
+        # an identify takes that member's pump away for a while: the pumps are made again when it starts and ends
+        shape = tuple((d, id(m), upright(m.gfx), m.gfx.get("rotate", 0), now < m.identify_until)
+                      for d, m in members) + (wall,)
+        if wv is None or self._wall_shapes.get(wall.id) != shape:
+            caps = {"w": lay.cols, "h": lay.rows, "member_px": max(g["w"] * g["h"] for g in gfx), "bpp": gfx[0]["bpp"], "fmt": gfx[0]["fmt"],
+                    "scale": [n for n in gfx[0]["scale"] if all(n in g["scale"] for g in gfx)] or [1],
+                    "fps": min(g["fps"] for g in gfx),
+                    "enc": [e for e in gfx[0].get("enc", ()) if all(e in g.get("enc", ()) for g in gfx)]}
+            wv = Viewer(wall.lead, 0, 0, host.profile, page, lambda _b: None, gfx=caps)
+            wv.gfx_start = lambda make, _w=wall, _m=members, **kw: self._wall_start(_w, _m, make, **kw)
+            wv.gfx_stop = lambda _m=members: [self._gfx_stop(m) for _, m in _m if m.gfx_pump is not None]
+            self._wall_views[wall.id], self._wall_shapes[wall.id] = wv, shape
+        driver = members[0][1]  # as for the text version: the lead when it is connected
+        dp = self.store.policy.displays.get(driver.display_id)
+        no_flash = bool(dp and dp.never_flash) or self.store.display_state(driver.display_id).get("flash") is False
+        self._wall_messages(wall, driver, now, no_flash)
+        wv.cols, wv.rows = self.view_size(host)
+        wv.page, wv.profile, wv.keys, wv.msg_banner = page, host.profile, host.keys, host.msg_banner
+        wv.screen_on = any(m.screen_on for _, m in members)
+        self._drop_stale_look(wv, self.look_for(wv.display_id))
+        if not self._graphics(wv, now, no_flash=no_flash):
+            wv.gfx_pump = wv.gfx_key = None
+            return False
+        self._apply_look(wv, self.look_for(wv.display_id))
+        for _, m in members:
+            m.gfx_key = (*wv.gfx_key, "wall", wall.id)  # never equal to a key of the display on its own
+            m.cam_count, m.cam_tiles = wv.cam_count, wv.cam_tiles
+            self._m_gfx_on.set(1, display=m.display_id)
+        return True
+
+    def _wall_start(self, wall: W_.Wall, members: list, make: Any, **kw: Any) -> Any:
+        group = wallgfx.start(wall, members, make, **kw)
+        for m, pump in group.members if group is not None else ():
+            m.gfx_pump, m.gfx_seen = pump, {}
+        return group
+
+    def _wall_send(self, v: Viewer, wall: W_.Wall, now: float, phase: int, theme: themes.Theme,
+                   cache: dict, bodies: dict, done: dict, *, mirror: bool = False) -> None:
+        """Draw the wall's page once at the combined size (shared by its members through ``cache``) and send ``v``
+        its slice; with ``mirror`` (the wall shows pictures) the slice only feeds the member's text mirror."""
         lay = self.wall_layout(wall)
-        lead = self._wall_driver(wall) or v
-        dp = self.store.policy.displays.get(lead.display_id)
-        no_flash = bool(dp and dp.never_flash) or self.store.display_state(lead.display_id).get("flash") is False
-        msgs, banner = self._wall_messages(wall, lead, now, no_flash)
-        page = wall.page or lead.page
+        host = self.keyboard_host(v)
+        driver = self._wall_driver(wall) or v
+        dp = self.store.policy.displays.get(driver.display_id)
+        no_flash = bool(dp and dp.never_flash) or self.store.display_state(driver.display_id).get("flash") is False
+        msgs, banner = self._wall_messages(wall, driver, now, no_flash)
+        page = wall.page or host.page
         if lay is None or page not in self.config.pages:
             return
-        pages = self.pages_for(lead.display_id)
+        pages = self.pages_for(wall.lead)
         if now < v.identify_until:  # one member's identify (#134): its id on its own screen, the rest keep the page
-            self._wall_identify(v, now, phase, theme, page, pages, lead, no_flash)
+            self._wall_identify(v, now, phase, theme, page, pages, host, no_flash)
             return
+        ks = host.keys
+        hints, kmsg, khold, scroll, game = (), "", "", (), None
+        if ks is not None:
+            if ("step", wall.id) not in done:
+                done["step", wall.id] = True
+                if ks.game is not None:
+                    self.keyboard.game_step(host, now, banner=bool(banner))
+            hints, kmsg, khold = self.keyboard.footer(host, now)
+            scroll = self.keyboard.scroll_for(host)
+            if "game" in self.config.pages[page]:
+                game = self.keyboard.game_frame(host)
         info = HeaderInfo(
             display_id=wall.id, page_name=page, page_index=pages.index(page) if page in pages else 0,
             page_count=len(pages), now=float(int(now)), timezone=self.config.timezone,
             time_format=self.config.time_format, header_clock=self.config.header_clock,
             header_date=self.config.header_date, header_seconds=self.config.header_seconds,
-            header_spinner=self.config.header_spinner, connected_since=lead.connected_since or None,
-            screen_on=True, rotating=lead.rotating, no_flash=no_flash,
+            header_spinner=self.config.header_spinner, connected_since=driver.connected_since or None,
+            screen_on=True, rotating=host.rotating and not wall.page, no_flash=no_flash,
             screen_signal=self.store.policy.screen_signal, banner=banner, messages=msgs,
-            kpi=self._dashboard_kpi(lead.display_id))  # #11: the lead's strip, across the combined width
-        key = ("wall", wall.id, page, lay.cols, lay.rows, v.profile.name, phase, info, theme.key)
+            hints=hints, message=kmsg, hold=khold, game=game,
+            kpi=self._dashboard_kpi(wall.lead))  # #11: the lead's strip, across the combined width
+        key = ("wall", wall.id, page, lay.cols, lay.rows, v.profile.name, phase, info, theme.key, scroll)
         stamp = self.store.page_stamp(self._stamp_sources(page, info.kpi))
         k2 = key + (v.cols, v.rows)
-        if v.last_grid is not None and k2 == v.last_key and stamp == v.last_version and now < v.next_full:
+        if (not mirror and ks is None and v.last_grid is not None and k2 == v.last_key and stamp == v.last_version
+                and now < v.next_full):
             return
         full = cache.get(key)
         if full is None:
             kw: dict[str, Any] = {"bodies": bodies} if self._render is _default_render else {}
+            if scroll:
+                kw["scroll"] = dict(scroll)
             full = self._render(self.store, page, lay.cols, lay.rows, v.profile, phase, info, **kw)
             full = themes.recolour(full, theme.remap())
+            if ks is not None:  # selection, focus and overlays are drawn once, across the whole wall
+                marks = list(getattr(full, "marks", ()))
+                for d in wall.members():
+                    if (m := self._viewers.get(d)) is not None:
+                        m.marks = marks
+                self.keyboard.reconcile(host, full)
+                full = self.keyboard.layer(host, full, now, tz=self.config.timezone,
+                                           page_no=info.page_index + 1, pages=len(pages), profile=v.profile)
             cache[key] = full
         x0, y0 = lay.origin[v.display_id]
         grid = W_.slice_grid(full, x0, y0, v.cols, v.rows)
+        if mirror:
+            v.mirror_grid, v.mirror_at = grid, now
+            return
         if now >= v.next_full:
             v.last_grid = None
             v.next_full = now + FULL_REPAINT_EVERY
@@ -1528,13 +1707,13 @@ class ViewerRegistry:
     def _wall_peers(self, v: Viewer) -> list[Viewer]:
         """``v`` and, when it belongs to a wall, every connected member: a banner is one for the whole wall (#134), so
         putting it away on one member puts it away on all of them and the boxes stay lined up."""
-        wall = W_.wall_of(self.config.walls, v.display_id) if self.config.walls else None
+        wall = self.wall_for(v.display_id)
         if wall is None:
             return [v]
         return [m for d in wall.members() if (m := self._viewers.get(d)) is not None] or [v]
 
     def in_wall(self, v: Viewer) -> bool:
-        return bool(self.config.walls) and W_.wall_of(self.config.walls, v.display_id) is not None
+        return self.wall_for(v.display_id) is not None
 
     def dismiss_message(self, v: Viewer, mid: str) -> None:
         for m in self._wall_peers(v):
@@ -1745,7 +1924,7 @@ class ViewerRegistry:
         interval = opts["interval"]
         scale = 1
         if opts["resolution"] == "half" or (opts["resolution"] == "auto" and kbs and 2 in v.gfx["scale"]
-                                            and v.gfx["w"] * v.gfx["h"] * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000):
+                                            and v.gfx.get("member_px", v.gfx["w"] * v.gfx["h"]) * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000):
             scale = 2 if 2 in v.gfx["scale"] else 1
         entries: list[CamEntry] = opts["cameras"]
         labels = tuple((e.source, e.camera, self._camera_label(e.source, e.camera, e.label)) for e in entries)
@@ -2270,6 +2449,11 @@ class ViewerRegistry:
         """Move the pump's counters into the metrics (deltas since the last export)."""
         pump = v.gfx_pump
         if pump is None:
+            return
+        if isinstance(pump, wallgfx.WallPumps):  # a wall's stand-in: every member counts its own
+            for m, p in pump.members:
+                if m.gfx_pump is p:
+                    self._gfx_export(m)
             return
         st = pump.stats()
         self._m_gfx_fps.set(st["fps"], display=v.display_id)

@@ -139,11 +139,11 @@ class StoreController:
 
     def wall_command(self, wall: Any, name: str, value: Any = None, *, by: str | None = None,
                      at: float | None = None) -> None:
-        """``screen`` (on/off), ``page``, ``next_page``, ``prev_page`` or ``identify`` for every member of ``wall``
+        """``screen`` (on/off), ``page``, ``next_page``, ``prev_page``, ``rotate`` (on/off) or ``identify`` for every member of ``wall``
         (a ``core.walls.Wall``). The members share the page of the lead, so the page is set on all of them (the lead
-        may be away; whichever drives the wall then has it). A wall with a fixed ``page`` ignores page commands:
+        may be away; whichever drives the wall then has it). A wall with a fixed ``page`` ignores page and rotate commands:
         raises ``ValueError`` for those."""
-        if name in ("page", "next_page", "prev_page") and wall.page:
+        if name in ("page", "next_page", "prev_page", "rotate") and wall.page:
             raise ValueError(f"wall {wall.id} shows the fixed page {wall.page!r}: change it in the wall's settings")
         members = wall.members()
         if name == "screen":
@@ -163,6 +163,9 @@ class StoreController:
                 for d in members:
                     if d != driver:
                         self.set_page(d, page, by=by, at=at)
+        elif name == "rotate":
+            for d in members:
+                self.rotate(d, bool(value), by=by, at=at)
         elif name == "identify":
             for d in members:
                 self.identify(d)
