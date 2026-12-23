@@ -562,3 +562,38 @@ def test_the_night_look_reaches_a_saver_the_client_draws(keys, clock):
     assert len(orders(ctl)) == 2 and v.saver is not None
     colours = orders(ctl)[1]["colours"]
     assert all(c[2:] == "0000" for c in colours) and colours[15] == "800000"
+
+
+# ---- external savers (#89) ----------------------------------------------------------------------------------------
+
+
+def test_external_saver_shows_and_a_raising_one_falls_back(keys, clock):
+    from ttywall.plugin_api import Screensaver
+    from ttywall.render import extsaver
+
+    class Line(Screensaver):
+        api, name, boom = 1, "line", False
+
+        def draw(self, canvas):
+            if Line.boom:
+                raise RuntimeError("boom")
+            canvas.text(0, 0, "external saver")
+
+    extsaver.register(Line, "test")
+    try:
+        store, reg, v, out = setup(keys, clock, style="x-line")
+        run(reg, clock, 70)
+        assert v.saver is not None and v.saver.name == "x-line"
+        assert any("external saver" in v.last_grid.row_text(y) for y in range(v.rows))
+        Line.boom = True
+        run(reg, clock, 2)
+        assert v.saver is None and reg.saver_state("d1")["reason"] == "failed"
+    finally:
+        extsaver.unregister("x-line")
+
+
+def test_a_saver_that_is_not_installed_leaves_the_dashboard(keys, clock):
+    store, reg, v, out = setup(keys, clock, style="x-gone")
+    run(reg, clock, 300, 10)
+    assert v.saver is None and not v.ss_failed
+    assert reg.saver_state("d1")["reason"] == "not_installed"

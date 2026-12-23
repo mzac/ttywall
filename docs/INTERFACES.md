@@ -1666,6 +1666,12 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   dashboard's `screensaver` when the display's own style is `off` (#556); an override starts the saver after `FORCED_AFTER` (30 s)
   quiet, the setting after `after` minutes. `settings(config, display, state=None)`: the display's options with the display-state
   overrides `ss_after`, `ss_resume_after` (minutes, 0-1440) and `ss_blocked_acked` (bool) applied (#556).
+- External savers (#89): `render/extsaver.py` (`Screensaver`, `SaverContext`, exported by `ttywall.plugin_api` since 1.16;
+  their own `api = 1`). Discovery: entry-point group `ttywall.screensavers` and the files of `TTYWALL_PLUGIN_DIRS`, both from
+  `load_registry`. Style name `x-<name>`, registered in `savers.EXTERNAL` and `core.screensaver` (`available()`, `styles()`:
+  commands, preview, MQTT options, web option lists). Settings accept any `x-<name>` (`is_style`), installed or not; a missing
+  one behaves as `off` with `reason: not_installed`. The wrapper draws on a canvas of its own, replaces glyphs outside the
+  profile, masks colours, and raises (hence `failed`) over the time budget.
 - `render/savers.py`: `Saver(cols, rows, glyphs, seed)` with `step()` (one tick, no clock) and `draw(grid, top)`; `REGISTRY`,
   `make(name, ...)`, `status_row`. Seeded `random.Random`; glyphs per profile (7-bit: ASCII only); console colours 0-15 only.
 - `transport/viewers.py` `ViewerRegistry._screensaver` (called per viewer in `render_pass` before any page work): blocking

@@ -54,3 +54,35 @@ async def test_preview_of_a_display_is_thinned_by_its_byte_budget(wenv):  # noqa
     st, _ = await call(e, "put", f"displays/{row.id}/assignment", {"screensaver": {"style": "starfield", "max_kbytes": 4}})
     assert st == 200
     assert await stars() < full
+
+
+async def test_external_saver_preview_pages_and_a_failing_one(wenv):  # noqa: F811
+    """#89: a saver of the operator's is offered and previewed like a built-in one; one that raises answers 422."""
+    from ttywall.plugin_api import Screensaver
+    from ttywall.render import extsaver
+    from ttywall.web.pages import make_env
+
+    class Line(Screensaver):
+        api, name, title = 1, "line", "a <line>"
+
+        def draw(self, canvas):
+            canvas.text(0, 0, "external saver")
+
+    class Boom(Line):
+        name = "boom"
+
+        def draw(self, canvas):
+            raise RuntimeError("boom")
+
+    extsaver.register(Line, "test")
+    extsaver.register(Boom, "test")
+    try:
+        st, d = await call(wenv, "post", "screensaver/preview", {"style": "x-line", "cols": 60, "rows": 12})
+        assert st == 200 and "external saver" in "".join(r[0] for line in d["lines"] for r in line)
+        assert (await call(wenv, "post", "screensaver/preview", {"style": "x-boom", "cols": 60, "rows": 12}))[0] == 422
+        assert (await call(wenv, "post", "screensaver/preview", {"style": "x-gone", "cols": 60, "rows": 12}))[0] == 422
+        out = make_env().from_string("{% for s, t in external_savers() %}{{ s }}={{ t }};{% endfor %}").render()
+        assert out == "x-boom=a &lt;line&gt;;x-line=a &lt;line&gt;;"
+    finally:
+        extsaver.unregister("x-line")
+        extsaver.unregister("x-boom")

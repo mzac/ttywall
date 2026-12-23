@@ -4,6 +4,7 @@
     scripts/plugin-check homeassistant                 # a built-in or entry-point plugin
     scripts/plugin-check mything --file my/mything.py  # a plugin file (also: --tests, --golden, --docs)
     scripts/plugin-check example --template            # examples/plugin-template/
+    scripts/plugin-check --saver sparkle --file my/sparkle.py   # a screensaver of your own (docs/screensavers.md)
     scripts/plugin-check --all                         # every built-in plugin: docs page + current tables
     scripts/plugin-check --write-docs                  # regenerate the generated parts of docs/plugins*.md and llms.txt
 
@@ -625,6 +626,93 @@ def help_entries() -> list[tuple[str, bool]]:
     return [(p, p in PAGE_HELP) for p in pages]
 
 
+def check_saver(name: str, file: str | None) -> None:
+    """An external screensaver (docs/screensavers.md "Your own saver"): a file, or an installed entry point."""
+    import sys as _sys
+    import time as _time
+
+    from ttywall.render import extsaver, savers
+    from ttywall.render.cells import Canvas, Grid
+    from ttywall.render.diff import diff
+    from ttywall.render.term import ASCII_GLYPHS, LINUX, LINUX_BLOCKS_GLYPHS, LINUX_GLYPHS, UNICODE_GLYPHS
+
+    style = f"x-{name}"
+    if file:
+        path = Path(file)
+        spec = importlib.util.spec_from_file_location(f"ttywall_ext_{path.stem}", path)
+        if spec is None or spec.loader is None:
+            report("FAIL", "the file loads", file)
+            return
+        mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(mod)
+        except Exception as e:  # noqa: BLE001
+            report("FAIL", "the file loads", f"{type(e).__name__}: {e}")
+            return
+        extsaver.register_module(mod, file)
+        bad = []
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            bad += [m for m in mods if m != "ttywall.plugin_api"
+                    and m.split(".")[0] not in (set(_sys.stdlib_module_names) - {"socket", "subprocess", "urllib", "http", "os"})]
+        report("FAIL" if bad else "PASS", "imports only ttywall.plugin_api and the standard library (no os, processes or network)",
+               ", ".join(bad))
+    else:
+        extsaver.load_entry_points()
+    if style not in savers.EXTERNAL:
+        report("FAIL", f"the saver {style} registers", "no Screensaver class of that name, or refused (name, api = 1)")
+        return
+    report("PASS", f"the saver {style} registers", "")
+
+    for label, glyphs in (("linux", LINUX_GLYPHS), ("linux-blocks", LINUX_BLOCKS_GLYPHS), ("xterm", UNICODE_GLYPHS),
+                          ("xterm-ascii", ASCII_GLYPHS)):
+        try:
+            a = savers.make(style, 40, 8, glyphs, seed=1)
+            b = savers.make(style, 40, 8, glyphs, seed=1)
+            foreign: set[str] = set()
+            frames = []
+            for _ in range(300):
+                a.step()
+                b.step()
+                own = Grid(40, 8)
+                a.inner.draw(Canvas(own, glyphs=glyphs))
+                foreign |= {chr(c) for c in set(own.cp) - extsaver.allowed_codepoints(glyphs)}
+                ga, gb = Grid(40, 8), Grid(40, 8)
+                a.draw(ga)
+                b.draw(gb)
+                if ga != gb:
+                    report("FAIL", f"{label}: the same seed gives the same frames", "use ctx.rng only, and no clock")
+                    break
+                frames.append(ga)
+            else:
+                report("PASS", f"{label}: 300 frames at 40x8, the same seed gives the same frames", "")
+                report("PASS" if any(f != frames[0] for f in frames) else "FAIL", f"{label}: something moves", "")
+                report("FAIL" if foreign else "PASS", f"{label}: only glyphs of the profile",
+                       " ".join(f"U+{ord(c):04X}" for c in sorted(foreign))[:120])
+        except Exception as e:  # noqa: BLE001
+            report("FAIL", f"{label}: 300 frames at 40x8", f"{type(e).__name__}: {e}")
+    try:
+        s = savers.make(style, 240, 66, LINUX_GLYPHS, seed=1)
+        prev, total, slowest = None, 0, 0.0
+        for _ in range(200):
+            t0 = _time.perf_counter()
+            s.step()
+            g = Grid(240, 67)
+            s.draw(g, 1)
+            slowest = max(slowest, _time.perf_counter() - t0)
+            total += len(diff(prev, g, LINUX)) if prev is not None else 0
+            prev = g
+        budget = extsaver.HEAVY_BUDGET if s.heavy else extsaver.BUDGET
+        report("PASS" if slowest <= budget else "FAIL", f"240x67: every frame within {budget * 1000:.0f} ms",
+               f"slowest {slowest * 1000:.0f} ms")
+        kbps = total / 199 * 5 / 1000
+        report("PASS" if s.heavy or kbps <= 32 else "FAIL", "240x67 at 5 fps: within 32 kB/s, or marked heavy",
+               f"{kbps:.1f} kB/s")
+    except Exception as e:  # noqa: BLE001
+        report("FAIL", "240x67: 200 frames", f"{type(e).__name__}: {e}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name", nargs="?")
@@ -635,6 +723,7 @@ def main() -> int:
     ap.add_argument("--template", action="store_true")
     ap.add_argument("--no-tests", action="store_true", help="skip running the tests (used by tests that call this script)")
     ap.add_argument("--all", action="store_true")
+    ap.add_argument("--saver", metavar="NAME", help="check an external screensaver (with --file)")
     ap.add_argument("--write-docs", action="store_true")
     a = ap.parse_args()
     if a.write_docs:
@@ -644,7 +733,9 @@ def main() -> int:
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "gen-llms-txt.py")])
         print(f"{'updated or current' if r.returncode == 0 else 'FAILED':>18}: llms.txt")
         return r.returncode
-    if a.all:
+    if a.saver:
+        check_saver(a.saver, a.file)
+    elif a.all:
         from ttywall.plugins.base import load_registry
 
         for n in load_registry().names():

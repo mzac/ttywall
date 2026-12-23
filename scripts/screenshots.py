@@ -157,11 +157,11 @@ def optimise(path: Path) -> None:
 
 
 def montage(shots: list[Path], path: Path) -> None:
-    """Four screenshots as one 2x2 picture at half size; the single ones are removed."""
+    """Screenshots two across as one picture at half size; the single ones are removed."""
     from PIL import Image
     ims = [Image.open(p).convert("RGB") for p in shots]
     w, h = ims[0].width // 2, ims[0].height // 2
-    sheet = Image.new("RGB", (2 * w + 6, 2 * h + 6), (90, 90, 90))
+    sheet = Image.new("RGB", (2 * w + 6, (len(ims) + 1) // 2 * (h + 6) - 6), (90, 90, 90))
     for i, im in enumerate(ims):
         sheet.paste(im.resize((w, h), Image.LANCZOS), ((i % 2) * (w + 6), (i // 2) * (h + 6)))
     sheet.save(path, optimize=True)
@@ -170,7 +170,7 @@ def montage(shots: list[Path], path: Path) -> None:
     optimise(path)
 
 
-TEXT_SAVERS = ("aquarium", "pipes", "maze", "life")    # drawn by the server as text on every display
+TEXT_SAVERS = ("aquarium", "pipes", "maze", "life", "polylines", "ant", "sort", "boids")    # drawn by the server as text on every display
 
 
 def shoot(base: str, pw: str, out: Path) -> None:

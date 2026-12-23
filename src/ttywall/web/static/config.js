@@ -7,6 +7,12 @@
   var csrf = meta ? meta.content : '';
   var page = document.body.dataset.page;
 
+  // #89: a setting may name an external saver this server does not have (any more): keep it selectable, so that
+  // saving something else does not drop it
+  function keepSaver(sel, v) {
+    sel.value = v;
+    if (sel.value !== v) { var o = document.createElement('option'); o.value = v; o.textContent = v + ' (not installed)'; sel.appendChild(o); sel.value = v; }
+  }
   function visible(s) {
     return String(s).replace(/[\u0000-\u0008\u000a-\u001f\u007f]/g, function (c) {
       return c === '\u007f' ? '\u2421' : String.fromCharCode(0x2400 + c.charCodeAt(0));
@@ -1741,7 +1747,7 @@
       $('dash-id').value = o ? o.id : ''; $('dash-id').disabled = !!o || dashLocked;
       $('dash-title-in').value = d.title || ''; $('dash-every').value = d.every == null ? 0 : d.every;
       fillSelect($('dash-theme'), themeOpts(true), d.theme || '');
-      $('dash-hold').checked = d.hold_on_problem !== false; $('dash-ss').value = d.screensaver || '';
+      $('dash-hold').checked = d.hold_on_problem !== false; keepSaver($('dash-ss'), d.screensaver || '');
       var rp = d.rotate_pages || null;
       dashPages = (d.pages || []).map(function (n) { return { name: n, rotates: !rp || rp.indexOf(n) >= 0, dwell: (d.dwell || {})[n] == null ? null : d.dwell[n] }; });
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
@@ -3143,7 +3149,7 @@
       fillSelect($('set-dashboard'), [{ value: '', label: '(unchanged)' }].concat(layout.dashboards.map(function (n) { return { value: n, label: n }; })), set.dashboard || '');
       fillSelect($('set-page'), [{ value: '', label: '(unchanged)' }].concat(layout.pages.map(function (n) { return { value: n, label: n }; })), set.page || '');
       fillSelect($('set-theme'), [{ value: '', label: '(unchanged)' }].concat(layout.themes.map(function (n) { return { value: n, label: n }; })), set.theme || '');
-      $('set-rotate').value = set.rotate == null ? '' : String(set.rotate); $('set-flash').value = set.flash == null ? '' : String(set.flash); $('set-screensaver').value = set.screensaver || '';
+      $('set-rotate').value = set.rotate == null ? '' : String(set.rotate); $('set-flash').value = set.flash == null ? '' : String(set.flash); keepSaver($('set-screensaver'), set.screensaver || '');
       $('set-night').value = set.night || ''; $('set-brightness').value = set.brightness == null ? '' : set.brightness;
       $('sched-form').dataset.locked = schedLocked ? 'yes' : 'no'; lockAll($('sched-form'));
       M.openBox($('sched-box'));
@@ -3304,7 +3310,7 @@
         $('assign-messages').value = info.messages || 'banner';
         $('assign-bell').value = info.bell || 'off';
         var sv = info.screensaver || {};
-        $('assign-ss-style').value = sv.style || 'off';
+        keepSaver($('assign-ss-style'), sv.style || 'off');
         $('assign-ss-after').value = sv.style && sv.style !== 'off' ? sv.after : '';
         $('assign-ss-fps').value = sv.style && sv.style !== 'off' && sv.fps !== 5 ? sv.fps : '';
         $('assign-ss-kb').value = sv.style && sv.style !== 'off' && sv.max_kbytes !== 32 ? sv.max_kbytes : '';

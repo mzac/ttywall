@@ -26,6 +26,9 @@ differ, and the display client draws it like a page. On a display in [graphics m
 | `fireworks` | Rockets climb and burst into sparks that fall and fade (`*`, `+`, then a dim dot); never red, red means a problem. Light. |
 | `snow` | Snow falls with a gentle sway and piles up on the bottom; when the drift is deep (a fifth of the screen) it melts away and starts again. Light. |
 | `boids` | A flock of arrow heads (`< > ^ v`) that keep their distance, match headings and stick together; the screen wraps around. Light. |
+| `polylines` | Closed lines whose corners bounce off the edges, each leaving a short trail of its earlier shapes (two lines on a large screen). `- \| / \\` by slope, or half-block pixels. |
+| `ant` | Langton's ant, one to three of them on a torus, each in its own colour: the chaos they paint turns into a "highway". A new start after a while, or when a third of the screen is painted. Half-block profiles have twice as many rows. Light. |
+| `sort` | A shuffled bar chart is put in order by quick sort, heap sort, shell sort and bubble sort in turn (the name is in the top left); the bars being moved are bright, a sorted chart turns green, then it is shuffled again. |
 | `random` | One of the above, picked each time a saver starts (not the heavy ones unless `allow_heavy`). |
 
 All use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
@@ -41,9 +44,9 @@ styles, and every display in text mode or with an older client, show the text sa
 
 ![Six screensavers drawn in pixels](images/screensavers-pixels.webp)
 
-And four of those drawn as text (aquarium, pipes, maze, life):
+And eight drawn as text (aquarium, pipes, maze, life, polylines, ant, sort, boids):
 
-![Four text screensavers](images/screensavers-text.png)
+![Eight text screensavers](images/screensavers-text.png)
 
 - The server still decides when a saver starts and ends; it sends only the style, a seed, the speed, the time, the
   number of open problems and the theme's colours ([wire.md 2.5a](wire.md)). No picture goes over the network, and
@@ -54,7 +57,7 @@ And four of those drawn as text (aquarium, pipes, maze, life):
   bottom every 10 minutes.
 - The text mirror and the Preview button show the text version.
 - A new style needs a client update; the Displays page shows when one is due.
-- `boids`, `life`, `pipes`, `maze`, `aquarium`, `flyby`, `fire` and `plasma` are text only so far (full-screen fire and
+- `boids`, `life`, `pipes`, `maze`, `aquarium`, `flyby`, `polylines`, `ant`, `sort`, `fire`, `plasma` and savers of your own are text only so far (full-screen fire and
   plasma are too much for Python at full resolution).
 
 Time to draw one frame at 1920x1080 on a desktop PC (x86_64, not a display device), and the CPU share of one core at
@@ -70,7 +73,7 @@ Per display, in the display's settings (section Screensaver), in the YAML file, 
 displays:
   desk-1:
     screensaver:
-      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | random
+      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | polylines | ant | sort | x-<name> | random
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128
@@ -145,7 +148,7 @@ capped (1-10, default 5, never above the 10 renders per second of the render loo
 frame is a difference against what the display really has. For a display on a slow or metered link set `fps: 1` and a low
 budget, or leave the saver off. Metrics: `ttywall_screensaver_showing`, `_frames_total`, `_bytes_total`, `_fallbacks_total`.
 
-The byte budget is also a hint to the saver (`density`): below the default 32 kB/s `rain`, `starfield`, `flyby`, `fireworks`, `snow` and `boids` thin
+The byte budget is also a hint to the saver (`density`): below the default 32 kB/s `rain`, `starfield`, `flyby`, `fireworks`, `snow`, `boids`, `polylines` (shorter trails) and `ant` (fewer ants) thin
 themselves (fewer streams, stars, objects, rockets and sparks, flakes and birds, down to a fifth) instead of only dropping frames. A new budget starts the
 saver again with the new density; the preview on the Displays page uses the display's budget too.
 
@@ -156,11 +159,55 @@ and need the most bandwidth and, on the device, the most console redraw work. `r
 `allow_heavy` is set (Screen > Screensaver, "allow the heavy ones"); naming one as the style always runs it.
 Measured with the differ at 240x67, 5 fps, stock linux console (`tests/render/test_savers.py::test_bandwidth_is_pinned`
 pins a ceiling per saver, about 30 % over these): clock 0.3 kB/s, maze 0.5, bounce 0.5, pipes 0.7, flyby 2.9, aquarium
-3.2, fireworks 3.9, snow 5.8, boids 3.1, wireframe 17, rain 22, life 25-33, plasma 31, fire 34, starfield 27 (thinned from 64 kB/s). The default cap of
+3.2, fireworks 3.9, snow 5.8, boids 3.1, ant 0.7, sort 8.4, wireframe 17, rain 22, polylines 24, life 25-33, plasma 31, fire 34, starfield 27 (thinned from 64 kB/s). The default cap of
 32 kB/s skips frames above it; `fps: 1` and a low `max_kbytes` suit a slow link.
+
+## Your own saver
+
+A saver can come from outside ttywall, like a source plugin: a `.py` file in a directory of `TTYWALL_PLUGIN_DIRS` (in the
+Home Assistant app the plugin directory), or a Python package with an entry point in the group `ttywall.screensavers`.
+It is loaded when the server starts. Start from
+[`examples/screensaver-template/sparkle.py`](../examples/screensaver-template/sparkle.py):
+
+```python
+from ttywall.plugin_api import Canvas, SaverContext, Screensaver
+
+
+class Dot(Screensaver):
+    api = 1             # the screensaver contract it is written for
+    name = "dot"        # a-z, 0-9, _ (24 at most); configured and shown as x-dot
+    title = "one dot"
+    heavy = False       # true: "random" only picks it with allow_heavy
+
+    def start(self, ctx: SaverContext) -> None:   # ctx: cols, rows, glyphs, ascii, rng, density
+        self.ctx, self.x = ctx, 0
+
+    def step(self) -> None:                       # one fixed tick: no clock, no I/O
+        self.x = (self.x + 1) % self.ctx.cols
+
+    def draw(self, canvas: Canvas) -> None:       # paint the whole state; the canvas starts empty
+        canvas.put(self.x, self.ctx.rows // 2, "*", 7, bold=True)
+```
+
+- It works like a built-in one: style, playlist, `random`, dashboards, schedules, the MQTT select, the preview, the byte
+  budget. It needs at least 40x8 and is text only.
+- It is handed the area, the glyph set of the display's font, a seeded random number generator and the `density` hint.
+  It gets no settings, store, secrets, source data, display name or network access. It has no options of its own yet.
+- Only glyphs of the display's font (others show as `?`) and the 16 console colours reach the screen. Keep red out: red
+  means a problem.
+- A saver that raises, or takes more than 50 ms a frame (100 ms when `heavy`) three frames in a row or 1 s once, hands
+  the display back to its dashboard and stays off for that session, like any saver that fails.
+- This is a guard against mistakes, not a sandbox: the code runs in the server with the server's rights, and a call that
+  never returns stops the server. Install only what you trust.
+- A setting that names a saver this server does not have stays valid; the display then shows its dashboard (the reason
+  is "not installed").
+
+Check one with `scripts/plugin-check --saver dot --file my/dot.py`: it loads, imports only `ttywall.plugin_api` and
+harmless standard library modules, draws the same frames from the same seed, uses only the fonts' glyphs, and stays within
+the time and byte budgets.
 
 ## Not built yet
 
-The other savers of the proposal (`polylines`, `ant`, `sort`), pixel versions of the other styles (aquarium,
-plasma, fire and the rest), a pixel preview in the web interface, extension by plugins, and asking the client for every key while a saver shows (a key reaches the server only if the display's keyboard has it
-in its key set). Not run on real hardware: the load on the device's console is not measured.
+Pixel versions of the other styles (aquarium, plasma, fire and the rest), a pixel preview in the web interface, options of
+an external saver (with their web form), and asking the client for every key while a saver shows on a client without the
+`keys` capability. Not run on real hardware: the load on the device's console is not measured.

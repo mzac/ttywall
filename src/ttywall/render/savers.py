@@ -954,11 +954,240 @@ class Boids(Saver):
             grid.set(min(self.cols - 1, int(x)), top + min(self.rows - 1, int(y / 2)), ch, col, 0, True)
 
 
+class Polylines(Saver):
+    """Closed lines whose corners bounce off the edges, each leaving a short trail of its earlier shapes: the newest
+    bright, the older ones plain. Half-block profiles draw them with twice the vertical resolution."""
+
+    name = "polylines"
+    fills = False
+    CORNERS = 4
+    TRAIL = 4  # shapes of a line on screen
+    EVERY = 4  # ticks between two kept shapes
+
+    def start(self) -> None:
+        r = self.rng
+        self.half = self.glyphs.half_blocks and not self.ascii
+        self.w, self.h = self.cols, self.rows * 2 if self.half else self.rows
+        fast = max(0.4, min(2.0, self.w / 100))
+        self.trail = max(2, int(round(self.TRAIL * self.density)))
+        self.shapes = []  # [corners [x, y, vx, vy], earlier outlines, colour]
+        for i in range(2 if self.cols * self.rows >= 4000 else 1):
+            corners = [[r.uniform(0, self.w - 1), r.uniform(0, self.h - 1), r.choice((-1, 1)) * r.uniform(0.35, 1.0) * fast,
+                        r.choice((-1, 1)) * r.uniform(0.15, 0.5) * fast] for _ in range(self.CORNERS)]
+            self.shapes.append([corners, [], (6, 5)[i]])
+
+    def step(self) -> None:
+        super().step()
+        for corners, old, _colour in self.shapes:
+            if self.tick % self.EVERY == 0:
+                old.append([(c[0], c[1]) for c in corners])
+                del old[: -(self.trail - 1)]
+            for c in corners:
+                for axis, size in ((0, self.w), (1, self.h)):
+                    c[axis] += c[axis + 2]
+                    if not 0 <= c[axis] <= size - 1:  # off the edge: come back
+                        c[axis] = min(max(c[axis], 0.0), float(size - 1))
+                        c[axis + 2] = -c[axis + 2]
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        cv = Pixels(self.cols, self.rows, self.half)
+        for corners, old, colour in self.shapes:
+            outlines = [(o, 0 if i < len(old) // 2 else 1) for i, o in enumerate(old)]
+            for pts, level in outlines + [([(c[0], c[1]) for c in corners], 2)]:
+                for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+                    cv.line(ax, ay, bx, by, colour, level)
+        cv.paint(grid, top, self.glyphs)
+
+
+class Ant(Saver):
+    """Langton's ant, up to three of them on a torus, each in its own colour: on an empty cell turn right and paint it,
+    on a painted one turn left and clear it, then walk one cell. After a while the chaos turns into a "highway". The
+    screen is cleared when a third of it is painted. Half-block profiles have twice as many rows."""
+
+    name = "ant"
+    fills = False
+    STEPS = 4  # steps of each ant per tick
+    LIMIT = 4000  # ticks before a new start (a highway on a torus never fills the screen quickly)
+    _D = ((0, -1), (1, 0), (0, 1), (-1, 0))
+
+    def start(self) -> None:
+        r = self.rng
+        self.half = self.glyphs.half_blocks and not self.ascii
+        self.h = self.rows * 2 if self.half else self.rows
+        n = max(1, int(round(min(3, 1 + self.cols * self.rows // 1500) * self.density)))
+        self.painted: dict[tuple[int, int], int] = {}
+        self.ants = [[r.randrange(self.cols // 4, self.cols * 3 // 4 + 1) % self.cols,
+                      r.randrange(self.h // 4, self.h * 3 // 4 + 1) % self.h, r.randrange(4), (6, 2, 5)[i]] for i in range(n)]
+        self.age = 0
+
+    def step(self) -> None:
+        super().step()
+        self.age += 1
+        painted = self.painted
+        for _ in range(self.STEPS):
+            for a in self.ants:
+                key = (a[0], a[1])
+                if key in painted:
+                    del painted[key]
+                    a[2] = (a[2] - 1) % 4
+                else:
+                    painted[key] = a[3]
+                    a[2] = (a[2] + 1) % 4
+                a[0] = (a[0] + self._D[a[2]][0]) % self.cols
+                a[1] = (a[1] + self._D[a[2]][1]) % self.h
+        if self.age >= self.LIMIT or len(painted) * 3 > self.cols * self.h:
+            self.start()
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        if self.half:
+            cv = Pixels(self.cols, self.rows, True)
+            for k, colour in self.painted.items():
+                cv.px[k] = (colour, 0, "#")
+            for x, y, _d, _c in self.ants:
+                cv.px[(x, y)] = (HEAD, 0, "#")
+            cv.paint(grid, top, self.glyphs)
+            return
+        ch = "#" if self.ascii else "\u2588"
+        for (x, y), colour in self.painted.items():
+            grid.set(x, top + y, ch, colour, 0, False)
+        for x, y, _d, _c in self.ants:
+            grid.set(x, top + y, "@", HEAD, 0, True)
+
+
+def _bubble(a: list[int]):
+    for end in range(len(a) - 1, 0, -1):
+        for i in range(end):
+            if a[i] > a[i + 1]:
+                a[i], a[i + 1] = a[i + 1], a[i]
+                yield i, i + 1
+
+
+def _shell(a: list[int]):
+    gap = len(a) // 2
+    while gap:
+        for i in range(gap, len(a)):
+            j = i
+            while j >= gap and a[j - gap] > a[j]:
+                a[j - gap], a[j] = a[j], a[j - gap]
+                yield j - gap, j
+                j -= gap
+        gap //= 2
+
+
+def _quick(a: list[int]):
+    todo = [(0, len(a) - 1)]
+    while todo:
+        lo, hi = todo.pop()
+        if lo >= hi:
+            continue
+        pivot, at = a[hi], lo
+        for i in range(lo, hi):
+            if a[i] < pivot:
+                a[i], a[at] = a[at], a[i]
+                yield i, at
+                at += 1
+        a[at], a[hi] = a[hi], a[at]
+        yield at, hi
+        todo += [(lo, at - 1), (at + 1, hi)]
+
+
+def _heap(a: list[int]):
+    def sift(root: int, end: int):
+        while 2 * root + 1 < end:
+            child = 2 * root + 1
+            if child + 1 < end and a[child + 1] > a[child]:
+                child += 1
+            if a[root] >= a[child]:
+                return
+            a[root], a[child] = a[child], a[root]
+            yield root, child
+            root = child
+
+    for start in range(len(a) // 2 - 1, -1, -1):
+        yield from sift(start, len(a))
+    for end in range(len(a) - 1, 0, -1):
+        a[0], a[end] = a[end], a[0]
+        yield 0, end
+        yield from sift(0, end)
+
+
+_SORTS = (("quick sort", _quick), ("heap sort", _heap), ("shell sort", _shell), ("bubble sort", _bubble))
+
+
+class Sort(Saver):
+    """A shuffled bar chart is put in order by a sorting algorithm (quick, heap, shell, bubble sort in turn); the two
+    bars being moved are bright, a sorted chart turns green, rests, and is shuffled again."""
+
+    name = "sort"
+    fills = True
+    RUN = 250  # about how many ticks one sort takes
+    HOLD = 25  # ticks the sorted chart stays
+
+    def start(self) -> None:
+        self.algorithm = self.rng.randrange(len(_SORTS))
+        self.step_w = 2 if self.cols < 120 else 3  # a bar and its gap
+        self.n = max(2, self.cols // self.step_w)
+        self.room = max(2, self.rows - 1)  # the top row names the algorithm
+        self._shuffle()
+
+    def _shuffle(self) -> None:
+        self.values = [1 + i * (self.room * 2 - 1) // (self.n - 1) for i in range(self.n)]  # in half rows
+        self.rng.shuffle(self.values)
+        fn = _SORTS[self.algorithm][1]
+        self.per = max(1, sum(1 for _ in fn(list(self.values))) // self.RUN)
+        self.work = fn(self.values)
+        self.active: tuple[int, ...] = ()
+        self.hold = 0
+
+    def step(self) -> None:
+        super().step()
+        if self.hold:
+            self.hold += 1
+            if self.hold > self.HOLD:
+                self.algorithm = (self.algorithm + 1) % len(_SORTS)
+                self._shuffle()
+            return
+        for _ in range(self.per):
+            move = next(self.work, None)
+            if move is None:
+                self.hold, self.active = 1, ()
+                return
+            self.active = move
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        full = "#" if self.ascii else "\u2588"
+        half = self.glyphs.half_blocks and not self.ascii
+        base = top + self.rows - 1
+        width = self.step_w - 1
+        left = (self.cols - (self.n * self.step_w - 1)) // 2
+        for i, v in enumerate(self.values):
+            colour = BODY if self.hold else HEAD if i in self.active else 6
+            rows = v // 2 if half else (v + 1) // 2
+            x = left + i * self.step_w
+            for dx in range(width):
+                for j in range(rows):
+                    grid.set(x + dx, base - j, full, colour, 0, i in self.active)
+                if half and v % 2 and rows < self.room:
+                    grid.set(x + dx, base - rows, "\u2584", colour, 0, i in self.active)
+        grid.set_run(0, top, _SORTS[self.algorithm][0][: self.cols], DIM, 0, False)
+
+
 REGISTRY: dict[str, Callable[..., Saver]] = {
     "rain": Rain, "starfield": Starfield, "wireframe": Wireframe, "flyby": Flyby, "bounce": Bounce,
     "life": Life, "pipes": Pipes, "fire": Fire, "plasma": Plasma, "maze": Maze, "aquarium": Aquarium, "clock": Clock,
-    "fireworks": Fireworks, "snow": Snow, "boids": Boids,
+    "fireworks": Fireworks, "snow": Snow, "boids": Boids, "polylines": Polylines, "ant": Ant, "sort": Sort,
 }
+
+# external savers (render/extsaver.py): style name ``x-<name>`` -> factory with the arguments of ``Saver``
+EXTERNAL: dict[str, Callable[..., Saver]] = {}
+
+
+def known(name: str) -> bool:
+    return name in REGISTRY or name in EXTERNAL
+
+
+def heavy_names() -> frozenset[str]:
+    return frozenset(n for reg in (REGISTRY, EXTERNAL) for n, c in reg.items() if getattr(c, "heavy", False))
 
 
 def density_for(max_kbytes: float, default: float = 32.0) -> float:
@@ -967,7 +1196,7 @@ def density_for(max_kbytes: float, default: float = 32.0) -> float:
 
 
 def make(name: str, cols: int, rows: int, glyphs: GlyphSet, seed: int = 1, density: float = 1.0, label: str = "") -> Saver:
-    return REGISTRY[name](cols, rows, glyphs, seed, density, label)
+    return (REGISTRY.get(name) or EXTERNAL[name])(cols, rows, glyphs, seed, density, label)
 
 
 def status_row(grid: Grid, y: int, x0: int, text: str, alert: bool = False) -> None:

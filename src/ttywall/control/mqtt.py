@@ -29,7 +29,7 @@ from ttywall.config import Config, ConfigError, get_secret, get_value
 from ttywall.control.controller import Controller, StoreController, command_source
 from ttywall.control.metrics import Metrics
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
-from ttywall.core.screensaver import STYLES as SS_STYLES, effective as ss_effective, settings as ss_settings
+from ttywall.core.screensaver import styles as ss_styles, effective as ss_effective, settings as ss_settings
 from ttywall.core.dashboards import effective_bell, effective_look, effective_motion, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
@@ -345,7 +345,7 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             state_topic=n.d_entity_state(d, "bell"), options=["off", "once", "repeat"], icon="mdi:bell-ring",
             entity_category="config")
         add("select", dev, dev_block, "screensaver", "Screensaver", both, command_topic=n.d_entity_set(d, "screensaver"),
-            state_topic=n.d_entity_state(d, "screensaver"), options=list(SS_STYLES), icon="mdi:monitor-star",
+            state_topic=n.d_entity_state(d, "screensaver"), options=list(ss_styles()), icon="mdi:monitor-star",
             entity_category="config")
         for ent_, label, mx in (("ss_after", "Screensaver after", 1440), ("ss_resume_after", "Screensaver resume after", 1440)):
             add("number", dev, dev_block, ent_, f"{label} (minutes)", both, command_topic=n.d_entity_set(d, ent_),
@@ -813,7 +813,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity == "bell":
         return Command(entity, display, p) if p in ("off", "once", "repeat") else None
     if entity == "screensaver":
-        return Command(entity, display, p) if p in SS_STYLES else None
+        return Command(entity, display, p) if p in ss_styles() else None
     if entity in ("bell_quiet_from", "bell_quiet_to"):
         if not p:
             return Command(entity, display, "")  # empty: back to the configured time
