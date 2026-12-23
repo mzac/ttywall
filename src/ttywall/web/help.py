@@ -58,7 +58,9 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "links": [("Pages", "displays#pages"), ("Displays", "displays")], "doc": "architecture.md"},
     "timers": {
         "about": "Countdowns, timers and stopwatches that can be shown on a page.",
-        "steps": ["Add a timer and choose its kind.", "Start, pause or clear it here or with a key on the display."],
+        "steps": ["Start a quick timer, or add a countdown, timer or stopwatch under its heading in the menu.",
+                  "Start, pause or reset it under Running now, or with a key on the display.",
+                  "Put a timer box on a page to see it on a display."],
         "links": [("Displays", "displays")], "doc": "plugins/timer.md"},
     "webhooks": {
         "about": "Addresses other systems can call to send ttywall an event or a message.",

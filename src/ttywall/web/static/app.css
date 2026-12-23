@@ -798,3 +798,15 @@ button.srcopen { color:var(--green); text-decoration:underline; cursor:pointer; 
 .ctl-result p:empty { display:none; }
 @media (max-width:640px) { .ctl-row label { flex:1 1 10rem; } .ctl-row button { padding:.55rem .8rem; } }
 .modal p a { color:var(--green); }   /* dialogs sit outside main: keep their links readable in both themes */
+/* #204: the Timers page: one card per timer, the time large */
+.live { display:grid; grid-template-columns:repeat(auto-fill, minmax(17rem, 1fr)); gap:.8rem; }
+.live-card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:.7rem .9rem; min-width:0; }
+.live-card h3 { display:flex; justify-content:space-between; align-items:flex-start; gap:.6rem; margin:0; overflow-wrap:anywhere; }
+.live-time { font-size:2.6rem; line-height:1.2; font-variant-numeric:tabular-nums; margin-top:.3rem; }
+.live-sub { min-height:1.4em; }
+.live-card progress { width:100%; height:.5rem; accent-color:var(--green); }
+.live-card progress[hidden] { display:block; visibility:hidden; }
+.live-acts { display:flex; flex-wrap:wrap; gap:.5rem; margin:.5rem 0; min-height:2.2rem; }
+.live-kind, .live-where { font-size:.85rem; overflow-wrap:anywhere; }
+.timer-empty { border:1px dashed var(--line); border-radius:6px; padding:.4rem 1rem; max-width:38rem; }
+#tab-running a, #tab-countdowns a, #tab-stopwatches a, #tab-show a { color:var(--cyan); }

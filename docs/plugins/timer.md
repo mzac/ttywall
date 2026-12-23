@@ -34,6 +34,7 @@ Each entry of `timers`:
 | `target` | countdown: `2026-12-24 18:00` (in the source's zone; add `Z` or `+02:00` for an absolute moment), `18:00` with `repeat: daily`, `mon 18:00` with `repeat: weekly` |
 | `start` | countdown without repeat: when the progress bar starts (`2026-12-24 08:00`) |
 | `repeat` | `none`, `daily` or `weekly`: the moment comes again at the same wall-clock time in the zone, also across a daylight saving change (a 09:00 countdown is 23 or 25 hours long on that day); the bar runs from the last moment to the next |
+| `days` | countdown with `repeat: daily`: only on these weekdays, e.g. `mon,tue,wed,thu,fri` (default: every day); the bar runs from the last such moment to the next, also over a weekend |
 | `timezone` | zone of this timer (default: the source's `timezone`, else the server's) |
 | `seconds` | show seconds (default true); off shows `H:MM` rounded up |
 | `role` | colour: `accent` (default), `ok`, `info`, `warn`, `crit`; a finished timer is red, a paused one grey |
@@ -53,11 +54,31 @@ plugins:
       - {id: tea, label: Tea, duration: 5m, finish_item: warn, finish_hold: 5}
       - {id: pomodoro, label: Focus, duration: 25m, role: ok, last_minutes: 5}
       - {id: window, label: Maintenance window ends, kind: countdown, target: "2026-12-24 18:00", start: "2026-12-24 08:00", last_minutes: 15, last_severity: warn}
-      - {id: standup, label: Stand-up, kind: countdown, target: "09:30", repeat: daily, seconds: false}
+      - {id: standup, label: Stand-up, kind: countdown, target: "09:30", repeat: daily, days: "mon,tue,wed,thu,fri", seconds: false}
       - {id: run, label: Test run, kind: stopwatch}
 ```
 
 Quick timers (below) belong to the first timer source in alphabetical order.
+
+## The Timers page
+
+The menu of the page (a list to pick from on a phone):
+
+- **Running now**: every timer with its time left in large digits, when it ends (your browser's time zone, "in 2 h
+  15 min"), the pages and displays that show it, and Start, Pause, Resume, +1 min, Reset (Remove for a quick timer).
+- **Quick timer**: preset lengths or a number of minutes. With no `timer` source yet, an administrator's first quick
+  timer creates one called `timers`. A quick timer shows in every timer box that is not limited to certain ids; it
+  cannot be aimed at one display.
+- **Countdowns** and **Timers and stopwatches** (administrators): add, edit and delete. Each kind has its own form. A
+  repeating countdown takes weekday buttons ("Every day" and "Weekdays" are shortcuts): one day is saved as
+  `repeat: weekly`, several as `repeat: daily` with `days`. The id is made from the name (it can be set under More
+  options when adding, and not changed later).
+- **Show on a display** (administrators): how to add a timer box, and the timer boxes there are now.
+- **Home Assistant timers**: the read-only rows of `homeassistant` sources (see below).
+
+![Timers: running now](../images/web-timers.png)
+
+![Timers: the form of a repeating countdown](../images/web-timers-countdown.png)
 
 ## What counts as a problem
 
@@ -80,7 +101,7 @@ One surface for everything, through the controller (the latest command wins; eac
 From the web interface and the API: `POST /api/v1/timers/<source>/<id>/<action>` (`{"seconds": 60}`, `{"label": "..."}`,
 `start` also takes `{"minutes": 10}`), `POST /api/v1/timers/quick` (`{"label": "Pasta", "minutes": 12}`), `GET
 /api/v1/timers` (state, time left, progress, who touched it last; needs the `control` scope for the POSTs and is
-audited). The Timers page does the same with buttons and edits the definitions.
+audited). The Timers page does the same with buttons.
 
 From the display's keyboard (operate mode, #86): open the details of a timer box (Tab to the box, Enter), then `s`
 start, `p` pause or resume, `c` cancel, `+` add a minute. They act on the first timer the box shows. No new key works

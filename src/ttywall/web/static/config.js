@@ -1295,7 +1295,7 @@
 
   // ================= sub-tabs of settings, displays (displays, add, dashboards, pages) and alerts (kept in the URL hash) =================
   // The menus come from templates/_sidenav.html; the displays page has two (Displays and Pages, app.js shows one).
-  var st_tabs = $('settings-tabs') || $('displays-tabs') || $('alerts-tabs');
+  var st_tabs = $('settings-tabs') || $('displays-tabs') || $('alerts-tabs') || $('timers-tabs');
   if (st_tabs) {
     var st_menus = document.querySelectorAll('nav.sidemenu');
     var st_links = document.querySelectorAll('nav.sidemenu a[data-tab]');

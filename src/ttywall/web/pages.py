@@ -53,6 +53,9 @@ SIDE_MENUS: dict[str, tuple[tuple[str, str, str, str], ...]] = {
               ("", "themes", "", "Themes")),
     "Alerts": (("", "alerts", "flashing", "Flashing"), ("", "alerts", "ack-mute", "Acknowledge and mute"),
                ("", "alerts", "overrides", "Overrides"), ("", "alerts", "rules", "Rules")),
+    "Timers": (("", "timers", "running", "Running now"), ("", "timers", "quick", "Quick timer"),
+               ("", "timers", "countdowns", "Countdowns"), ("", "timers", "stopwatches", "Timers and stopwatches"),
+               ("", "timers", "show", "Show on a display"), ("", "timers", "ha", "Home Assistant timers")),
     "Settings": (("Server", "settings", "general", "General"),
                  ("Server", "settings", "display-defaults", "Display defaults"),
                  ("Server", "settings", "display-connection", "Display connection"),
@@ -78,7 +81,8 @@ def nav_entry(page: str) -> str | None:
     return next((label for _, label, _ in NAV if label.lower() == page), None)
 
 
-def side_menus(page: str, counts: dict[str, int] | None = None) -> list[dict[str, Any]]:
+def side_menus(page: str, counts: dict[str, int] | None = None,
+               only: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
     """The side menus of a page (two for "displays": the script shows the one of the URL hash)."""
     counts = counts or {}
     out = []
@@ -87,6 +91,8 @@ def side_menus(page: str, counts: dict[str, int] | None = None) -> list[dict[str
             continue
         rows = []
         for group, p, section, label in items:
+            if only is not None and section not in only:
+                continue
             here = bool(section) and p == page  # a tab of this very page
             href = "#" + section if here else (f"{p}#{section}" if section else p)
             key = section or p
@@ -173,6 +179,8 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     entry = nav_entry(page)
     warn = kw["warnings"] if "warnings" in kw else (warnings(ctx) if admin else [])  # Overview has them already
     menus = side_menus(page, _menu_counts(ctx, page)) if admin else []
+    if page == "timers" and ready and not admin:  # #204: a viewer operates timers; it does not define them
+        menus = side_menus(page, only=("running", "quick", "ha") if p.allows("control") else ("running", "ha"))
     # a session principal without a session row is signed in by Home Assistant ingress or the trusted proxy (14.4)
     ingress = ctx.auth.is_ingress(request) and p is not None and p.session_hash is None
     proxy_user = p is not None and p.kind == "session" and p.session_hash is None and not ingress
@@ -527,9 +535,42 @@ async def webhooks_page(request: web.Request) -> web.Response:
 async def timers_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     p = request[PRINCIPAL]
-    data = {"can_control": p.allows("control"), "can_admin": p.allows("admin"), "timezone": ctx.config_getter().timezone,
-            "readonly": ctx.readonly}
+    cfg = ctx.config_getter()
+    data = {"can_control": p.allows("control"), "can_admin": p.allows("admin"), "timezone": cfg.timezone,
+            "readonly": ctx.readonly, "boxes": _timer_boxes(cfg), "ha": _ha_timers(ctx, cfg)}
     return render(request, "timers.html", title="Timers", page="timers", data=data)
+
+
+def _timer_boxes(cfg) -> list[dict[str, Any]]:
+    """Every ``timer.*`` box of the configured pages, and the displays that show its page (#204: "where is it shown")."""
+    sources = {p.id for p in cfg.plugins if p.type == "timer"}
+    shows = {d: set(cfg.page_names_for(d)) for d in cfg.displays}
+    out = []
+    for name, page in cfg.pages.items():
+        for box in (page.get("boxes") or []) if isinstance(page, dict) else []:
+            sid, _, widget = str(box.get("widget", "")).partition(".")
+            if sid not in sources or widget not in ("big", "list", "tile"):
+                continue
+            o = box.get("options") or {}
+            out.append({"page": name, "source": sid, "widget": widget, "own": o.get("own", True) is not False,
+                        "timers": [str(x) for x in o.get("timers") or []], "kinds": list(o.get("kinds") or []),
+                        "from": [str(x) for x in o.get("from") or []], "idle": o.get("idle", True) is not False,
+                        "displays": sorted((d for d, names in shows.items() if name in names), key=str.lower)})
+    return out
+
+
+def _ha_timers(ctx, cfg) -> list[dict[str, Any]]:
+    """The read-only timer rows of the Home Assistant sources, as they are when the page is loaded."""
+    out = []
+    for p in cfg.plugins:
+        if p.type != "homeassistant":
+            continue
+        rows = ctx.store.fact(p.id, "timers") if p.id in ctx.store.source_ids() else None
+        out.append({"source": p.id, "rows": [
+            {"id": str(r.get("id", "")), "label": visible(str(r.get("label") or r.get("id") or "")),
+             "kind": str(r.get("kind", "countdown")), "state": str(r.get("state", "")), "end": r.get("end"),
+             "remaining": r.get("remaining")} for r in rows or [] if isinstance(r, dict)]})
+    return out
 
 
 @require("admin")

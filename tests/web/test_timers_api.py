@@ -113,3 +113,49 @@ def test_state_survives_a_restart():
     e2.configure("tm", T.parse_defs("tm", {"timers": TIMERS}))
     assert T.describe(e2.row(e2.get("tm/tea")), clk[0])["value"] == 240
     st.close()
+
+
+async def test_viewer_menu_and_where_shown(tenv):
+    """#204: a viewer gets the menu without the definitions; the page says which boxes show the timers."""
+    tenv.add_user("view", "viewer", "viewer password 1")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    c2 = TestClient(TestServer(tenv.app))
+    await c2.start_server()
+    await tenv.login("view", "viewer password 1", client=c2)
+    html = await (await c2.get("/timers")).text()
+    await c2.close()
+    assert 'data-tab="running"' in html and 'data-tab="quick"' in html and 'data-tab="ha"' in html
+    assert 'data-tab="countdowns"' not in html and 'id="def-box"' not in html
+    html = await (await tenv.client.get("/timers")).text()
+    assert 'data-tab="countdowns"' in html and 'id="def-box"' in html and '"boxes": []' in html
+
+
+async def test_boxes_and_home_assistant_rows_on_the_page():
+    """#204: the page carries the timer boxes with their displays, and the rows of the homeassistant sources."""
+    import json
+    import re
+
+    from ttywall.plugin_api import Snapshot
+
+    e = await build_env(config=build_config({
+        "plugins": [{"id": "tm", "type": "timer", "timers": TIMERS},
+                    {"id": "ha", "type": "homeassistant", "url": "http://ha.example.com:8123"}],
+        "pages": {"one": {"boxes": [{"widget": "tm.big", "at": [0, 0, 6, 6], "options": {"timers": ["tea"]}},
+                                    {"widget": "tm.list", "at": [6, 0, 6, 6], "options": {"from": ["ha"], "own": False}},
+                                    {"widget": "problems", "at": [0, 6, 12, 6]}]},
+                  "two": {"boxes": []}},
+        "displays": {"hall": {"pages": ["one"]}, "desk": {"pages": ["two"]}}}))
+    try:
+        await e.login()
+        e.ctx.store.publish("ha", Snapshot(items=[], facts={"timers": [
+            {"id": "timer.oven", "label": "Oven", "kind": "timer", "state": "paused", "remaining": 90}]}))
+        html = await (await e.client.get("/timers")).text()
+        data = json.loads(re.search(r'id="timers-data">(.*?)</script>', html, re.S).group(1))
+        assert [(b["widget"], b["timers"], b["from"], b["own"], b["displays"]) for b in data["boxes"]] == [
+            ("big", ["tea"], [], True, ["hall"]), ("list", [], ["ha"], False, ["hall"])]
+        assert data["ha"] == [{"source": "ha", "rows": [{"id": "timer.oven", "label": "Oven", "kind": "timer",
+                                                         "state": "paused", "end": None, "remaining": 90}]}]
+    finally:
+        await e.client.close()
+        e.settings.close()

@@ -3,8 +3,8 @@
 Three kinds (``TimerDef.kind``):
 
 * ``countdown``: to a moment (``target``), optionally with a ``start`` (progress bar) and a ``repeat`` (daily or
-  weekly at the target's wall-clock time in the timer's zone, so a DST change keeps "09:00" at 09:00). It runs by
-  itself; nothing starts or stops it.
+  weekly at the target's wall-clock time in the timer's zone, so a DST change keeps "09:00" at 09:00; a daily one can
+  be limited to some ``days`` of the week, #204). It runs by itself; nothing starts or stops it.
 * ``timer``: a duration. ``start`` / ``pause`` / ``resume`` / ``cancel`` / ``add`` (seconds); the END time is stored,
   not the time left, so a restart keeps it.
 * ``stopwatch``: counts up from ``start``; ``pause`` / ``resume`` / ``cancel`` (reset).
@@ -71,6 +71,7 @@ class TimerDef:
     last_severity: str = "info"
     quick: bool = False
     bell: bool = False          # #256: ring the console bell of displays with a bell setting when it finishes
+    days: tuple[str, ...] = ()  # countdown with repeat daily: only on these weekdays (#204; empty = every day)
 
     @property
     def key(self) -> str:
@@ -227,6 +228,12 @@ def make_def(source: str, raw: Mapping[str, Any], default_tz: str = "UTC") -> Ti
             raise ValueError("duration") from None
         if duration <= 0:
             raise ValueError("duration")
+    days: tuple[str, ...] = ()
+    if kind == "countdown" and (text := raw.get("days")) not in (None, ""):
+        given = re.split(r"[\s,]+", text.strip().lower()) if isinstance(text, str) else []
+        if repeat != "daily" or not given or any(x not in WEEKDAYS for x in given):
+            raise ValueError("days")
+        days = tuple(w for w in WEEKDAYS if w in given)
     role = str(raw.get("role", "accent"))
     fi, ls = str(raw.get("finish_item", "off")), str(raw.get("last_severity", "info"))
     if role not in ROLES:
@@ -245,7 +252,7 @@ def make_def(source: str, raw: Mapping[str, Any], default_tz: str = "UTC") -> Ti
     return TimerDef(source=source, id=tid, label=label, kind=kind, target=target, start=start, repeat=repeat,
                     duration=duration, tz=tzname, seconds=bool(raw.get("seconds", True)), role=role,
                     finish_item=fi, finish_hold=nums[0], last_minutes=nums[1], last_severity=ls,
-                    bell=_flag(raw.get("bell", False)))
+                    bell=_flag(raw.get("bell", False)), days=days)
 
 
 def parse_defs(source: str, options: Mapping[str, Any], default_tz: str = "UTC") -> list[TimerDef]:
@@ -295,6 +302,8 @@ def countdown_window(d: TimerDef, now: float) -> Window:
     step = 1 if d.repeat == "daily" else 7
     today = datetime.fromtimestamp(now, tz).date()
     first = mom.day
+    if d.days and d.repeat == "daily":
+        return _days_window(d.days, mom, tz, today, now)
     if d.repeat == "weekly":
         wd = mom.weekday if mom.weekday is not None else (first.weekday() if first else 0)
         c = today - timedelta(days=(today.weekday() - wd) % 7)
@@ -318,6 +327,23 @@ def countdown_window(d: TimerDef, now: float) -> Window:
             break
     prev = _occ(c, mom.tod, tz)
     return Window(prev, _occ(c + timedelta(days=step), mom.tod, tz), prev, False)
+
+
+def _days_window(days: tuple[str, ...], mom: Moment, tz: ZoneInfo | timezone, today: date, now: float) -> Window:
+    """A daily repeat limited to some weekdays: the last such moment (not before the target's date) and the next."""
+    low = today - timedelta(days=8)
+    if mom.day is not None:
+        low = max(low, mom.day)
+    prev = None
+    for i in range((max(low, today) - low).days + 9):
+        c = low + timedelta(days=i)
+        if WEEKDAYS[c.weekday()] not in days:
+            continue
+        at = _occ(c, mom.tod, tz)
+        if at > now:
+            return Window(prev, at, prev, False)
+        prev = at
+    return Window(prev, None, prev, False)  # not reached: one of the weekdays comes within a week
 
 
 # ---- formatting ------------------------------------------------------------------------------------------------
@@ -425,7 +451,7 @@ class TimerEngine:
                 if isinstance(s, dict):
                     self._state[str(k)] = dict(s)
             for k, q in (data.get("quick") or {}).items():
-                self._quick[str(k)] = TimerDef(**{**q, "quick": True})
+                self._quick[str(k)] = TimerDef(**{**q, "quick": True, "days": ()})
             self._seq = int(data.get("seq", 0))
         except (TypeError, ValueError):
             self._state.clear()

@@ -283,6 +283,22 @@ def shoot(base: str, pw: str, out: Path) -> None:
         pg.locator("#m-username").fill("ttywall")
         pg.wait_for_timeout(300)
         save(pg, "settings.png", clip={"x": 0, "y": 0, "width": 1500, "height": 640})
+
+        # the Timers page (#204): its own source, made last so that it is in none of the pictures above
+        api("POST", "plugins", {"id": "kitchen", "type": "timer", "config": {"timers": [
+            {"id": "standup", "label": "Stand-up", "kind": "countdown", "target": "09:30", "repeat": "daily",
+             "days": "mon,tue,wed,thu,fri"},
+            {"id": "tea", "label": "Tea", "kind": "timer", "duration": "5m"},
+            {"id": "run", "label": "Test run", "kind": "stopwatch"}]}})
+        pg.set_viewport_size({"width": 1280, "height": 720})
+        pg.goto(base + "timers")
+        pg.locator(".live-card[data-key='kitchen/tea'] button", has_text="Start").click()
+        pg.wait_for_timeout(2500)
+        save(pg, "web-timers.png")
+        pg.goto(base + "timers#countdowns")
+        pg.locator("#countdowns button", has_text="Edit").click()
+        pg.wait_for_timeout(500)
+        save(pg.locator(".modal").first, "web-timers-countdown.png")
         br.close()
     for f in made:
         print(f"{f.name}: {f.stat().st_size // 1024} KB")

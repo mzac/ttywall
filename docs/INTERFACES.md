@@ -1545,7 +1545,7 @@ store (`core/backups.py`, `Store._effective`) turns such an item into a warn/cri
   minutes after they finished), `rows(source)` / `row(def)`, `items(source)`, `live()`, `snapshot()` / `flush()` (the state,
   saved through `save`), `add_listener(fn)` (events; `Event.bell` from `TimerDef.bell`, quick timers true: `ViewerRegistry.on_timer_event` rings, #256), `add_waker(fn)`. `describe(row, now)` gives `state`, `value`, `progress`,
   `digits` (the days alone from a day on), `text`, `days` (the line under day digits) for any row (an engine row or a Home Assistant one). `countdown_window(def, now)` does the repeat
-  arithmetic in wall-clock time (DST-safe). `install(engine)` / `engine()` are the process-wide instance.
+  arithmetic in wall-clock time (DST-safe); a daily repeat may carry `days` (`TimerDef.days`, written `"mon,tue"`, #204). `install(engine)` / `engine()` are the process-wide instance.
 - **Key** of a timer: `<source>/<id>`; quick timers are `<source>/q<n>`.
 - **State**: `Store.timers_state` (a key of the runtime state, `Store.save_timers`): END times, paused remainders, labels,
   quick timers, last fired moments. Losing it only loses running timers.
@@ -1563,7 +1563,10 @@ store (`core/backups.py`, `Store._effective`) turns such an item into a warn/cri
   `_quant`).
 - **API** (`web/api_timers.py`): `GET /api/v1/timers` (read), `POST /api/v1/timers/{source}/{id}/{action}` and `POST
   /api/v1/timers/quick` (control, audited `timer_command` / `timer_quick`); page `/timers`; definitions are edited with
-  `PUT /api/v1/plugins/<id>`.
+  `PUT /api/v1/plugins/<id>`. The page (#204) has the
+  shared side menu (`SIDE_MENUS["Timers"]`; viewers get running, quick and Home Assistant only) and is given, at page
+  load, `boxes` (the `timer.*` boxes of all pages with the displays that show them) and `ha` (the `timers` facts of
+  `homeassistant` sources); neither is a new API.
 - **Keyboard** (`core/keyboard.py` BOX context, `transport/keysession.py`): `s`, `p`, `c`, `+` in the details of a timer box,
   operate mode only (`timer_start|timer_pause|timer_cancel|timer_add`).
 - Tests: `tests/timer/`, `tests/plugins/test_timer.py` (+ goldens `timer_*`), `tests/control/test_timer_mqtt.py`,
