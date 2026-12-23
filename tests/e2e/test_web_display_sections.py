@@ -16,7 +16,7 @@ from tests.e2e.test_web_m10 import CHROMIUM, UNLABELLED, shot
 pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr/bin/chromium")
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
-SECS = ["content", "screen", "header", "screensaver", "messages", "keyboard"]
+SECS = ["content", "screen", "header", "screensaver", "messages", "keyboard", "update"]
 
 
 @pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
@@ -45,7 +45,7 @@ def test_display_settings_sections(server, size):  # noqa: F811
             pg.keyboard.press("ArrowDown" if not phone else "ArrowRight")
             assert pg.is_visible("#asec-screen")
             pg.keyboard.press("End")
-            assert pg.is_visible("#asec-keyboard")
+            assert pg.is_visible("#asec-update")
             # Save from a section that is not the first; the changed section is marked, the others are not
             pg.click("#asec-tab-messages")
             pg.select_option("#assign-bell", "once")
