@@ -425,7 +425,7 @@ async def display_command(request: web.Request) -> web.Response:
                    "bell_quiet_clear", "screensaver") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
-    with command_source(f"web ({p.actor})"):
+    with command_source(f"{p.via} ({p.actor})"):
         _run_command(ctx, c, row, cmd, body)
     ctx.settings.audit(p.actor, "display_command", f"{row.id}: {cmd}", ctx.auth.client_ip(request))
     return web.json_response({"ok": True})

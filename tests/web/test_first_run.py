@@ -27,7 +27,7 @@ async def test_every_route_but_probes_answers_401(fresh):
     c = fresh.client
     n = 0
     for method, path, handler in _concrete_routes(fresh.app):
-        if path in ("/livez", "/readyz", "/metrics") or path in PUBLIC_OPEN:
+        if path in ("/livez", "/readyz", "/metrics", "/mcp") or path in PUBLIC_OPEN:  # /mcp: 404 while off (#274)
             continue
         r = await c.request(method, path, allow_redirects=False, json={} if method != "GET" else None)
         if path in GATED_PUBLIC:  # @public: closed until the default password is changed
@@ -39,6 +39,7 @@ async def test_every_route_but_probes_answers_401(fresh):
             assert r.status == 302 and r.headers["Location"] == "login", (method, path, r.status)
         n += 1
     assert n >= 25
+    assert (await c.post("/mcp", json={})).status == 404
     for p in ("/livez", "/readyz", "/metrics"):
         assert (await c.get(p)).status == 200
     assert (await c.get("/api/v1/nonexistent")).status == 401  # default deny, not even a 404 before sign-in

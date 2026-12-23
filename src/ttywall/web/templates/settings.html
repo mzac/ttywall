@@ -29,6 +29,7 @@
 <label class="inline"><input type="checkbox" id="g-header_seconds" checked> seconds in the header clock</label>
 <label class="inline"><input type="checkbox" id="g-header_spinner"> activity spinner next to the clock (| / - \)</label>
 <label class="inline"><input type="checkbox" id="g-selfsource"> built-in source "self" (ttywall's own health and the collector table)</label>
+<label data-tip="Lets an AI assistant (MCP client) read the wall, act on it and configure it, with an API token whose scope decides how much. Address: the web address followed by /mcp." class="inline"><input type="checkbox" id="g-mcp"> MCP endpoint for AI assistants (/mcp)</label>
 <label data-tip="Only for a test on a trusted network: displays normally need TLS." class="inline"><input type="checkbox" id="g-plaintext"> displays may connect over plain HTTP (the API key travels unencrypted)</label>
 <label data-tip="A signed-in browser is signed out after this long without use.">Sign-in ends after this many days without use <input id="g-session_idle_days" type="number" min="0.01" max="365" step="any" placeholder="7"></label>
 <label data-tip="The longest a sign-in lasts, however often it is used.">Sign-in ends after this many days at most <input id="g-session_absolute_days" type="number" min="0.01" max="3650" step="any" placeholder="30"></label>

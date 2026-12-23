@@ -930,6 +930,14 @@ class Store:
             self._bump()
         return found
 
+    def unack_many(self, keys: Any) -> list[str]:
+        """Take back ttywall's acknowledgements; returns the keys that had one."""
+        found = [k for k in dict.fromkeys(keys) if self._acks.pop(k, None) is not None]
+        if found:
+            self._dirty_save()
+            self._bump()
+        return found
+
     def set_ack_by(self, keys: Any, by: str) -> None:
         """Say who acknowledged (the keyboard of a display); only for acknowledgements of ttywall's own."""
         for k in keys:

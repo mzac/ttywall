@@ -551,9 +551,23 @@ async def history_page(request: web.Request) -> web.Response:
 async def about_page(request: web.Request) -> web.Response:
     from ttywall import logtail
 
-    secs = about_sections(system_doc(request.app[CTX]))
+    ctx = request.app[CTX]
+    secs = about_sections(system_doc(ctx))
+    secs[-1:-1] = [_mcp_section(ctx, request)]
     secs.append({"title": "Log (last 200 lines, secrets redacted)", "doc": "\n".join(logtail.tail()) or "(empty)", "raw": True})
     return _doc_page(request, "About", secs)
+
+
+def _mcp_section(ctx, request: web.Request) -> dict[str, Any]:
+    """#274: whether the MCP endpoint is on, and where an AI assistant reaches it."""
+    if not ctx.config_getter().mcp_enabled:
+        value = "off (Settings, General)"
+    elif ctx.auth.is_ingress(request):  # the panel's address needs a Home Assistant session: clients use the app's port
+        value = "/mcp on the app's own port (not through the Home Assistant panel)"
+    else:
+        scheme = "https" if ctx.auth.is_https(request) else "http"
+        value = f"{scheme}://{request.host}{ctx.auth.prefix(request)}/mcp"
+    return {"title": "MCP endpoint (AI assistants)", "table": {"head": ["Item", "Value"], "rows": [["Address", value]]}}
 
 
 def _cell(v: Any) -> str:

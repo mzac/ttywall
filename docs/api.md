@@ -402,12 +402,17 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/problems` | read | Current problems |
 | POST | `/problems/ack` | control | Acknowledge problems by key |
+| POST | `/problems/unack` | control | Take back acknowledgements by key |
 
 `GET /problems` returns 200: `problems`, `counts`, `muted_until`, `flashing_enabled`, `now`
 
 `POST /problems/ack` body: `keys`, `all`
 
 `POST /problems/ack` returns 200: `acked`, `unknown`
+
+`POST /problems/unack` body: `keys` (required)
+
+`POST /problems/unack` returns 200: `unacked`, `unknown`
 
 ## schedules
 

@@ -20,6 +20,7 @@
 - [Graphs (the graph widget)](https://github.com/mzac/ttywall/blob/main/docs/graph.md): A source can publish time series (plugin API 1.8, docs/plugins.md); the core graph widget draws them.
 - [Message board](https://github.com/mzac/ttywall/blob/main/docs/messages.md): Short notes on the wall: "Dinner's ready", "Change window 22:00 to 23:00", "Washing machine done".
 - [Designing pages and dashboards with an AI agent](https://github.com/mzac/ttywall/blob/main/docs/ai-agents.md): The page editor in the web interface is enough to build a wall.
+- [MCP: ttywall for AI assistants](https://github.com/mzac/ttywall/blob/main/docs/mcp.md): ttywall has a built-in Model Context Protocol endpoint, so an AI assistant can read the wall's state, act on it and help configure it.
 
 ## Reference
 

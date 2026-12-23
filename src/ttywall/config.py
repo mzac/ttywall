@@ -224,6 +224,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "allow_plaintext_displays": {"type": "boolean"},
                 # #445: the built-in `self` source (id `self`) exists on every installation; false removes it
                 "self_source": {"type": "boolean"},
+                # #274: the MCP endpoint /mcp for AI assistants (API tokens); off by default
+                "mcp": {"type": "boolean"},
                 # web sign-in sessions (14.2): end after this many days without use / after this many days at most
                 "session_idle_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 365},
                 "session_absolute_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650},
@@ -839,6 +841,7 @@ class Config:
     session_idle_timeout: float = 7 * 86400.0  # general.session_idle_days (seconds here)
     session_absolute_timeout: float = 30 * 86400.0  # general.session_absolute_days
     timezone: str = "UTC"
+    mcp_enabled: bool = False  # general.mcp (#274)
     time_format: str = "24h"  # general.time_format: header clock and footer times, 24h | 12h
     header_clock: str = "center"  # general.header_clock: left | center | right | off
     header_date: bool = True
@@ -1103,6 +1106,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
         http_host=http_host,
         http_port=http_port,
         timezone=(data.get("general") or {}).get("timezone") or fallback_timezone(data),
+        mcp_enabled=bool((data.get("general") or {}).get("mcp", False)),
         time_format=(data.get("general") or {}).get("time_format") or "24h",
         header_clock=(data.get("general") or {}).get("header_clock") or "center",
         header_date=bool((data.get("general") or {}).get("header_date", True)),

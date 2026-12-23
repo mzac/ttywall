@@ -60,7 +60,7 @@ class Message:
     flash: bool = False
     bell: bool = False           # #256: ring the display's console bell once when it arrives (displays with a bell setting)
     by: str = ""                 # who posted (web user, token, "MQTT")
-    origin: str = ""             # "web" | "api" | "mqtt"
+    origin: str = ""             # "web" | "api" | "mqtt" | "mcp"
 
     def kind(self) -> tuple[str, str]:
         m = _TARGET.match(self.target)
