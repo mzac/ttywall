@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake ffmpeg for the camera tests: writes PPM pictures to stdout like ``-f image2pipe -c:v ppm pipe:1``.
 Behaviour comes from ``<this file>.conf`` (JSON), never from the environment (the plugin passes none):
-{"mode": "ok|die|hang|stubborn|garbage|cut", "log": "<file>", "w": 64, "h": 36, "stderr": "text", "count": 0 (= endless)}.
+{"mode": "ok|die|hang|stubborn|flood|garbage|cut", "log": "<file>", "w": 64, "h": 36, "stderr": "text", "count": 0 (= endless)}.
 The argv is appended to ``log`` (one JSON line) so tests can look at what was asked."""
 import json
 import os
@@ -31,6 +31,11 @@ if mode == "stubborn":       # ignores SIGTERM: only the kill after the grace ti
     mode = "hang"
 if mode == "hang":
     time.sleep(3600)
+if mode == "flood":          # ignores SIGTERM and writes pictures as fast as the pipe takes them
+    import signal
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    while True:
+        sys.stdout.buffer.write(b"P6\n640 360\n255\n" + bytes(640 * 360 * 3))
 w, h = conf["w"], conf["h"]
 vf = argv[argv.index("-vf") + 1] if "-vf" in argv else ""
 rate = 1.0

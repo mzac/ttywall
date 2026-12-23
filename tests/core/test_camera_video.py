@@ -25,8 +25,9 @@ def test_video_allows_ten_pictures_a_second_for_one_camera():
         parse_camera_page(page(video=True, cameras=[{"camera": "cam/a", "interval": 0.05}]))
 
 
-def test_video_needs_exactly_one_camera_and_a_boolean():
-    with pytest.raises(ValueError, match="exactly one"):
-        parse_camera_page(page(video=True, cameras=["cam/a", "cam/b"]))
+def test_video_is_for_at_most_four_cameras_and_a_boolean():
+    assert len(parse_camera_page(page(video=True, interval=0.1, cameras=[f"cam/{i}" for i in range(4)]))[0]) == 4
+    with pytest.raises(ValueError, match="1 to 4 cameras"):
+        parse_camera_page(page(video=True, cameras=[f"cam/{i}" for i in range(5)]))
     with pytest.raises(ValueError, match="true or false"):
         parse_camera_page(page(video="yes"))

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ttywall.core.camentry import parse_entry
+from ttywall.core.pictures import PICTURE_SOURCE
 
 DEFAULT_SECONDS = 120.0
 MAX_SECONDS = 3600.0
@@ -56,6 +57,10 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
     found: list[tuple[str, str, str]] = []                   # (name, source, camera)
     seen: set[tuple[str, str]] = set()
     cams: dict[str, dict[str, str]] = {}                     # one scan of each source's facts
+    pictures = getattr(store, "pictures", None)              # uploaded still pictures are cameras too (#283)
+    if pictures is not None and (stills := pictures.list()):
+        sources.add(PICTURE_SOURCE)
+        cams[PICTURE_SOURCE] = {p.name: p.name for p in stills}
 
     def known_cameras(source: str) -> dict[str, str]:
         if source not in cams:
@@ -66,6 +71,9 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
         if source in sources and (source, camera) not in seen:
             seen.add((source, camera))
             known = known_cameras(source)
+            if source == PICTURE_SOURCE and camera not in known:
+                seen.discard((source, camera))
+                return
             name = label or known.get(camera) or camera.split(".", 1)[-1]
             found.append((name, source, camera))
 
@@ -78,7 +86,7 @@ def choices(config: Any, store: Any, display: str) -> list[Choice]:
                 except ValueError:
                     continue
                 add(e.source, e.camera, e.label)
-    for source in sorted(sources):
+    for source in sorted(sources, key=lambda s: (s == PICTURE_SOURCE, s)):
         for cid, name in sorted(known_cameras(source).items(), key=lambda kv: kv[1].lower()):
             add(source, cid, name)
     counts: dict[str, int] = {}

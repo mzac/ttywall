@@ -16,6 +16,7 @@ from typing import Any
 from ttywall.render.term import UNICODE_GLYPHS, GlyphSet
 
 ATTR_BOLD = 1
+ATTR_PICTURE = 2  # part of a camera thumbnail (render/thumbnail.py): the web text mirror leaves it out
 DEFAULT_FG = 7
 DEFAULT_BG = 0
 SPACE = 32
@@ -280,6 +281,14 @@ class Canvas:
             if ch >= "\x7f" or ch < " ":
                 ch = cell_char(ch) or " "
             self.grid.set(self.x + x, self.y + y, ch, fg, bg, bold)
+
+    def put_picture(self, x: int, y: int, ch: str, fg: int, bg: int) -> None:
+        """One cell of a camera thumbnail."""
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.grid.set(self.x + x, self.y + y, ch, fg, bg)
+            gx, gy = self.x + x, self.y + y
+            if 0 <= gx < self.grid.cols and 0 <= gy < self.grid.rows:
+                self.grid.attrs[gy * self.grid.cols + gx] |= ATTR_PICTURE
 
     def get(self, x: int, y: int) -> Cell:
         if not (0 <= x < self.w and 0 <= y < self.h):

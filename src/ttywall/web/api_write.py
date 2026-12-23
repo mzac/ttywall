@@ -25,6 +25,7 @@ import yaml
 
 from ttywall.core import screensaver as ss
 from ttywall.core import yamlload
+from ttywall.render.cells import ATTR_PICTURE
 from aiohttp import web
 
 from ttywall.config import ConfigError
@@ -1271,10 +1272,15 @@ def _grid_runs(grid) -> list[list[list[Any]]]:
     for y in range(grid.rows):
         a = y * cols
         b = a + cols
+        attrs = grid.attrs[a:b]
         text = "".join(
             [chr(cp) if cp >= 32 and cp != 0x7F and not 0x80 <= cp < 0xA0 else " " for cp in grid.cp[a:b]]
         )
         fg, bg, at = grid.fg[a:b], grid.bg[a:b], grid.attrs[a:b]
+        if any(c & ATTR_PICTURE for c in attrs):     # a camera thumbnail: the web never shows a picture (#283)
+            text = "".join(" " if c & ATTR_PICTURE else ch for ch, c in zip(text, attrs))
+            fg = bytes(7 if c & ATTR_PICTURE else v for v, c in zip(fg, attrs))
+            bg = bytes(0 if c & ATTR_PICTURE else v for v, c in zip(bg, attrs))
         runs: list[list[Any]] = []
         start = 0
         for x in range(1, cols + 1):

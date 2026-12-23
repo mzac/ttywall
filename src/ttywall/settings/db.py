@@ -125,6 +125,10 @@ MIGRATIONS.append(("ALTER TABLE viewer_keys ADD COLUMN keyboard TEXT NOT NULL DE
 MIGRATIONS.append(("CREATE TABLE webhooks (id TEXT PRIMARY KEY, json TEXT NOT NULL, origin TEXT NOT NULL "
                    "CHECK (origin IN ('file','ui')), enabled INTEGER NOT NULL DEFAULT 1, "
                    "position INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL)",))
+# #283: uploaded still pictures (core/pictures.py): part of the database, so a backup holds them. ``data``
+# is the last column: SQLite walks every page of a blob to reach a column behind it, and the list never needs the blob
+MIGRATIONS.append(("CREATE TABLE pictures (name TEXT PRIMARY KEY, width INTEGER NOT NULL, height INTEGER NOT NULL, "
+                   "updated REAL NOT NULL, data BLOB NOT NULL)",))
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

@@ -2797,6 +2797,14 @@
     function camForm() {
       if (!camUi) camUi = window.TTYCamPage.create({
         root: $('pe-camform'), stage: $('pe-stage'), el: el, visible: visible, api: api,
+        confirm: function (title, message, fn) { return ask(title, message, 'Delete', fn); },
+        upload: function (path, form) {       // multipart: uploaded pictures (#283)
+          return fetch('api/v1/' + path, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf }, body: form })
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) {
+              if (!r.ok) throw new Error((d.error && d.error.message) || ('HTTP ' + r.status));
+              return d;
+            }); });
+        },
         displays: function () { return layout.displays || []; },
         onChange: schedulePreview,
         say: function (t) { var s = $('pe-camstatus'); s.hidden = false; s.textContent = visible(t); if (camSay) clearTimeout(camSay); camSay = setTimeout(function () { s.textContent = ''; }, 8000); },

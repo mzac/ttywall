@@ -81,20 +81,36 @@ def _clean(text: str, secrets: list[str]) -> str:
     return redact(text, secrets).strip()
 
 
-async def _stop(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is None:
-        try:
-            proc.terminate()
-        except ProcessLookupError:
+async def _drain(stream: asyncio.StreamReader) -> None:
+    try:
+        while await stream.read(1 << 20):
             pass
-        try:
-            await asyncio.wait_for(proc.wait(), 2.0)
-        except asyncio.TimeoutError:
+    except (RuntimeError, ConnectionError):   # another reader is still on the stream
+        pass
+
+
+async def _stop(proc: asyncio.subprocess.Process, errtask: asyncio.Task | None = None) -> None:
+    """Terminate, then kill, and reap. The pipes are read to their end meanwhile: ``wait()`` returns only once they
+    are closed, and a pipe that stopped being read because its buffer is full (pictures nobody takes) never is."""
+    if errtask is not None:
+        await asyncio.gather(errtask, return_exceptions=True)      # one reader per stream
+    drains = [asyncio.ensure_future(_drain(s)) for s in (proc.stdout, proc.stderr) if s is not None]
+    try:
+        if proc.returncode is None:
             try:
-                proc.kill()
+                proc.terminate()
             except ProcessLookupError:
                 pass
-            await proc.wait()
+            try:
+                await asyncio.wait_for(proc.wait(), 2.0)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+    finally:
+        await asyncio.gather(*drains, return_exceptions=True)
 
 
 async def _spawn(a: list[str]) -> asyncio.subprocess.Process:
@@ -169,7 +185,7 @@ async def _run(binary: str, url: str, interval: float, transport: str, grab: boo
         # ffmpeg is ALWAYS stopped and reaped, even when a second cancellation lands during this cleanup: the stop
         # runs shielded (terminate, 2 s, kill, wait) and finishes on its own if this task is cancelled meanwhile
         errtask.cancel()
-        stop = asyncio.ensure_future(_stop(proc))
+        stop = asyncio.ensure_future(_stop(proc, errtask))
         try:
             await it.aclose()
         finally:

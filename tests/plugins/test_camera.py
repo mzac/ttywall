@@ -395,3 +395,15 @@ async def test_ffmpeg_is_reaped_when_cancelled_twice(fake_ffmpeg):
         await asyncio.sleep(0.05)
     assert not alive(call["pid"])
     await h.sessions.close()
+
+
+async def test_ffmpeg_stop_with_unread_pictures(fake_ffmpeg):
+    """A stream stopped while its pipe is full (nobody takes the pictures) is closed, not waited for for ever."""
+    fake_ffmpeg.conf(mode="flood")
+    h = harness({"cameras": ["Rack = rtsp://cam2.example.net/s"]}, {})
+    gen = h.plugin.frames(h.ctx, "Rack", interval=1.0)
+    await gen.__anext__()
+    await asyncio.sleep(0.5)               # the reader's buffer is full and the pipe paused
+    await asyncio.wait_for(gen.aclose(), 10.0)
+    assert not alive(fake_ffmpeg.log()[0]["pid"])
+    await h.sessions.close()

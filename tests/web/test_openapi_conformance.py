@@ -291,6 +291,21 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
         await hit("GET", "/system/info")
         await hit("GET", "/system/log")
         await hit("GET", "/cameras")
+        from ttywall.core.pictures import PictureStore
+        from PIL import Image
+        import io as _io
+
+        import aiohttp as _aiohttp
+
+        e.store.pictures = PictureStore(e.settings.db)
+        buf = _io.BytesIO()
+        Image.new("RGB", (8, 8)).save(buf, "PNG")
+        up = _aiohttp.FormData()
+        up.add_field("name", "Plan")
+        up.add_field("file", buf.getvalue(), filename="plan.png")
+        await hit("POST", "/pictures", data=up, want=201)
+        await hit("GET", "/pictures")
+        await hit("DELETE", "/pictures/{name}", "/pictures/Plan")
         await hit("GET", "/facts")
         await hit("GET", "/schedules/status")
         from ttywall.plugins.syslog import SyslogPlugin

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -198,9 +199,10 @@ class CameraPlugin(Plugin):
                 yield data
             return
         mode = cam.mode if interval < 30 else "grab"
-        async for pic in _ffmpeg.pictures(self._rtsp_url(ctx, cam), interval=interval, transport=cam.transport,
-                                          mode=mode, secrets=lambda: self._secret_list(ctx)):
-            yield pic
+        async with aclosing(_ffmpeg.pictures(self._rtsp_url(ctx, cam), interval=interval, transport=cam.transport,
+                                             mode=mode, secrets=lambda: self._secret_list(ctx))) as it:
+            async for pic in it:      # closed with this generator: ffmpeg does not wait for the garbage collector
+                yield pic
 
     async def _one(self, ctx: Context, cam: Cam) -> bytes:
         if cam.kind == "snapshot":

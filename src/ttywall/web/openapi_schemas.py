@@ -328,6 +328,11 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
         "source camera label kind state", source=STR, camera=STR, label=STR, kind=STR,
         state=obj(ok=nullable(BOOL), last_picture_at=nullable(NUM), width=nullable(INT), height=nullable(INT),
                   error=STR))), now=NUM)),
+    "GET /pictures": (200, obj("pictures max", pictures=arr(obj("name width height size updated camera", name=STR,
+        width=INT, height=INT, size=INT, updated=TS, camera=STR)), max=INT)),
+    "POST /pictures": (201, obj("name width height size updated camera", name=STR, width=INT, height=INT, size=INT,
+                                updated=TS, camera=STR)),
+    "DELETE /pictures/{name}": (200, obj("deleted", deleted=STR)),
     "GET /facts": (200, obj("sources", sources=arr(obj("source type facts", source=STR, type=STR, facts=arr(
         obj("key value", key=STR, value=STR)))))),
     "GET /timers": (200, obj("timers now time sources events", timers=arr(ref("Timer")), now=NUM, time=NUM,
@@ -379,7 +384,7 @@ ALSO_CREATED: frozenset[str] = frozenset({"PUT /webhooks/{id}", "PUT /pages/{id}
                                           "PUT /themes/{id}"})
 
 # Routes that also answer 200 (the listed status is the usual one).
-ALSO_OK: frozenset[str] = frozenset({"POST /system/restore"})  # 200 for a dry run, 202 when staged
+ALSO_OK: frozenset[str] = frozenset({"POST /system/restore", "POST /pictures"})  # 200: a dry run; a replaced picture
 
 # Answers that are not JSON: key -> (status, content type, description). ``GET /display/ws`` upgrades to a WebSocket.
 NON_JSON: dict[str, tuple[int, str | None, str]] = {
@@ -486,5 +491,6 @@ REQUESTS: dict[str, Schema] = {
     "PUT /webhooks/{id}/signing-secret": obj(value=STR, generate=BOOL),
 }
 # Bodies that are multipart uploads: key -> what the form carries.
-MULTIPART: dict[str, str] = {"POST /system/restore": "multipart/form-data: `file` (the archive), `password`, "
+MULTIPART: dict[str, str] = {"POST /pictures": "multipart/form-data: `file` (a JPEG or PNG picture), `name`",
+                             "POST /system/restore": "multipart/form-data: `file` (the archive), `password`, "
                                                     "`passphrase`, `dry_run`"}
