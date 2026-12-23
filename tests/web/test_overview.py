@@ -7,7 +7,7 @@ import asyncio
 import json
 import re
 
-from ttywall.web import api_status
+from ttywall.web import api_status, pages
 
 
 async def page(env) -> str:
@@ -54,6 +54,25 @@ async def test_missing_source_and_links_in_warnings(env):
     html = await page(env)
     assert "points at a missing source" in html and 'href="displays?page=lost&amp;box=1#pages"' in html
     assert 'class="syswarn"' in html
+
+
+def test_secret_that_needs_reentry_links_to_its_form():
+    for (kind, owner, name), href in {
+            ("plugins", "a b", "token"): "sources#edit=a%20b", ("settings", "mqtt", "password"): "settings#mqtt",
+            ("settings", "general", "oidc_client_secret"): "settings#sign-in",
+            ("settings", "general", "metrics_token"): "settings#tokens",
+            ("webhooks", "door", "secret"): "settings#webhooks", ("pages", "main", "wifi"): "displays?page=main#pages"}.items():
+        assert [h for _, h in pages._secret_link(kind, owner, name)] == [href]
+    assert pages._secret_link("other", "x", "y") == []
+
+
+async def test_all_displays_disabled(env):
+    for did in ("desk-1", "wall.2"):
+        if env.ctx.displays.get(did) is None:
+            env.ctx.displays.create(did)
+        env.ctx.displays.set_enabled(did, False)
+    html = await page(env)
+    assert "no enabled displays" in html and html.count(">disabled</span>") == 2
 
 
 async def test_state_document(env):

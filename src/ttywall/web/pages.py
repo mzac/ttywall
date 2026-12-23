@@ -210,7 +210,7 @@ def warning_items(ctx) -> list[dict[str, Any]]:
     for s in ctx.settings.secret_info():
         if s["needs_reentry"]:
             add(f"A stored secret ({s['kind']}/{s['owner']}/{s['name']}) cannot be decrypted and needs re-entry.",
-                *_secret_link(s["kind"], s["owner"]))
+                *_secret_link(s["kind"], s["owner"], s["name"]))
     if ctx.data_dir:
         from ttywall.settings import backup
 
@@ -251,13 +251,18 @@ def warning_items(ctx) -> list[dict[str, Any]]:
 MISSING_LINKS = 5
 
 
-def _secret_link(kind: str, owner: str) -> list[tuple[str, str]]:
+def _secret_link(kind: str, owner: str, name: str) -> list[tuple[str, str]]:
     if kind == "plugins":
         return [("Edit the source", f"sources#edit={quote(owner, safe='')}")]
     if kind == "settings" and owner == "mqtt":
         return [("Settings > MQTT", "settings#mqtt")]
     if kind == "settings" and owner == "general":
-        return [("Settings > Sign-in", "settings#sign-in")]
+        return [("Settings > API tokens", "settings#tokens")] if name == "metrics_token" else \
+            [("Settings > Sign-in", "settings#sign-in")]
+    if kind == "pages":
+        from ttywall.settings.refs import page_link
+
+        return [("Edit the page", page_link(owner))]
     if kind == "webhooks":
         return [("Settings > Webhooks", "settings#webhooks")]
     return []

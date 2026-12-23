@@ -27,7 +27,7 @@
   </{{ 'a' if admin else 'div' }}>
   <{{ 'a href="displays"'|safe if admin else 'div' }} class="tile" id="tile-displays">
     <b class="big" id="t-displays">{% if shown %}{{ connected }}<span class="{{ 'sev-warn' if connected < shown|length else '' }}"> / {{ shown|length }}</span>{% else %}<span class="dim">0</span>{% endif %}</b>
-    <span class="note" id="t-dispnote">{{ "displays connected" if shown else "no displays yet" }}</span>
+    <span class="note" id="t-dispnote">{{ "displays connected" if shown else ("no enabled displays" if state.displays else "no displays yet") }}</span>
   </{{ 'a' if admin else 'div' }}>
   <{{ 'a href="settings#mqtt"'|safe if admin else 'div' }} class="tile" id="tile-mqtt">
     <b class="big {{ 'st-fresh' if state.mqtt == 'connected' else ('st-failed' if state.mqtt == 'disconnected' else 'dim') }}" id="t-mqtt">{{ state.mqtt }}</b>

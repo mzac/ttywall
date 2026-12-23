@@ -333,7 +333,7 @@
     var shown = state.displays.filter(function (d) { return d.enabled; });
     var up = shown.filter(function (d) { return d.connected; }).length;
     setParts($('t-displays'), shown.length ? [part('', up), part(up < shown.length ? 'sev-warn' : '', '/ ' + shown.length)] : [part('dim', 0)]);
-    setText($('t-dispnote'), shown.length ? 'displays connected' : 'no displays yet');
+    setText($('t-dispnote'), shown.length ? 'displays connected' : state.displays.length ? 'no enabled displays' : 'no displays yet');
 
     var mq = $('t-mqtt');
     setText(mq, state.mqtt);
