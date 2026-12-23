@@ -131,7 +131,7 @@ class ChatPlugin(Plugin):
     """Subclasses set the metadata and implement ``channel_info`` and ``history`` (GET requests only)."""
 
     api = 1
-    category = "ticketing"
+    category = "chat"
     default_interval = 60.0
     channel_id = CHANNEL_ID  # what a configured channel id must look like
 

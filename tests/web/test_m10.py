@@ -827,7 +827,7 @@ async def test_source_types_carry_picker_metadata(env):
         assert t["summary"] and len(t["summary"]) <= 100, t["type"]
         assert isinstance(t["keywords"], list) and t["external"] is False
     by = {t["type"]: t for t in types}
-    assert by["nut"]["category"] == "servers" and "ups" in by["nut"]["keywords"]
+    assert by["nut"]["category"] == "energy" and by["nut"]["category_heading"] == "Home and world" and "ups" in by["nut"]["keywords"]
     page = await (await env.client.get("/sources")).text()
     assert 'id="plugin-types"' in page and 'id="plugin-refused"' in page and 'id="new-type"' not in page
 
@@ -845,7 +845,7 @@ def test_plugin_types_mark_external_and_unknown_category(tmp_path):
     reg = load_registry([str(tmp_path)])
     by = {t["type"]: t for t in plugin_type_docs(SimpleNamespace(plugin_registry=reg))}
     assert by["myext"]["external"] is True and by["myext"]["category"] == "generic"
-    assert by["myext"]["category_label"] == "Generic" and by["myext"]["summary"] == ""
+    assert by["myext"]["category_label"] == "Generic and scripts" and by["myext"]["summary"] == ""
     assert by["nut"]["external"] is False
 
 

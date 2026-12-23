@@ -71,7 +71,7 @@ class CloudflarePlugin(Plugin):
     api = 1
     name = "cloudflare"
     title = "Cloudflare"
-    category = "monitoring"
+    category = "cloud"
     summary = "Zones, edge certificates, tunnels, DNS records and traffic from Cloudflare."
     keywords = ('cdn', 'dns', 'tunnel', 'cloudflared', 'zone')
     default_interval = 120.0

@@ -25,7 +25,7 @@ class ZfsPlugin(Plugin):
     api = 1
     name = "zfs"
     title = "ZFS"
-    category = "servers"
+    category = "storage"
     summary = "ZFS pool health and capacity from zfs_exporter or node_exporter."
     keywords = ('zpool', 'storage', 'pool', 'truenas', 'openzfs', 'degraded', 'scrub')
     default_interval = 120.0

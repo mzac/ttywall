@@ -80,7 +80,7 @@ class ProtectPlugin(Plugin):
     api = 1
     name = "protect"
     title = "UniFi Protect cameras"
-    category = "media"
+    category = "cameras"
     summary = "UniFi Protect: cameras (pictures), sensors, lights and NVR status."
     keywords = ('ubiquiti', 'cctv', 'nvr', 'video')
     default_interval = 30.0

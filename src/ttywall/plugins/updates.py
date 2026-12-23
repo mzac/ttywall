@@ -195,7 +195,7 @@ class UpdatesPlugin(Plugin):
     api = 1
     name = "updates"
     title = "Updates"
-    category = "servers"
+    category = "security"
     summary = "Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases)."
     keywords = ("update", "upgrade", "docker", "container", "image", "wud", "release", "github", "gitlab", "version", "diun")
     default_interval = 3600.0

@@ -55,7 +55,7 @@ class PbsPlugin(Plugin):
     api = 1
     name = "pbs"
     title = "Proxmox Backup Server"
-    category = "servers"
+    category = "storage"
     summary = "Datastore usage, backup age per group and failed jobs from Proxmox Backup Server."
     keywords = ("backup", "proxmox", "datastore", "verify", "garbage collection", "prune")
     default_interval = 600.0

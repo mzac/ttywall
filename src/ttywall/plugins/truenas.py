@@ -56,7 +56,7 @@ class TruenasPlugin(Plugin):
     api = 1
     name = "truenas"
     title = "TrueNAS"
-    category = "servers"
+    category = "storage"
     summary = "Alerts, pool health and usage, disk errors and replication/snapshot tasks from TrueNAS."
     keywords = ("nas", "zfs", "pool", "scrub", "alerts", "replication", "snapshot", "truenas scale", "truenas core")
     default_interval = 60.0

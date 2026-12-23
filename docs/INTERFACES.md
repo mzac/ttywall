@@ -536,7 +536,13 @@ class Context:
 at most 100 characters) and `Plugin.keywords` (tuple of search words). `GET /api/v1/plugin-types` and the Sources
 page carry, per type, `category`, `category_label`, `summary`, `keywords` and `external` (true for a plugin that is
 not built in). Refused types are listed in `refused` (type -> reason). `scripts/plugin-check` fails a missing or
-unknown category and a missing or over-long summary. The picker is `web/static/sourcepicker.js`; "recently used"
+unknown category and a missing or over-long summary.
+
+Groups (#795, plugin API 1.14): `CATEGORIES` is ordered as the menu; `plugins.base.CATEGORY_HEADINGS` (internal) puts
+each key under one heading. `GET /api/v1/plugin-types` adds `category_heading` and `category_order` (position in
+`CATEGORIES`); the picker, the category filter of the sources table and the index in `docs/plugins.md` use the same
+groups. Every built-in type names a category and no group but `builtin` holds more than 14
+(`tests/plugins/test_categories.py`). The picker is `web/static/sourcepicker.js`; "recently used"
 types are kept in the browser (`localStorage`, key `ttywall.recentSources`).
 
 ### 11.1b Required programs (plugin API 1.6)

@@ -129,7 +129,7 @@ class WeatherPlugin(Plugin):
     api = 1
     name = "weather"
     title = "Weather (Open-Meteo)"
-    category = "generic"
+    category = "weather"
     summary = "Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts."
     keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws", "meteoalarm",
                 "environment canada", "alerts")

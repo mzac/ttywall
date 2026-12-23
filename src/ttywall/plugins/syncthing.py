@@ -55,7 +55,7 @@ class SyncthingPlugin(Plugin):
     api = 1
     name = "syncthing"
     title = "Syncthing"
-    category = "servers"
+    category = "storage"
     summary = "Folders out of sync and devices not seen from Syncthing."
     keywords = ('sync', 'folders', 'devices', 'files')
     default_interval = 60.0

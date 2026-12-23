@@ -57,7 +57,7 @@ class MetNoPlugin(Plugin):
     api = 1
     name = "metno"
     title = "Weather (MET Norway)"
-    category = "generic"
+    category = "weather"
     summary = "Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key."
     keywords = ("forecast", "temperature", "rain", "wind", "met.no", "yr", "norway")
     provides = ("weather",)

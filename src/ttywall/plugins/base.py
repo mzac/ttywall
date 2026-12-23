@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 13)
+API_VERSION: tuple[int, int] = (1, 14)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -541,11 +541,29 @@ class Context:
 
 
 CATEGORIES: dict[str, str] = {
-    "monitoring": "Monitoring", "network": "Network", "dns": "DNS", "containers": "Containers",
-    "servers": "Servers", "home": "Home", "ticketing": "Ticketing", "media": "Media", "cloud": "Cloud",
-    "generic": "Generic", "builtin": "Built-in",
+    # IT
+    "monitoring": "Monitoring and metrics", "servers": "Servers and virtual machines", "storage": "Storage and backup",
+    "containers": "Containers and Kubernetes", "network": "Network", "dns": "DNS and domains",
+    "security": "Security and updates", "cloud": "Cloud and status pages",
+    # Work
+    "ticketing": "Tickets and on-call", "code": "Code and builds", "chat": "Chat", "time": "Calendar and time",
+    # Home and world
+    "home": "Smart home and sensors", "energy": "Energy and power", "cameras": "Cameras", "media": "Media",
+    "weather": "Weather and nature", "transport": "Transport", "space": "Space and radio",
+    # Build your own
+    "generic": "Generic and scripts", "builtin": "Built in",
 }
-"""Closed list of plugin categories (plugin API 1.5): key -> label shown in the source picker."""
+"""Closed list of plugin categories (plugin API 1.5, more keys in 1.14), in menu order: key -> label of the group
+in the source picker."""
+
+CATEGORY_HEADINGS: dict[str, tuple[str, ...]] = {
+    "IT": ("monitoring", "servers", "storage", "containers", "network", "dns", "security", "cloud"),
+    "Work": ("ticketing", "code", "chat", "time"),
+    "Home and world": ("home", "energy", "cameras", "media", "weather", "transport", "space"),
+    "Build your own": ("generic", "builtin"),
+}
+"""The small headings over the groups (web interface and docs; not part of the plugin API). Every key of
+``CATEGORIES`` stands under exactly one."""
 
 
 class Plugin:

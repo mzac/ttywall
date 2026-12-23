@@ -50,7 +50,7 @@ class NextcloudPlugin(Plugin):
     api = 1
     name = "nextcloud"
     title = "Nextcloud"
-    category = "servers"
+    category = "storage"
     summary = "Free storage, active users, updates and load from the Nextcloud serverinfo app."
     keywords = ('cloud', 'files', 'storage', 'users', 'serverinfo')
     default_interval = 300.0

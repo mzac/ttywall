@@ -124,7 +124,7 @@ class GitLabPlugin(Plugin):
     api = 1
     name = "gitlab"
     title = "GitLab"
-    category = "ticketing"
+    category = "code"
     summary = "Open issues, incidents, merge requests and pipelines from GitLab (gitlab.com or self-managed)."
     keywords = ("issues", "incidents", "merge requests", "ci", "pipelines", "tickets")
     default_interval = 60.0

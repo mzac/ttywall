@@ -161,7 +161,7 @@ COMPONENTS.update({
     "Choice": obj("value label", value=STR, label=STR, detail=STR, group=STR,
                   facets={"type": "object", "additionalProperties": arr(STR)}),
     "PluginType": obj("type title category", type=STR, title=STR, api=nullable(INT), category=STR, category_label=STR,
-                      summary=STR, keywords=arr(STR),
+                      category_heading=STR, category_order=INT, summary=STR, keywords=arr(STR),
                       requires=arr(obj("name present", name=STR, present=BOOL,
                                        when=nullable(obj("field pattern", field=STR, pattern=STR)))),
                       external=BOOL, config_schema=_Y, secrets={"type": "object", "additionalProperties": STR},

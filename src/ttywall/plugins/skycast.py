@@ -117,7 +117,7 @@ class SkycastPlugin(Plugin):
     api = 1
     name = "skycast"
     title = "Sky forecast (astronomy)"
-    category = "generic"
+    category = "space"
     summary = "Cloud layers, wind, dew margin, optional seeing and transparency for the coming nights."
     keywords = ("astronomy", "observing", "telescope", "seeing", "transparency", "cloud", "dew", "stargazing",
                 "open-meteo", "7timer", "geomet")

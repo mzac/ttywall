@@ -82,7 +82,7 @@ class SolarEdgePlugin(Plugin):
     api = 1
     name = "solaredge"
     title = "SolarEdge inverter (Modbus TCP)"
-    category = "home"
+    category = "energy"
     summary = "Solar and grid power from a SolarEdge inverter over local Modbus TCP, read-only."
     keywords = ("solar", "pv", "inverter", "sunspec", "grid", "setapp", "modbus meter")
     default_interval = 10.0

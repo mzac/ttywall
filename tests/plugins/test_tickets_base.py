@@ -109,7 +109,7 @@ def test_priority_map():
 
 @pytest.mark.parametrize("cls", [GitHubPlugin, GitLabPlugin, GiteaPlugin, JiraPlugin, PagerDutyPlugin])
 def test_adapter_contract(cls):
-    assert cls.category == "ticketing" and cls.secrets
+    assert cls.category in ("ticketing", "code") and cls.secrets
     props = cls.config_schema["properties"]
     assert "queues" in props or cls is PagerDutyPlugin
     if "show" in props:

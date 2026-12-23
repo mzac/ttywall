@@ -20,7 +20,7 @@ class ShellyEmPlugin(Plugin):
     api = 1
     name = "shelly_em"
     title = "Shelly energy meter"
-    category = "home"
+    category = "energy"
     summary = "Grid or solar power from a Shelly EM / 3EM / Pro EM over the local API."
     keywords = ("shelly", "meter", "em", "3em", "power", "grid", "solar", "electricity")
     default_interval = 5.0

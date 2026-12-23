@@ -30,7 +30,7 @@ def base(tmp_path_factory):
 @pytest.fixture(scope="module")
 def base_cats(tmp_path_factory):
     # #254: two more sources of a second category (network)
-    yield from _server(tmp_path_factory, [{"id": "ntp-a", "type": "ntp", "targets": ["192.0.2.1"]}, {"id": "ntp-b", "type": "ntp", "targets": ["192.0.2.2"]}])
+    yield from _server(tmp_path_factory, [{"id": "net-a", "type": "ping", "targets": ["192.0.2.1"]}, {"id": "net-b", "type": "ping", "targets": ["192.0.2.2"]}])
 
 
 def _server(tmp_path_factory, extra):
@@ -269,26 +269,26 @@ def test_sources_category_chips(base_cats, size, request):
             ctx, pg = login(br, base_cats, size)
             pg.goto(base_cats + "sources")
             chips = pg.eval_on_selector_all("#src-cats [data-catchip]", "e => e.map(x => x.dataset.catchip)")
-            assert chips == ["all", "builtin", "network"]
+            assert chips == ["all", "network", "time", "builtin"]  # #795: menu order, not by label
             assert pg.get_attribute("[data-catchip=all]", "aria-pressed") == "true"
-            assert pg.eval_on_selector_all("#sources-body tr[data-id]:not([hidden]) td:nth-child(3)", "e => new Set(e.map(x => x.textContent)).size") == 2
+            assert pg.eval_on_selector_all("#sources-body tr[data-id]:not([hidden]) td:nth-child(3)", "e => new Set(e.map(x => x.textContent)).size") == 3
             pg.click("[data-catchip=network]")
-            assert order(pg) == ["ntp-a", "ntp-b"] and "cat=network" in pg.evaluate("location.hash")
+            assert order(pg) == ["net-a", "net-b"] and "cat=network" in pg.evaluate("location.hash")
             assert "(2)" in pg.inner_text("[data-catchip=network]")
             shot(pg, f"sources-category-{tag}")
             pg.reload()   # remembered
-            assert pg.get_attribute("[data-catchip=network]", "aria-pressed") == "true" and order(pg) == ["ntp-a", "ntp-b"]
-            pg.fill("#src-filter", "ntp-b")
-            assert order(pg) == ["ntp-b"]
+            assert pg.get_attribute("[data-catchip=network]", "aria-pressed") == "true" and order(pg) == ["net-a", "net-b"]
+            pg.fill("#src-filter", "net-b")
+            assert order(pg) == ["net-b"]
             pg.fill("#src-filter", "")
             pg.click("[data-catchip=all]")
             assert len(order(pg)) == len(NAMES) + 2
             # the Category column sorts (by label, then by name)
             sort_click(pg, "category")
             assert pg.get_attribute("th[data-sort=category]", "aria-sort") == "ascending"
-            assert order(pg)[:2] == ["alpha", "bravo"] and order(pg)[-2:] == ["ntp-a", "ntp-b"]
+            assert order(pg)[:2] == ["alpha", "bravo"] and order(pg)[-2:] == ["net-a", "net-b"]
             sort_click(pg, "category")
-            assert order(pg)[:2] == ["ntp-a", "ntp-b"]
+            assert order(pg)[:2] == ["net-a", "net-b"]
             assert pg.errors == []
             ctx.close()
         finally:

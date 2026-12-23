@@ -300,7 +300,8 @@ def gen_names() -> str:
     for n in sorted(api.__all__):
         o = getattr(api, n)
         if not (inspect.isclass(o) or callable(o)):
-            rows.append(f"| `{n}` | constant | `{o!r}`: (major, minor) of the contract |")
+            what = "(major, minor) of the contract" if n == "API_VERSION" else "the source type groups: key to label"
+            rows.append(f"| `{n}` | constant | `{o!r}`: {what} |")
             continue
         doc = inspect.getdoc(o) or ""
         text = NAME_NOTES.get(n) or ("" if doc.startswith(f"{n}(") else _first_sentence(doc))
@@ -414,11 +415,14 @@ def gen_options(cls: Any) -> str:
 
 def gen_index() -> str:
     """The built-in source types grouped by category (plugin API 1.5), as the "Add a source" picker groups them."""
-    from ttywall.plugins.base import BUILTIN_PLUGINS, CATEGORIES, load_registry
+    from ttywall.plugins.base import BUILTIN_PLUGINS, CATEGORIES, CATEGORY_HEADINGS, load_registry
 
     reg = load_registry()
     out = []
-    for key, label in CATEGORIES.items():
+    for heading, key in ((h, k) for h, keys in CATEGORY_HEADINGS.items() for k in keys):
+        label = CATEGORIES[key]
+        if f"### {heading}" not in out:
+            out += [f"### {heading}", ""]
         rows = []
         for n in sorted(reg.names()):
             cls = reg.get(n)
