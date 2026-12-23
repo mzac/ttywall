@@ -3479,6 +3479,7 @@
         Array.prototype.forEach.call(document.querySelectorAll('.assign-ss-pl'), function (c) { c.checked = !!(sv.playlist && sv.playlist.indexOf(c.value) >= 0); });
         $('assign-ss-preview').dataset.id = info.id;
         $('assign-ss-pic').hidden = true; $('assign-ss-pic').textContent = '';
+        $('assign-ss-img').hidden = $('assign-ss-imgnote').hidden = true;
         delete $('assign-ss-pstyle').dataset.touched;
         if (sv.style && sv.style !== 'off' && sv.style !== 'random') keepSaver($('assign-ss-pstyle'), sv.style);
         var ssn = (info.effective && info.effective.screensaver) || null;
@@ -3562,8 +3563,8 @@
     });
     var ssPixelNote = function () {     // which styles a graphics display draws in pixels (#793)
       var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow',
-        'life', 'pipes', 'maze', 'aquarium', 'flyby', 'boids', 'polylines', 'ant', 'sort'];
-      $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws all built-in styles in pixels except fire and plasma; those and savers of your own stay text.' :
+        'life', 'pipes', 'maze', 'aquarium', 'flyby', 'boids', 'polylines', 'ant', 'sort', 'fire', 'plasma'];
+      $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws all built-in styles in pixels; savers of your own stay text.' :
         px.indexOf(st) >= 0 ? 'A display in graphics mode draws this one in pixels (frame rate and bandwidth cap apply to text only).' : 'This one is always drawn as text.';
     };
     $('assign-ss-style').addEventListener('change', ssPixelNote);
@@ -3602,8 +3603,16 @@
     $('assign-ss-preview').addEventListener('click', function () {
       var id = this.dataset.id, pic = $('assign-ss-pic'), st = $('assign-ss-style').value, ps = $('assign-ss-pstyle');
       if (st !== 'off' && st !== 'random' && !ps.dataset.touched) keepSaver(ps, st);  // follow the style until one is picked here
-      var body = { style: ps.value, theme: $('assign-theme').value || null, display: id, options: ssOptOf(ps.value) };
-      function draw(d) { pic.hidden = false; drawRuns(pic, d.lines, d.palette); }
+      var body = { style: ps.value, theme: $('assign-theme').value || null, display: id, options: ssOptOf(ps.value),
+        mode: $('assign-mode').value };
+      function draw(d) {   // a display in graphics mode draws most savers itself: show that picture, not the text (#89)
+        var img = $('assign-ss-img'), note = $('assign-ss-imgnote'), px = d.pixel;
+        pic.hidden = !!px; img.hidden = note.hidden = !px;
+        if (!px) { img.removeAttribute('src'); drawRuns(pic, d.lines, d.palette); return; }
+        img.src = px.src;
+        note.textContent = 'A still of what the display draws in graphics mode.' +
+          (px.exact ? '' : ' Shown in the default colours: the display uses those of its theme.');
+      }
       api('POST', 'screensaver/preview', body).then(draw, function () {  // a display that has not reported a size: a usual one
         body.display = undefined; body.cols = 120; body.rows = 33;
         api('POST', 'screensaver/preview', body).then(draw, err);

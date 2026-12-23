@@ -2683,7 +2683,7 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
 # framebuffer. All drawing is filled rectangles and prepared bitmaps written straight into the mapping: what moved is
 # erased, nothing else is touched. Time, not frames, drives the movement.
 SAVER_STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
-                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort")
+                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma")
 SAVER_SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 SAVER_MAX_FPS = 60
 SAVER_MAX_OPEN = 100000
@@ -2848,6 +2848,43 @@ class SaverCanvas:
         n = (h if self.rot in (1, 3) else w) * B
         return w, h, [bytes(px[i:i + n]) for i in range(0, len(px), n)]
 
+    def picture(self, rows: list[bytes], s: int, y: int, h: int, tables: list[bytes],
+                old: "list[bytes] | None" = None) -> list[bytes]:
+        """A picture of low resolution (rows of colour numbers), ``s`` times as large, over the screen's width from row
+        ``y`` down ``h`` rows; ``tables``: colour number -> each byte of a pixel. Rows as in ``old``, the result of the
+        call before, are not written again."""
+        low = len(rows[0])
+        if self.rot == 1:
+            bits = b"".join(rows)
+            turned = [bits[i::low][::-1] for i in range(low)]
+        elif self.rot == 2:
+            turned = [r[::-1] for r in reversed(rows)]
+        elif self.rot == 3:
+            bits = b"".join(rows)
+            turned = [bits[low - 1 - i::low] for i in range(low)]
+        else:
+            turned = rows
+        fx, fy, fw, fh = self._turn(0, y, self.w, h) if self.rot else (0, y, self.w, h)
+        cut_x = len(turned[0]) * s - fw if self.rot in (1, 2) else 0      # what does not fit is cut off the far edge
+        cut_y = len(turned) * s - fh if self.rot in (2, 3) else 0
+        fb, B = self.fb, self.fb.Bpp
+        mm, stride, n = fb.mm, fb.stride, fw * B
+        wide, px = bytearray(len(turned[0]) * s), bytearray(n)
+        for j, row in enumerate(turned):
+            if old is not None and old[j] == row:
+                continue
+            for k in range(s):
+                wide[k::s] = row
+            line = wide[cut_x:cut_x + fw]
+            for k in range(B):
+                px[k::B] = line.translate(tables[k])
+            a, b = max(0, j * s - cut_y), min(fh, (j + 1) * s - cut_y)
+            base = (fy + a + fb.yoff) * stride + (fx + fb.xoff) * B
+            for _ in range(b - a):
+                mm[base:base + n] = px
+                base += stride
+        return turned
+
     def put(self, block: tuple[int, int, list[bytes]], x: int, y: int) -> None:
         """A prepared bitmap at (x, y); one that does not fit is not drawn."""
         w, h, rows = block
@@ -2985,6 +3022,33 @@ def _solids() -> list[tuple[list, list]]:
     return out
 
 
+def _faces(verts: list, edges: list) -> list[list[int]]:
+    """The faces of a solid of ``_solids``, the corners of each in order: its triangles, or the six sides of the cube."""
+    near = {i: {b if a == i else a for a, b in edges if i in (a, b)} for i in range(len(verts))}
+    tris = [[i, j, k] for i in near for j in near for k in near if i < j < k and j in near[i] and k in near[i] & near[j]]
+    if tris:
+        return tris
+    out = []
+    for axis in range(3):
+        for sign in (-1, 1):
+            u, v = (axis + 1) % 3, (axis + 2) % 3
+            side = [i for i, p in enumerate(verts) if p[axis] * sign > 0]
+            out.append(sorted(side, key=lambda i: math.atan2(verts[i][v], verts[i][u])))
+    return out
+
+
+def _polygon(out: list, pts: list, step: int, pix: bytes) -> None:
+    """A filled convex polygon as rows ``step`` high."""
+    ys = [p[1] for p in pts]
+    for y in range(min(ys), max(ys), step):
+        mid = y + step / 2
+        xs = [ax + (bx - ax) * (mid - ay) / (by - ay)
+              for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]) if (ay <= mid) != (by <= mid)]
+        if xs:
+            a = int(min(xs))
+            out.append((a, y, int(max(xs)) - a + 1, step, pix))
+
+
 class _Composed(PixelSaver):
     """Shapes that overlap or are large: erasing and painting them on the screen shows as flicker, so a frame is put
     together in memory and only the finished lines are copied."""
@@ -3002,7 +3066,7 @@ class _Composed(PixelSaver):
 
 
 class WireframeSaver(_Composed):
-    """A turning solid: slow, long lines."""
+    """A turning solid: slow, long lines. The three solids come as wire frames, then with filled, shaded faces."""
 
     EVERY = 20.0    # seconds a solid stays
     PACE = 3.0      # about 4 s for a turn at normal speed
@@ -3011,7 +3075,11 @@ class WireframeSaver(_Composed):
         self.invalidate()
         self.t = self.rng.random() * 6.0
         self.age, self.n = 0.0, self.rng.randrange(3)
+        self.turns = 0      # solids shown so far
         self.solids = _solids()
+        self.faces = [_faces(*solid) for solid in self.solids]
+        self.fills = [[self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.12 + 0.09 * i)) for i in range(6)]
+                      for c in (14, 10, 13, 11, 12)]
         self.shades = [[self.cv.colour(_mix((0, 0, 0), self.rgb(c), 0.3 + 0.14 * i)) for i in range(6)]
                        for c in (14, 10, 13, 11, 12)]
 
@@ -3019,19 +3087,31 @@ class WireframeSaver(_Composed):
         self.t += dt * self.PACE
         self.age += dt
         if self.age >= self.EVERY:
-            self.age, self.n = 0.0, self.n + 1
+            self.age, self.n, self.turns = 0.0, self.n + 1, self.turns + 1
         verts, edges = self.solids[self.n % 3]
         a, b = self.t * 0.53, self.t * 0.37
         ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
         size = min(self.w, self.h) * 0.40
         cx = self.w / 2 + math.sin(self.t * 0.11) * max(0.0, self.w / 2 - size * 1.4)
-        pts = []
+        pts, turned = [], []
         for x, y, z in verts:
             x, z = x * ca + z * sa, z * ca - x * sa
             y, z = y * cb - z * sb, z * cb + y * sb
             k = size * 3 / (3 + z)
             pts.append((int(cx + x * k), int(self.h / 2 + y * k), z))
+            turned.append((x, y, z))
         out: list = []
+        if (self.turns // 3) % 2:       # filled: only the sides that face us, and their edges
+            seen: set = set()
+            fills = self.fills[self.n % len(self.fills)]
+            for face in self.faces[self.n % 3]:
+                mx, my, mz = (sum(turned[i][a] for i in face) / len(face) for a in range(3))
+                r2 = mx * mx + my * my + mz * mz
+                if r2 + 3 * mz >= 0:    # turned away from the eye at z = -3
+                    continue
+                _polygon(out, [pts[i][:2] for i in face], self.u, fills[min(5, int(-mz / r2 ** 0.5 * 6))])
+                seen.update(frozenset(e) for e in zip(face, face[1:] + face[:1]))
+            edges = [e for e in edges if frozenset(e) in seen]
         shades = self.shades[self.n % len(self.shades)]
         for i, j in sorted(edges, key=lambda e: -(pts[e[0]][2] + pts[e[1]][2])):
             p, q = pts[i], pts[j]
@@ -4087,11 +4167,124 @@ class PolylinesSaver(_Composed):
         return out
 
 
+class _ScaledSaver(PixelSaver):
+    """A full picture that changes everywhere: worked out small, one byte (a colour number) per pixel in operations
+    on whole rows, and scaled up."""
+
+    PERIOD = 1 / 15     # seconds per step at normal speed
+    STOPS: tuple = ()   # (theme colour, brightness) from the lowest colour number to the highest
+    COLOURS = 256
+
+    def start(self) -> None:
+        self.s = max(2, min(self.cv.w, self.cv.h) // 135)   # 8 pixels on a full HD screen
+        self.h = min(self.h, self.cv.h - self.top)
+        self.lw, self.lh = -(-self.w // self.s), max(1, -(-self.h // self.s))
+        self.acc = 0.0
+        stops = [_mix((0, 0, 0), self.rgb(c), k) for c, k in self.STOPS]
+        pix = []
+        for i in range(self.COLOURS):
+            at = i * (len(stops) - 1) / (self.COLOURS - 1)
+            n = min(len(stops) - 2, int(at))
+            pix.append(self.cv.colour(_mix(stops[n], stops[n + 1], at - n)))
+        self.tables = [bytes(p[k] for p in pix).ljust(256, b"\0") for k in range(self.cv.fb.Bpp)]
+        self.setup()
+        self.invalidate()
+
+    def invalidate(self) -> None:
+        self.shown: "list[bytes] | None" = None
+
+    def setup(self) -> None:
+        pass
+
+    def step(self) -> None:
+        pass
+
+    def rows(self) -> list[bytes]:
+        return []
+
+    def draw(self, dt: float) -> None:
+        self.acc += dt
+        steps = int(self.acc / self.PERIOD)
+        self.acc -= steps * self.PERIOD
+        for _ in range(steps):
+            self.step()
+        if (steps or self.shown is None) and self.h > 0:
+            self.shown = self.cv.picture(self.rows(), self.s, self.top, self.h, self.tables, self.shown)
+
+
+class FireSaver(_ScaledSaver):
+    """Heat rising from the floor over the lower part of the screen: black, red, amber, white. A row is the mean of
+    the three pixels under it and the one below those, less a random cooling; the sums are done on a whole row at once,
+    as one large number with a pixel per byte (no byte can carry: heat is at most 63)."""
+
+    STOPS = ((1, 0.0), (1, 0.45), (1, 1.0), (9, 1.0), (3, 1.0), (11, 1.0), (15, 1.0))
+    COLOURS = 64
+
+    def setup(self) -> None:
+        self.fh = max(3, self.lh * 2 // 5)
+        lw = self.lw
+        self.heat = [bytes(lw)] * self.fh
+        self.ones = int.from_bytes(b"\x01" * lw, "little")
+        cool = min(12.0, 62 / self.fh)     # per row on average, so the flames fill the area whatever its height
+        self.noise = bytes(int(b * (2 * cool + 1) / 256) for b in range(256))
+        self.fade = bytes(max(0, v - 128) for v in range(256))
+        self.floor = bytes(63 if b < 150 else 45 if b < 190 else 0 for b in range(256))
+        for _ in range(self.fh):
+            self.step()
+
+    def _random(self) -> bytes:
+        return self.rng.getrandbits(8 * self.lw).to_bytes(self.lw, "little")
+
+    def step(self) -> None:
+        h, lw, num = self.heat, self.lw, int.from_bytes
+        hot = self._random()[:(lw + 3) // 4].translate(self.floor)      # the floor, in clumps of four: tongues
+        wide = bytearray(len(hot) * 4)
+        for k in range(4):
+            wide[k::4] = hot
+        h[-1] = bytes(wide[:lw])
+        for y in range(self.fh - 1):
+            b, below = h[y + 1], h[min(self.fh - 1, y + 2)]
+            total = (num(b[-1:] + b[:-1], "little") + num(b, "little") + num(b[1:] + b[:1], "little")
+                     + num(below, "little"))
+            mean = (total >> 2) & (self.ones * 63)
+            cooled = mean + self.ones * 128 - num(self._random().translate(self.noise), "little")
+            h[y] = cooled.to_bytes(lw, "little").translate(self.fade)
+
+    def rows(self) -> list[bytes]:
+        return [bytes(self.lw)] * (self.lh - self.fh) + self.heat[-self.lh:]
+
+
+class PlasmaSaver(_ScaledSaver):
+    """Three slow sine waves (across, down, diagonal) added up, blue over cyan to magenta. A row is one addition of
+    large numbers, a pixel per byte (each wave is at most 84)."""
+
+    STOPS = ((4, 0.25), (4, 0.6), (4, 1.0), (12, 1.0), (6, 1.0), (14, 1.0), (5, 1.0), (13, 1.0), (5, 0.6))
+
+    def setup(self) -> None:
+        self.wave = bytes(int(42.5 + 42 * math.sin(i * math.pi / 128)) for i in range(256))
+        self.ph = [self.rng.random() * 256 for _ in range(3)]
+        self.t = 0.0
+        self.ones = int.from_bytes(b"\x01" * self.lw, "little")
+        self.k = 1100 / max(120, self.lw)     # the waves are as long as the screen is wide, whatever its pixels
+
+    def step(self) -> None:
+        self.t += 16 * self.PERIOD
+
+    def rows(self) -> list[bytes]:
+        lw, lh, k, t, wave = self.lw, self.lh, self.k, self.t, self.wave
+        a, b, c = self.ph
+        across = int.from_bytes(bytes(wave[int(x * k + a + t) & 255] for x in range(lw)), "little")
+        diagonal = bytes(wave[int(d * k * 0.63 + c + t * 0.5) & 255] for d in range(lw + lh))
+        ones, num = self.ones, int.from_bytes
+        return [(across + num(diagonal[y:y + lw], "little") + ones * wave[int(y * k * 1.05 + b - t * 0.7) & 255])
+                .to_bytes(lw, "little") for y in range(lh)]
+
+
 _SAVERS: dict[str, type] = {"starfield": StarfieldSaver, "wireframe": WireframeSaver, "rain": RainSaver,
                             "bounce": BounceSaver, "clock": ClockSaver, "fireworks": FireworksSaver, "snow": SnowSaver,
                             "life": LifeSaver, "pipes": PipesSaver, "maze": MazeSaver, "aquarium": AquariumSaver,
                             "flyby": FlybySaver, "boids": BoidsSaver, "polylines": PolylinesSaver, "ant": AntSaver,
-                            "sort": SortSaver}
+                            "sort": SortSaver, "fire": FireSaver, "plasma": PlasmaSaver}
 
 
 class LocalSaver:

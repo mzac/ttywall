@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from ttywall import __version__
 
@@ -113,3 +114,13 @@ def server_info() -> dict[str, str] | None:
         return default_pack().info()
     except (ClientFilesMissing, OSError):
         return None
+
+
+def saver_pictures_digest(themes: "Any", client: Path | None = None) -> str:
+    """What the preview pictures of the pixel savers (``web/static/savers``) were drawn from: the saver code of the
+    display client and the palettes of the built-in themes. A test compares it with the one next to the pictures."""
+    text = ((client or client_dir()) / "ttywall-tty").read_text(encoding="utf-8")
+    code = text.split("# ---------------------------------------------------------------- screensavers drawn here", 1)[1]
+    code = code.split("# ---------------------------------------------------------------- the client\n", 1)[0]
+    colours = repr([(t.id, [t.palette[i] for i in t.remap()[:16]]) for t in themes.BUILTIN.values()])
+    return hashlib.sha256((code + colours).encode()).hexdigest()

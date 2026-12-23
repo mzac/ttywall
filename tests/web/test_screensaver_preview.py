@@ -1,8 +1,13 @@
 """#537: the screensaver preview of the web interface (POST /api/v1/screensaver/preview). Synthetic data only."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from ttywall.render import themes
+from ttywall.render.themes import BUILTIN
+from ttywall.web.clientpack import saver_pictures_digest
 from tests.web.test_m11 import call, wenv  # noqa: F401 - the fixture
 
 
@@ -144,3 +149,38 @@ async def test_options_of_an_external_saver_are_checked_kept_and_previewed(wenv)
         assert "hello" in (await text())[1]
     finally:
         extsaver.unregister("x-word")
+
+
+async def test_preview_shows_the_picture_a_graphics_display_draws(wenv, monkeypatch):  # noqa: F811
+    """#89: in graphics mode the display draws the saver itself; the preview answers with a still of that."""
+    e = wenv
+    row, _ = e.ctx.displays.create("wall-p", actor="t")
+    e.ctx.displays.record_seen(row.id, None, hello={"cols": 100, "rows": 30})
+
+    async def pixel(style="fire", **body):
+        st, d = await call(e, "post", "screensaver/preview", {"style": style, "display": row.id, **body})
+        assert st == 200
+        return d["pixel"]
+
+    assert await pixel() is None                                        # a text display
+    assert await pixel(mode="graphics") == {"src": "static/savers/fire-dark16.webp", "exact": True}
+    assert await pixel(mode="graphics", theme="amber") == {"src": "static/savers/fire-amber.webp", "exact": True}
+    custom = {"theme_doc": {"palette": list(BUILTIN["green"].palette)}}
+    assert await pixel(mode="graphics", **custom) == {"src": "static/savers/fire-dark16.webp", "exact": False}
+    st, d = await call(e, "post", "screensaver/preview", {"style": "plasma", "cols": 60, "rows": 12, "mode": "graphics"})
+    assert st == 200 and d["pixel"]["src"] == "static/savers/plasma-dark16.webp"
+
+    # a connected client that lists some styles only
+    monkeypatch.setattr(e.ctx.registry, "client_savers", lambda did: frozenset({"snow"}), raising=False)
+    assert await pixel(mode="graphics") is None
+    assert await pixel("snow", mode="graphics") is not None
+
+
+def test_the_saver_pictures_are_complete_and_drawn_from_this_code():
+    """Stale or missing: run scripts/gfx-screenshots.py --savers-only."""
+    from ttywall.core.screensaver import PIXEL_SAVERS
+
+    folder = Path(__file__).resolve().parents[2] / "src" / "ttywall" / "web" / "static" / "savers"
+    want = {f"{s}-{t}.webp" for s in PIXEL_SAVERS for t in BUILTIN}
+    assert {p.name for p in folder.glob("*.webp")} == want
+    assert (folder / "source.sha256").read_text().strip() == saver_pictures_digest(themes)

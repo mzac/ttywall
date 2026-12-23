@@ -422,7 +422,7 @@ def pixel_setup(keys, clock, style="starfield", pixel=True, mode="graphics", **k
     ctl: list = []
     v = Viewer("d1", 60, 12, LINUX, "", out.append, ctl.append, framed=True,
                gfx={"w": 640, "h": 400, "fmt": "rgb565", "enc": ["idx8z"], "scale": [1]},
-               pixel_savers=frozenset(ss.PIXEL_SAVERS) if pixel else frozenset())
+               pixel_savers=frozenset(ss.PIXEL_SAVERS if pixel is True else pixel or ()))
     reg.add(v)
     reg.render_pass()
     return store, cfg, reg, v, out, ctl
@@ -463,7 +463,7 @@ def test_open_count_updates_and_a_problem_ends_it(keys, clock):
 
 
 def test_old_client_or_text_mode_or_style_gets_the_text_saver(keys, clock):
-    for kw in ({"pixel": False}, {"mode": "text"}, {"style": "fire"}):
+    for kw in ({"pixel": False}, {"mode": "text"}):
         store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, **kw)
         run(reg, clock, 70)
         assert v.saver is not None and v.saver_pixels is None and not orders(ctl), kw
@@ -472,9 +472,17 @@ def test_old_client_or_text_mode_or_style_gets_the_text_saver(keys, clock):
         assert len(out) > n, kw
 
 
+@pytest.mark.parametrize("style", ["fire", "plasma"])
+def test_the_heavy_savers_are_drawn_by_the_client_too(keys, clock, style):
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style=style)
+    run(reg, clock, 70)
+    assert [m["style"] for m in orders(ctl)] == [style] and v.saver_pixels
+    assert set(ss.PIXEL_SAVERS) == set(ss.SAVERS)
+
+
 def test_a_client_of_the_first_seven_styles_keeps_the_text_version_of_the_others(keys, clock):
     seven = frozenset(("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow"))
-    for style, pixels in (("life", False), ("snow", True)):
+    for style, pixels in (("life", False), ("fire", False), ("plasma", False), ("snow", True)):
         store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style=style)
         v.pixel_savers = seven
         run(reg, clock, 70)
@@ -546,7 +554,8 @@ def test_screen_off_and_on_before_the_next_pass_starts_it_again(keys, clock):
 
 
 def test_random_moves_between_pixel_and_text_savers(keys, clock):
-    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style="random", every=1.0, playlist=("snow", "plasma"), allow_heavy=True)
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style="random", every=1.0, playlist=("snow", "plasma"), allow_heavy=True,
+                                             pixel=("snow",))
     seen = []
     for _ in range(400):
         clock.advance(1)

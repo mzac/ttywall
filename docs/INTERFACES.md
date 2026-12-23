@@ -1744,7 +1744,15 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   wall). An `S` with `saver_error` empties `pixel_savers` for the connection.
 - Client (`client/ttywall-tty`): `parse_saver`, `SaverCanvas` (rectangles and prepared bitmaps, rotation), one
   `PixelSaver` class per style (`shapes(dt)`; boards of cells derive from `_CellSaver`, which writes only the cells a step touched; large or overlapping shapes from `_Composed`, put together off screen), `LocalSaver` (animation + status line), `Client.saver_start/_loop/_stop`;
-  `Graphics.busy` keeps `G off` from leaving graphics mode. Goldens: `tests/golden/client_savers/`.
+  `Graphics.busy` keeps `G off` from leaving graphics mode. Goldens: `tests/golden/client_savers/`. `fire` and `plasma`
+  derive from `_ScaledSaver`: a low resolution picture of colour numbers, computed row by row as large integers (a pixel
+  per byte) and scaled up by `SaverCanvas.picture`.
+- Pixel preview (#89): `POST /api/v1/screensaver/preview` (optional `mode`, else the display's) adds `pixel`
+  (`{src, exact}` or null): a still `web/static/savers/<style>-<built-in theme>.webp`, made by
+  `scripts/gfx-screenshots.py --savers-only` with the client's code, so the server runs none of it. null for text mode, a
+  text-only style, or a connected client that does not list the style (`ViewerRegistry.client_savers`); `exact: false` for
+  a custom theme (default colours). `savers/source.sha256` (`clientpack.saver_pictures_digest`: the client's saver code and
+  the built-in palettes) makes a test fail when the pictures are stale.
 
 ## 26. Box appearance (#92)
 

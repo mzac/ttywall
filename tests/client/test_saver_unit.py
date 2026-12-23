@@ -14,7 +14,7 @@ GOLDEN = Path(__file__).resolve().parents[1] / "golden" / "client_savers"
 PALETTE = ["000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a", "d3d7cf",
            "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec"]
 STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
-          "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort")
+          "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma")
 T0 = 1766400000.0      # 2025-12-22 10:40:00 UTC
 W, H = 192, 108
 
@@ -121,7 +121,7 @@ def test_status_line_text_and_band(tt, tmp_path):
 
 
 @pytest.mark.parametrize("change", [
-    {"style": "fire"}, {"style": "../x"}, {"style": None}, {"speed": "warp"}, {"speed": []}, {"clock": "25h"},
+    {"style": "x-own"}, {"style": "../x"}, {"style": None}, {"speed": "warp"}, {"speed": []}, {"clock": "25h"},
     {"seed": "1"}, {"seed": True}, {"fps": float("nan")}, {"t": float("inf")}, {"t": None}, {"tz": "0"},
     {"crit": None}, {"colours": PALETTE[:15]}, {"colours": ["zzzzzz"] * 16}, {"colours": "000000"},
     {"colours": [0] * 16}])
@@ -234,7 +234,7 @@ async def test_picture_replaces_the_saver(tt, tmp_path):
 async def test_a_bad_order_or_a_crash_reports_and_restores(tt, tmp_path):
     c, gfx, vt, path, _ = client(tt, tmp_path)
     await saver_on(c)
-    await saver_on(c, style="fire")
+    await saver_on(c, style="x-own")
     assert c.saver is None and vt.mode == "text" and black(path)
     assert c.status()["saver_error"] == "saver: unknown style"
     await saver_on(c)
@@ -298,6 +298,44 @@ def test_the_red_palette_draws_only_red(tt, tmp_path, style):
     _, fb, path, _ = run(tt, tmp_path, style, colours=list(BUILTIN["red"].palette), crit=1, other=1)
     seen = {int.from_bytes(p, "little") for row in pixels(fb, path) for p in row}
     assert max(seen) > 0 and not any(v & 0x07FF for v in seen)          # rgb565: no green, no blue
+
+
+def test_wireframe_solids_come_as_wire_frames_then_filled(tt, tmp_path):
+    saver, fb, path, now = run(tt, tmp_path, "wireframe", frames=1, w=640, h=360)
+
+    def lit():
+        return sum(any(p) for row in pixels(fb, path) for p in row)
+
+    share = []
+    for turns in (0, 3, 6):
+        saver.saver.turns = turns
+        now[0] += 0.1
+        saver.frame()
+        share.append(lit())
+    assert share[1] > 4 * share[0] and share[1] > 4 * share[2]
+    assert [len(tt._faces(*s)) for s in tt._solids()] == [20, 6, 8]
+    saver.saver.turns = 3       # filled: erasing leaves nothing behind either
+    for _ in range(100):
+        now[0] += 0.1
+        saver.frame()
+    incremental = path.read_bytes()
+    saver.invalidate()
+    saver.frame()
+    assert path.read_bytes() == incremental
+
+
+@pytest.mark.parametrize("w,h,rotate", [(1366, 768, 0), (1366, 768, 1), (1366, 768, 2), (1366, 768, 3)])
+def test_scaled_savers_fill_their_area_at_a_size_that_does_not_divide(tt, tmp_path, w, h, rotate):
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    size = (h, w) if rotate in (1, 3) else (w, h)
+    saver, fb, path, _ = run(tt, tmp_path / "a", "plasma", frames=3, w=w, h=h)
+    _, fb2, path2, _ = run(tt, tmp_path / "b", "plasma", frames=3, w=size[0], h=size[1], rotate=rotate)
+    upright = pixels(fb, path)
+    assert all(any(p) for row in upright[saver.band:h - saver.band] for p in row)
+    for _ in range(rotate):
+        upright = [list(row) for row in zip(*upright[::-1])]
+    assert pixels(fb2, path2) == upright
 
 
 def test_flyby_has_one_ups_at_a_time(tt, tmp_path):

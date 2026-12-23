@@ -145,7 +145,7 @@ zfs = "ttywall.plugins.zfs:ZfsPlugin"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ttywall = ["web/templates/*.html", "web/static/*", "render/fonts/*", "render/fonts/console/*", "render/gfx/mapdata/*", "templates/*.yaml"]
+ttywall = ["web/templates/*.html", "web/static/*", "web/static/savers/*", "render/fonts/*", "render/fonts/console/*", "render/gfx/mapdata/*", "templates/*.yaml"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

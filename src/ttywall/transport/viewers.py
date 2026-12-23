@@ -1422,6 +1422,11 @@ class ViewerRegistry:
 
     # ---- screensavers (#89) -----------------------------------------------------------------------------------
 
+    def client_savers(self, display: str) -> frozenset[str] | None:
+        """The savers the connected client of a display can draw itself; None when it is not connected."""
+        v = self._viewers.get(display)
+        return None if v is None else v.pixel_savers
+
     def saver_state(self, display: str) -> dict[str, Any]:
         """What the screensaver of a display is doing, for the web interface: ``style`` in force, ``showing`` and
         ``reason`` it is not (``off``, ``not_installed``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,

@@ -467,9 +467,9 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | POST | `/screensaver/preview` | admin | A screensaver (a saver style) drawn at a size or a display's size, in a theme |
 
-`POST /screensaver/preview` body: `style` (required), `display`, `theme_doc`, `cols`, `rows`, `theme`
+`POST /screensaver/preview` body: `style` (required), `display`, `theme_doc`, `mode`, `cols`, `rows`, `theme`
 
-`POST /screensaver/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `style`
+`POST /screensaver/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `style`, `pixel`
 
 ## sessions
 

@@ -139,6 +139,8 @@ legend { color:var(--cyan); }
 .ss-prev { display:flex; gap:.5rem; align-items:center; margin-top:.4rem; }
 .ss-prev select { width:auto; margin:0; }
 pre.mirror.ss-pic { font-size:6px; line-height:1.2; margin-top:.5rem; max-width:100%; }
+img.ss-img { display:block; max-width:100%; height:auto; margin-top:.5rem; border:1px solid var(--line); }
+img.ss-img[hidden] { display:none; }
 pre.mirror { background:#000; border:1px solid var(--line); padding:.4rem; overflow:auto; margin:0; line-height:1.15; font-size:11px; }
 /* the 16 colours of the text mirror (VGA palette, like the linux console) */
 .f0{color:#000}.f1{color:#a00}.f2{color:#0a0}.f3{color:#a50}.f4{color:#00a}.f5{color:#a0a}.f6{color:#0aa}.f7{color:#aaa}
