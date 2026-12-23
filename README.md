@@ -134,7 +134,7 @@ Not built yet (see the [architecture](docs/architecture.md), section 9):
 ## Quick start
 
 Every release publishes the image `ghcr.io/mzac/ttywall` for amd64 and arm64 (tags `X.Y.Z`, `X.Y`, `latest`;
-`edge` follows `main`). The latest release is older than `main`: some features on this page are in `edge` until the next release. The display client's installer is on the [releases page](https://github.com/mzac/ttywall/releases)
+`edge` follows `main`). A feature that was added to this page after the latest release is in `edge` until the next one. The display client's installer is on the [releases page](https://github.com/mzac/ttywall/releases)
 and is also served by your server. Releases after 1.0.0 sign the images and the installer with cosign; see
 [Verifying a download](docs/docker.md#verifying-a-download).
 

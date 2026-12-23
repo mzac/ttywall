@@ -84,7 +84,7 @@ real cluster is still open everywhere):
 - MCP endpoint (#274, docs/mcp.md, INTERFACES 33): `/mcp` on the web server (`web/mcp.py`, tools in `web/mcp_tools.py`), off by default (`general.mcp`), API tokens only, tools by token scope, actions run the `/api/v1` handlers (actor `mcp:<token>`), configuration changes in two calls (preview in a rolled-back transaction, then apply), no secrets.
 
 Not built: M13 signed images/installer (OIDC sign-in `web/oidc.py`, #62, and the trusted proxy header are built), S3 plugins, M0
-(device bring-up). Released: 1.0.0 (image `ghcr.io/mzac/ttywall`, from the next tag on the chart `oci://ghcr.io/mzac/charts/ttywall` too (Chart.yaml version/appVersion must equal the tag), GitHub release with the installer, the app in mzac/ha-apps); `main` is protected, changes go through PRs.
+(device bring-up). Released: 1.1.0 (image `ghcr.io/mzac/ttywall`, since 1.1.0 also the chart `oci://ghcr.io/mzac/charts/ttywall` (Chart.yaml version/appVersion must equal the tag), GitHub release with the installer, the app in mzac/ha-apps); `main` is protected, changes go through PRs.
 "Commands" below and `docs/INTERFACES.md` describe the code as it is; `docs/wire.md` covers protocol v2.
 
 `ARCHITECTURE.private.md` (the owner's original, git-ignored, only on the owner's machine) is superseded by
