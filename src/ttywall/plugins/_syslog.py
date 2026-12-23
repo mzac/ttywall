@@ -48,6 +48,7 @@ MAX_CONNECTIONS = 64
 MAX_PER_SENDER = 4
 IDLE_TIMEOUT = 600.0
 HANDSHAKE_TIMEOUT = 10.0
+SHUTDOWN_TIMEOUT = 5.0      # a closed TLS connection whose peer does not say goodbye
 TEST_LINES = 200            # newest lines the regex tester looks at
 TEST_MATCHES = 10           # and how many matching ones it returns
 YIELD_EVERY = 100           # TCP frames handled before the event loop gets a turn
@@ -333,7 +334,18 @@ class _View:
         self.scanned = 0
         self.batch = -1
         self.new = 0
-        self.hits: dict[int, bool] = {}     # seq -> matched, for scrolling back (only filled while scrolled)
+        self.hits: dict[int, bool] = {}     # seq -> matched, for scrolling back 
+
+
+def fitting(lines: Iterable[Line], rows: int, height: Callable[[Line], int]) -> int:
+    """How many of ``lines``, from the first on, fit whole into ``rows`` rows; at least one."""
+    n = used = 0
+    for line in lines:
+        used += height(line)
+        if used > rows:
+            break
+        n += 1
+    return max(1, n)
 
 
 class Buffer:
@@ -428,11 +440,12 @@ class Buffer:
         self._views.move_to_end(key)
         return v
 
-    def window(self, key: Any, make: Callable[[], Filter], anchor: int, rows: int
-               ) -> tuple[list[Line], dict[str, int], int]:
+    def window(self, key: Any, make: Callable[[], Filter], anchor: int, rows: int,
+               height: Callable[[Line], int] = lambda _line: 1) -> tuple[list[Line], dict[str, int], int]:
         """Scrolling back: the ``rows`` matching lines up to the line ``anchor`` (oldest first), where the keys of the
         keyboard go from there (``up``, ``down``, ``pgup``, ``pgdn``, ``home``, ``end``: a line's number, 0 = the live
-        tail) and how many matching lines are newer. An anchor older than the oldest full window shows that window."""
+        tail) and how many matching lines are newer. An anchor older than the oldest full window shows that window.
+        ``height`` is the number of rows a line takes (wrapped lines), so that a page never jumps over a line."""
         v = self._view(key, make)
         rows = max(1, rows)
 
@@ -443,13 +456,17 @@ class Buffer:
             return got
 
         first: list[Line] = []              # the oldest full window: nothing scrolls past it
+        used = 0
         for line in self.lines:
-            if line.seq > self.visible or len(first) >= rows:
+            if line.seq > self.visible or used >= rows:
                 break
             if hit(line):
+                used += height(line)
+                if first and used > rows:
+                    break
                 first.append(line)
         if not first:
-            return [], {}, 0
+            return [], {"end": 0}, 0
         home = first[-1].seq
         anchor = max(anchor, home)
         older: list[Line] = []              # newest first, from the anchor back
@@ -466,12 +483,13 @@ class Buffer:
                 if len(older) >= 2 * rows:
                     break
         after = list(newer)[::-1]           # oldest first
-        page = max(1, rows - 1)
+        back = max(1, fitting(older, rows, height) - 1)          # one line stays on the screen as the overlap
+        ahead = max(1, fitting([older[0], *after], rows, height) - 1) if older else 1
         moves = {"home": home, "end": 0,
                  "up": max(home, older[1].seq) if len(older) > 1 else anchor,
-                 "pgup": max(home, older[min(page, len(older) - 1)].seq) if older else anchor,
+                 "pgup": max(home, older[min(back, len(older) - 1)].seq) if older else anchor,
                  "down": after[0].seq if count > 1 else 0,
-                 "pgdn": after[page - 1].seq if count > page else 0}
+                 "pgdn": after[ahead - 1].seq if count > ahead else 0}
         return older[:rows][::-1], moves, count
 
     def view(self, key: Any, make: Callable[[], Filter]) -> tuple[list[Line], int]:
@@ -489,7 +507,10 @@ class Buffer:
                     break
                 if len(found) >= VIEW_KEEP and line.seq <= self.previous:
                     break
-                if v.filter(line.severity, line.facility, line.host, line.app, line.message):
+                hit = v.hits.get(line.seq)      # known when the box was scrolled back before
+                if hit is None:
+                    hit = v.hits[line.seq] = v.filter(line.severity, line.facility, line.host, line.app, line.message)
+                if hit:
                     new += line.seq > self.previous
                     if len(found) < VIEW_KEEP:
                         found.append(line)
@@ -756,18 +777,23 @@ def tls_context(cert_pem: str | None = None, key_pem: str | None = None, *, cert
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         if cert_pem is not None or key_pem is not None:
-            _load_pem(ctx, f"{(key_pem or '').strip()}\n{(cert_pem or '').strip()}\n")
+            _load_pem(ctx, _ascii(f"{(key_pem or '').strip()}\n{(cert_pem or '').strip()}\n"))
         elif cert_file and key_file:
             ctx.load_cert_chain(cert_file, key_file)
         else:
             raise ValueError("TLS needs a certificate: this server has none, enter tls_cert and tls_key")
         if client_ca is not None:
-            ctx.load_verify_locations(cadata=client_ca)
+            ctx.load_verify_locations(cadata=_ascii(client_ca))
             ctx.verify_mode = ssl.CERT_REQUIRED
     except (ssl.SSLError, OSError):
         raise ValueError("the TLS certificate, key or client CA cannot be used (PEM, key without a password, "
                          "key and certificate of one pair)") from None
     return ctx
+
+
+def _ascii(pem: str) -> str:
+    """PEM files may carry comments (a subject with an accent) between the blocks; ssl takes ASCII only."""
+    return pem.encode("ascii", "ignore").decode("ascii")
 
 
 def _no_password() -> str:
@@ -913,7 +939,8 @@ class Listeners:
         try:
             try:
                 transport, _ = await loop.connect_accepted_socket(
-                    lambda: protocol, conn, ssl=self.tls_context, ssl_handshake_timeout=HANDSHAKE_TIMEOUT)
+                    lambda: protocol, conn, ssl=self.tls_context, ssl_handshake_timeout=HANDSHAKE_TIMEOUT,
+                    ssl_shutdown_timeout=SHUTDOWN_TIMEOUT)
             except (OSError, asyncio.TimeoutError) as e:
                 self.receiver.dropped["tls"] += 1
                 log.debug("syslog TLS handshake with %s failed: %s", address, type(e).__name__)

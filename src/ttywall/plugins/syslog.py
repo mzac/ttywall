@@ -439,6 +439,15 @@ class TailWidget:
                          _list(o.get("apps")), [sl.Pattern(p, "widget include") for p in include],
                          [sl.Pattern(p, "widget exclude") for p in exclude])
 
+    def _height(self, canvas: Canvas) -> Callable[[sl.Line], int]:
+        """Rows a line takes. With ``wrap`` the message column is taken at its narrowest (the columns before it depend
+        on the lines shown), so scrolling back may overlap by a few lines but never leaves one out."""
+        if not self.o.get("wrap"):
+            return lambda _line: 1
+        w, h = canvas.w, canvas.h
+        width = max(1, w - min(w // 2, 9 + 17 + 15))
+        return lambda line: min(h, max(1, -(-len(line.message) // width)))
+
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         if self.plugin is None or canvas.w <= 0 or canvas.h <= 0:
             _empty(self.plugin, view, canvas)
@@ -452,9 +461,11 @@ class TailWidget:
         try:
             lines, new = self.plugin.buffer.view(key, self._filter)
             if anchor:
-                lines, moves, newer = self.plugin.buffer.window(key, self._filter, anchor, canvas.h)
-            elif len(lines) > canvas.h:
-                moves = {"up": lines[-2].seq, "pgup": lines[-canvas.h].seq, "home": 1}
+                lines, moves, newer = self.plugin.buffer.window(key, self._filter, anchor, canvas.h, self._height(canvas))
+            else:
+                fit = sl.fitting(reversed(lines), canvas.h, self._height(canvas))
+                if len(lines) > fit:
+                    moves = {"up": lines[-2].seq, "pgup": lines[-max(2, fit)].seq, "home": 1}
             if canvas.marker is not None:
                 canvas.marker.moves = moves
         except ValueError:

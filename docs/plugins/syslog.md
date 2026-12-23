@@ -4,8 +4,8 @@ Point a router, a switch, a firewall or a Linux host at ttywall and watch its lo
 receives syslog on **UDP, TCP and TLS** (RFC 5424, RFC 3164 and the broken variants of both) and shows it in a tail
 that filters with regular expressions. It is the one source that **listens** instead of asking.
 
-**Receive only:** nothing is ever sent, relayed or forwarded (TLS answers the handshake, nothing more). **Memory only:** see below. It is not a log server: for
-search and history use one, and read it with [`logql`](logql.md).
+**Receive only:** nothing is ever sent, relayed or forwarded (TLS answers the handshake, nothing more). **Memory only:** see
+below. It is not a log server: for search and history use one, and read it with [`logql`](logql.md).
 
 ## Privacy: where the lines are, and where they are not
 
@@ -37,7 +37,7 @@ None at any source. The senders are limited instead:
 - `allow` lists the addresses and networks that may send, one per line (`192.0.2.0/24`). **Empty accepts nothing.**
   "Choose from the list" offers the networks this server is directly connected to (in a container: the container's).
 - A UDP sender address can be forged: the list is a filter, not authentication. Keep the port off untrusted networks, or
-use [TLS with client certificates](#tls).
+  use [TLS with client certificates](#tls).
 
 ## Options
 

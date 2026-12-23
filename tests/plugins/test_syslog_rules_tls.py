@@ -383,3 +383,65 @@ def test_try_pattern_and_recent_lines():
     assert len(out["lines"]) == 10 and out["lines"][-1]["message"] == "line 300"
     assert [x["seq"] for x in plugin.recent_lines(298)] == [299, 300]
     assert plugin.sender_rows()[0]["address"] == "192.0.2.1"
+
+
+def test_paging_back_through_wrapped_lines_leaves_none_out():
+    r = receiver(lines=1000, rate=10**6, burst=10**6, max_rate=10**6)
+    for i in range(1, 61):
+        r.receive(f"<13>line {i:03d} {'x' * (i % 7 * 40)}".encode(), "192.0.2.1", "udp")
+    r.buffer.commit()
+    plugin = SyslogPlugin()
+    plugin.buffer, plugin.receiver = r.buffer, r
+
+    def look(scroll):
+        grid, mark = Grid(60, 11), BoxMark(0, "log.tail", "LOG", "log", 0, 0, 60, 11)
+        plugin.widgets["tail"]({"wrap": True}).render(view_of_empty(), Canvas(grid, 0, 0, 60, 11, XTERM.glyphs, mark, scroll), XTERM)
+        rows = grid.text_lines()
+        return {int(row.split("line ")[1][:3]) for row in rows if "line " in row}, mark.moves
+
+    for key, start in (("pgup", 0), ("pgdn", 1)):
+        seen, moves = look(start)
+        for _ in range(100):
+            if not moves.get(key) or (key == "pgup" and 1 in seen):
+                break
+            more, moves = look(moves[key])
+            seen |= more
+        if key == "pgdn":
+            seen |= look(0)[0]
+        assert seen == set(range(1, 61)), key
+
+
+def test_a_storm_over_the_item_cap_does_not_scan_all_combinations_for_every_line():
+    rules, say, clock = ruled({"name": "any", "pattern": "x", "hold": "1m"})
+    for i in range(sr.ITEMS_MAX):
+        say("x", host=f"h{i}")
+    looks = []
+    expire, rules.expire = rules.expire, lambda: (looks.append(1), expire())
+    for i in range(500):
+        say("x", host=f"g{i}")
+    assert len(looks) <= 1
+    clock.t += 61
+    say("x", host="new")
+    assert [i.key for i in rules.items() if i.key != "rules"] == ["rule/any/new"]
+
+
+def test_pem_with_a_comment_that_is_not_ascii(tmp_path):
+    pki = make_pki(tmp_path)
+    sl.tls_context("subject=Montr\u00e9al\n" + (tmp_path / "server.crt").read_text(), (tmp_path / "server.key").read_text(),
+                   client_ca="# \u00e9\n" + pki["good_ca"])
+
+
+def test_metrics_take_numbers_of_a_syslog_source_only():
+    from ttywall.control.http import _syslog_metrics
+    from ttywall.control.metrics import Metrics
+    from ttywall.core.state import Snapshot, Store
+
+    store, metrics, plugin = Store(), Metrics(), SyslogPlugin()
+    plugin.setup({"allow": ["192.0.2.1"]})
+    store.register_source("log", 30, plugin.widgets)
+    store.publish("log", plugin.snapshot(0, T0))
+    store.register_source("other", 30, {})
+    store.publish("other", Snapshot(facts={"accepted_udp": "many", "dropped_not_allowed": "x", "dropped_evil": 1}))
+    _syslog_metrics(store, metrics)
+    text = metrics.exposition()
+    assert 'reason="tls"' in text and "other" not in text and "evil" not in text

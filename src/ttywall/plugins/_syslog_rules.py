@@ -58,6 +58,7 @@ class Rules:
         self.active = 0
         self._number = 0
         self._more_until = 0.0
+        self._looked = 0.0
         self._more = Severity.WARN
 
     @property
@@ -102,7 +103,7 @@ class Rules:
         if len(state.hits) < rule.count or now - state.hits[0] > rule.window:
             return
         if not state.active:
-            if self.active >= ITEMS_MAX:
+            if self.active >= ITEMS_MAX and abs(now - self._looked) >= 1.0:    # not on every line of a storm
                 self.expire()
             if self.active >= ITEMS_MAX:
                 self._overflow(rule, now)
@@ -134,7 +135,7 @@ class Rules:
         self.active -= 1
 
     def expire(self) -> None:
-        now = self.clock()
+        now = self._looked = self.clock()
         for state in self.states.values():
             if state.active and now - state.last > state.rule.hold:
                 self._clear(state)

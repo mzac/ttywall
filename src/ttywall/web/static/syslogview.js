@@ -28,7 +28,7 @@
     body.textContent = '';
     rows.forEach(function (s) {
       var tr = document.createElement('tr');
-      [s.address, s.allowed ? 'yes' : 'no', s.accepted, s.dropped, Math.max(0, Math.round(now - s.last)) + ' s ago'].forEach(function (v) {
+      [s.address, Math.max(0, Math.round(now - s.last)) + ' s ago', s.accepted, s.dropped, s.allowed ? 'yes' : 'no'].forEach(function (v) {
         var td = document.createElement('td'); td.textContent = String(v); tr.appendChild(td);
       });
       body.appendChild(tr);

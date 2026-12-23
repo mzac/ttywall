@@ -127,6 +127,9 @@ def _refresh_metrics(store: Store, metrics: Metrics) -> None:
         log.debug("metric registered with different labels elsewhere; skipping derived gauges")
 
 
+_SYSLOG_REASONS = ("not_allowed", "rate_sender", "rate_total", "filtered", "too_big", "invalid", "connections", "tls")
+
+
 def _syslog_metrics(store: Store, metrics: Metrics) -> None:
     """Counters of the ``syslog`` sources, from their facts. The labels are the source's name and fixed words:
     nothing a sender controls (no host or program name, no address)."""
@@ -137,14 +140,16 @@ def _syslog_metrics(store: Store, metrics: Metrics) -> None:
     for series in (got, lost, held, conns):
         series.clear()
     for sid in store.source_ids():
-        facts = store.view(sid).facts
+        if "tail" not in (factories := store.widget_factories(sid)) or "senders" not in factories:
+            continue
+        # numbers only: another source may use the same names for facts of any type
+        facts = {k: v for k, v in store.view(sid).facts.items() if type(v) in (int, float)}
         if "accepted_udp" not in facts or "dropped_not_allowed" not in facts:
             continue
         for transport in ("udp", "tcp", "tls"):
             got.set_total(facts.get(f"accepted_{transport}", 0), source=sid, transport=transport)
-        for key, value in facts.items():
-            if key.startswith("dropped_"):
-                lost.set_total(value, source=sid, reason=key[len("dropped_"):])
+        for reason in _SYSLOG_REASONS:
+            lost.set_total(facts.get(f"dropped_{reason}", 0), source=sid, reason=reason)
         held.set(facts.get("buffered", 0), source=sid)
         conns.set(facts.get("connections", 0), source=sid)
 
