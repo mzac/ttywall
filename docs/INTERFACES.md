@@ -1704,6 +1704,13 @@ points thinned for a sparkline) and `pages` (ids of the pages that use the sourc
 secrets are never part of it. `web/static/sourcedata.js` shows it in a dialog from an Overview source row (refreshed every 5 s while open);
 the edit link `sources#edit=<id>` (admins only) opens that source's editor on the Sources page.
 
+The page itself (#758): `GET /` renders four tiles (problems, sources, displays, MQTT) and the displays and sources tables. A tile is a
+link only when the user may open its target (a viewer gets the Problems link and each display's `view?display=<id>`, nothing else; no
+warnings, no broker host). `static/app.js` keeps it current from `GET /api/v1/events`, row by row and in place, so focus and scroll stay.
+For that, `/api/v1/state` and the `state` event add per display `name`, `enabled`, `dashboard` (in force, or null) and at the top
+`mqtt` (`connected|disconnected|not configured|not running`; no host or error text). `/events` also looks at MQTT, displays, source
+states and mute at each keep-alive (15 s) and sends the document if they changed without a new store version.
+
 ## 28. The weather scene (#599; user documentation in `docs/weather.md`)
 
 Page option `graphics: {scene: weather, style: dashboard|pro, source, forecast?, title?, ...}`, rules in `core/weatheropts.py`

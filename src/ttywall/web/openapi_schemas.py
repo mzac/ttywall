@@ -61,10 +61,11 @@ COMPONENTS: dict[str, Schema] = {
         config_readonly=BOOL),
     "StateSource": obj("id state", id=STR, state=STR, last_ok=nullable(TS), age=nullable(NUM), items=INT),
     "StateDisplay": obj("id connected", id=STR, connected=BOOL, size=nullable(arr(INT)), page=nullable(STR),
-                        screen_on=BOOL),
+                        screen_on=BOOL, name=STR, enabled=BOOL, dashboard=nullable(STR)),
     "State": obj("version now counts sources problems displays", version=INT, now=TS,
                  starting_sources=arr(STR), counts=ref("Counts"), muted_until=nullable(TS), flashing_enabled=BOOL,
-                 sources=arr(ref("StateSource")), problems=arr(ref("Problem")), displays=arr(ref("StateDisplay"))),
+                 sources=arr(ref("StateSource")), problems=arr(ref("Problem")), displays=arr(ref("StateDisplay")),
+                 mqtt={"type": "string", "enum": ["connected", "disconnected", "not configured", "not running"]}),
     "Problems": obj("problems counts", problems=arr(ref("Problem")), counts=ref("Counts"),
                     muted_until=nullable(TS), flashing_enabled=BOOL, now=TS),
     "Message": obj("id text severity", id=STR, text=STR, title=STR, severity={"type": "string", "enum": [

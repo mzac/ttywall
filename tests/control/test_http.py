@@ -93,7 +93,7 @@ async def test_api_state_shape_and_no_secrets(clock, tmp_path, monkeypatch):
         raw = await r.text()
         d = json.loads(raw)
         assert set(d) == {"version", "now", "starting_sources", "counts", "muted_until", "flashing_enabled", "sources",
-                          "problems", "displays"}
+                          "problems", "displays", "mqtt"}
         assert d["sources"][0]["id"] == "a" and d["sources"][0]["items"] == 1
         assert d["problems"][0]["severity"] == "warn" and d["problems"][0]["key"] == "a|x"
         disp = {x["id"]: x for x in d["displays"]}

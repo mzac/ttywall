@@ -11,6 +11,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import jinja2
 from markupsafe import Markup
@@ -189,14 +190,27 @@ TLS_EXPIRY_WARN_DAYS = 60
 
 
 def warnings(ctx) -> list[str]:
-    out = []
+    return [w["text"] for w in warning_items(ctx)]
+
+
+def warning_items(ctx) -> list[dict[str, Any]]:
+    """The server's warnings for Overview (and the count in the top bar): ``{text, links}``, each link
+    ``(label, relative href)`` to where it is fixed."""
+    out: list[dict[str, Any]] = []
+
+    def add(text: str, *links: tuple[str, str]) -> None:
+        out.append({"text": text, "links": list(links)})
+
+    connection = ("Settings > Display connection", "settings#display-connection")
     if ctx.auth.setup_pending:
-        out.append("The administrator still has the default password: pairing and the API are disabled until it is changed.")
+        add("The administrator still has the default password: pairing and the API are disabled until it is changed.",
+            ("Change password", "password"))
     if ctx.readonly:
-        out.append("Configuration is read-only (TTYWALL_CONFIG_READONLY): managed outside the web interface.")
+        add("Configuration is read-only (TTYWALL_CONFIG_READONLY): managed outside the web interface.")
     for s in ctx.settings.secret_info():
         if s["needs_reentry"]:
-            out.append(f"A stored secret ({s['kind']}/{s['owner']}/{s['name']}) cannot be decrypted and needs re-entry.")
+            add(f"A stored secret ({s['kind']}/{s['owner']}/{s['name']}) cannot be decrypted and needs re-entry.",
+                *_secret_link(s["kind"], s["owner"], s["name"]))
     if ctx.data_dir:
         from ttywall.settings import backup
 
@@ -205,10 +219,10 @@ def warnings(ctx) -> list[str]:
         except OSError:
             w = None
         if w:
-            out.append(w + " See Settings > Backup.")
+            add(w, ("Settings > Backup and restore", "settings#backup"))
     if ctx.config_getter().allow_plaintext_displays:
-        out.append("Plaintext displays are allowed (general.allow_plaintext_displays): displays may connect without TLS, "
-                   "so their API keys and screen contents cross the network unencrypted.")
+        add("Plaintext displays are allowed (general.allow_plaintext_displays): displays may connect without TLS, "
+            "so their API keys and screen contents cross the network unencrypted.", connection)
     from ttywall.web.api_config import tls_expiry
     exp = tls_expiry(ctx)
     if exp is not None and exp["days"] <= TLS_EXPIRY_WARN_DAYS:
@@ -216,13 +230,42 @@ def warnings(ctx) -> list[str]:
         how = ("replace the file given by TTYWALL_TLS_CERT_FILE (stage the next one under Settings > Display "
                "connection first so the displays learn its pin)" if not T.in_data_dir(ctx.tls, ctx.data_dir) else
                "stage the next one under Settings > Display connection so the displays learn its pin before the switch")
-        out.append(f"The TLS certificate for the displays has expired: {how}." if exp["days"] < 0 else
-                   f"The TLS certificate for the displays expires in {exp['days']} days: {how}.")
+        add(f"The TLS certificate for the displays has expired: {how}." if exp["days"] < 0 else
+            f"The TLS certificate for the displays expires in {exp['days']} days: {how}.", connection)
     if ctx.restore_staged:
-        out.append("A restore is staged: ttywall is restarting to apply it.")
+        add("A restore is staged: ttywall is restarting to apply it.")
     for t, why in (getattr(ctx.plugin_registry, "refused", {}) or {}).items():
-        out.append(f"Plugin type {t!r} was refused: {why}")
+        add(f"Plugin type {t!r} was refused: {why}", ("About and log", "about"))
+    from ttywall.settings.refs import missing_source_boxes
+
+    miss = missing_source_boxes(ctx.settings)   # issue #140, also listed on About
+    if miss:
+        more = len(miss) - MISSING_LINKS
+        add(("A page box or graphics setting points" if len(miss) == 1 else f"{len(miss)} page boxes or graphics settings point")
+            + " at a missing source." + (f" The first {MISSING_LINKS} are linked here; About lists all." if more > 0 else ""),
+            *[(f"{m['id']} ({m['source']})", m["link"]) for m in miss[:MISSING_LINKS]],
+            *([("About and log", "about")] if more > 0 else []))
     return out
+
+
+MISSING_LINKS = 5
+
+
+def _secret_link(kind: str, owner: str, name: str) -> list[tuple[str, str]]:
+    if kind == "plugins":
+        return [("Edit the source", f"sources#edit={quote(owner, safe='')}")]
+    if kind == "settings" and owner == "mqtt":
+        return [("Settings > MQTT", "settings#mqtt")]
+    if kind == "settings" and owner == "general":
+        return [("Settings > API tokens", "settings#tokens")] if name == "metrics_token" else \
+            [("Settings > Sign-in", "settings#sign-in")]
+    if kind == "pages":
+        from ttywall.settings.refs import page_link
+
+        return [("Edit the page", page_link(owner))]
+    if kind == "webhooks":
+        return [("Settings > Webhooks", "settings#webhooks")]
+    return []
 
 
 @public_open
@@ -247,8 +290,13 @@ async def password_page(request: web.Request) -> web.Response:
 @require("read")
 async def status_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
+    admin = request[PRINCIPAL].allows("admin")
+    # the warnings and their links are the administrator's; a viewer gets neither (nor a link to any admin page)
+    items = warning_items(ctx) if admin else []
+    mqtt = ctx.mqtt_status() if ctx.mqtt_status else None
     return render(request, "status.html", title="Overview", page="overview", state=state_doc(ctx),
-                  warnings=warnings(ctx), checklist=first_run_checklist(ctx) if request[PRINCIPAL].allows("admin") else None)
+                  warnings=items, checklist=first_run_checklist(ctx) if admin else None,
+                  mqtt_host=str((mqtt or {}).get("host") or "") if admin else "")
 
 
 def first_run_checklist(ctx) -> list[dict[str, Any]]:
