@@ -695,7 +695,7 @@ class AltitudeWidget(_SkyWidget):
 
 
 class TonightWidget(PixelTonight, NightWidget):
-    """The night in brief. On a graphics display it is a picture (hero, Moon, the night as a bar, three targets;
+    """The night in brief. On a graphics display it is a picture (hero, Moon, the night as a bar, up to six targets;
     ``plugins/_tonight_box.py``), elsewhere the text of the ``night`` widget. Option ``pixels``: auto or off."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {

@@ -2,6 +2,7 @@
 documentation place (40 N 0 E); the forecast and the passes are invented."""
 from __future__ import annotations
 
+import dataclasses
 import itertools
 
 import pytest
@@ -87,6 +88,19 @@ def test_full_moon_and_overcast():
     assert (m.moon.free, m.moon.free_note) == ("none", "the Moon is up all the dark")
     assert m.cond.verdict.startswith("not tonight: too much cloud") and m.cond.best is None
     assert "BEST" not in m.strip and not m.alarms                      # no colour without a threshold of the source
+
+
+def test_good_stretches_that_are_over():
+    """At night the best stretch is one still ahead; when none is left the lane says so and the strip names none."""
+    now = D.when(2, 11, 1, 30)
+    cast = D.cond_view(now)
+    hour = D.when(2, 10, 20, 0)
+    facts = {**cast.facts, "good": [{"start": hour, "end": hour + 5 * 3600}, {"start": hour + 7 * 3600, "end": hour + 9 * 3600}]}
+    m = model(now, companions={"conditions": dataclasses.replace(cast, facts=facts)}, named=("conditions",))
+    assert m.cond.verdict.startswith("GOOD  03:00 to 05:00") and "BEST 03:00-05:00" in m.strip
+    late = D.when(2, 11, 5, 10)
+    m = model(late, companions={"conditions": dataclasses.replace(cast, facts=facts)}, named=("conditions",))
+    assert m.cond.past and m.cond.verdict.startswith("WAS GOOD  20:00 to 01:00") and "BEST" not in m.strip
 
 
 def test_conditions_rows_seeing_or_jet_stream():
@@ -178,6 +192,7 @@ def test_box():
 def test_options():
     o = tonightopts.normalise({"source": "sky", "pinned": ["M 42"], "tz": "inherit"}, "Europe/Berlin")
     assert (o["pinned"], o["tz"], o["server_tz"], o["conditions"]) == (("M 42",), "", "Europe/Berlin", "")
+    assert tonightopts.normalise({"source": "s", "pinned": ["M 42", "M  42"]})["pinned"] == ("M 42",)
     for bad in ({}, {"source": "s", "pinned": ["a"] * 6}, {"source": "s", "conditions": 3},
                 {"source": "s", "hour_format": "13h"}):
         with pytest.raises(ValueError):

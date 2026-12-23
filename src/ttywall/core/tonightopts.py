@@ -34,7 +34,7 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
     if not isinstance(tz, str) or len(tz) > 64:
         raise ValueError(f"{where}.tz: an IANA time zone name such as Europe/Berlin")
     # tz "": the sky source's zone, else the server's
-    return {**out, "title": " ".join(title.split()), "pinned": tuple(" ".join(p.split()) for p in pinned),
+    return {**out, "title": " ".join(title.split()), "pinned": tuple(dict.fromkeys(" ".join(p.split()) for p in pinned)),
             "tz": "" if tz == "inherit" else tz, "server_tz": default_tz, "hour_format": hf,
             "alerts": bool(g.get("alerts", True))}
 

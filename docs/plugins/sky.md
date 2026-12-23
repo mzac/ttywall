@@ -34,7 +34,7 @@ None. The default interval of 1 minute only updates "where is it now"; the night
 | `sky.planets` | Best time, altitude, rise and set; Jupiter's moons as `1`-`4` (Io to Callisto) around `O`, east left |
 | `sky.altitude` | Altitude curves over the night for your targets, a dotted line at `min_altitude`, a column for now |
 | `sky.problems` | The source's items (only the darkness notice) |
-| `sky.tonight` | The night in brief: on graphics displays a picture (time to darkness, Moon, the night as a bar, three targets), else the text of `sky.night`; `pixels: off` keeps the text |
+| `sky.tonight` | The night in brief: on graphics displays a picture (time to darkness, Moon, the night as a bar, up to six targets), else the text of `sky.night`; `pixels: off` keeps the text |
 
 All draw from 40x8. Each takes `hour_format` (`inherit`, `24h`, `12h`); `sky.altitude` also `max` (curves, 1 to 6).
 
@@ -61,7 +61,7 @@ pages:
 
 Without `conditions` the lower card is a larger target table that says so. A dew pill appears only when the skycast
 source has `dew_warn` set. "Worth it" shows the dark hours within your own skycast limits and names what ends them; it
-is not a rating. Text displays, the mirror and `/view` show the sources' own boxes (`sky.night`, `sky.altitude`,
+is not a rating. During the night it names the longest good stretch still ahead, and "was good" once all are over. Text displays, the mirror and `/view` show the sources' own boxes (`sky.night`, `sky.altitude`,
 `sky.targets`, and `skycast.hours` when named). The position is never shown.
 
 ## Targets

@@ -384,7 +384,7 @@ class TonightScene(P.PartsScene):
         half = (w - 24) / 2
         for col in range(2):
             x0 = x + 10 + col * (half + 4)
-            cols = dict(span=x0 + 540, best=x0 + 640, alt=x0 + 700, hrs=x0 + 786, moon=x0 + half - 14)
+            cols = dict(span=x0 + 540, best=x0 + 664, alt=x0 + 728, hrs=x0 + 818, moon=x0 + half - 14)
             for k, lab in (("span", "From - to"), ("best", "Best"), ("alt", "Alt"), ("hrs", "Hours"), ("moon", "Moon")):
                 c.caps(cols[k], y + 62, lab, 12, wx.DIM, anchor="r")
             c.caps(x0 + 20, y + 62, "Object", 12, wx.DIM)
@@ -457,7 +457,7 @@ class TonightScene(P.PartsScene):
         mid = y + 17
         for a, b in cond.good:
             ga, gb = _x(max(a, m.t0), m.t0, m.t1, x0, x1), _x(min(b, m.t1), m.t0, m.t1, x0, x1)
-            c.rect(ga, y + 6, gb - ga, 22, OLD_BAR if cond.old else wx.GOOD, r=6)
+            c.rect(ga, y + 6, gb - ga, 22, OLD_BAR if cond.old or cond.past else wx.GOOD, r=6)
         for t, text in m.ticks:
             c.text(_x(t, m.t0, m.t1, x0, x1), y + 52, text, 15, wx.LABEL, anchor="ms")
         if cond.best is None:
@@ -465,9 +465,9 @@ class TonightScene(P.PartsScene):
             c.text((x0 + x1) / 2, mid, text, 15, wx.TXT, anchor="mm", bold=True)
             return
         ga, gb = _x(max(cond.best[0], m.t0), m.t0, m.t1, x0, x1), _x(min(cond.best[1], m.t1), m.t0, m.t1, x0, x1)
-        ink = wx.TXT if cond.old else (10, 24, 14)
+        ink = wx.TXT if cond.old or cond.past else (10, 24, 14)
         short = cond.verdict.split("  ·  ")[0]
-        inside = next((s for s in (cond.verdict, short, "GOOD") if c.tw(s, 14, True) <= gb - ga - 12), "")
+        inside = next((s for s in (cond.verdict, short, short.split("  ")[0]) if c.tw(s, 14, True) <= gb - ga - 12), "")
         if inside:
             c.text((ga + gb) / 2, mid, inside, 14, ink, anchor="mm", bold=True)
         right, left = x1 - gb - 16, ga - x0 - 16          # room beside the bar
@@ -524,10 +524,13 @@ def box_picture(m: M.Model, w: int, h: int) -> Image.Image:
             c.text(_x(t, m.t0, m.t1, x0, x1), y + 66, label, 14, wx.LABEL, anchor="ms")
     y += 92
     if rh >= y + 90:
-        rows = sorted(sorted(m.rows, key=lambda r: (not r.drawn, r.colour < 0, r.colour))[:3], key=lambda r: r.best)
+        room = 6 if rh >= y + 90 + 88 else 3            # a second row of tiles where it fits
+        rows = sorted(sorted(m.rows, key=lambda r: (not r.drawn, r.colour < 0, r.colour))[:room], key=lambda r: r.best)
         tile = (bw - 56 - 24) / 3
         for i, row in enumerate(rows):
-            x = ox + 28 + i * (tile + 12)
+            if i == 3:
+                y += 88
+            x = ox + 28 + i % 3 * (tile + 12)
             c.rect(x, y, tile, 76, ROW_BG, r=10)
             alt = f"{row.alt}°"
             c.text(x + 14, y + 32, P.fit(c, row.id, 23, tile - c.tw(alt, 23) - 36, True), 23, wx.TXT, bold=True)

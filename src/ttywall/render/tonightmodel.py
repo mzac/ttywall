@@ -72,6 +72,7 @@ class Cond:
     best: tuple[float, float] | None = None
     verdict: str = ""                       # the words of the lane
     end: str = ""                           # what ends the best stretch
+    past: bool = False                      # every good stretch is over
 
 
 @dataclass(frozen=True)
@@ -386,7 +387,10 @@ def conditions(view: Any, now: float, t0: float, t1: float, dark: Any, clock: _C
 
     good_hours = _spans([[s.get("start"), s.get("end")] for s in f.get("good") or () if isinstance(s, Mapping)])
     good = [(a, b) for a, b in intersect(dark, good_hours) if b - a >= GOOD_MIN]
-    best = max(good, key=lambda s: s[1] - s[0], default=None)
+    # the longest stretch still ahead (what is left of it counts); when all are over, the longest that was
+    ahead = [s for s in good if s[1] > now]
+    past = bool(good) and not ahead
+    best = max(ahead or good, key=lambda s: s[1] - (max(s[0], now) if ahead else s[0]), default=None)
     words = ["dark", "clear"]
     if _num(limits.get("max_seeing")) is not None:
         words.append("steady")
@@ -400,7 +404,7 @@ def conditions(view: Any, now: float, t0: float, t1: float, dark: Any, clock: _C
     if not dark:
         verdict = "no darkness tonight"
     elif best is not None:
-        verdict = f"GOOD  {clock(best[0])} to {clock(best[1])}  ·  {', '.join(words)}"
+        verdict = f"{'WAS GOOD' if past else 'GOOD'}  {clock(best[0])} to {clock(best[1])}  ·  {', '.join(words)}"
         after = [(max(a, best[1]), b) for a, b in dark if b > best[1]]
         seen: list[str] = []
         for a, b in after:
@@ -423,7 +427,7 @@ def conditions(view: Any, now: float, t0: float, t1: float, dark: Any, clock: _C
             verdict = "no stretch of half an hour within your limits"
     if old:
         verdict = f"old forecast ({age_text or 'not updated'}):  {verdict}"
-    return Cond("ok", "", old, age_text, tuple(rows), tuple(good), best, verdict, end)
+    return Cond("ok", "", old, age_text, tuple(rows), tuple(good), best, verdict, end, past)
 
 
 # ---- the pills -------------------------------------------------------------------------------------------------------
@@ -526,7 +530,7 @@ def build(view: Any, t: float, *, companions: Mapping[str, Any] | None = None, n
         # the values of the middle of the best stretch (else of this hour)
         f = cond_view.facts
         hourly = f.get("hourly") or {}
-        mid = (cond.best[0] + cond.best[1]) / 2 if cond.best else t
+        mid = (cond.best[0] + cond.best[1]) / 2 if cond.best and not cond.past else t
         i = next((i for i, h in enumerate(_column(hourly, "t")) if _num(h) is not None and h <= mid < h + HOUR), None)
 
         def value(key: str) -> Any:
@@ -539,7 +543,7 @@ def build(view: Any, t: float, *, companions: Mapping[str, Any] | None = None, n
             strip.append(f'SEEING {_arcsec(value("seeing_arcsec"))}"')
         if _num(value("wind")) is not None and not clock.twelve:     # 12 hour times need the room
             strip.append(f"WIND {value('wind'):.0f} {clean(f.get('wind_unit'), 6)}")
-        if cond.best and not cond.old:
+        if cond.best and not cond.old and not cond.past:
             strip.append(f"BEST {clock(cond.best[0])}-{clock(cond.best[1])}")
 
     info = [clean(facts.get("name") or "Sky", 24)]
