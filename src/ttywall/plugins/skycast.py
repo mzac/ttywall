@@ -28,7 +28,7 @@ HOSTS = {**om.HOSTS, "7timer": "https://www.7timer.info", "geomet": "https://geo
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 MIN_INTERVAL = 900.0
 HOUR = 3600
-HOURS = 84                      # the grid: 72 h ahead plus the part of the running night that is past
+HOURS = 96                      # the grid: to the end of the third night, also from the morning after a night
 OLD_AFTER = 12 * HOUR           # a forecast older than this is marked old
 KEEP = 72 * HOUR                # a saved forecast older than this is not shown at all
 PROVIDER_KEEP = 12 * HOUR       # seeing values of an earlier answer are kept this long when the provider fails
@@ -183,7 +183,8 @@ class SkycastPlugin(Plugin):
 
     async def _get(self, ctx: Context, what: str, url: str, params: Mapping[str, str]) -> tuple[int, str]:
         with private_url(what):   # the query is the place (and the key)
-            async with ctx.http().get(url, params=params, headers={"User-Agent": USER_AGENT}) as r:
+            async with ctx.http().get(url, params=params, headers={"User-Agent": USER_AGENT},
+                                      allow_redirects=False) as r:   # never off the host list with the place
                 return r.status, await r.text()
 
     async def _open_meteo(self, ctx: Context, kind: str, path: str, params: Mapping[str, str]) -> Any:
@@ -264,6 +265,7 @@ class SkycastPlugin(Plugin):
             raise ValueError("unexpected answer from GeoMet") from None
 
     async def _geomet(self, ctx: Context, lat: str, lon: str, hours: list[int]) -> dict[str, list[int | None]]:
+        """The values of ``hours``. An hour with a failed request is left out, so the next poll asks for it again."""
         out: dict[str, list[int | None]] = {}
         failed, error = 0, None
         for t in hours:
@@ -273,16 +275,18 @@ class SkycastPlugin(Plugin):
                     covered, value = await self._geomet_point(ctx, layer, lat, lon, t)
                     failed = 0
                 except (ConnectionError, ValueError, aiohttp.ClientError, TimeoutError) as e:
-                    covered, value, error, failed = True, None, e, failed + 1
+                    error, failed = e, failed + 1
                     if failed >= GEOMET_GIVE_UP:
-                        raise error from None
+                        raise
+                    break
                 if not covered:
                     raise ValueError("GeoMet has no data for this place (North America only)")
                 values.append(value)
                 if self._pause:
                     await asyncio.sleep(self._pause)
-            out[str(t)] = values
-        if error is not None and all(v == [None, None] for v in out.values()):
+            else:
+                out[str(t)] = values
+        if error is not None and not out:
             raise error
         return out
 
@@ -341,10 +345,11 @@ class SkycastPlugin(Plugin):
             return
         end = grid_start(now, flon) + HOURS * HOUR    # nothing past the facts: it would be asked again every time
         hours = [t for t in night_hours(now, flon, int(ctx.config.get("nights") or 3)) if t < end]
-        if old.get("at") and now - old["at"] < GEOMET_EVERY and set(map(str, hours)) <= set(old["rows"]):
-            return
-        rows = await self._geomet(ctx, lat, lon, hours)
-        saved["seeing"] = {"from": provider, "at": int(now), "rows": {**old["rows"], **rows}}
+        at = int(now)
+        if old.get("at") and now - old["at"] < GEOMET_EVERY:    # the same model run: only what is missing
+            hours, at = [t for t in hours if str(t) not in old["rows"]], old["at"]
+        rows = await self._geomet(ctx, lat, lon, hours) if hours else {}
+        saved["seeing"] = {"from": provider, "at": at, "rows": {**old["rows"], **rows}}
 
     def _load(self, ctx: Context) -> dict[str, Any]:
         if self._saved is None:
@@ -463,14 +468,15 @@ class SkycastPlugin(Plugin):
         items = [Item(f"provider/{k}", "Sky forecast", Severity.UNKNOWN, text, labels={"kind": "provider"})
                  for k, text in (errors or {}).items() if k != "air"]
         tz = zone(facts["tz"]) if facts["tz"] else None
+        clock = "%I:%M %p" if facts["hour_format"] == "12h" else "%H:%M"
         ahead = cfg.get("dew_warn")
         if ahead:
             items += _ahead_item("dew", "Dew", hourly["margin"][here:here + int(ahead)], lambda v: v < min_dew,
-                                 Severity.WARN, lambda v: f"margin {v:.1f} {temp_unit}", grid[here:], tz)
+                                 Severity.WARN, lambda v: f"margin {v:.1f} {temp_unit}", grid[here:], tz, clock)
         ahead = cfg.get("cloud_info")
         if ahead:
             items += _ahead_item("cloud", "Cloud", hourly["cloud"][here:here + int(ahead)], lambda v: v > max_cloud,
-                                 Severity.INFO, lambda v: f"cloud {v}%", grid[here:], tz)
+                                 Severity.INFO, lambda v: f"cloud {v}%", grid[here:], tz, clock)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
@@ -482,14 +488,15 @@ class SkycastPlugin(Plugin):
 
 
 def _ahead_item(key: str, title: str, values: list[Any], bad: Callable[[Any], bool], severity: Severity,
-                text: Callable[[Any], str], times: list[int], tz: tzinfo | None) -> list[Item]:
+                text: Callable[[Any], str], times: list[int], tz: tzinfo | None,
+                clock: str) -> list[Item]:
     """The opt-in item: ``severity`` from the first hour that is over the limit, OK while none is, nothing while no
     hour has a value."""
     if all(v is None for v in values):
         return []
     for t, v in zip(times, values):
         if v is not None and bad(v):
-            at = datetime.fromtimestamp(t, tz).astimezone(tz).strftime("%H:%M")
+            at = datetime.fromtimestamp(t, tz).astimezone(tz).strftime(clock).lstrip("0" if "%p" in clock else "")
             return [Item(key, title, severity, f"{text(v)} from {at}", labels={"kind": key})]
     return [Item(key, title, Severity.OK, f"within the limit for {len(values)} h", labels={"kind": key})]
 
@@ -652,11 +659,14 @@ class HoursWidget(_Sky):
         cell = min(6, (canvas.w - label_w) // hours)
         shades = canvas.glyphs.shades
 
+        def whole(v: float) -> str:   # two characters at most in a narrow column, or the numbers run together
+            return f"{min(v, 99) if cell == 3 else v:.0f}"
+
         def cloud(v: float) -> tuple[str, float, bool]:
-            return f"{v:.0f}", 1 - v / 100, v > limits["max_cloud"]
+            return whole(v), 1 - v / 100, v > limits["max_cloud"]
 
         def wind(v: float) -> tuple[str, float, bool]:
-            return f"{v:.0f}", 1 - v / max(1.0, 2 * limits["max_wind"]), v > limits["max_wind"]
+            return whole(v), 1 - v / max(1.0, 2 * limits["max_wind"]), v > limits["max_wind"]
 
         def dew(v: float) -> tuple[str, float, bool]:
             if v < 0:
@@ -761,10 +771,9 @@ class OutlookWidget(_Sky):
             parts.append(f"seeing {scale_word(provider, values[len(values) // 2])}" if values else "seeing unknown")
         if any(h["wind"][i] is not None and h["wind"][i] > limits["max_wind"] for i in look):
             parts.append("windy")
-        dew = next((k for k, i in enumerate(idx) if h["margin"][i] is not None
-                    and h["margin"][i] < limits["min_dew_margin"]), None)
-        if dew is not None:
-            parts.append("dew all night" if dew == 0 else f"dew after {at(dew)}")
+        dew = [k for k, i in enumerate(idx) if h["margin"][i] is not None and h["margin"][i] < limits["min_dew_margin"]]
+        if dew:
+            parts.append("dew all night" if len(dew) == len(idx) else f"dew after {at(dew[0])}")
         return "; ".join(parts)
 
     def draw(self, view: SourceView, canvas: Canvas) -> None:

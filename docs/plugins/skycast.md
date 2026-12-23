@@ -109,7 +109,7 @@ and is kept across a restart of ttywall (for at most 72 hours); after 12 hours i
 One poll an hour by default (at least every 15 minutes is refused): one request to Open-Meteo forecast, one to its
 air quality service and one to 7Timer. GeoMet answers one hour and one value per request, so it is asked only for
 the hours from 15:00 to 09:00 (local solar time) of the `nights` to come, and only every 6 hours (its model runs
-that often): about 100 requests for three nights, one after the other.
+that often; in between only an hour that is new or failed): about 100 requests for three nights, one after the other.
 
 ## Widgets
 
@@ -118,7 +118,7 @@ All are text and render from 40x8.
 | Widget | Shows |
 |---|---|
 | `now` | the current hour: cloud (and its layers), seeing, transparency, wind, dew margin, jet stream, age of the forecast |
-| `hours` | the next hours (up to 24) as columns: cloud, seeing, transparency, wind, dew margin; a shade block before each number (more = better), yellow past a limit. The dew margin is cut to whole degrees (`.8` under one degree) unless the box is very wide |
+| `hours` | the next hours (up to 24) as columns: cloud, seeing, transparency, wind, dew margin; a shade block before each number (more = better), yellow past a limit. The dew margin is cut to whole degrees (`.8` under one degree) unless the box is very wide; in narrow columns 100 % cloud reads 99 |
 | `outlook` | a line per night (18:00 to 06:00): "Wed night: clear until 03, then cloud; seeing 1.5-2.0"; dew after 03" |
 | `problems` | the source's warnings |
 
@@ -136,7 +136,7 @@ pages:
 For value widgets: `cloud`, `wind`, `temp`, `dew_margin`, `jet` (the current hour) with `temp_unit` and `wind_unit`.
 
 `hourly` holds lists of equal length, one entry per hour, `t` in epoch seconds, from the noon before the running night
-(84 hours): `cloud`, `cloud_low`, `cloud_mid`, `cloud_high` (%), `temp`, `dew`, `margin`, `rh`, `wind`, `gust`,
+(96 hours): `cloud`, `cloud_low`, `cloud_mid`, `cloud_high` (%), `temp`, `dew`, `margin`, `rh`, `wind`, `gust`,
 `jet`, `aod`, `ok` (good hour: true, false or unknown) and, with a seeing provider, `seeing_index`, `transparency`
 (on the scale in `seeing_scale`) and, with 7timer, `seeing_arcsec` (`[low, high]`, an open end is null). Missing is
 null. Also `good` (`[{start, end}]`), `now`, `limits`, `updated`, `seeing_from`, `seeing_updated`, `attribution`,

@@ -67,7 +67,7 @@ async def test_facts_without_a_seeing_provider(fake):
     snap = await poll(fake)
     f = snap.facts
     h = f["hourly"]
-    assert len(h["t"]) == 84 and all(t % HOUR == 0 for t in h["t"]) and h["t"][0] <= NOW
+    assert len(h["t"]) == 96 and all(t % HOUR == 0 for t in h["t"]) and h["t"][0] <= NOW
     assert h["t"][0] % 86400 == 12 * HOUR          # from the noon before this night
     i = hour(f, 20)
     assert (h["cloud"][i], h["wind"][i], h["margin"][i], h["jet"][i], h["aod"][i], h["ok"][i]) == (5, 5, 3.0, 110, .06, True)
@@ -154,6 +154,29 @@ async def test_geomet_three_nights_late_in_the_night_are_asked_once(fake):
     fake.now += HOUR
     await h.plugin.poll(h.ctx)
     assert len(fake.queries["geomet"]) == asked
+    await h.sessions.close()
+
+
+async def test_geomet_failed_hour_is_asked_again_and_new_hours_alone(fake):
+    h = harness(fake, seeing="geomet", nights=1)
+    point, calls = h.plugin._geomet_point, []
+    broken = {int(NOW // HOUR) * HOUR + 2 * HOUR}
+
+    async def flaky(ctx, layer, lat, lon, t):
+        calls.append(t)
+        if t in broken:
+            raise ConnectionError("GeoMet answered HTTP 502")
+        return await point(ctx, layer, lat, lon, t)
+
+    h.plugin._geomet_point = flaky
+    f = (await h.plugin.poll(h.ctx)).facts
+    i = hour(f, 18)
+    assert f["hourly"]["seeing_index"][i] is None and f["hourly"]["seeing_index"][i + 1] == 4
+    bad = broken.copy()
+    broken.clear()
+    calls.clear()
+    f = (await h.plugin.poll(h.ctx)).facts
+    assert set(calls) == bad and f["hourly"]["seeing_index"][i] == 4
     await h.sessions.close()
 
 
@@ -254,6 +277,45 @@ async def test_forecast_survives_an_outage_after_a_restart(fake):
         await late.plugin.poll(late.ctx)
     assert late.snaps == []
     await late.sessions.close()
+
+
+async def test_redirects_are_not_followed(fake):
+    """The query holds the place: it never goes to a host that is not on the list."""
+    from aiohttp import web
+
+    fake._forecast = lambda request: web.Response(status=302, headers={"Location": f"{fake.url}/elsewhere"})
+    with pytest.raises(ConnectionError, match="HTTP 302"):
+        await poll(fake)
+    assert not any("elsewhere" in path for _, path in fake.requests)
+
+
+@pytest.mark.parametrize("lon", [-179.9, -65.0, 0.0, 65.0, 179.9])
+def test_the_grid_reaches_the_end_of_the_third_night(lon):
+    """At any hour, 18:00 to 06:00 of all three nights (local solar time) is inside the facts."""
+    for step in range(48):
+        now = NOW + step * HOUR
+        solar = now + lon * 240
+        dawn = ((solar - 6 * HOUR) // 86400 + 3) * 86400 + 6 * HOUR - lon * 240
+        assert sc.grid_start(now, lon) <= now and sc.grid_start(now, lon) + sc.HOURS * HOUR >= dawn
+
+
+async def test_full_cloud_does_not_run_together_and_partly_dewy_night(fake):
+    snap = await poll(fake)
+    h = snap.facts["hourly"]
+    h["cloud"][:] = [100] * len(h["t"])
+    view = view_of(snap, now=NOW)
+    assert "100" not in render(sc.HoursWidget({}), view, 40, 8, LINUX)
+    assert "100" in render(sc.HoursWidget({}), view, 240, 20, LINUX)
+    first = hour(snap.facts, 18)
+    h["margin"][first] = 0.2
+    assert "dew after 18" in sc.OutlookWidget({}).nights(view)[0][1]
+    h["margin"][first:first + 12] = [0.2] * 12
+    assert "dew all night" in sc.OutlookWidget({}).nights(view)[0][1]
+
+
+async def test_item_times_follow_the_hour_format(fake):
+    fake.now = NOW + 3 * HOUR
+    assert (await poll(fake, dew_warn=12, hour_format="12h")).items[0].detail == "margin 0.8 C from 3:00 AM"
 
 
 async def test_outlook_words(fake):

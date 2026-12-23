@@ -1833,7 +1833,7 @@ GET only, closed host list (`skycast.HOSTS`, no URL option): Open-Meteo forecast
 picks the customer hosts when there is an `api_key`), 7Timer ASTRO, GeoMet `GetFeatureInfo`. The position is rounded
 to two decimals for the providers. Facts of a `skycast` source (the contract for the full-screen page #800):
 
-- `hourly`: lists of 84 entries, `t` (whole UTC hours, epoch seconds) from the mean solar noon before the running
+- `hourly`: lists of 96 entries, `t` (whole UTC hours, epoch seconds) from the mean solar noon before the running
   night (never after the current hour), `cloud`, `cloud_low`, `cloud_mid`, `cloud_high`, `temp`, `dew`, `margin`,
   `rh`, `wind`, `gust`, `jet`, `aod`, `ok` (every limit holds: true/false/null), with a seeing provider `seeing_index`
   and `transparency`, with 7timer `seeing_arcsec` (`[low, high]`, null = open end). Null = nobody said; nothing is
