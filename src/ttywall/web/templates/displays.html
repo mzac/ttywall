@@ -259,6 +259,12 @@
 <fieldset id="dash-hdr"><legend>Header clock</legend>
 <p class="field-help">Empty = Settings &gt; Display defaults. A display can override it.</p>
 <div class="grid2"><label>Clock <select id="dash-hdr-clock" aria-label="header clock"><option value="">(inherit)</option><option value="left">left</option><option value="center">center</option><option value="right">right</option><option value="off">off</option></select></label><label>Date <select id="dash-hdr-date" aria-label="header date"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Seconds <select id="dash-hdr-seconds" aria-label="header seconds"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Activity spinner <select id="dash-hdr-spinner" aria-label="header spinner"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label></div></fieldset>
+<fieldset id="dash-kpi"><legend>KPI strip</legend>
+<p class="field-help">One row under the header with up to eight values from any source. A cell is coloured by its thresholds; a screen shows the first cells that get ten columns each.</p>
+<div id="dash-kpi-cells"></div>
+<p class="actions"><button type="button" id="dash-kpi-add">Add cell</button> <label>Preview width <select id="dash-kpi-cols" aria-label="KPI preview width in columns"><option value="240">240 columns</option><option value="160">160 columns</option><option value="80">80 columns</option><option value="40">40 columns</option></select></label></p>
+<div class="kpi-preview" hidden><pre class="mirror" id="dash-kpi-preview" aria-label="KPI strip preview"></pre></div>
+<p class="field-help" id="dash-kpi-info" role="status"></p></fieldset>
 <label>Go-to key <input id="dash-goto" maxlength="3" size="4" placeholder="G" autocomplete="off" aria-label="extra key for the page list"></label>
 <span class="field-help">Another key that opens the list of all pages (a letter or F2-F4, F6-F12; G always works). A display can choose its own.</span>
 <span class="kerr warn" id="dash-goto-warn" role="status"></span>

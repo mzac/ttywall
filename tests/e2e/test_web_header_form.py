@@ -41,7 +41,7 @@ def test_header_form(server, size):
             assert pg.input_value("#dash-hdr-seconds") == ""
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             pg.click("#dash-cancel")
-            # the KPI strip has no form yet: a save from the editor keeps the cells set by YAML/API (#11)
+            # a save from the editor keeps KPI cells set by YAML/API (#11)
             kpi = [{"source": "edge", "fact": "load", "label": "load", "thresholds": {"crit": 90}}]
             st = pg.evaluate("""([id, kpi]) => fetch('/api/v1/dashboards').then(r => r.json()).then(l => l.dashboards.find(o => o.id === id)).then(o => fetch('/api/v1/dashboards/' + id,
                 {method: 'PUT', credentials: 'same-origin', headers: {'Content-Type': 'application/json',

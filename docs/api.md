@@ -259,7 +259,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /pages/layout` returns 200: `box`, `at`, `leftover`
 
-`POST /pages/preview` body: `page` (required), `page_id`, `mode`, `display`, `width`, `height`, `cameras`, `cols`, `rows`, `theme`
+`POST /pages/preview` body: `page` (required), `page_id`, `mode`, `kpi`, `display`, `width`, `height`, `cameras`, `cols`, `rows`, `theme`
 
 `POST /pages/preview` returns 200: `cols`, `rows`, `lines`, `palette`, `theme`, `layout_problems`, `area`, `image`, `width`, `height`, `cell`, `region`, `scene`, `cameras`
 

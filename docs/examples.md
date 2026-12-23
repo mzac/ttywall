@@ -68,8 +68,9 @@ From a shell: `ttywall config import examples/dashboards/sources.yaml`, then
   ```
 - A dashboard can show a KPI strip: one row under the header with up to eight values from any source's facts or
   items, coloured by their thresholds (the options of the core `value` widget). It shows only when the page keeps
-  six rows below it; a narrow screen shows the first cells that get ten columns each. There is no form for it yet:
-  set it in YAML and import it (the dashboard editor keeps it when you save). For example:
+  six rows below it; a narrow screen shows the first cells that get ten columns each, and a video wall shows the
+  strip of the lead display's dashboard across its whole width. Set it in the dashboard editor (Pages > Dashboards >
+  KPI strip: source, fact or item, label, unit, thresholds, order, with a live preview) or in YAML:
 
   ```yaml
   dashboards:

@@ -1720,7 +1720,127 @@
     function delObj(kind, o) {
       ask('Delete ' + o.id, 'Delete ' + o.id + '?', 'Delete', function () { return api('DELETE', kind + '/' + encodeURIComponent(o.id)).then(reload, err); });
     }
-    var dashKeys = null, dashKpi = null;  // dashKpi: the KPI strip (#11) has no form yet: kept as it is on save
+    var dashKeys = null;
+    // #11: the KPI strip. A row keeps the stored cell (``o``) so keys the form does not show (digits, format, trend) stay.
+    var KPI_MAX = 8, kpiRows = [], kpiData = {}, kpiSources = [], kpiTimer = null, kpiTick = null, kpiSeq = 0;
+    function kpiRow(o) {
+      o = o || {}; var th = o.thresholds || {};
+      return { o: o, source: o.source || '', kind: o.item != null && o.fact == null ? 'item' : 'fact',
+        key: (o.fact != null ? o.fact : o.item) || '', label: o.label || '', unit: o.unit || '',
+        warn: th.warn == null ? '' : String(th.warn), crit: th.crit == null ? '' : String(th.crit), direction: th.direction || 'above' };
+    }
+    function kpiDoc(r, i) {
+      if (!r.source || !r.key) throw new Error('KPI cell ' + (i + 1) + ': choose a source and a ' + r.kind);
+      var d = Object.assign({}, r.o), th = {};
+      ['fact', 'item', 'label', 'unit', 'thresholds'].forEach(function (k) { delete d[k]; });
+      d.source = r.source; d[r.kind] = r.key;
+      if (r.label.trim()) d.label = r.label.trim();
+      if (r.unit.trim()) d.unit = r.unit.trim();
+      ['warn', 'crit'].forEach(function (k) {
+        if (!r[k].trim()) return;
+        if (!isFinite(Number(r[k]))) throw new Error('KPI cell ' + (i + 1) + ': the ' + k + ' threshold is not a number');
+        th[k] = Number(r[k]);
+      });
+      if (Object.keys(th).length) {
+        if (r.direction === 'below' || (r.o.thresholds || {}).direction) th.direction = r.direction;
+        d.thresholds = th;
+      }
+      return d;
+    }
+    function kpiLoad(sid) {   // what the source publishes now, for the key suggestions (once per editor)
+      if (!sid || kpiData[sid]) return;
+      kpiData[sid] = { fact: [], item: [] };
+      api('GET', 'plugins/' + encodeURIComponent(sid) + '/data').then(function (d) {
+        kpiData[sid] = {
+          fact: (d.facts || []).filter(function (f) { return !/^[\[{]/.test(f.value); }).map(function (f) { return [f.key, f.value]; }),
+          item: (d.items || []).map(function (x) { return [x.key, x.title + (x.detail ? ': ' + x.detail : '')]; }) };
+        kpiSuggest();
+      }, function () { delete kpiData[sid]; });
+    }
+    function kpiSuggest() {
+      kpiRows.forEach(function (r, i) {
+        var dl = $('dash-kpi-keys-' + i); if (!dl) return;
+        dl.textContent = '';
+        ((kpiData[r.source] || {})[r.kind] || []).forEach(function (p) { dl.appendChild(el('option', { value: p[0], label: p[1] })); });
+      });
+    }
+    function kpiRender() {
+      var host = $('dash-kpi-cells'); host.textContent = '';
+      kpiRows.forEach(function (r, i) {
+        var n = 'KPI cell ' + (i + 1);
+        function field(prop, label, node) {
+          node.value = r[prop]; node.dataset.kpi = prop; node.setAttribute('aria-label', n + ' ' + label);
+          node.addEventListener(node.tagName === 'SELECT' ? 'change' : 'input', function () {
+            r[prop] = node.value;
+            if (prop === 'source' || prop === 'kind') { kpiLoad(r.source); kpiSuggest(); }
+            kpiChanged();
+          });
+          return el('label', {}, [label, node]);
+        }
+        function select(prop, label, opts) {
+          var s = el('select', {}); fillSelect(s, opts, r[prop]); return field(prop, label, s);
+        }
+        function input(prop, label, attrs) { return field(prop, label, el('input', Object.assign({ type: 'text', autocomplete: 'off' }, attrs || {}))); }
+        var names = kpiSources.slice(); if (r.source && names.indexOf(r.source) < 0) names.push(r.source);
+        var up = btn('Up', function () { kpiRows.splice(i - 1, 0, kpiRows.splice(i, 1)[0]); kpiRender(); kpiChanged(); });
+        var down = btn('Down', function () { kpiRows.splice(i + 1, 0, kpiRows.splice(i, 1)[0]); kpiRender(); kpiChanged(); });
+        var rm = btn('Remove', function () { kpiRows.splice(i, 1); kpiRender(); kpiChanged(); });
+        up.disabled = !i; down.disabled = i === kpiRows.length - 1;
+        [[up, 'move ' + n + ' up'], [down, 'move ' + n + ' down'], [rm, 'remove ' + n]].forEach(function (b) { b[0].setAttribute('aria-label', b[1]); });
+        host.appendChild(el('div', { 'class': 'kpi-cell', role: 'group', 'aria-label': n }, [
+          select('source', 'Source', [{ value: '', label: '(choose)' }].concat(names.map(function (s) { return { value: s, label: s }; }))),
+          select('kind', 'Read', [{ value: 'fact', label: 'fact' }, { value: 'item', label: 'item' }]),
+          input('key', 'Fact or item', { list: 'dash-kpi-keys-' + i }), el('datalist', { id: 'dash-kpi-keys-' + i }),
+          input('label', 'Label', { maxlength: 24 }), input('unit', 'Unit', { maxlength: 8 }),
+          input('warn', 'Warn at', { inputmode: 'decimal' }), input('crit', 'Critical at', { inputmode: 'decimal' }),
+          select('direction', 'Alarm when', [{ value: 'above', label: 'at or above' }, { value: 'below', label: 'at or below' }]),
+          el('p', { 'class': 'kpi-acts' }, [up, down, rm])]));
+        kpiLoad(r.source);
+      });
+      kpiSuggest();
+      $('dash-kpi-add').disabled = dashLocked || kpiRows.length >= KPI_MAX;
+      if (dashLocked) lockAll($('dash-form'));
+    }
+    function kpiChanged() { if (kpiTimer) clearTimeout(kpiTimer); kpiTimer = setTimeout(kpiPreview, 300); }
+    function kpiPreview() {
+      var cells = [], open = 0, box = $('dash-kpi-preview').parentNode, info = $('dash-kpi-info'), seq = ++kpiSeq;
+      kpiRows.forEach(function (r, i) { try { cells.push(kpiDoc(r, i)); } catch (e) { open++; } });
+      var note = open ? open + ' cell' + (open === 1 ? ' is' : 's are') + ' not complete yet. ' : '';
+      if (!cells.length) { box.hidden = true; info.textContent = note || 'No cells: no strip.'; return; }
+      var cols = Number($('dash-kpi-cols').value), fit = Math.max(1, Math.floor(cols / 10));
+      api('POST', 'pages/preview', { page: { grid: { cols: 1, rows: 1 }, boxes: [] }, kpi: cells, cols: cols, rows: 10,
+        theme: $('dash-theme').value || null }).then(function (d) {
+        if (seq !== kpiSeq) return;
+        var pre = $('dash-kpi-preview'); box.hidden = false; drawRuns(pre, [d.lines[1]], d.palette);
+        pre.style.fontSize = Math.min(14, Math.max(6, (box.clientWidth - 16) / (cols * 0.61))) + 'px';  // the row fills the width
+        info.textContent = note + (cells.length > fit ? 'At ' + cols + ' columns the first ' + fit + ' of ' + cells.length + ' cells are shown.' : '');
+      }, function (e) { if (seq === kpiSeq) { box.hidden = true; info.textContent = visible(e.message); } });
+    }
+    function kpiStop() { if (kpiTimer) clearTimeout(kpiTimer); if (kpiTick) clearInterval(kpiTick); kpiTimer = kpiTick = null; kpiSeq++; }
+    function kpiOpen(cells) {
+      kpiStop(); kpiData = {}; kpiSources = (layout.sources || []).slice();
+      kpiRows = (cells || []).map(kpiRow);
+      $('dash-kpi-cols').value = '80';  // all eight cells fit at 80
+      kpiRender(); $('dash-kpi-preview').textContent = ''; $('dash-kpi-preview').parentNode.hidden = true;
+      api('GET', 'facts').then(function (d) {   // the built-in sources too
+        var more = (d.sources || []).map(function (s) { return s.source; }).filter(function (s) { return kpiSources.indexOf(s) < 0; });
+        kpiSources = kpiSources.concat(more);
+        // added to the open lists: drawing the rows again would take the focus from the field being typed in
+        $('dash-kpi-cells').querySelectorAll('[data-kpi=source]').forEach(function (s) {
+          var have = Array.prototype.map.call(s.options, function (o) { return o.value; });
+          more.forEach(function (n) { if (have.indexOf(n) < 0) s.appendChild(el('option', { value: n, text: n })); });
+        });
+      }, function () {});
+      kpiPreview();
+      kpiTick = setInterval(function () { if (kpiRows.length && !document.hidden) kpiPreview(); }, 5000);  // the values are live
+    }
+    $('dash-kpi-add').addEventListener('click', function () {
+      if (kpiRows.length >= KPI_MAX) return;
+      kpiRows.push(kpiRow(null)); kpiRender(); kpiChanged();
+      var f = $('dash-kpi-cells').lastChild; if (f) f.querySelector('select').focus();
+    });
+    $('dash-kpi-cols').addEventListener('change', kpiPreview);
+    $('dash-theme').addEventListener('change', function () { kpiChanged(); });
     function renderDashPages() {
       var tb = $('dash-pages').querySelector('tbody'); tb.textContent = '';
       dashPages.forEach(function (p, i) {
@@ -1747,11 +1867,12 @@
       fillSelect($('dash-addpage'), layout.page_names, layout.page_names[0] || '');
       renderDashPages();
       $('dash-goto').value = d.goto_key || ''; dashGotoWarn();
-      hdrFill('dash', d.header); dashKpi = d.kpi || null;
+      hdrFill('dash', d.header);
       dashKeys = KeyTable($('dash-keys'), d.keys, { pages: function () { return dashPages.map(function (p) { return p.name; }); },
         dashboards: layout.dashboards.map(function (x) { return x.id; }) });
-      $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no'; lockAll($('dash-form'));
-      M.openBox($('dash-box'));
+      $('dash-form').dataset.locked = dashLocked ? 'yes' : 'no';
+      kpiOpen(d.kpi); lockAll($('dash-form'));
+      M.openBox($('dash-box'), { onClose: kpiStop });
     }
     function dashGotoWarn() {
       var n = dashGotoClash($('dash-goto').value.trim(), $('dash-id').value.trim());
@@ -1772,7 +1893,7 @@
       try { var keys = dashKeys && dashKeys.get(); if (keys) doc.keys = keys; } catch (e) { return err(e); }
       if ($('dash-goto').value.trim()) doc.goto_key = $('dash-goto').value.trim();
       var hd = hdrGet('dash'); if (Object.keys(hd).length) doc.header = hd;
-      if (dashKpi && dashKpi.length) doc.kpi = dashKpi;
+      try { if (kpiRows.length) doc.kpi = kpiRows.map(kpiDoc); } catch (e) { return err(e); }
       if ($('dash-title-in').value.trim()) doc.title = $('dash-title-in').value.trim();
       if ($('dash-theme').value) doc.theme = $('dash-theme').value;
       if ($('dash-ss').value) doc.screensaver = $('dash-ss').value;

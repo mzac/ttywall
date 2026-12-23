@@ -24,9 +24,10 @@ from ttywall.plugin_api import AuthError
 from ttywall.plugins import kubernetes as K
 from ttywall.plugins.base import load_registry
 from ttywall.plugins.kubernetes import KubernetesPlugin, cron_period
-from ttywall.render.term import LINUX_BLOCKS
+from ttywall.render.term import LINUX, LINUX_BLOCKS
 
 K8S_SIZES = SIZES + (("160x45", 160, 45, (LINUX_BLOCKS,)),)
+FLAT = {"group_by": "none"}  # column tests: no group rows between the header and the first node
 
 TOKEN = "synthetic-sa-token-5678"
 
@@ -1053,11 +1054,45 @@ async def test_node_roles_only_list_standard_roles():
         await k.stop()
 
 
+def test_nodes_are_grouped_by_role_when_there_is_room(rich_view):
+    for name in ("node_usage", "nodes"):
+        out = render(KubernetesPlugin.widgets[name]({}), rich_view, 120, 8, LINUX).splitlines()
+        assert out[1].startswith("v control-plane  1 node") and out[2].startswith("  node1"), out
+        assert out[3].startswith("v worker  2 nodes") and out[4].startswith("  node2"), out
+        assert "ROLES" not in out[0]
+        assert render(KubernetesPlugin.widgets[name]({}), rich_view, 120, 8, LINUX_BLOCKS).splitlines()[1].startswith("\u25bc ")
+        # four lines: no room for the headings, every node stays, with its role in the column
+        short = render(KubernetesPlugin.widgets[name]({}), rich_view, 120, 4, LINUX)
+        assert "ROLES" in short and all(n in short for n in ("node1", "node2", "node3")) and "control-plane  1" not in short
+        for off in ({"group_by": "none"}, {"roles": False}):
+            flat = render(KubernetesPlugin.widgets[name](off), rich_view, 120, 8, LINUX).splitlines()
+            assert flat[1].startswith("node1"), (off, flat)
+        named = render(KubernetesPlugin.widgets[name]({"role_labels": ["avx"]}), rich_view, 160, 8, LINUX)
+        assert "ROLES" in named
+
+
+def test_workloads_are_grouped_by_namespace_with_meters():
+    from ttywall.core.state import Snapshot
+
+    facts = {"workloads/total": 5, "workloads/ok": 2}
+    for ref, ready, want in (("Deployment/apps/cache", 0, 1), ("Deployment/apps/queue", 1, 3),
+                             ("StatefulSet/data/pg", 2, 3)):
+        facts[f"workload/{ref}/ready"], facts[f"workload/{ref}/desired"] = ready, want
+    v = view_of(Snapshot(facts=facts), now=T0)
+    out = render(KubernetesPlugin.widgets["workloads"]({}), v, 80, 10, LINUX).splitlines()
+    assert out[2].startswith("v apps  2 degraded") and out[3].startswith("  cache") and out[5].startswith("v data"), out
+    assert "\u2591" * 8 + " 0/1" in out[3] and "\u2588" in out[4], out
+    flat = render(KubernetesPlugin.widgets["workloads"]({}), v, 80, 6, LINUX)  # no room for the headings
+    assert "v apps" not in flat and "apps/cache" in flat and "data/pg" in flat
+    for w in range(1, 30):
+        render(KubernetesPlugin.widgets["workloads"]({}), v, w, 10, LINUX)
+
+
 def test_node_usage_uses_the_box_width_and_can_hide_roles(rich_view):
     from tests.plugins.harness import render
     from ttywall.render.term import LINUX_BLOCKS
-    narrow = render(KubernetesPlugin.widgets["node_usage"]({}), rich_view, 100, 8, LINUX_BLOCKS).splitlines()
-    wide = render(KubernetesPlugin.widgets["node_usage"]({}), rich_view, 192, 8, LINUX_BLOCKS).splitlines()
+    narrow = render(KubernetesPlugin.widgets["node_usage"](FLAT), rich_view, 100, 8, LINUX_BLOCKS).splitlines()
+    wide = render(KubernetesPlugin.widgets["node_usage"](FLAT), rich_view, 192, 8, LINUX_BLOCKS).splitlines()
 
     def longest_bar(rows):
         import re
@@ -1085,7 +1120,7 @@ def test_node_usage_long_version_and_net_do_not_take_the_bars_width(rich_view):
         return replace(rich_view, facts=facts)
 
     def bars(v, w=160, h=45):
-        rows = render(KubernetesPlugin.widgets["node_usage"]({}), v, w, h, LINUX_BLOCKS).splitlines()
+        rows = render(KubernetesPlugin.widgets["node_usage"](FLAT), v, w, h, LINUX_BLOCKS).splitlines()
         return rows, max(len(m) for r in rows[1:4] for m in re.findall(r"[█░▒▓]+", r))
 
     base = bars(rich_view)[1]
@@ -1120,7 +1155,7 @@ def test_node_usage_short_headers_give_the_bars_cells(rich_view, monkeypatch):
     from ttywall.render.term import LINUX_BLOCKS
 
     def longest(w, v=rich_view):
-        rows = render(KubernetesPlugin.widgets["node_usage"]({}), v, w, 8, LINUX_BLOCKS).splitlines()
+        rows = render(KubernetesPlugin.widgets["node_usage"](FLAT), v, w, 8, LINUX_BLOCKS).splitlines()
         return rows, max(len(m) for r in rows[1:4] for m in re.findall(r"[█░▒▓]+", r))
 
     rows, with_short = longest(160)
@@ -1175,7 +1210,7 @@ def test_node_usage_age_of_1000_days_is_not_cut(rich_view):
     old = replace(rich_view, facts=facts)
     for name in ("node_usage", "nodes"):
         for w in (80, 100, 120, 160, 240):
-            rows = render(KubernetesPlugin.widgets[name]({}), old, w, 8, LINUX_BLOCKS).splitlines()
+            rows = render(KubernetesPlugin.widgets[name](FLAT), old, w, 8, LINUX_BLOCKS).splitlines()
             assert "1400d" in rows[1], (name, w, rows[1])
 
 
