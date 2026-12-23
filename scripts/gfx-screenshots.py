@@ -144,7 +144,7 @@ def graph(out: Path) -> None:
 
 
 def night_look(out: Path) -> None:
-    """night-red.webp: the energy page as a display with ``night: red`` gets it (half size, synthetic data)."""
+    """night-red.webp: the energy page as a display with ``night: red`` gets it (synthetic data)."""
     sys.path.insert(0, str(ROOT))
     from tests.render.gfx import energy_data
     from ttywall.render import gfx, night

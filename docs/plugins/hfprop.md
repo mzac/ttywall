@@ -63,8 +63,6 @@ and night, the K index with the G scale, the X-ray class with the R scale, solar
 and Bz, geomagnetic field, noise, MUF and foF2, the VHF phenomena, and a world map with day, twilight (the grey line)
 and night. In the web interface: Pages > New HF propagation page.
 
-(The picture is the design mockup with synthetic data.)
-
 ```yaml
 pages:
   hf:
