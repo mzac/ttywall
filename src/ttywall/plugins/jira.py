@@ -8,7 +8,7 @@ import base64
 import json
 import re
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Mapping
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
@@ -413,7 +413,7 @@ class JiraPlugin(Plugin):
         if not text:
             return None
         day = date.fromisoformat(text)
-        end = datetime.combine(day + timedelta(days=1), datetime.min.time(), timezone.utc).timestamp()
+        end = datetime.combine(day, datetime.min.time(), timezone.utc).timestamp() + 86400  # valid through that day
         left = end - now
         sev = Severity.parse(o.severity.get("token_expiry") or "warn") if left < EXPIRY_WARN else Severity.OK
         return Item("token/expiry", "Jira token expiry", sev, f"expires {text}" if left > 0 else "expired",

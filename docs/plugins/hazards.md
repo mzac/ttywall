@@ -86,7 +86,7 @@ type `earthquake` are listed (quarry blasts and explosions are not).
 Off by default. With `gdacs: true` one more request per poll,
 `GET <gdacs_url>/gdacsapi/api/events/geteventlist/SEARCH`, asks for the chosen types (`gdacs_floods`,
 `gdacs_cyclones`, `gdacs_volcanoes`) of at least `gdacs_min_level` (default `orange`) that are current or ended within
-`gdacs_days`. The request holds no position: your `location` is only used here, on your machine, for the distance to the
+`gdacs_days` (it asks for at least the last 7 days, because a current event can go days without a new bulletin). The request holds no position: your `location` is only used here, on your machine, for the distance to the
 event's centre point (rounded to **50 km**) and for `gdacs_radius_km`. An event can reach far from its centre, so keep
 the radius generous. GDACS returns at most 100 events per request, so `green` with a long `gdacs_days` may be cut off;
 at most `max_quakes` are listed.

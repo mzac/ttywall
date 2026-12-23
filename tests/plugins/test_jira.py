@@ -13,7 +13,7 @@ from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import AuthError, Severity
 import ttywall.plugins._tickets as T
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.jira import without_order, JiraPlugin, sla_state
+from ttywall.plugins.jira import JiraPlugin, sla_state, without_order
 
 NOW = 1_800_000_000.0
 QUEUES = ["incidents | title=Incidents warn=5 | project = OPS AND statusCategory != Done"]
@@ -194,6 +194,8 @@ async def test_token_expiry_item(jira):
     for days, sev, text in ((60, Severity.OK, "expires"), (5, Severity.WARN, "expires"), (-3, Severity.WARN, "expired")):
         item = by_key(await poll(plugin(), jira, queues=QUEUES, token_expires=day(days)))["token/expiry"]
         assert item.severity is sev and item.detail.startswith(text)
+    item = by_key(await poll(plugin(), jira, queues=QUEUES, token_expires="9999-12-31"))["token/expiry"]
+    assert item.severity is Severity.OK
     assert JiraPlugin.check_config({"queues": QUEUES, "email": EMAIL, "token_expires": "2027-13-01"})[0] == ["token_expires"]
 
 

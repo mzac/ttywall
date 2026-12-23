@@ -87,7 +87,7 @@ the fact `<queue>_capped` is 1 and the open count is "500 or more".
 `issuetype`.
 
 Jira does not tell a client when its token expires, so enter the date in `token_expires` (`YYYY-MM-DD`, the last day
-the token is valid, UTC). The item `token/expiry` is then listed, a problem (`severity.token_expiry`, default warn) from
+the token is valid, UTC; in a YAML file put it in quotes). The item `token/expiry` is then listed, a problem (`severity.token_expiry`, default warn) from
 14 days before and after it has passed. Change the date when you replace the token.
 
 ## Priority

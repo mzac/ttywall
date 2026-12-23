@@ -36,6 +36,7 @@ PART_TITLES = {"quakes": "Earthquakes (USGS)", "kp": "Kp index (SWPC)", "scales"
                "alerts": "SWPC alerts", "gdacs": "Disasters (GDACS)"}
 GDACS_TYPES = (("floods", "FL", "flood"), ("cyclones", "TC", "cyclone"), ("volcanoes", "VO", "volcano"))
 GDACS_LEVELS = ["green", "orange", "red"]
+GDACS_LOOKBACK = 7  # days asked for at least
 GDACS_CREDIT = "Source: GDACS (UN / European Commission), indicative only"
 ALERT_PREFIXES = ("EXTENDED WARNING", "CONTINUED ALERT", "ALERT", "WARNING", "WATCH", "SUMMARY")
 
@@ -351,7 +352,9 @@ class HazardsPlugin(Plugin):
         today = datetime.fromtimestamp(self._now(), timezone.utc)
         params = {"eventlist": ";".join(types),
                   "alertlevel": ";".join(x.title() for x in GDACS_LEVELS[GDACS_LEVELS.index(low):]),
-                  "fromdate": (today - timedelta(days=days)).strftime("%Y-%m-%d"),
+                  # GDACS drops events whose last bulletin is older than fromdate, also current ones (a flood is
+                  # updated every few days): ask for at least a week, gdacs_days is applied to the ended ones below
+                  "fromdate": (today - timedelta(days=max(days, GDACS_LOOKBACK))).strftime("%Y-%m-%d"),
                   "todate": today.strftime("%Y-%m-%d")}
         url = f"{self._base(ctx, 'gdacs_url', 'https://www.gdacs.org')}/gdacsapi/api/events/geteventlist/SEARCH"
         async with ctx.http().get(url, params=params,

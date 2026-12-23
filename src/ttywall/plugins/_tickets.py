@@ -379,7 +379,7 @@ def queue_result(res: QueueResult, now: float, o: Options, taken: set[str]) -> t
 
 
 def record_history(store: dict[str, list[int]], results: Sequence[QueueResult], facts: dict[str, Any]) -> None:
-    """Append each good queue's open count to ``store`` (kept by the adapter, memory only) and publish the last
+    """Append each good queue's open count to ``store`` (kept by the adapter, which may save it: ``load_history``) and publish the last
     ``HISTORY_POINTS`` as the fact ``<queue>_history``. A queue no longer configured is forgotten."""
     names = {r.queue.name for r in results}
     for gone in [k for k in store if k not in names]:

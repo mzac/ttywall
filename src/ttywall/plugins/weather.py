@@ -88,6 +88,7 @@ def forecast_items(config: Mapping[str, Any], facts: Mapping[str, Any]) -> list[
         else:
             value, at = (min if side == "min" else max)(values, key=lambda t: t[0])
         digits = _rain_digits(unit) if side == "sum" else 1
+        value = round(value, digits)  # judge what is shown: ten hours of 0.1 are 1.0, not 0.9999
 
         def crossed(limit: Any) -> bool:
             if limit is None:
@@ -99,6 +100,8 @@ def forecast_items(config: Mapping[str, Any], facts: Mapping[str, Any]) -> list[
         text += f" at {at[11:16]}" if len(at) >= 16 else ""
         out.append(Item(f"forecast/{key}", title, sev, f"{text} (next {len(rows)} h)", labels=labels))
     return out
+
+
 LOCAL_ALERTS = ("canada", "meteoalarm")   # matched here, and re-read at least this often:
 ALERT_EVERY = 300.0   # MeteoAlarm's terms: never more than 10 minutes behind, 5 on average
 ALERT_KEEP = 600.0    # so alerts of an earlier answer are never shown longer than that

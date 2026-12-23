@@ -17,7 +17,7 @@ from ttywall.core.state import SourceState
 from ttywall.plugin_api import AuthError, Item, Severity, Snapshot
 from ttywall.plugins._common import private_url
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.weather import WeatherPlugin, forecast_items, compass, describe
+from ttywall.plugins.weather import WeatherPlugin, compass, describe, forecast_items
 
 
 @pytest.fixture
@@ -297,6 +297,9 @@ def test_forecast_window_and_missing_values():
     assert item.severity is Severity.WARN and item.detail == "-5.0 C at 15:00 (next 2 h)"
     [item] = forecast_items({"warn_temp_below": 0, "warn_hours": 1}, facts)
     assert item.severity is Severity.OK
+    rain = {"rain_unit": "mm", "hourly": [{"time": "2026-12-17T14:00", "rain": 0.1}] * 10}
+    [item] = forecast_items({"warn_rain": 1.0}, rain)
+    assert item.severity is Severity.WARN and item.detail == "1.0 mm (next 10 h)"
     [item] = forecast_items({"warn_gust": 50}, facts)
     assert item.severity is Severity.UNKNOWN
 
