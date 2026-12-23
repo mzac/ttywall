@@ -133,24 +133,28 @@ _NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "
 
 # default F-key actions (#282). They are not in _TABLE: a custom key on the same F-key wins (display > dashboard
 # > these), so the F-keys stay bindable. F12 identifies the display; on a camera page F2-F4, F6-F11 pick camera 1-9
-# (a second press of the picked camera's key shows it full screen, as Enter does).
+# (a second press of the picked camera's key shows it full screen, as Enter does); on a radar picture the same keys
+# follow flight 1-9 of the list on screen (again, or Esc, releases it; #443). Screen and rotation have no default
+# F-key: ``b`` and Space already do that, and a custom key can put them on an F-key.
 FKEY_IDENTIFY = "f12"
-FKEY_CAMERAS = ("f2", "f3", "f4", "f6", "f7", "f8", "f9", "f10", "f11")
+FKEY_CAMERAS = FKEY_TARGETS = ("f2", "f3", "f4", "f6", "f7", "f8", "f9", "f10", "f11")
 # N (Shift+n; n is the next page) switches the red night look of this display (#799). It is a default like the F-keys,
 # so a custom key already bound to N keeps working
 NIGHT_KEY = "N"
-FKEY_DEFAULTS = frozenset((FKEY_IDENTIFY, NIGHT_KEY, *FKEY_CAMERAS))
+FKEY_DEFAULTS = frozenset((FKEY_IDENTIFY, NIGHT_KEY, *FKEY_TARGETS))
 
 
-def fkey_action(key: str, *, cam: str | None = None) -> str | None:
-    """The default action of an F-key where no custom key binds it: ``identify`` (F12) or ``cam_pick_N`` (N = 1-9,
-    only on a camera page, ``cam`` is its state)."""
+def fkey_action(key: str, *, cam: str | None = None, radar: bool = False) -> str | None:
+    """The default action of an F-key where no custom key binds it: ``identify`` (F12), ``cam_pick_N`` (N = 1-9,
+    only on a camera page, ``cam`` is its state) or ``radar_pick_N`` (only on a ``radar`` picture)."""
     if key == FKEY_IDENTIFY:
         return "identify"
     if key == NIGHT_KEY:
         return "night"
     if cam and cam != "override" and key in FKEY_CAMERAS:
         return f"cam_pick_{FKEY_CAMERAS.index(key) + 1}"
+    if radar and key in FKEY_TARGETS:
+        return f"radar_pick_{FKEY_TARGETS.index(key) + 1}"
     return None
 
 
@@ -163,7 +167,7 @@ def allowed(mode: str, action: str) -> bool:
 
 
 def resolve(key: str, context: str, *, graphics: bool = False, control: bool = False,
-            cam: str | None = None, banner: bool = False, focus: str = "map", weather: bool = False) -> str | None:
+            cam: str | None = None, banner: bool = False, focus: str = "map", weather: bool = False, selected: bool = False) -> str | None:
     """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
     page is a radar picture, whose own keys win over the page's: zoom, sweep and recentre always, select / pan /
     follow only in radar ``control`` (Enter), so the arrows change the page until then. ``focus`` ("map" | "list"): in
@@ -172,7 +176,8 @@ def resolve(key: str, context: str, *, graphics: bool = False, control: bool = F
     "override" (a camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
     something to step back from; an override ends with Esc alone). ``banner``: a message banner is shown, so Esc
     dismisses it first (``x`` always does; docs/messages.md). ``weather``: the page is the weather scene, ``-`` / ``+``
-    step the span of its graphs."""
+    step the span of its graphs. ``selected``: a flight is selected or followed on the radar; outside radar control
+    Esc then releases it (and leaves the remembered view alone)."""
     if banner and context == PAGE and key == "esc":
         return "msg_dismiss"
     if weather and context == PAGE and key in _TABLE[WX]:
@@ -184,6 +189,8 @@ def resolve(key: str, context: str, *, graphics: bool = False, control: bool = F
         elif key != "esc" or cam != "grid":
             return _TABLE[CAM][key]
     if graphics and context == PAGE:
+        if selected and not control and key == "esc":
+            return "gfx_release"
         own = (_TABLE[GFX_LIST] if focus == "list" else _TABLE[GFX]) if control else _TABLE[GFX_OUT]
         if key in own:
             return own[key]
@@ -218,14 +225,14 @@ ACTION_LABELS = {
     "pan_right": "radar pan", "pan_up": "radar pan", "pan_down": "radar pan", "gfx_sel_up": "radar select",
     "gfx_sel_down": "radar select", "gfx_follow": "radar follow", "gfx_clear": "radar back",
     "gfx_control": "radar control", "gfx_focus": "radar focus", "gfx_sel_pgup": "radar select",
-    "gfx_sel_pgdn": "radar select", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
+    "gfx_sel_pgdn": "radar select", "gfx_release": "radar release", "cam_up": "camera up", "cam_down": "camera down", "cam_enter": "camera full screen",
     "cam_back": "camera back", "wx_shorter": "weather span shorter", "wx_longer": "weather span longer", "scroll_up": "scroll", "scroll_down": "scroll", "scroll_pgup": "scroll",
     "scroll_pgdn": "scroll", "scroll_home": "scroll", "scroll_end": "scroll", "step_prev": "previous problem",
     "step_next": "next problem", "choose_up": "choose", "choose_down": "choose", "choose": "choose", "yes": "yes",
     "goto": "page list (go to)", "goto_up": "page list", "goto_down": "page list",
     "goto_pgup": "page list", "goto_pgdn": "page list", "goto_home": "page list", "goto_end": "page list",
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
-    "msg_dismiss": "dismiss message", "night": "night look", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
+    "msg_dismiss": "dismiss message", "night": "night look", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, **{f"radar_pick_{i}": "radar follow" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
     **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_p1_up", "game_p1_down", "game_p2_up", "game_p2_down", "game_none", "game_start", "game_pause", "game_stop", "game_leave")},
 }
@@ -401,7 +408,7 @@ TEXT_ONLY = frozenset({"details", "chooser", "focus_next", "focus_prev", "sel_up
 _TEXT_ONLY_HINTS = frozenset({"^v", "</>", "Tab", "Enter", "d", "?", "a", "1-9"})
 GFX_ACTIONS = frozenset({"gfx_control", "zoom_in", "zoom_out", "gfx_centre", "sweep", "pan_left", "pan_right", "pan_up", "pan_down",
                          "gfx_sel_up", "gfx_sel_down", "gfx_sel_pgup", "gfx_sel_pgdn", "gfx_focus", "gfx_follow",
-                         "gfx_clear"})
+                         "gfx_clear", "gfx_release"})
 
 
 def picture_hints(mode: str, cam: str = "grid", *, pages: int = 0, goto_key: str | None = None) -> list[Hint]:
@@ -442,8 +449,10 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
     outside radar control). ``control``: radar control is on; ``focus``: "map" | "list"
     in control (#185)."""
     if graphics and not control:
-        out = [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3)]
-        if reset:
+        out = [("Enter", "radar control", 1), ("</>", "page", 2), ("+/-", "zoom", 3), ("F2-F11", "follow n", 9)]
+        if flight:
+            out.append(("Esc", "release", 2))
+        elif reset:
             out.append(("Esc", "reset view", 2))
         if pages > 9:
             out.append((key_text(goto_key or GOTO_DEFAULT), "pages", 7))
@@ -463,7 +472,7 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
             out += [("Esc", "clear" if flight else "back", 1), ("s", "sweep", 6), ("< >", "page", 2)]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             out.append(("m", "mute", 7))
-        return out + [("Space", "pause", 6), ("?", "help", 0)]
+        return out + [("F2-F11", "follow n", 9), ("Space", "pause", 6), ("?", "help", 0)]
     op = _RANK.get(mode, 0) >= _RANK[OPERATE]
     if context == PAGE:
         out: list[Hint] = [("</>", "page", 1), ("^v", "select", 2), ("Tab", "box", 6), ("Enter", "details", 3)]
@@ -529,6 +538,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
             ("Esc", "step back: clear the follow, then the selection, then leave radar control"),
             ("0", "reset: centre on the receiver, the page's range and sweep (also Esc outside control)"),
             ("s", "sweep on / off (this display only)"),
+            ("F2-F4 F6-F11", "follow flight 1-9 of the list; again or Esc: release"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"), ("Space", "pause / resume rotation"),
             _WAKE_ROW, ("F5", "repaint this display"), ("F12  N", "identify (flash its name) · night look"), ("x", "dismiss the message banner"),
             ("?  F1  Esc", "this help / close")]

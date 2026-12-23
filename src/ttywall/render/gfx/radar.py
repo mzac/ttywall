@@ -397,6 +397,7 @@ class RadarScene:
         self.follow = False
         self.focus = ""                                      # radar control's focus (set_view): "map" | "list" | ""
         self.list_rows = 0                                   # rows the flight list shows (a PgUp/PgDn step)
+        self._listed: list[str] | None = None                # hex of the rows drawn in the list; None: no list
         self._primed = False
         self._list_off = 0                                   # first listed row while a selection scrolls the list
         self._last_t: float | None = None
@@ -574,6 +575,15 @@ class RadarScene:
     def flight_order(self) -> list[tuple[str, str]]:
         """(hex, callsign) of the flights of the last picture in the order of the list."""
         return [(tr.key, sanitize(tr.ac.callsign)) for tr, _ in self._ordered(self._shown)]
+
+    def list_order(self) -> list[tuple[str, str]]:
+        """(hex, callsign) of the rows of the flight list as drawn (it may be scrolled, pinned emergencies first);
+        every flight of the last picture, in the list's order, where no list is drawn."""
+        order = self.flight_order()
+        if self._listed is None:
+            return order
+        names = dict(order)
+        return [(k, names[k]) for k in self._listed if k in names]
 
     def track_state(self, key: str) -> tuple[bool, str | None]:
         """(has data, callsign or None when the flight is not there): lets the keyboard notice a lost flight."""
@@ -1737,11 +1747,13 @@ class RadarScene:
             self._list_off = off
             self.list_rows = cap
             listed = 0
+            rows: list[str] = []
             sel_col = self.sel_acc
             for tr, hits in lst[:npin] + lst[npin + off:]:
                 if y + step > foot - 2:
                     break
                 listed += 1
+                rows.append(tr.key)
                 ac = tr.ac
                 _, e, n = hits[0]
                 if ac.emergency:                 # a red bar, white text; in the night look a bright bar, dark text (#799)
@@ -1780,6 +1792,7 @@ class RadarScene:
                     else:
                         d.text(xy, v, font=fr, fill=cv((185 if name != "TYPE" else 135) * dm), anchor=anc)
                 y += step
+            self._listed = rows
             count = f"{npin + off + 1}-{off + listed} of {len(lst)}" if off else f"{listed} of {len(lst)}"
             d.text((right, foot), count, font=fs, fill=cv(100), anchor="ra")
             room = right - x0 - fs.getlength(count) - fc.size
@@ -1865,10 +1878,12 @@ class RadarScene:
             self._list_off = off
             self.list_rows = cap
             listed = 0
+            rows: list[str] = []
             for tr, hits in lst[:npin] + lst[npin + off:]:
                 if y > foot:
                     break
                 listed += 1
+                rows.append(tr.key)
                 rev = tr.key == self.sel
                 if rev:                          # the selected row in reverse
                     d.rectangle((x0 - 8, y - 2, right + 8, y + step - 3), fill=cv(200))
@@ -1893,6 +1908,7 @@ class RadarScene:
                     else:
                         d.text((x0 + f_ * wd, y), v, font=fr_, fill=cv(185 * dm))
                 y += step
+            self._listed = rows
             count = f"{npin + off + 1}-{off + listed} of {len(lst)}" if off else f"{listed} of {len(lst)}"
             self._accent(p, (right, hdr_y - 1), count, fs, self.hl, "ra")
         self._panel = p.point(self.canon) if self.canon else p
