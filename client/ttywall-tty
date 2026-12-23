@@ -3931,14 +3931,17 @@ class FlybySaver(_Composed):
 
     def _spawn(self, x: "float | None" = None) -> None:
         r = self.rng
+        ups = len(_GEAR_ART) - 1
         kind, layer = r.randrange(len(_GEAR_ART)), r.randrange(3)
-        if kind == len(_GEAR_ART) - 1:
+        if kind == ups and any(o[2] == ups for o in self.objects):
+            kind = r.randrange(ups)     # they share one row and are slow: two would fly through each other
+        if kind == ups:
             layer = 0      # the UPS flies lowest and slowest
         s = max(1, self.u * (4, 6, 9)[layer] // 3)
         wide, high = (len(_GEAR_ART[kind][0]) + 14) * s, (len(_GEAR_ART[kind]) + 4) * s
         low = max(0, self.h - high)
-        y = float(low) if kind == len(_GEAR_ART) - 1 else r.random() * low
-        speed = (14, 26, 44)[layer] * self.u * (0.6 if kind == len(_GEAR_ART) - 1 else 0.85 + 0.3 * r.random())
+        y = float(low) if kind == ups else r.random() * low
+        speed = (14, 26, 44)[layer] * self.u * (0.6 if kind == ups else 0.85 + 0.3 * r.random())
         self.objects.append([-float(wide) if x is None else x, y, kind, layer, speed, r.random() * 6.28, s, wide])
 
     def shapes(self, dt: float) -> list:

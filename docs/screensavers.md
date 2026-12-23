@@ -46,7 +46,7 @@ a style was added keeps the text version of that one until it is updated.
 
 ![Six screensavers drawn in pixels](images/screensavers-pixels.webp)
 
-![Nine more screensavers drawn in pixels](images/screensavers-pixels-2.webp)
+![Eight more screensavers drawn in pixels](images/screensavers-pixels-2.webp)
 
 Some of them as text (aquarium, pipes, maze, life, polylines, ant, sort, boids):
 
@@ -227,6 +227,9 @@ class Dot(Screensaver):
   the display back to its dashboard and stays off for that session, like any saver that fails.
 - This is a guard against mistakes, not a sandbox: the code runs in the server with the server's rights, and a call that
   never returns stops the server. Install only what you trust.
+- A setting that names a saver this server does not have stays valid; the display then shows its dashboard (the reason
+  is "not installed").
+
 ### Options
 
 `options_schema` is a flat JSON schema object of at most 16 options, each with a `type` (`string`, `integer`, `number`
@@ -249,10 +252,7 @@ the API; one that reaches the server from a YAML file, or was saved before the s
 in the log. Changing an option starts the saver again. Options are plain settings, readable and exported: never put a
 password or token in one.
 
-- A setting that names a saver this server does not have stays valid; the display then shows its dashboard (the reason
-  is "not installed").
-
-Check one with `scripts/plugin-check --saver dot --file my/dot.py`: it loads, imports only `ttywall.plugin_api` and
+Check a saver with `scripts/plugin-check --saver dot --file my/dot.py`: it loads, imports only `ttywall.plugin_api` and
 harmless standard library modules, draws the same frames from the same seed, uses only the fonts' glyphs, and stays within
 the time and byte budgets.
 

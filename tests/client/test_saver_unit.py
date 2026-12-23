@@ -300,6 +300,15 @@ def test_the_red_palette_draws_only_red(tt, tmp_path, style):
     assert max(seen) > 0 and not any(v & 0x07FF for v in seen)          # rgb565: no green, no blue
 
 
+def test_flyby_has_one_ups_at_a_time(tt, tmp_path):
+    saver, *_ = run(tt, tmp_path, "flyby", w=1920, h=1080)
+    ups, most = len(tt._GEAR_ART) - 1, 0
+    for _ in range(3000):
+        saver.saver.shapes(0.5)
+        most = max(most, sum(o[2] == ups for o in saver.saver.objects))
+    assert most == 1
+
+
 @pytest.mark.parametrize("style", STYLES)
 def test_nothing_is_left_behind_over_many_rounds(tt, tmp_path, style):
     """Five minutes of animation: boards are wiped and started again, charts are shuffled, things come and go."""

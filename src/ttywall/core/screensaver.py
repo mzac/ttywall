@@ -6,6 +6,7 @@ controller can use it. Off by default.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field, replace
@@ -63,7 +64,7 @@ def add_installed(style: str, title: str, options_schema: Mapping[str, Any] | No
     _installed[style] = title
     props = dict((options_schema or {}).get("properties") or {})
     if props:
-        _schemas[style] = props
+        _schemas[style] = json.loads(json.dumps(props))  # a copy: the saver cannot change what the web form shows
     else:
         _schemas.pop(style, None)
 
@@ -91,6 +92,12 @@ def check_options_schema(schema: Any) -> str:
             return f"option {name}: title and description are text"
         if "enum" in spec and not (isinstance(spec["enum"], (list, tuple)) and 0 < len(spec["enum"]) <= 64):
             return f"option {name}: enum is a list of 1-64 values"
+        if "enum" in spec and spec["type"] == "boolean":
+            return f"option {name}: a boolean has no enum"
+        try:
+            json.dumps(dict(spec), allow_nan=False)  # it is sent to the browser
+        except (TypeError, ValueError):
+            return f"option {name}: only plain JSON values"
         try:
             jsonschema.Draft202012Validator.check_schema(dict(spec))
         except jsonschema.SchemaError:
@@ -118,7 +125,8 @@ def option_values(style: str, raw: Any = None) -> tuple[dict[str, Any], list[str
     """(what the saver is given: its defaults and the configured values that fit, what was wrong with the rest). Wrong
     values are left out, never fatal: a saver may change its options after they were saved."""
     props = _schemas.get(style, {})
-    values = {name: spec["default"] for name, spec in props.items() if "default" in spec}
+    values = {name: int(spec["default"]) if spec["type"] == "integer" else spec["default"]
+              for name, spec in props.items() if "default" in spec}
     bad: list[str] = []
     for name, value in (raw.items() if isinstance(raw, Mapping) else ()):
         if name not in props:
@@ -126,7 +134,7 @@ def option_values(style: str, raw: Any = None) -> tuple[dict[str, Any], list[str
         elif _bad_value(props[name], value):
             bad.append(f"{style}: the value of {name} does not fit")
         else:
-            values[name] = value
+            values[name] = int(value) if props[name]["type"] == "integer" else value  # JSON schema takes 3.0 as an integer
     return values, bad
 
 

@@ -1025,7 +1025,6 @@ def _saver_options(raw: Any) -> dict:
     return out
 
 
-
 @require("admin")
 async def display_assign(request: web.Request) -> web.Response:
     """What a display is set up to show: the ``displays.<id>`` settings object (pages and rotation of its own, or a

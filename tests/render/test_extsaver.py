@@ -184,6 +184,8 @@ def test_options_reach_the_saver_and_wrong_values_are_left_out():
     assert ss.option_schemas()[style]["properties"]["count"]["default"] == 2
     values, wrong = ss.option_values(style, {"count": 4, "glyph": "x", "nope": 1, "fast": True})
     assert values == {"count": 4, "glyph": "*", "fast": True} and len(wrong) == 2
+    whole = ss.option_values(style, {"count": 3.0})[0]["count"]
+    assert whole == 3 and isinstance(whole, int)
     for bad in (True, 2.5, 9, "3", float("nan")):
         assert ss.option_values(style, {"count": bad})[1]
     s = savers.make(style, 40, 8, LINUX_GLYPHS, options=values)
@@ -196,6 +198,7 @@ def test_options_reach_the_saver_and_wrong_values_are_left_out():
 @pytest.mark.parametrize("schema", [
     [], {"type": "array"}, {"properties": {"Bad Name": {"type": "string"}}}, {"properties": {"a": {"type": "object"}}},
     {"properties": {"a": {"type": "string", "pattern": "x"}}}, {"properties": {"a": {"type": "integer", "default": "1"}}},
+    {"properties": {"a": {"type": "boolean", "enum": [True]}}}, {"properties": {"a": {"type": "number", "maximum": float("inf")}}},
     {"properties": {"a": {"type": "string", "enum": []}}}, {"properties": {"a": {"type": "number", "minimum": "0"}}},
     {"properties": {f"a{i}": {"type": "boolean"} for i in range(17)}}])
 def test_a_wrong_options_schema_refuses_the_saver(schema):
