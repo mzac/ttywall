@@ -1422,6 +1422,11 @@ class ViewerRegistry:
 
     # ---- screensavers (#89) -----------------------------------------------------------------------------------
 
+    def client_savers(self, display: str) -> frozenset[str] | None:
+        """The savers the connected client of a display can draw itself; None when it is not connected."""
+        v = self._viewers.get(display)
+        return None if v is None else v.pixel_savers
+
     def saver_state(self, display: str) -> dict[str, Any]:
         """What the screensaver of a display is doing, for the web interface: ``style`` in force, ``showing`` and
         ``reason`` it is not (``off``, ``not_installed``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,
@@ -1611,7 +1616,8 @@ class ViewerRegistry:
         problems, the colours, the time zone offset); nothing otherwise, the client animates on its own."""
         from zoneinfo import ZoneInfo
 
-        remap = theme.remap()
+        colours = themes.for_look(themes.for_saver(self.base_theme_for(v.display_id)), self.look_for(v.display_id))
+        remap = colours.remap()
         offset = datetime.fromtimestamp(now, ZoneInfo(self.config.timezone)).utcoffset()
         crit, others = self._open_counts()
         msg = {"style": v.saver.name, "seed": v.saver_seed, "speed": cfg.speed,
@@ -1619,7 +1625,7 @@ class ViewerRegistry:
                "clock": "12h" if self.config.time_format == "12h" else "24h",
                "tz": int(offset.total_seconds()) if offset else 0, "since": int(v.ss_since or 0),
                "crit": min(crit, ss.MAX_OPEN), "other": min(others, ss.MAX_OPEN),
-               "colours": [theme.palette[remap[i]].lstrip("#").lower() for i in range(16)]}
+               "colours": [colours.palette[remap[i]].lstrip("#").lower() for i in range(16)]}
         if msg != v.saver_pixels:
             v.send_control({"saver": {**msg, "t": round(now, 3)}})
             v.saver_pixels = msg

@@ -4,7 +4,7 @@ A display can show an animation instead of its dashboard while nothing needs att
 default**; nothing changes until you turn it on for a display.
 
 By default the server draws it: a saver is cells in the same grid as a page, sent as ordinary `D` frames through the per-viewer
-differ, and the display client draws it like a page. On a display in [graphics mode](display-device.md) all built-in styles but `fire` and `plasma` are
+differ, and the display client draws it like a page. On a display in [graphics mode](display-device.md) all built-in styles are
 [drawn in pixels by the client itself](#drawn-in-pixels) instead. One small wire addition (docs/wire.md 4.3a): while a saver shows, a client with the `keys` capability is asked to report every key press, so any key ends it, not only the keys of the display's key set; an older client or server keeps the old behaviour.
 
 ## Savers
@@ -40,13 +40,17 @@ All use only the 16 console colours, so the theme of the display (green, amber, 
 On a display whose mode is `graphics`, with a client that can do it, these styles are animated **on the display**, on
 its framebuffer: `rain` (fading tails), `starfield` (stars with streaks), `wireframe` (icosahedron, cube and
 octahedron with depth shading), `bounce`, `clock`, `fireworks`, `snow` (with a drift that piles up), `life`, `pipes`
-(shaded tubes), `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant` and `sort`. `fire`, `plasma`, savers of your
+(shaded tubes), `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant`, `sort`, `fire` and `plasma`. Savers of your
 own, every display in text mode and every client that does not list the style show the text saver: a client from before
 a style was added keeps the text version of that one until it is updated.
 
 ![Six screensavers drawn in pixels](images/screensavers-pixels.webp)
 
-![Eight more screensavers drawn in pixels](images/screensavers-pixels-2.webp)
+![More screensavers drawn in pixels](images/screensavers-pixels-2.webp)
+
+`fire` and `plasma` are worked out at a low resolution (8x8 pixels per point at 1920x1080), 15 times a second, and scaled
+up. The `wireframe` solids come in turns: three as wire frames, then the same three with filled, shaded faces, 20 seconds
+each.
 
 Some of them as text (aquarium, pipes, maze, life, polylines, ant, sort, boids):
 
@@ -59,7 +63,9 @@ Some of them as text (aquarium, pipes, maze, life, polylines, ant, sort, boids):
   when its frames take too long. `fps` and `max_kbytes` concern text savers only.
 - The status line (time, and "all clear since" or the number of open problems) stays on screen and swaps between top and
   bottom every 10 minutes.
-- The text mirror and the Preview button show the text version.
+- The text mirror shows the text version. The Preview button shows, for a display in graphics mode, a still picture of the
+  pixel version in the colours of the display's theme (a theme of your own: the default colours).
+- The background is always black, so a display with a light theme gets the colours of the default theme.
 - A new style needs a client update; the Displays page shows when one is due.
 
 Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a display device), from
@@ -83,11 +89,13 @@ Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a disp
 | `polylines` | 5.0 ms | 11.5 ms | 14.9 % |
 | `ant` | 0.0 ms | 0.0 ms | 0.0 % |
 | `sort` | 0.1 ms | 0.3 ms | 0.3 % |
+| `fire` | 0.1 ms | 0.3 ms | 0.3 % |
+| `plasma` | 0.3 ms | 0.8 ms | 0.8 % |
 
 The slowest single frames are the ones that build a new picture (a new `life` start, a shuffled `sort` chart): under
 25 ms here. A Raspberry Pi is several times slower (an early test on a Pi 4 needed 10-15 ms for starfield and
-wireframe). Full-screen `fire` and `plasma` are too much for Python at full resolution and stay text. Not yet measured
-with this code on real hardware.
+wireframe). `fire` and `plasma` rewrite most of the screen, so on a display device the memory of the framebuffer, not
+the calculation, is likely to set their cost. Not yet measured with this code on real hardware.
 
 ## Settings
 
@@ -179,7 +187,7 @@ saver again with the new density; the preview on the Displays page uses the disp
 
 ## Heavy savers and measured cost
 
-`fire` and `plasma` are marked heavy (in the web interface too): they change a third of the screen or more each frame
+`fire` and `plasma` are marked heavy (in the web interface too), drawn in pixels or not: as text they change a third of the screen or more each frame
 and need the most bandwidth and, on the device, the most console redraw work. `random` and the playlist skip them unless
 `allow_heavy` is set (Screen > Screensaver, "allow the heavy ones"); naming one as the style always runs it.
 Measured with the differ at 240x67, 5 fps, stock linux console (`tests/render/test_savers.py::test_bandwidth_is_pinned`
@@ -256,8 +264,8 @@ Check a saver with `scripts/plugin-check --saver dot --file my/dot.py`: it loads
 harmless standard library modules, draws the same frames from the same seed, uses only the fonts' glyphs, and stays within
 the time and byte budgets.
 
-## Not built yet
+## Limits
 
-Pixel versions of `fire` and `plasma`, solid faces for the wireframe, a pixel preview in the web interface (Preview shows
-the text version) and asking the client for every key while a saver shows on a client without the `keys` capability. Not
-run on real hardware: the load on the device's console is not measured.
+A client without the `keys` capability is not asked for every key while a saver shows: that is not planned. Such a client
+is one without keyboard support, and updating it gives it both. Not run on real hardware: the load on the device is not
+measured (#539).

@@ -9,9 +9,10 @@ show the synthetic data of their tests (tests/render/gfx); the screensavers are 
 code into a file that stands in for the framebuffer. Full pages are 1920x1080 WebP.
 
 The small pictures of "Add a source" (``src/ttywall/web/static/preview-<scene>.webp``) are made here too, from the
-same synthetic data: run it again when a graphics page changes.
+same synthetic data: run it again when a graphics page changes. So are the pictures of the screensaver Preview
+(``web/static/savers``): run it with ``--savers-only`` when the client's savers or a built-in palette change.
 
-    PYTHONPATH=src .venv/bin/python scripts/gfx-screenshots.py [--out docs/images] [--previews-only]
+    PYTHONPATH=src .venv/bin/python scripts/gfx-screenshots.py [--out docs/images] [--previews-only | --savers-only]
 """
 from __future__ import annotations
 
@@ -221,12 +222,10 @@ PALETTE = ("000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a",
            "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec")
 
 
-SAVERS_2 = ("life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant")
+SAVERS_2 = ("life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "fire", "plasma")
 
 
-def savers(out: Path) -> None:
-    """screensavers-pixels.webp and -2.webp: pixel screensavers, two across, drawn by the client's
-    ``LocalSaver`` into a plain file that stands in for /dev/fb0."""
+def _client():
     loader = importlib.machinery.SourceFileLoader("ttywall_tty", str(ROOT / "client" / "ttywall-tty"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     tt = importlib.util.module_from_spec(spec)
@@ -235,6 +234,49 @@ def savers(out: Path) -> None:
     sys.path.insert(0, str(ROOT))
     from tests.client.gfxfake import make_fb
 
+    return tt, make_fb
+
+
+def _saver_shot(tt, make_fb, tmp: str, style: str, colours: list, w: int, h: int) -> Image.Image:
+    """One still of a pixel saver, after it has run for a while."""
+    fb, path = make_fb(tt, Path(tmp), w, h, "xrgb8888")
+    msg = {"style": style, "seed": 7, "speed": "normal", "fps": 30, "t": T, "tz": 0, "clock": "24h",
+           "since": T - 3600, "crit": 0, "other": 0, "colours": colours}
+    now = [100.0]
+    saver = tt.LocalSaver(tt.SaverCanvas(fb, 0), tt.parse_saver(msg), clock=lambda: now[0])
+    for _ in range(400 if style in ("pipes", "maze", "ant") else 160):
+        now[0] += 0.05
+        saver.frame()
+    data = path.read_bytes()
+    fb.close()
+    return Image.frombuffer("RGB", (w, h), data[:fb.stride * h], "raw", "BGRX", fb.stride, 1).copy()
+
+
+def saver_previews(out: Path) -> None:
+    """savers/<style>-<theme>.webp: what the screensaver Preview of the web interface shows for a display in graphics
+    mode, one still per pixel saver and built-in theme, drawn by the client at full HD and scaled down."""
+    from ttywall.render import themes as T_
+    from ttywall.web.clientpack import saver_pictures_digest
+
+    tt, make_fb = _client()
+    out = out / "savers"
+    out.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        for theme in T_.BUILTIN.values():
+            if T_.for_saver(theme) is not theme:    # a light theme: the display draws in the default colours
+                continue
+            remap = theme.remap()
+            colours = [theme.palette[remap[i]].lstrip("#").lower() for i in range(16)]
+            for style in tt.SAVER_STYLES:
+                im = _saver_shot(tt, make_fb, tmp, style, colours, 1920, 1080)
+                im.resize((480, 270), Image.LANCZOS).save(out / f"{style}-{theme.id}.webp", "WEBP", quality=80, method=6)
+    (out / "source.sha256").write_text(saver_pictures_digest(T_, ROOT / "client") + "\n")
+
+
+def savers(out: Path) -> None:
+    """screensavers-pixels.webp and -2.webp: pixel screensavers, two across, drawn by the client's
+    ``LocalSaver`` into a plain file that stands in for /dev/fb0."""
+    tt, make_fb = _client()
     for name, styles in (("screensavers-pixels.webp", SAVERS), ("screensavers-pixels-2.webp", SAVERS_2)):
         _saver_sheet(tt, make_fb, styles, out / name)
 
@@ -243,16 +285,7 @@ def _saver_sheet(tt, make_fb, styles: tuple, path_out: Path) -> None:
     w, h, gap, shots = 960, 540, 6, []
     with tempfile.TemporaryDirectory() as tmp:
         for style in styles:
-            fb, path = make_fb(tt, Path(tmp), w, h, "xrgb8888")
-            msg = {"style": style, "seed": 7, "speed": "normal", "fps": 30, "t": T, "tz": 0, "clock": "24h",
-                   "since": T - 3600, "crit": 0, "other": 0, "colours": list(PALETTE)}
-            now = [100.0]
-            saver = tt.LocalSaver(tt.SaverCanvas(fb, 0), tt.parse_saver(msg), clock=lambda: now[0])
-            for _ in range(400 if style in ("pipes", "maze", "ant") else 160):
-                now[0] += 0.05
-                saver.frame()
-            data = path.read_bytes()
-            shots.append(Image.frombuffer("RGB", (w, h), data[:fb.stride * h], "raw", "BGRX", fb.stride, 1).copy())
+            shots.append(_saver_shot(tt, make_fb, tmp, style, list(PALETTE), w, h))
     cols, rows = 2, len(shots) // 2
     sheet = Image.new("RGB", (cols * w + gap, rows * h + (rows - 1) * gap), (90, 90, 90))
     for i, im in enumerate(shots):
@@ -283,8 +316,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(ROOT / "docs" / "images"))
     ap.add_argument("--previews-only", action="store_true", help="only the small pictures of \"Add a source\"")
+    ap.add_argument("--savers-only", action="store_true", help="only the pictures of the screensaver preview")
     ap.add_argument("--previews-out", default=str(ROOT / "src" / "ttywall" / "web" / "static"))
     args = ap.parse_args()
+    if args.savers_only:
+        saver_previews(Path(args.previews_out))
+        return
     previews(Path(args.previews_out))
     if args.previews_only:
         print(f"wrote {args.previews_out}/preview-<scene>.webp")
@@ -299,6 +336,7 @@ def main() -> None:
     pages(out)
     boxes(out)
     savers(out)
+    saver_previews(Path(args.previews_out))
     print(f"wrote the pictures to {out}")
 
 

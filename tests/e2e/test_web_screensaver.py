@@ -39,7 +39,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.select_option("#assign-ss-style", "pipes")
             assert "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")
             pg.select_option("#assign-ss-style", "fire")
-            assert "always drawn as text" in pg.inner_text("#assign-ss-pixels")
+            assert "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")
             pg.select_option("#assign-ss-style", "pipes")
             pg.select_option("#assign-ss-speed", "slow")
             pg.fill("#assign-ss-after", "3")
@@ -61,6 +61,20 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.wait_for_function("t => document.querySelector('#assign-ss-pic').textContent !== t", arg=before)
             assert "\u2500" not in pg.inner_text("#assign-ss-pic")  # no pipes left
             shot(pg, f"screensaver-setting-{tag}")
+            pg.eval_on_selector("#assign-mode", "e => e.value = 'graphics'")    # #89: the pixel version's picture
+            pg.select_option("#assign-ss-pstyle", "plasma")
+            pg.click("#assign-ss-preview")
+            pg.wait_for_selector("#assign-ss-img:not([hidden])")
+            assert pg.eval_on_selector("#assign-ss-img", "i => i.decode().then(() => i.naturalWidth)") == 480
+            assert not pg.is_visible("#assign-ss-pic") and "still of what the display draws" in pg.inner_text("#assign-ss-imgnote")
+            pg.locator("#assign-ss-imgnote").scroll_into_view_if_needed()
+            shot(pg, f"screensaver-pixel-preview-{tag}")
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert pg.evaluate("(() => { const i = document.querySelector('#assign-ss-img').getBoundingClientRect(); return i.right <= window.innerWidth; })()")
+            pg.eval_on_selector("#assign-mode", "e => e.value = 'text'")
+            pg.click("#assign-ss-preview")
+            pg.wait_for_selector("#assign-ss-pic:not([hidden]) span")
+            assert not pg.is_visible("#assign-ss-img")
             assert pg.evaluate(UNLABELLED) == []
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             with pg.expect_event("load"):

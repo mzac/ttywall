@@ -1026,7 +1026,8 @@ SAVER_PREVIEW_TICKS = 60  # ticks run before the picture is drawn, so streams an
 @require("admin")
 async def screensaver_preview(request: web.Request) -> web.Response:
     """A screensaver drawn as the display would show it (#537): ``style`` (a saver name), size (``cols``/``rows`` or
-    ``display``), optional ``theme``. Server-rendered cells, the same code as the display; nothing is sent anywhere."""
+    ``display``), optional ``theme``. Server-rendered cells, the same code as the display; nothing is sent anywhere.
+    ``pixel`` is set for a display (or ``mode``) in graphics mode that draws this saver itself, see ``_pixel_picture``."""
     from ttywall.core import screensaver as ss
     from ttywall.render import savers
 
@@ -1083,7 +1084,36 @@ async def screensaver_preview(request: web.Request) -> web.Response:
         raise ApiError(422, "invalid", f"the screensaver {style} failed; see the server log") from None
     grid = T.recolour(grid, theme.remap())
     return web.json_response({"cols": cols, "rows": rows, "lines": grid_runs(grid), "palette": list(theme.palette),
-                              "theme": theme.id, "style": style})
+                              "theme": theme.id, "style": style, "pixel": _pixel_picture(ctx, body, style, theme)})
+
+
+def _pixel_picture(ctx: Any, body: dict, style: str, theme: Any) -> dict | None:
+    """The picture of what a display in graphics mode draws instead of the text (#89): a still made beforehand by the
+    display client's own code (scripts/gfx-screenshots.py --savers-only), so the server runs none of it here. Only
+    built-in themes have one (``exact`` false: another theme, shown in the default colours). None: the display shows
+    the text version."""
+    from ttywall.core import dashboards
+    from ttywall.core import screensaver as ss
+
+    did = None if body.get("display") is None else str(body["display"])
+    mode = body.get("mode")
+    if mode not in (None, "text", "graphics"):
+        raise ApiError(422, "invalid", "mode: text or graphics", field="mode")
+    if did is not None:
+        cfg, state = ctx.config_getter(), ctx.store.display_state(did)
+        mode = mode or dashboards.effective_mode(cfg, state, did)
+    if mode != "graphics" or style not in ss.PIXEL_SAVERS:
+        return None
+    if did is not None:
+        known = ctx.registry.client_savers(did) if hasattr(ctx.registry, "client_savers") else None
+        if known is not None and style not in known:    # connected, with a client that cannot draw it
+            return None
+    theme = T.for_saver(theme)      # a light theme's colours cannot be seen on black
+    exact = theme is T.DEFAULT or (body.get("theme_doc") is None and theme.builtin)
+    name = theme.id if exact else T.DEFAULT.id
+    if did is not None and dashboards.effective_look(cfg, state, did).red:
+        name, exact = "red", True
+    return {"src": f"static/savers/{style}-{name}.webp", "exact": exact}
 
 
 def add_routes(app: web.Application, prefix: str) -> None:
