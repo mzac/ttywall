@@ -1,14 +1,16 @@
 """mattermost plugin: recent posts of chosen channels (docs/plugins/mattermost.md). Read-only: ``GET`` requests
-to ``/api/v4/channels/<id>``, ``/channels/<id>/posts`` and ``/users/<id>`` only, checked before every request."""
+to ``/api/v4/channels/<id>``, ``/channels/<id>/posts`` and ``/users/<id>`` only, checked before every request. With
+``live`` the websocket ``/api/v4/websocket`` is opened as well; nothing is ever sent on it."""
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, AsyncIterator
 
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, attachment_text, common_schema, person
+from ttywall.plugins._chat import (TEXT_MAX, WIDGETS, ChatPlugin, Msg, attachment_text, common_schema, live_schema,
+                                   person, socket_json)
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._tickets import clean
 
@@ -31,6 +33,8 @@ class MattermostPlugin(ChatPlugin):
             "url": {"type": "string", "format": "uri", "title": "Server URL",
                     "description": "e.g. https://chat.example.com", "x-ttywall": {"order": 1}},
             **common_schema(2),
+            "live": live_schema(10, False, "Also listen on the websocket so new posts show at once. The account then "
+                                          "appears online. Polling continues either way"),
         },
         "required": ["url", "channels"],
     }
@@ -66,6 +70,31 @@ class MattermostPlugin(ChatPlugin):
         if not isinstance(body, dict):
             raise ValueError("unexpected answer from Mattermost")
         return body
+
+    def live_enabled(self, ctx: Context) -> bool:
+        return bool(ctx.config.get("live", False))
+
+    async def live_events(self, ctx: Context) -> AsyncIterator[str | None]:
+        token = ctx.secret("token")
+        if not token:
+            raise AuthError("no access token set")
+        base = str(ctx.config["url"]).rstrip("/")
+        # the token goes in the upgrade request, so no message (not even an authentication one) is ever sent
+        ws = await ctx.http().ws_connect("ws" + base.removeprefix("http") + "/api/v4/websocket", heartbeat=30,
+                                         headers={"Authorization": f"Bearer {token}", "User-Agent": "ttywall"},
+                                         max_msg_size=1024 * 1024)
+        try:
+            async for event in socket_json(ws):
+                kind = event.get("event")
+                if kind == "hello":
+                    yield None
+                elif kind in ("posted", "post_edited", "post_deleted"):
+                    where = event.get("broadcast")
+                    cid = where.get("channel_id") if isinstance(where, dict) else None
+                    if isinstance(cid, str) and cid:
+                        yield cid
+        finally:
+            await ws.close()
 
     async def channel_title(self, ctx: Context, cid: str) -> str:
         if cid not in self._titles:

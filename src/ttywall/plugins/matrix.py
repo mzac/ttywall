@@ -1,16 +1,21 @@
 """matrix plugin: recent messages of chosen rooms (docs/plugins/matrix.md). Read-only: ``GET`` requests of the
 client-server API only, checked before every request. It never joins, sends, marks read or reports typing or
-presence (``/sync`` is not used). Encrypted rooms and direct chats are refused."""
+presence (``/sync``, used only with ``live``, is asked with ``set_presence=offline``). Encrypted rooms and direct
+chats are refused."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-from typing import Any
+from typing import Any, AsyncIterator
 from urllib.parse import quote
 
+import aiohttp
+
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, common_schema, person
+from ttywall.plugins._chat import (TEXT_MAX, WIDGETS, ChatPlugin, Msg, common_schema, live_schema, parse_channels,
+                                   person)
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._tickets import clean
 
@@ -21,12 +26,14 @@ ROOM_ID = r"![A-Za-z0-9._~=+-]{1,200}(:[A-Za-z0-9.\[\]:-]{1,100})?"
 USER_ID = re.compile(r"@[^\s:]{1,200}:[A-Za-z0-9.\[\]:-]{1,100}")
 _SEG = r"[^/?#]+"
 ALLOWED = tuple(re.compile(PREFIX + p) for p in (
-    r"/account/whoami", rf"/user/{_SEG}/account_data/m\.direct", rf"/profile/{_SEG}/displayname",
+    r"/account/whoami", r"/sync", rf"/user/{_SEG}/account_data/m\.direct", rf"/profile/{_SEG}/displayname",
     rf"/rooms/{_SEG}/state/m\.room\.(name|canonical_alias|encryption)", rf"/rooms/{_SEG}/messages"))
 FILTER = json.dumps({"types": ["m.room.message"]}, separators=(",", ":"))
 MEDIA = {"m.image": "[image]", "m.file": "[file]", "m.audio": "[audio]", "m.video": "[video]",
          "m.location": "[location]"}
 USER_CACHE = 500
+SYNC_WAIT_MS = 30000
+NOTHING: dict[str, Any] = {"types": []}
 MAX_PAGE = 60
 BODY_SCAN = 10 * TEXT_MAX  # what is looked at of a message (up to 64 KiB, written by anybody in the room)
 
@@ -58,6 +65,9 @@ class MatrixPlugin(ChatPlugin):
             "url": {"type": "string", "format": "uri", "title": "Homeserver URL",
                     "description": "e.g. https://matrix.example.com", "x-ttywall": {"order": 1}},
             **common_schema(2, ROOM_ID, "room id (!abc:example.com)"),
+            "live": live_schema(10, False, "Also long-poll /sync so new messages show at once. Use it only with a token "
+                                          "no other client uses (a sync consumes the session's device messages). "
+                                          "Polling continues either way"),
         },
         "required": ["url", "channels"],
     }
@@ -70,7 +80,7 @@ class MatrixPlugin(ChatPlugin):
         self._direct: set[str] | None = None
 
     async def _get(self, ctx: Context, path: str, params: dict[str, str] | None = None,
-                   missing_ok: bool = False) -> dict[str, Any] | None:
+                   missing_ok: bool = False, timeout: float | None = None) -> dict[str, Any] | None:
         path = PREFIX + path
         if not any(p.fullmatch(path) for p in ALLOWED):  # read-only: nothing else is ever requested
             raise RuntimeError("request outside the read-only allow-list")
@@ -78,8 +88,9 @@ class MatrixPlugin(ChatPlugin):
         if not token:
             raise AuthError("no access token set")
         base = str(ctx.config["url"]).rstrip("/")
+        extra = {"timeout": aiohttp.ClientTimeout(total=timeout)} if timeout else {}
         async with ctx.http().get(f"{base}{path}", params=params, allow_redirects=False,  # never off the allow-list
-                                  headers={"Authorization": f"Bearer {token}", "User-Agent": "ttywall"}) as r:
+                                  **extra, headers={"Authorization": f"Bearer {token}", "User-Agent": "ttywall"}) as r:
             if r.status == 401:
                 raise AuthError("Matrix refused the token (HTTP 401)")
             if r.status == 429:
@@ -98,6 +109,34 @@ class MatrixPlugin(ChatPlugin):
         if not isinstance(body, dict):
             raise ValueError("unexpected answer from Matrix")
         return body
+
+    def live_enabled(self, ctx: Context) -> bool:
+        return bool(ctx.config.get("live", False))
+
+    async def live_events(self, ctx: Context) -> AsyncIterator[str | None]:
+        rooms = [c.id for c in parse_channels(ctx.config.get("channels"), self.channel_id)]
+        sync_filter = json.dumps({"presence": NOTHING, "account_data": NOTHING, "room": {
+            "rooms": rooms, "state": {**NOTHING, "lazy_load_members": True}, "ephemeral": NOTHING,
+            "account_data": NOTHING,
+            "timeline": {"limit": 1, "types": ["m.room.message", "m.room.redaction"]}}}, separators=(",", ":"))
+        since = ""
+        while True:
+            params = {"filter": sync_filter, "set_presence": "offline",
+                      "timeout": str(SYNC_WAIT_MS if since else 0)}
+            if since:
+                params["since"] = since
+            body = await self._get(ctx, "/sync", params, timeout=SYNC_WAIT_MS / 1000 + 30) or {}
+            token = body.get("next_batch")
+            if not isinstance(token, str) or not token:
+                raise ValueError("unexpected answer from Matrix (sync)")
+            if not since:
+                yield None
+            else:
+                for rid, room in _dict(_dict(body.get("rooms")).get("join")).items():
+                    if _dict(_dict(room).get("timeline")).get("events"):
+                        yield rid
+            since = token
+            await asyncio.sleep(1)  # a server that answers at once must not be asked in a tight loop
 
     async def _direct_rooms(self, ctx: Context) -> set[str]:
         """The rooms the account itself marks as direct chats (``m.direct``)."""

@@ -6,7 +6,7 @@ so it flashes the wall. Read-only: ttywall only sends `GET` requests of the clie
 request): `/account/whoami`, `/user/<me>/account_data/m.direct`, `/rooms/<id>/state/m.room.name`,
 `m.room.canonical_alias` and `m.room.encryption`, `/rooms/<id>/messages` and `/profile/<user>/displayname`. It never
 joins a room, sends, sends a read receipt or typing notice, or reports presence. It reads each room's history on every
-poll; `/sync` and its long-poll are not used.
+poll.
 
 Privacy: as for the [Slack plugin](slack.md): only the listed rooms are read, text is kept in memory only (not in
 `/metrics`, MQTT or logs), `show: counts` keeps numbers only, message text is untrusted (printable characters, cut).
@@ -31,6 +31,13 @@ about > Access token; signing that session out revokes it). Matrix has no read-o
 account can do, so give the account no power level in the rooms. Give the room id (in Element: Room settings >
 Advanced, it starts with `!`), not the alias.
 
+## Live updates (optional, off by default)
+
+`live: true` also long-polls `/sync` (filtered to the listed rooms, with `set_presence=offline`), so a new message
+shows within seconds; the messages themselves are still fetched as above, and the source keeps polling if the sync
+fails. Turn it on only with a token that **no other client uses**: a sync also delivers the session's device
+messages (encryption keys), and the server deletes them once the next sync has passed.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->
@@ -45,6 +52,7 @@ Advanced, it starts with `!`), not the alias.
 | `mentions` | list of text |  | **Words that raise a problem.** A message containing one of these (case-insensitive), such as @here or a name, becomes a problem item so it can flash the wall; empty: never |
 | `mention_severity` | `info` / `warn` / `crit` | `"info"` | **Severity of a match.** *Advanced.* |
 | `mention_for` | string | `"1h"` | **A match counts for.** A matching message older than this is an ordinary message again *Advanced.* |
+| `live` | boolean | `false` | **Live updates.** Also long-poll /sync so new messages show at once. Use it only with a token no other client uses (a sync consumes the session's device messages). Polling continues either way |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 

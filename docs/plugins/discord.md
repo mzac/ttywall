@@ -4,7 +4,7 @@ Shows the recent messages of the Discord channels you choose, as a feed (`feed` 
 widget), and can turn a message that contains a word you choose (`@everyone`, a user id, a service name) into a
 problem so it flashes the wall. Read-only: ttywall only sends `GET` requests to `/channels/<id>` and
 `/channels/<id>/messages` (checked before every request). It never posts, reacts, shows typing or joins anything,
-and it does not open the gateway, so the bot stays shown as offline. The channels are polled.
+and with the gateway (see Live updates) the bot identifies as invisible, so it stays shown as offline.
 
 Privacy: as for the [Slack plugin](slack.md): only the listed channels are read, direct and group messages are
 refused, text is kept in memory only (not in `/metrics`, MQTT or logs), `show: counts` keeps numbers only, message
@@ -21,6 +21,14 @@ people's messages empty, and they show as `[no text]`). Invite the bot with the 
 Discord, then right click the channel > Copy Channel ID. Text channels, announcement channels, threads and the text
 chat of voice channels work; a forum channel is read by the id of one of its threads.
 
+## Live updates
+
+With `live` (on by default) the source also connects to the Discord gateway, so a new message shows within seconds.
+The bot identifies as **invisible**, asks only for the intent "guild messages" (no privileged intent: that a message
+exists is enough, its content is fetched with `GET` as above) and sends nothing but that identify and heartbeats. If
+the gateway cannot be reached the source keeps polling and tries again after 90 seconds, doubling to 15 minutes
+(Discord allows 1000 identifies a day). `live: false` switches it off.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->
@@ -35,6 +43,7 @@ chat of voice channels work; a forum channel is read by the id of one of its thr
 | `mentions` | list of text |  | **Words that raise a problem.** A message containing one of these (case-insensitive), such as @here or a name, becomes a problem item so it can flash the wall; empty: never |
 | `mention_severity` | `info` / `warn` / `crit` | `"info"` | **Severity of a match.** *Advanced.* |
 | `mention_for` | string | `"1h"` | **A match counts for.** A matching message older than this is an ordinary message again *Advanced.* |
+| `live` | boolean | `true` | **Live updates.** Use the gateway so new messages show at once (the bot stays invisible). Polling continues either way |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 

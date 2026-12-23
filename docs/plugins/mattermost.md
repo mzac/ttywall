@@ -4,7 +4,7 @@ Shows the recent posts of the Mattermost channels you choose, as a feed (`feed` 
 widget), and can turn a post that contains a word you choose (`@all`, `@here`, a service name) into a problem so it
 flashes the wall. Read-only: ttywall only sends `GET` requests to `/api/v4/channels/<id>`,
 `/api/v4/channels/<id>/posts` and `/api/v4/users/<id>` (checked before every request); it never posts or marks
-anything read. The source polls; the websocket is not used.
+anything read. The source polls; live updates over the websocket are optional (below).
 
 Privacy: as for the [Slack plugin](slack.md): only the listed channels are read, direct and group messages are
 refused, text is kept in memory only (not in `/metrics`, MQTT or logs), `show: counts` keeps numbers only, post text
@@ -17,6 +17,13 @@ integrations) shows the attachment's `fallback` (else its title and text). A cha
 A dedicated account (or bot account) that is a member of the channels and has no other rights, with a **personal
 access token** (or the bot's token) as the secret `token`. Give the channel id (Channel info > View info; a 26
 character id), not its name.
+
+## Live updates (optional, off by default)
+
+`live: true` also listens on `/api/v4/websocket`, so a new post shows within seconds. The token goes in the upgrade
+request and nothing is ever sent on the socket. It is off by default because Mattermost shows an account with an open
+websocket as **online**. An event only says which channel changed; its posts are then fetched with `GET`, and the
+source keeps polling if the websocket fails.
 
 ## Options
 
@@ -32,6 +39,7 @@ character id), not its name.
 | `mentions` | list of text |  | **Words that raise a problem.** A message containing one of these (case-insensitive), such as @here or a name, becomes a problem item so it can flash the wall; empty: never |
 | `mention_severity` | `info` / `warn` / `crit` | `"info"` | **Severity of a match.** *Advanced.* |
 | `mention_for` | string | `"1h"` | **A match counts for.** A matching message older than this is an ordinary message again *Advanced.* |
+| `live` | boolean | `false` | **Live updates.** Also listen on the websocket so new posts show at once. The account then appears online. Polling continues either way |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 

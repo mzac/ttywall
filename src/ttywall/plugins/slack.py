@@ -1,14 +1,17 @@
 """slack plugin: recent messages of chosen channels (docs/plugins/slack.md). Read-only: ``GET`` requests to
-``conversations.history``, ``conversations.info`` and ``users.info`` only, checked before every request."""
+``conversations.history``, ``conversations.info`` and ``users.info`` only, checked before every request. With an
+app-level token it also uses Socket Mode: ``apps.connections.open`` (a POST that only hands out a websocket address),
+and on the websocket nothing but the acknowledgement of each envelope."""
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, AsyncIterator
 
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._chat import TEXT_MAX, WIDGETS, ChatPlugin, Msg, attachment_text, common_schema, person
+from ttywall.plugins._chat import (TEXT_MAX, WIDGETS, ChatPlugin, Msg, attachment_text, common_schema, live_schema,
+                                   person, socket_json, socket_url)
 from ttywall.plugins._common import read_capped
 from ttywall.plugins._tickets import clean
 
@@ -50,7 +53,9 @@ class SlackPlugin(ChatPlugin):
     title = "Slack"
     summary = "Recent messages and mentions of chosen Slack channels (read-only bot)."
     keywords = ("chat", "messages", "channel", "bot")
-    secrets = {"token": "Slack bot token (xoxb-...) with channels:history, channels:read, users:read only"}
+    live_gap = 5.0  # conversations.history is rate limited
+    secrets = {"token": "Slack bot token (xoxb-...) with channels:history, channels:read, users:read only",
+               "app_token": "Optional app-level token (xapp-...) with connections:write only, for live updates"}
     config_schema = {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -58,6 +63,8 @@ class SlackPlugin(ChatPlugin):
                     "description": "https://slack.com/api (change only for a proxy)",
                     "x-ttywall": {"order": 1, "advanced": True}},
             **common_schema(2),
+            "live": live_schema(10, True, "With an app-level token set, use Socket Mode so new messages show at once. "
+                                         "Polling continues either way"),
         },
         "required": ["channels"],
     }
@@ -97,6 +104,52 @@ class SlackPlugin(ChatPlugin):
                 raise AuthError(f"Slack refused the token ({err})")
             raise ValueError(f"Slack: {err}")  # e.g. missing_scope, not_in_channel, channel_not_found
         return body
+
+    def live_enabled(self, ctx: Context) -> bool:
+        return bool(ctx.config.get("live", True)) and bool(ctx.secret("app_token"))
+
+    async def _socket_address(self, ctx: Context) -> str:
+        base = str(ctx.config.get("url") or DEFAULT_URL).rstrip("/")
+        async with ctx.http().request("POST", f"{base}/apps.connections.open", allow_redirects=False,
+                                      headers={"Authorization": f"Bearer {ctx.secret('app_token')}",
+                                               "User-Agent": "ttywall"}) as r:
+            if r.status in (401, 403):
+                raise AuthError(f"Slack refused the app token (HTTP {r.status})")
+            if r.status != 200:
+                raise ConnectionError(f"Slack answered HTTP {r.status}")
+            raw = await read_capped(r, MAX_BODY, "the Slack answer")
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or body.get("ok") is not True:
+            err = clean(body.get("error"), 40) if isinstance(body, dict) else ""
+            if err in AUTH_ERRORS | {"not_allowed_token_type", "missing_scope"}:
+                raise AuthError(f"Slack refused the app token ({err})")
+            raise ConnectionError("Slack gave no Socket Mode address")
+        return socket_url(body.get("url"), base)
+
+    async def live_events(self, ctx: Context) -> AsyncIterator[str | None]:
+        ws = await ctx.http().ws_connect(await self._socket_address(ctx), heartbeat=30, max_msg_size=1024 * 1024)
+        try:
+            async for envelope in socket_json(ws):
+                eid = envelope.get("envelope_id")
+                if isinstance(eid, str) and eid:
+                    await ws.send_json({"envelope_id": eid})  # the only thing ever sent
+                kind = envelope.get("type")
+                if kind == "hello":
+                    yield None
+                elif kind == "disconnect":
+                    return
+                elif kind == "events_api":
+                    payload = envelope.get("payload")
+                    event = payload.get("event") if isinstance(payload, dict) else None
+                    if isinstance(event, dict) and event.get("type") == "message":
+                        cid = event.get("channel")
+                        if isinstance(cid, str) and cid:
+                            yield cid
+        finally:
+            await ws.close()
 
     async def channel_title(self, ctx: Context, cid: str) -> str:
         if cid not in self._titles:
