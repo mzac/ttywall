@@ -88,7 +88,9 @@ class ClientPack:
         """What this server serves: version, sha256 of ``ttywall-tty`` and the build id (compared with a display's hello)."""
         f = self.files()
         sha = hashlib.sha256(f["ttywall-tty"]).hexdigest()
-        return {"version": __version__, "sha256": sha, "build": f"{__version__}+{sha[:12]}"}
+        m = re.search(rb'^VERSION = "([0-9.]+)"$', f["ttywall-tty"], re.M)
+        return {"version": __version__, "sha256": sha, "build": f"{__version__}+{sha[:12]}",
+                "client_version": m.group(1).decode() if m else __version__}
 
     def installer_sha256(self) -> str:
         return hashlib.sha256(self.files()["install.sh"]).hexdigest()

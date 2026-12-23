@@ -113,6 +113,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 | PATCH | `/displays/{id}` | admin | Change a display's name or settings |
 | DELETE | `/displays/{id}` | admin | Delete a display |
 | PUT | `/displays/{id}/assignment` | admin | What a display shows: dashboard, theme, font, schedules |
+| POST | `/displays/{id}/client-update` | admin | Tell a display that a new client is available (the device decides) |
 | POST | `/displays/{id}/command` | control | Send a command to a display (screen, page, camera, ...) |
 | POST | `/displays/{id}/key` | admin | Rotate a display's key |
 | DELETE | `/displays/{id}/key` | admin | Revoke a display's key |
@@ -124,7 +125,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /displays` returns 201: `display`, `api_key`
 
-`GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `night`, `brightness`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `bell_pattern`, `bell_quiet`, `lock_vt`, `motion`, `jitter`, `header`, `screensaver`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `console_rotate`, `health`, `health_extra`, `client_status`, `too_small_pages`, `radar_views`, `control`
+`GET /displays/{id}` returns 200: `id`, `name`, `paired`, `key_id`, `enabled`, `created`, `last_seen`, `last_address`, `client`, `hostname`, `size`, `net`, `clock_skew`, `temp_c`, `throttled`, `connected`, `page`, `screen_on`, `pages`, `dashboard`, `theme`, `font`, `mode`, `night`, `brightness`, `schedules`, `rekey_pending`, `rotate`, `messages`, `bell`, `bell_pattern`, `bell_quiet`, `lock_vt`, `motion`, `jitter`, `header`, `screensaver`, `fps`, `bandwidth`, `effective`, `keyboard`, `graphics`, `fonts`, `console_lock`, `console_rotate`, `health`, `health_extra`, `client_status`, `client_update`, `update_allowed`, `too_small_pages`, `radar_views`, `control`
 
 `PATCH /displays/{id}` body: `name`, `enabled`
 
@@ -135,6 +136,8 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 `PUT /displays/{id}/assignment` body: `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `night`, `brightness`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_pattern`, `bell_quiet`, `lock_vt`, `motion`, `jitter`, `header`, `screensaver`
 
 `PUT /displays/{id}/assignment` returns 200: `id`, `pages`, `rotate`, `dashboard`, `font`, `theme`, `schedules`, `mode`, `night`, `brightness`, `fps`, `bandwidth`, `keyboard`, `messages`, `bell`, `bell_pattern`, `bell_quiet`, `lock_vt`, `motion`, `jitter`, `header`, `screensaver`
+
+`POST /displays/{id}/client-update` returns 200: `ok`, `result`
 
 `POST /displays/{id}/command` body: `command` (required), `on`, `page`, `dashboard`, `theme`, `night`, `brightness`, `mode`, `font`, `camera`, `seconds`, `screensaver`
 

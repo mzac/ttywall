@@ -16,6 +16,19 @@ FEATURE_TEXT = {"keys": "keyboard on the display", "gfx": "graphics pages", "lay
                 "truecolour": "true-colour pictures (cameras)", "vtlock": "the console switching setting"}
 SHA = re.compile(r"^[0-9a-f]{64}$")
 BUILD = re.compile(r"^[0-9A-Za-z.+_-]{1,40}$")
+VERSION = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
+# #279: the state of an update as a display shows it. "requested" is the server's own, the rest come from the client
+UPDATE_STATES = ("requested", "updating", "updated", "refused", "failed", "rolled_back")
+UPDATE_REASONS = {
+    "": "", "downloading": "downloading", "verifying": "verifying", "waiting": "installed, waiting for it to connect",
+    "not_allowed": "updates not allowed on this device", "hash_mismatch": "the file is not the one of that release",
+    "no_release": "no GitHub release found for this version", "github_unreachable": "GitHub unreachable",
+    "download_failed": "download from the server failed", "bad_file": "the file is not a client of that version",
+    "bad_request": "the helper could not read the request", "downgrade": "older than the installed client",
+    "no_connection": "the new client did not connect: previous one restored",
+    "no_helper": "the update helper on the device did not answer", "read_only_root": "the device has a read-only root",
+    "replaced": "the client was replaced meanwhile", "helper_error": "the update helper failed",
+}
 
 
 def parse_version(s: Any) -> tuple[int, ...] | None:
@@ -35,6 +48,40 @@ def clean_hello(hello: dict) -> dict[str, str]:
     if isinstance(build, str) and BUILD.match(build):
         out["build"] = build
     return out
+
+
+def clean_update(u: Any) -> dict[str, Any] | None:
+    """The ``update`` object of a status frame in a known shape (it comes from the device), else None."""
+    if not isinstance(u, dict) or u.get("state") not in UPDATE_STATES:
+        return None
+    out: dict[str, Any] = {"state": u["state"]}
+    reason, version, sha, method, t = (u.get(k) for k in ("reason", "version", "sha256", "method", "time"))
+    if isinstance(reason, str) and reason and reason in UPDATE_REASONS:
+        out["reason"] = reason
+    if isinstance(version, str) and VERSION.match(version):
+        out["version"] = version
+    if isinstance(sha, str) and SHA.match(sha):
+        out["sha256"] = sha
+    if method in ("release", "server"):
+        out["method"] = method
+    if isinstance(t, int) and not isinstance(t, bool) and 0 <= t <= 10**11:
+        out["time"] = t
+    return out
+
+
+def update_text(u: Any) -> str:
+    """One line for the Displays page and MQTT: ``updated to 1.2.0``, ``refused: GitHub unreachable``; "" for none."""
+    u = clean_update(u)
+    if u is None:
+        return ""
+    state, why, ver = u["state"], UPDATE_REASONS.get(u.get("reason", ""), ""), u.get("version", "")
+    if state == "requested":
+        return "update requested"
+    if state == "updated":
+        how = " (trusted the server: no release check)" if u.get("method") == "server" else ""
+        return f"updated to {ver}{how}" if ver else f"updated{how}"
+    head = {"updating": "updating", "refused": "refused", "failed": "failed", "rolled_back": "rolled back"}[state]
+    return f"{head}: {why}" if why else head
 
 
 def wanted(display: Any, mode: str | None = None) -> set[str]:

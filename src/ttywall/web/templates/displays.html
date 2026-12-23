@@ -23,7 +23,8 @@
 {% if d.net and d.connected %}{% set n = d.net %}{% set sep = joiner(" &middot; "|safe) %}<span class="sub net" title="checks made by the display itself, every few minutes">{% if n.link is defined %}{{ sep() }}<span class="nw">{{ n.link }}</span>{% endif %}{% for k in ("clock", "gateway", "dns") %}{% if n[k] is defined %}{{ sep() }}<span class="nw{{ '' if n[k] else ' warn-text' }}">{{ k }} {{ "ok" if n[k] else "FAILED" }}</span>{% endif %}{% endfor %}{% if n.clock_source is defined %}{{ sep() }}<span class="nw">time by {{ n.clock_source }}</span>{% if n.clock_synced_ago is defined %}, <span class="nw">synced {{ n.clock_synced_ago|age }} ago</span>{% endif %}{% endif %}</span>{% endif %}
 {% if d.connected and d.clock_skew is not none and clock_warn > 0 and d.clock_skew|abs >= clock_warn %}<span class="sub warn-text clock-off">clock {{ "ahead" if d.clock_skew > 0 else "behind" }} by {{ d.clock_skew|abs|age }}</span>{% endif %}
 {% if d.paired and d.keyboard %}<span class="sub">keyboard {{ d.keyboard.mode }}{% if d.effective and d.effective.lock_vt %} &middot; console locked{% endif %}</span>{% endif %}
-{% if d.client_status %}{% set u = d.client_status %}<span class="sub client-ver"><span class="badge {{ 'ok' if u.status == 'up_to_date' else ('off' if u.status == 'newer' else 'warn') }}" data-status="{{ u.status }}" title="client {{ u.client_version or 'unknown' }}{% if u.client_build %} ({{ u.client_build }}){% endif %}; this server serves {{ u.server_build or 'no client' }}">{{ u.label }}</span></span>
+{% if d.client_status %}{% set u = d.client_status %}<span class="sub client-ver"><span class="badge {{ 'ok' if u.status == 'up_to_date' else ('off' if u.status == 'newer' else 'warn') }}" data-status="{{ u.status }}" title="client {{ u.client_version or 'unknown' }}{% if u.client_build %} ({{ u.client_build }}){% endif %}; this server serves {{ u.server_build or 'no client' }}">{% if d.paired and not (readonly or d.config_locked) %}<a class="upd-link" href="#display={{ d.id|urlencode }}&amp;section=update">{{ u.label }}</a>{% else %}{{ u.label }}{% endif %}</span></span>
+{% if d.client_update %}<span class="sub upd-state{{ ' warn-text' if d.client_update.state in ('refused', 'failed', 'rolled_back') else '' }}">{{ d.client_update.text }}</span>{% elif d.connected and u.status in ('update_available', 'unknown') and not d.update_allowed %}<span class="sub upd-state">updates not allowed on this device</span>{% endif %}
 {% if u.status != 'up_to_date' and u.status != 'newer' %}<details class="upgrade"><summary>{{ "Why" if u.status == "features_missing" else "How to update" }}</summary>
 {% if u.changes %}<ul class="changes">{% for c in u.changes %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
 {% if u.status == 'features_missing' %}<p class="sub">The client is current: an upgrade does not change this.</p>{% elif upgrade_cmd %}<p class="sub">On the display. The key, settings and pin stay; the checksum line verifies the download (the pin under Settings &gt; Display connection identifies this server).</p><pre class="cmd">{% for line in upgrade_cmd.split("\n") %}<span class="cl">{{ line }}</span>{% endfor %}</pre>{% else %}<p class="sub">The TLS listener is off: download <code>/client/install.sh</code> through your proxy and run it with <code>--upgrade</code>.</p>{% endif %}</details>{% endif %}{% endif %}</td>
@@ -45,6 +46,8 @@
 <button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>
 <details class="menu"><summary>More</summary><div class="menu-list">
 <button type="button" class="act" data-act="identify" title="show the display's name on its screen for a few seconds">Identify</button>
+{% if d.connected and d.client_status and d.client_status.status in ('update_available', 'unknown') %}<button type="button" class="act" data-act="update-client" title="tell the device a new client is available; it decides and verifies">Update client</button>
+{% endif %}
 {% if d.radar_views %}<button type="button" class="act" data-act="reset-radar" title="forget the remembered radar zoom, pan and sweep of this display: radar pages show their own view again">Reset radar view</button>
 {% endif %}<button type="button" class="act cfg" data-act="rename"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Rename</button>
 <button type="button" class="act" data-act="reconnect" title="ask the client to reconnect">Reconnect</button>
@@ -68,6 +71,7 @@
 <a href="#screensaver" role="tab" id="asec-tab-screensaver" aria-controls="asec-screensaver" data-sec="screensaver">Screensaver</a>
 <a href="#messages" role="tab" id="asec-tab-messages" aria-controls="asec-messages" data-sec="messages">Messages and bell</a>
 <a href="#keyboard" role="tab" id="asec-tab-keyboard" aria-controls="asec-keyboard" data-sec="keyboard">Keyboard</a>
+<a href="#update" role="tab" id="asec-tab-update" aria-controls="asec-update" data-sec="update">Client update</a>
 </nav>
 <div class="dlg-panels">
 <div id="asec-content" data-dsec="content" role="tabpanel" aria-labelledby="asec-tab-content" tabindex="-1">
@@ -216,6 +220,19 @@
 <h3>Custom keys</h3>
 <p class="field-help">Bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or identify. They override the dashboard's keys per key; built-in keys cannot be bound.</p>
 <div id="kb-keys" class="keytable"></div>
+</fieldset>
+</div>
+<div id="asec-update" data-dsec="update" role="tabpanel" aria-labelledby="asec-tab-update" tabindex="-1" hidden>
+<fieldset><legend>Client update</legend>
+{% for d in displays if d.paired %}{% set u = d.client_status %}<div data-upd="{{ d.id }}" hidden>
+{% if u %}<p>This display: <b>{{ u.label }}</b> <span class="dim">(client {{ u.client_build or u.client_version or "unknown" }}; this server serves {{ u.server_build or "no client" }})</span></p>{% else %}<p class="dim">This display has not connected yet.</p>{% endif %}
+{% if d.client_update %}<p class="upd-state{{ ' warn-text' if d.client_update.state in ('refused', 'failed', 'rolled_back') else '' }}">Last update: {{ d.client_update.text }}</p>{% endif %}
+{% if d.connected and not d.update_allowed %}<p>Updates from here are not allowed on this device. To allow them, run the installer on it with <code>--upgrade --allow-updates</code> (off by default; see docs/display-device.md).</p>{% endif %}
+{% if u and u.status in ('update_available', 'unknown') %}
+<p class="actions"><button type="button" data-update-client="{{ d.id }}"{% if not d.connected %} disabled title="the display is not connected"{% endif %}>Update client</button></p>
+<p class="field-help">The server only says that a new client exists. The device downloads it, and its own helper checks it against the GitHub release before installing; a client that does not connect again is rolled back.</p>
+{% endif %}</div>
+{% endfor %}<p class="field-help">The button acts at once; it is not part of Save.</p>
 </fieldset>
 </div>
 </div>

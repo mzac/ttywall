@@ -284,10 +284,13 @@ def test_report_health_off_sends_no_health(tt, tmp_path, monkeypatch):
 def test_identity_reports_the_file_hash_and_the_installers_build_id(tt, tmp_path, monkeypatch):
     import hashlib
 
-    (tmp_path / "build").write_text("0.2.0+0123456789ab\n")
+    sha = hashlib.sha256((CLIENT / "ttywall-tty").read_bytes()).hexdigest()
+    (tmp_path / "build").write_text(f"0.2.0+{sha[:12]}\n")
     monkeypatch.setattr(tt, "_IDENT", None)
-    got = tt.identity(str(tmp_path))
-    assert got == {"sha256": hashlib.sha256((CLIENT / "ttywall-tty").read_bytes()).hexdigest(), "build": "0.2.0+0123456789ab"}
+    assert tt.identity(str(tmp_path)) == {"sha256": sha, "build": f"0.2.0+{sha[:12]}"}
+    monkeypatch.setattr(tt, "_IDENT", None)
+    (tmp_path / "build").write_text("0.2.0+0123456789ab\n")   # of another file: the client was updated since (#279)
+    assert tt.identity(str(tmp_path)) == {"sha256": sha, "build": f"{tt.VERSION}+{sha[:12]}"}
     monkeypatch.setattr(tt, "_IDENT", None)
     (tmp_path / "build").write_text("<b>\n")   # not a build id: left out
     assert "build" not in tt.identity(str(tmp_path))

@@ -56,8 +56,11 @@ Every change and sign-in is in the audit log.
   public certificate, no pin is needed.
 - Plain `ws://` / `http://` is refused unless you switch on `general.allow_plaintext_displays` (Settings > Display connection). Leave
   it off: the API key would cross the network in clear. A switched-on option is shown as a warning.
-- The server cannot run commands on a display or update it. The display accepts a closed set of server commands. Anyone
-  with the device can read the key it stores: revoke it if the device is lost.
+- The server cannot run commands on a display. The display accepts a closed set of server commands. It can offer a new
+  client, which a device acts on only if it was installed with `--allow-updates`: its root helper then installs the file
+  only when it matches the GitHub release. With `--update-trust-server` (off by default) a taken-over server can run code
+  as root on that device (`docs/display-device.md`, "Updating from the web interface").
+- Anyone with the device can read the key it stores: revoke it if the device is lost.
 - A keyboard on a display has no login. The per-display mode decides what a person at the device may do: `off`,
   `navigate` (default: change pages, open details, blank the screen) or `operate` (also acknowledge, mute and run
   timers). Use `operate` only where the device is in a place you trust.

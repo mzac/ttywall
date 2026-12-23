@@ -65,6 +65,12 @@ CONNECT_TIMEOUT = 10.0
 CLEAR = b"\x1b[2J\x1b[H"
 CONF_DEFAULT = "/etc/ttywall/client.conf"
 STATE_DEFAULT = "/var/lib/ttywall"
+UPDATE_DIR = "/var/lib/ttywall-update"  # root's: the helper's status; it exists only where the installer got --allow-updates
+UPDATE_MAX = 4 * 1024 * 1024  # the largest client file fetched
+UPDATE_HELPER_WAIT = 120.0  # seconds without an answer of the root helper before the update counts as failed
+UPDATE_STATES = ("updating", "updated", "refused", "failed", "rolled_back")
+VERSION_RE = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 FONT_DIR = "/usr/share/consolefonts"
 KEY_RE = re.compile(r"^ttw_([0-9a-f]{8})_[A-Za-z0-9_-]{43}$")
 PIN_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -495,6 +501,8 @@ class Settings:
     dim_after: float = 1800.0
     term: str = ""
     state_dir: str = STATE_DEFAULT
+    update: bool = False  # #279: may the server's "new client" hint be acted on (the root helper checks it again)
+    update_dir: str = UPDATE_DIR
     allow_plaintext: bool = False
     name: str = ""  # shown on the local screens until the server has told us the display's name
     view: bool = False
@@ -684,6 +692,8 @@ def load_settings(argv: list[str] | None = None) -> tuple[Settings, argparse.Nam
             s.rotate = parse_rotate(conf["rotate"])
         except ValueError as e:
             ap.error(str(e))
+    if "update" in conf:
+        s.update = _bool(conf["update"])
     if "lock_vt" in conf:
         s.lock_vt = _bool(conf["lock_vt"])
     if a.no_keys:
@@ -763,6 +773,9 @@ def identity(state_dir: str) -> dict[str, str]:
                 out["build"] = b
         except OSError:
             pass
+        sha = out.get("sha256")
+        if sha and out.get("build") and not out["build"].endswith("+" + sha[:12]):
+            out["build"] = f"{VERSION}+{sha[:12]}"  # updated since the installer wrote it (#279)
         _IDENT = out
     return dict(_IDENT)
 
@@ -4219,6 +4232,8 @@ class Client:
         self.saver: LocalSaver | None = None  # a screensaver drawn here (#793)
         self._saver_task: asyncio.Task[None] | None = None
         self._saver_error = ""  # why the last one could not be drawn: the server then draws it as text
+        self._update: dict[str, Any] = {}  # this process's own view of a client update (#279)
+        self._update_task: asyncio.Task[None] | None = None
 
     # -- trust
     def trust(self) -> Trust:
@@ -4246,6 +4261,8 @@ class Client:
         h.update(identity(self.s.state_dir))   # sha256 of this file and the installer's build id (#154)
         if self.tty.owned:
             h["caps"] = ["blank", "font", "rekey", "bell", "vtlock"]
+            if self.updates_allowed:
+                h["caps"].append("update")
             if self.keys_capable:
                 h["caps"].append("keys")
             fonts = list_fonts()
@@ -4290,6 +4307,9 @@ class Client:
                 st["cell"] = list(cell)
         if self._saver_error:
             st["saver_error"] = self._saver_error
+        upd = self.update_status()
+        if upd:
+            st["update"] = upd
         if self.creds.key_id:
             st["key_id"] = self.creds.key_id
         st["pins"] = list(self.creds.extra_pins)  # announced certificates stored: the server shows "confirmed" (#251)
@@ -4396,7 +4416,7 @@ class Client:
             return
         if not isinstance(msg, dict):
             return
-        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell", "vt_lock", "saver"}
+        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell", "vt_lock", "saver", "update"}
         for k in msg:
             if k not in known:
                 sys.stderr.write(f"ignoring unknown control {str(k)[:20]!r}\n")
@@ -4445,6 +4465,129 @@ class Client:
             self.rekey(msg["rekey"].get("api_key"))
         if isinstance(msg.get("pin"), str) and self.trust().mode == "pin":
             self.add_pin(msg["pin"])
+        if isinstance(msg.get("update"), dict):
+            self.start_update(msg["update"])
+
+    # -- client updates (#279): the server only hints; this decides, fetches and asks the root helper to verify
+    @property
+    def updates_allowed(self) -> bool:
+        return bool(self.s.update and getattr(self.tty, "owned", False) and os.path.isdir(self.s.update_dir))
+
+    def _helper_status(self) -> dict[str, Any]:
+        try:
+            with open(os.path.join(self.s.update_dir, "status.json"), "rb") as fh:
+                d = json.loads(fh.read(4096))
+        except (OSError, ValueError):
+            return {}
+        return d if isinstance(d, dict) and d.get("state") in UPDATE_STATES else {}
+
+    def update_status(self) -> dict[str, Any]:
+        """What goes into ``S``: this process's own state, else the helper's last result (after the restart)."""
+        d = self._update
+        if self.updates_allowed:
+            h = self._helper_status()
+            if h and (not d or h.get("id") == d.get("id")):
+                d = h
+        return {k: d[k] for k in ("state", "reason", "version", "sha256", "method", "time") if d.get(k)}
+
+    def _set_update(self, state: str, reason: str = "", **more: Any) -> None:
+        self._update = {**self._update, "state": state, "reason": reason, "time": int(self._wall()), **more}
+        self._status_now.set()
+
+    def start_update(self, hint: dict[str, Any]) -> None:
+        version, sha = hint.get("version"), hint.get("sha256")
+        if not (isinstance(version, str) and VERSION_RE.match(version) and isinstance(sha, str) and SHA_RE.match(sha)):
+            return
+        if self._update_task and not self._update_task.done():
+            self._status_now.set()
+            return
+        self._update = {"version": version, "sha256": sha, "id": os.urandom(8).hex()}
+        if not self.updates_allowed:
+            self._set_update("refused", "not_allowed")
+        elif identity(self.s.state_dir).get("sha256") == sha:
+            self._set_update("updated")
+        else:
+            self._set_update("updating", "downloading")
+            self._update_task = asyncio.ensure_future(self._do_update(dict(self._update)))
+
+    async def _fetch_client(self) -> bytes:
+        """``GET /client/ttywall-tty`` over the same trust as the stream (the pinned certificate)."""
+        trust = self.trust()
+        if trust.mode == "unset":
+            raise WsError("no pin")
+        conn = await open_conn(self.target, trust, allow_plaintext=self.s.allow_plaintext)
+        try:
+            conn.writer.write((f"GET {self.target.prefix}/client/ttywall-tty HTTP/1.1\r\nHost: {self.target.host_header}\r\n"
+                               f"User-Agent: ttywall-tty/{VERSION}\r\nConnection: close\r\n\r\n").encode())
+            await conn.writer.drain()
+            status, headers = await _read_head(conn.reader)
+            if status != 200 or not ("content-length" in headers or "transfer-encoding" in headers):
+                raise WsError(f"HTTP {status}")
+            return await _read_body(conn.reader, headers, UPDATE_MAX)
+        finally:
+            conn.writer.transport.abort()
+
+    def _write_update_file(self, name: str, data: bytes) -> None:
+        d = os.path.join(self.s.state_dir, "update")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        tmp = os.path.join(d, name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, os.path.join(d, name))
+
+    async def _do_update(self, job: dict[str, Any]) -> None:
+        try:
+            data = await asyncio.wait_for(self._fetch_client(), 120)
+        except (OSError, ssl.SSLError, asyncio.TimeoutError, WsError, IdentityChanged, PlaintextRefused,
+                ValueError, asyncio.IncompleteReadError):
+            self._set_update("failed", "download_failed")
+            return
+        if hashlib.sha256(data).hexdigest() != job["sha256"]:
+            self._set_update("failed", "download_failed")
+            return
+        try:
+            self._write_update_file("client.new", data)
+            self._write_update_file("request", json.dumps({k: job[k] for k in ("id", "version", "sha256")}).encode())
+        except OSError as e:
+            sys.stderr.write(f"cannot write the update request: {e.strerror}\n")
+            self._set_update("failed", "helper_error")
+            return
+        self._set_update("updating", "verifying")
+        end = self._clock() + UPDATE_HELPER_WAIT
+        seen: tuple = ()
+        answered = False
+        while not self.stop.is_set():
+            await self._sleep(0.5)
+            h = self._helper_status()
+            if h.get("id") == job["id"]:
+                answered = True
+                if (h["state"], h.get("reason")) != seen:
+                    seen = (h["state"], h.get("reason"))
+                    self._status_now.set()
+                if h["state"] != "updating":
+                    return
+            elif not answered and self._clock() >= end:
+                self._set_update("failed", "no_helper")
+                return
+
+    def mark_connected(self) -> None:
+        """Tell the root helper that this very client reached the server (else it puts the previous one back)."""
+        if not self.updates_allowed:
+            return
+        sha = identity(self.s.state_dir).get("sha256", "")
+        try:
+            with open(os.path.join(self.s.state_dir, "update", "connected"), encoding="ascii") as fh:
+                if fh.read(80).strip() == sha:
+                    return
+        except (OSError, ValueError):
+            pass
+        try:
+            self._write_update_file("connected", (sha + "\n").encode())
+        except OSError as e:
+            sys.stderr.write(f"cannot write the update marker: {e.strerror}\n")
 
     def _save(self) -> None:
         try:
@@ -4931,6 +5074,7 @@ class Client:
         # D frame. Only a server that sends D without any C first unblanks us (see _on_frame).
         self.connected = True
         self.attempt = 0
+        self.mark_connected()
         self._session_ctrl = False
         if self.drew_local and self.screen_on:
             self.drew_local = False

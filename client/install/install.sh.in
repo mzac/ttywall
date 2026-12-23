@@ -12,9 +12,10 @@
 #   sh ttywall-client-install.sh --status                                                what is installed (changes nothing)
 #   sh ttywall-client-install.sh --uninstall [--purge]                                   remove, restore every original
 #
+# Client updates from the web interface (#279), off by default: --allow-updates  --update-trust-server  --no-updates
 # Options: --name N  --key-file F|-  --no-pair  --pair-timeout S  --font FACE:SIZE  --tty /dev/ttyN
 #   --blank-method M  --video MODE  --rotate N  --no-packages  --no-font  --no-boot-config  --no-low-write  --no-start
-#   --readonly-root  --overlay on|off|status  --keep-console-keys  --keep-sleep  --keep-lid-switch  --keep-wifi --keep-bluetooth --keep-avahi --keep-triggerhappy --keep-modemmanager  --firewall [--ssh-from NET]  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
+#   --readonly-root  --overlay on|off|status  --allow-updates  --update-trust-server  --no-updates  --keep-console-keys  --keep-sleep  --keep-lid-switch  --keep-wifi --keep-bluetooth --keep-avahi --keep-triggerhappy --keep-modemmanager  --firewall [--ssh-from NET]  --no-login-console  --allow-plaintext  --yes  --non-interactive  --dry-run  --root DIR  --version  --help
 # Exit codes: 0 done, 2 usage, 3 unsupported system, 4 server unreachable or identity mismatch,
 #   5 pairing timed out or was denied, 6 reboot required (with --non-interactive).
 # The API key is never taken as an argument (process list, shell history): use --key-file.
@@ -41,6 +42,11 @@ ttywall-client-install $VERSION
   pair again         --pair [--pin P]           forget the stored key (and pin), pair again
   status             --status                   what is installed; changes nothing
   uninstall          --uninstall [--purge]      remove everything recorded, restore the originals
+  client updates     --allow-updates            the "Update client" button of the web interface works on this device
+                                                (a root helper checks the file against the GitHub release)
+                     --update-trust-server      also install a file no release vouches for: whoever controls the
+                                                server can then run code as root here (implies --allow-updates)
+                     --no-updates               switch both off again and remove the helper
 
   enrollment         --key-file F|-  (a key made in the web interface)   --no-pair   --pair-timeout S
   device             --font FACE:SIZE  --tty /dev/ttyN  --blank-method M  --video WxH  --rotate 0|1|2|3  --allow-plaintext
@@ -74,6 +80,45 @@ TTYWALL_PAYLOAD_END
 payload_unit() {
   cat <<'TTYWALL_PAYLOAD_END'
 @@FILE ttywall-display.service@@
+TTYWALL_PAYLOAD_END
+}
+
+payload_updater() {
+  cat <<'TTYWALL_PAYLOAD_END'
+@@FILE ttywall-update@@
+TTYWALL_PAYLOAD_END
+}
+
+payload_upservice() {
+  cat <<'TTYWALL_PAYLOAD_END'
+[Unit]
+Description=ttywall display client update (verifies and installs a new client)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ttywall-update
+TimeoutStartSec=2h
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /var/lib/ttywall-update /var/lib/ttywall
+ProtectHome=yes
+PrivateTmp=yes
+TTYWALL_PAYLOAD_END
+}
+
+payload_uppath() {
+  cat <<'TTYWALL_PAYLOAD_END'
+[Unit]
+Description=ttywall display client update: waits for a request of the client
+
+[Path]
+PathExists=/var/lib/ttywall/update/request
+PathExists=/var/lib/ttywall-update/pending.json
+
+[Install]
+WantedBy=multi-user.target
 TTYWALL_PAYLOAD_END
 }
 
@@ -212,7 +257,7 @@ kv_del() {
 parse_args() {
   MODE=install DRY=0 YES=0 NONINT=0 SERVER= PIN= NAME= KEYFILE= PAIR=1 PAIR_TIMEOUT=600 FONT=Terminus:8x16
   TTY=/dev/tty1 BLANK=auto VIDEO= PACKAGES=1 DOFONT=1 BOOTCFG=1 LOWWRITE=1 START=1 ROOT= PURGE=0 FIREWALL=0 PLAIN=0
-  READONLY=0 OVERLAYCMD= PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE= KEEPSLEEP=0 KEEPLID=0 KEEPWIFI=0 KEEPBT=0 KEEPAVAHI=0 KEEPTHD=0 KEEPMM=0 SSHFROM=
+  READONLY=0 UPDATES= TRUSTSERVER= OVERLAYCMD= PIN_GIVEN=0 KEEPKEYS=0 LOGINCONSOLE=1 ROTATE= KEEPSLEEP=0 KEEPLID=0 KEEPWIFI=0 KEEPBT=0 KEEPAVAHI=0 KEEPTHD=0 KEEPMM=0 SSHFROM=
   while [ $# -gt 0 ]; do
     case "$1" in
       --server) need_arg "$@"; SERVER=$2; shift 2 ;;
@@ -241,6 +286,9 @@ parse_args() {
       --no-low-write) LOWWRITE=0; shift ;;
       --keep-console-keys) KEEPKEYS=1; shift ;;
       --readonly-root) READONLY=1; shift ;;
+      --allow-updates) UPDATES=1; shift ;;
+      --update-trust-server) UPDATES=1 TRUSTSERVER=1; shift ;;
+      --no-updates) UPDATES=0 TRUSTSERVER=0; shift ;;
       --overlay) need_arg "$@"; MODE=overlay; OVERLAYCMD=$2; shift 2 ;;
       --no-login-console) LOGINCONSOLE=0; shift ;;
       --no-pair) PAIR=0; shift ;;
@@ -268,6 +316,8 @@ need_arg() { [ $# -ge 2 ] || die 2 "$1 needs a value"; }
 derive_paths() {
   case "$ROOT" in ""|/*) ;; *) ROOT="$PWD/$ROOT" ;; esac
   BIN="$ROOT/usr/local/bin/ttywall-tty"
+  UPBIN="$ROOT/usr/local/sbin/ttywall-update"
+  UPDIR="$ROOT/var/lib/ttywall-update"
   CONF_DIR="$ROOT/etc/ttywall"
   CONF="$CONF_DIR/client.conf"
   STATE="$ROOT/var/lib/ttywall"
@@ -391,6 +441,7 @@ step_files() {
   [ "$DRY" = 1 ] || chmod 0700 "$STATE"
   manifest_add "$(printf 'keep\t%s' "$CONF_DIR")"
   manifest_add "$(printf 'keep\t%s' "$STATE")"
+  [ ! -L "$STATE/build" ] || rm -f "$STATE/build"   # the ttywall user owns the directory: never write through a link
   printf '%s\n' "$BUILD" | put "$STATE/build" 0644   # the build id the client reports in its hello (#154)
   # configuration: written when missing; server, pin and tty are updated when given (re-runs stay quiet)
   if [ -f "$CONF" ]; then cp "$CONF" "$WORK/conf.cur"; else
@@ -406,9 +457,64 @@ step_files() {
   [ -n "$(kv_get "$WORK/conf.new" dim_after)" ] || setk dim_after 1800
   [ "$PLAIN" = 0 ] || setk allow_plaintext yes
   [ -z "$ROTATE" ] || setk rotate "$ROTATE"   # the unit writes it to fbcon before the client starts (#147)
+  [ "$UPDATES" != 1 ] || setk update yes
+  [ "$UPDATES" != 0 ] || setk update no
+  [ "$TRUSTSERVER" != 1 ] || setk update_trust_server yes
+  [ "$TRUSTSERVER" != 0 ] || setk update_trust_server no
   cp "$WORK/conf.new" "$WORK/conf.final"
   put "$CONF" 0644 < "$WORK/conf.final"
   render_unit | put "$UNIT" 0644
+}
+
+conf_yes() { case "$(kv_get "$CONF" "$1" | tr 'A-Z' 'a-z')" in yes|true|1|on) return 0 ;; esac; return 1; }
+
+# Client updates (#279): the root helper and its two units exist only while client.conf says update = yes.
+step_updates() {
+  svc="$ROOT/etc/systemd/system/ttywall-update.service"
+  pth="$ROOT/etc/systemd/system/ttywall-update.path"
+  link="$ROOT/etc/systemd/system/multi-user.target.wants/ttywall-update.path"
+  if [ "$UPDATES" = 1 ] || { [ -z "$UPDATES" ] && conf_yes update; }; then
+    payload_updater | put "$UPBIN" 0755
+    payload_upservice | put "$svc" 0644
+    payload_uppath | put "$pth" 0644
+    ensure_dir "$UPDIR"
+    [ "$DRY" = 1 ] || chmod 0755 "$UPDIR"
+    if [ -L "$link" ]; then note "unchanged  ttywall-update.path is enabled"
+    elif [ "$DRY" = 1 ]; then note "would enable ttywall-update.path"
+    else
+      ensure_dir "$(dirname "$link")"
+      ln -s /etc/systemd/system/ttywall-update.path "$link"
+      manifest_add "$(printf 'link\t%s' "$link")"
+      CHANGED=1
+      note "enabled    ttywall-update.path"
+    fi
+    if [ "$REAL" = 1 ]; then
+      systemctl daemon-reload || true
+      systemctl restart ttywall-update.path || warn "ttywall-update.path could not be started"
+    fi
+    if [ "$TRUSTSERVER" = 1 ] || { [ -z "$TRUSTSERVER" ] && conf_yes update_trust_server; }; then
+      warn "client updates TRUST THE SERVER: whoever controls the server can run code as root on this device"
+    fi
+    note "client updates     allowed (the web interface's Update client button; --no-updates switches it off)"
+  elif [ -e "$UPBIN" ] || [ -e "$pth" ]; then
+    sysrun systemctl disable --now ttywall-update.path ttywall-update.service || true
+    remove_updates
+    note "client updates     off (the helper is removed)"
+  else
+    note "client updates     off (--allow-updates switches them on)"
+  fi
+  return 0
+}
+
+remove_updates() {  # the helper, its units and its own files (all root's, all at fixed places)
+  for f in "$ROOT/etc/systemd/system/multi-user.target.wants/ttywall-update.path" \
+           "$ROOT/etc/systemd/system/ttywall-update.path" "$ROOT/etc/systemd/system/ttywall-update.service" "$UPBIN"; do
+    rm_path "$f"
+  done
+  if [ -d "$UPDIR" ] && [ ! -L "$UPDIR" ]; then
+    if [ "$DRY" = 1 ]; then note "would delete $UPDIR"; else rm -rf "$UPDIR"; fi
+  fi
+  return 0
 }
 
 render_unit() {
@@ -979,6 +1085,7 @@ do_install() {
   step_packages
   step_user
   step_files
+  step_updates
   step_console
   step_font
   step_boot
@@ -1071,6 +1178,11 @@ do_status() {
   note "installed client    ${inst:-not installed}"
   if [ -z "$inst" ]; then say "Not installed."; return 0; fi
   note "server              $(kv_get "$CONF" server)"
+  if conf_yes update && [ -x "$UPBIN" ]; then
+    if conf_yes update_trust_server; then note "client updates      allowed, TRUSTS THE SERVER"; else note "client updates      allowed (release files only)"; fi
+    s=$(sed -n 's/.*"state": "\([a-z_]*\)", "reason": "\([a-z_]*\)".*/\1 \2/p' "$UPDIR/status.json" 2>/dev/null | head -n1)
+    [ -z "$s" ] || note "last update         $s"
+  else note "client updates      not allowed (--allow-updates)"; fi
   p=$(kv_get "$CONF" pin); c=$(sed -n 's/.*"pin": "\([^"]*\)".*/\1/p' "$STATE/credentials.json" 2>/dev/null | head -n1)
   note "pin                 ${p:-${c:-none (system trust, or trust on first use)}}"
   note "console             $(kv_get "$CONF" tty)"
@@ -1112,6 +1224,10 @@ do_uninstall() {
   if [ "$REAL" = 1 ] && have systemctl; then
     systemctl disable --now ttywall-display.service >/dev/null 2>&1 || true
     [ ! -f "$ROOT/etc/systemd/system/ttywall-firewall.service" ] || systemctl disable --now ttywall-firewall.service >/dev/null 2>&1 || true
+  fi
+  if [ -e "$UPBIN" ] || [ -e "$UPDIR" ]; then
+    [ "$REAL" = 0 ] || ! have systemctl || systemctl disable --now ttywall-update.path ttywall-update.service >/dev/null 2>&1 || true
+    remove_updates
   fi
   if [ -f "$MANIFEST" ]; then
     awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$MANIFEST" > "$WORK/manifest.rev"

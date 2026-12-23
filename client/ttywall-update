@@ -1,0 +1,426 @@
+#!/usr/bin/python3 -I
+"""ttywall-update: the root helper that installs a new display client (#279). Installed by the installer only with
+``--allow-updates``; started by ``ttywall-update.path`` with NO arguments. Stdlib only.
+
+It runs as root and takes work from a directory the unprivileged ``ttywall`` user can write, so everything in
+there is hostile:
+
+* every path is fixed here; nothing from the request or the network is ever used as a path or a command;
+* files of that directory are opened relative to a directory handle, without following links, and only when they
+  are plain files of the right owner with one name (no hard links), up to a size limit;
+* the new client is read ONCE into memory; that copy is hashed, checked and written (nothing can change between
+  the check and the install);
+* it is installed only when ``update = yes`` in the root-owned client.conf, and its hash is the one in SHA256SUMS
+  of that version's GitHub release (HTTPS, system CA store), or ``update_trust_server = yes`` there;
+* no downgrade; the swap is an atomic rename; the previous client is kept and restored when the new one has not
+  connected to the server within ``update_rollback_minutes``.
+
+The result is written to ``/var/lib/ttywall-update/status.json`` (root-owned, the client reads it). This file is
+changed by the installer only, never by an update.
+
+``--root DIR`` (tests) puts every path under DIR; ``--release-base`` and ``--rollback-seconds`` work only with it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+RELEASES = "https://github.com/mzac/ttywall/releases/download"
+ASSET = "ttywall-tty"
+SERVICE = "ttywall-display.service"
+MAX_CLIENT = 4 * 1024 * 1024
+MAX_SMALL = 4096
+MAX_SUMS = 65536
+VERSION_RE = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+ID_RE = re.compile(r"^[0-9a-f]{1,32}$")
+IN_FILE_VERSION = re.compile(rb'^VERSION = "([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})"$', re.M)
+
+
+class Stop(Exception):
+    """The update ends here: ``state`` and ``reason`` go into the status file."""
+
+    def __init__(self, state: str, reason: str) -> None:
+        super().__init__(f"{state}: {reason}")
+        self.state, self.reason = state, reason
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def version_of(data: bytes) -> tuple[int, ...] | None:
+    m = IN_FILE_VERSION.search(data)
+    return tuple(int(x) for x in m.group(1).split(b".")) if m else None
+
+
+def read_plain(name: str, limit: int, *, dir_fd: int | None = None, uid: int | None = None) -> bytes | None:
+    """A plain file's bytes, or None: no links (symbolic or hard), no pipes or devices, at most ``limit`` bytes,
+    and owned by ``uid`` when given."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=dir_fd)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit or (uid is not None and st.st_uid != uid):
+            return None
+        chunks, size = [], 0
+        while size <= limit:  # the file may grow while we read: count what we got
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+            size += len(chunk)
+        return None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def write_atomic(path: str, data: bytes, mode: int) -> None:
+    """Replace ``path`` (in a directory only root writes) in one step."""
+    d = os.path.dirname(path)
+    tmp = os.path.join(d, f".{os.path.basename(path)}.{secrets.token_hex(8)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        if not newurl.startswith("https://"):
+            raise urllib.error.URLError("redirect to a plain address refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class Helper:
+    def __init__(self, root: str = "", release_base: str = RELEASES, rollback_seconds: float | None = None) -> None:
+        self.root = root.rstrip("/")
+        self.release_base = release_base.rstrip("/")
+        self.rollback_seconds = rollback_seconds
+        r = self.root
+        self.conf = r + "/etc/ttywall/client.conf"
+        self.target = r + "/usr/local/bin/ttywall-tty"
+        self.state = r + "/var/lib/ttywall"          # the ttywall user's: hostile
+        self.own = r + "/var/lib/ttywall-update"     # root's
+
+    # -- our own files
+    def status(self, state: str, reason: str = "", *, req: dict | None = None, method: str = "") -> None:
+        req = req or {}
+        doc = {"state": state, "reason": reason, "method": method, "id": req.get("id", ""),
+               "version": req.get("version", ""), "sha256": req.get("sha256", ""), "time": int(time.time())}
+        write_atomic(self.own + "/status.json", json.dumps(doc).encode(), 0o644)
+        print(f"ttywall-update: {state} {reason}".rstrip(), flush=True)
+
+    def config(self) -> dict[str, str]:
+        """client.conf, only while nobody but root can have written it."""
+        try:
+            fd = os.open(self.conf, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            return {}
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+                print("ttywall-update: client.conf is not a root-only file: ignored", flush=True)
+                return {}
+            text = os.read(fd, 65536).decode("utf-8", "replace")
+        finally:
+            os.close(fd)
+        out: dict[str, str] = {}
+        for raw in text.splitlines():  # the same rules as the client's parse_conf
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1]
+            out[k.strip().lower().replace("-", "_")] = v
+        return out
+
+    @staticmethod
+    def yes(conf: dict[str, str], key: str) -> bool:
+        return conf.get(key, "").strip().lower() in ("1", "true", "yes", "on")
+
+    def overlay_root(self) -> bool:
+        try:
+            with open(self.root + "/proc/mounts", encoding="utf-8", errors="replace") as fh:
+                return any(p[1:3] == ["/", "overlay"] for p in (ln.split() for ln in fh) if len(p) > 2)
+        except OSError:
+            return False
+
+    # -- the hostile directory
+    @contextlib.contextmanager
+    def update_dir(self):
+        """``(directory handle of <state>/update or None, owner of <state>)``. A link or a file where the directory
+        should be is removed (it would start this helper again and again)."""
+        sfd = ufd = None
+        uid = -1
+        try:
+            try:
+                sfd = os.open(self.state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                uid = os.fstat(sfd).st_uid
+                ufd = os.open("update", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sfd)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                if sfd is not None:
+                    with contextlib.suppress(OSError):
+                        os.unlink("update", dir_fd=sfd)
+            yield ufd, uid
+        finally:
+            for fd in (ufd, sfd):
+                if fd is not None:
+                    os.close(fd)
+
+    @staticmethod
+    def discard(name: str, dir_fd: int) -> None:
+        """Remove a name whatever it is (a link itself, never what it points to)."""
+        try:
+            os.unlink(name, dir_fd=dir_fd)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.rmdir(name, dir_fd=dir_fd)
+
+    def take_request(self) -> tuple[dict | None, bytes | None, bool]:
+        """``(request, bytes of the new client, there was a request)``. The request is moved away first, so that
+        nothing that goes wrong later can start the helper again for it."""
+        with self.update_dir() as (ufd, uid):
+            if ufd is None:
+                return None, None, False
+            taken = ".taken-" + secrets.token_hex(8)
+            try:
+                os.rename("request", taken, src_dir_fd=ufd, dst_dir_fd=ufd)
+            except FileNotFoundError:
+                return None, None, False
+            raw = read_plain(taken, MAX_SMALL, dir_fd=ufd, uid=uid)
+            self.discard(taken, ufd)
+            req = None
+            try:
+                doc = json.loads((raw or b"").decode("utf-8"))
+                if (isinstance(doc, dict) and all(isinstance(doc.get(k), str) for k in ("id", "version", "sha256"))
+                        and ID_RE.match(doc["id"]) and VERSION_RE.match(doc["version"]) and SHA_RE.match(doc["sha256"])):
+                    req = {k: doc[k] for k in ("id", "version", "sha256")}
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                pass
+            data = read_plain("client.new", MAX_CLIENT, dir_fd=ufd, uid=uid)
+            self.discard("client.new", ufd)
+            return req, data, True
+
+    def connected_sha(self) -> str:
+        with self.update_dir() as (ufd, uid):
+            if ufd is None:
+                return ""
+            raw = read_plain("connected", 128, dir_fd=ufd, uid=uid)
+        return (raw or b"").decode("ascii", "replace").strip()
+
+    def forget_connected(self) -> None:
+        with self.update_dir() as (ufd, _uid):
+            if ufd is not None:
+                self.discard("connected", ufd)
+
+    # -- verification
+    def release_hash(self, version: str) -> str:
+        """The sha256 of ``ttywall-tty`` in SHA256SUMS of release ``v<version>``."""
+        url = f"{self.release_base}/v{version}/SHA256SUMS"
+        opener = urllib.request.build_opener(*([] if self.root else [_HttpsOnly()]))
+        if not self.root and not url.startswith("https://"):
+            raise Stop("refused", "github_unreachable")
+        try:
+            with opener.open(urllib.request.Request(url, headers={"User-Agent": "ttywall-update"}), timeout=30) as res:
+                body = res.read(MAX_SUMS + 1)
+        except urllib.error.HTTPError as e:
+            raise Stop("refused", "no_release" if e.code == 404 else "github_unreachable") from None
+        except Exception:  # noqa: BLE001 - any network, TLS or protocol fault: not verified
+            raise Stop("refused", "github_unreachable") from None
+        found = [p[0] for p in (ln.split() for ln in body.decode("ascii", "replace").splitlines())
+                 if len(p) == 2 and p[1].lstrip("*") == ASSET and SHA_RE.match(p[0])]
+        if len(body) > MAX_SUMS or len(found) != 1:
+            raise Stop("refused", "no_release")
+        return found[0]
+
+    def verify(self, req: dict, data: bytes, installed: bytes, conf: dict[str, str]) -> str:
+        """``release`` or ``server``; raises Stop."""
+        try:
+            method = "release"
+            if self.release_hash(req["version"]) != sha256(data):
+                raise Stop("refused", "hash_mismatch")
+        except Stop:
+            if not self.yes(conf, "update_trust_server"):
+                raise
+            method = "server"
+        new, old = version_of(data), version_of(installed)
+        if new is None or new != tuple(int(x) for x in req["version"].split(".")):
+            raise Stop("failed", "bad_file")
+        if old is None or new < old:
+            raise Stop("refused", "downgrade")
+        try:  # a whole Python program (compiled, never run here)
+            if not data.startswith(b"#!/usr/bin/env python3\n"):
+                raise ValueError
+            compile(data, ASSET, "exec", dont_inherit=True)
+        except Exception:  # noqa: BLE001
+            raise Stop("failed", "bad_file") from None
+        return method
+
+    # -- install, watch, roll back
+    def restart(self) -> None:
+        if self.root:
+            with open(self.root + "/restarts.log", "a", encoding="utf-8") as fh:
+                fh.write(f"restart {SERVICE}\n")
+            return
+        subprocess.run(["/usr/bin/systemctl", "restart", "--no-block", SERVICE], check=False, timeout=60)
+
+    def install(self, req: dict, data: bytes, installed: bytes, method: str) -> None:
+        pending = {**req, "old_sha256": sha256(installed), "method": method}
+        write_atomic(self.own + "/previous", installed, 0o755)
+        write_atomic(self.own + "/pending.json", json.dumps(pending).encode(), 0o600)  # before the swap
+        self.forget_connected()
+        write_atomic(self.target, data, 0o755)
+        self.status("updating", "waiting", req=req, method=method)
+        self.restart()
+
+    def rollback_after(self, conf: dict[str, str]) -> float:
+        if self.rollback_seconds is not None:
+            return self.rollback_seconds
+        try:
+            return 60.0 * min(60, max(1, int(conf.get("update_rollback_minutes", "5"))))
+        except ValueError:
+            return 300.0
+
+    def watch(self) -> None:
+        """Wait for the new client to connect; put the previous one back when it does not. Also after a reboot."""
+        path = self.own + "/pending.json"
+        try:
+            raw = read_plain(path, MAX_SMALL)
+            p = json.loads(raw or b"")
+            req = {k: str(p[k]) for k in ("id", "version", "sha256")}
+            old, method = str(p["old_sha256"]), str(p["method"])
+        except (ValueError, KeyError, TypeError):
+            self.status("failed", "helper_error")
+            os.unlink(path)
+            return
+        end = time.monotonic() + self.rollback_after(self.config())
+        step = min(2.0, max(0.05, (self.rollback_seconds or 20.0) / 20))
+        while True:
+            now = read_plain(self.target, MAX_CLIENT)
+            if now is not None and sha256(now) == old:  # not swapped yet, or restored before a power cut
+                self.status("rolled_back", "no_connection", req=req, method=method)
+                self.restart()
+                break
+            if now is None or sha256(now) != req["sha256"]:  # changed by the installer since
+                self.status("failed", "replaced", req=req)
+                break
+            if self.connected_sha() == req["sha256"]:
+                self.status("updated", req=req, method=method)
+                break
+            if time.monotonic() >= end:
+                previous = read_plain(self.own + "/previous", MAX_CLIENT)
+                if previous is None or sha256(previous) != old:
+                    self.status("failed", "helper_error", req=req)
+                    break
+                write_atomic(self.target, previous, 0o755)
+                self.restart()
+                self.status("rolled_back", "no_connection", req=req, method=method)
+                break
+            time.sleep(step)
+        os.unlink(path)
+
+    def handle_request(self) -> None:
+        req, data, present = self.take_request()
+        if not present:
+            return
+        try:
+            if req is None:
+                raise Stop("failed", "bad_request")
+            conf = self.config()
+            if not self.yes(conf, "update"):
+                raise Stop("refused", "not_allowed")
+            if self.overlay_root():
+                raise Stop("refused", "read_only_root")
+            installed = read_plain(self.target, MAX_CLIENT)
+            if installed is None:
+                raise Stop("failed", "helper_error")
+            if data is None or sha256(data) != req["sha256"]:
+                raise Stop("failed", "download_failed")
+            if sha256(installed) == req["sha256"]:
+                self.status("updated", req=req)
+                return
+            self.status("updating", "verifying", req=req)
+            method = self.verify(req, data, installed, conf)
+            self.install(req, data, installed, method)
+        except Stop as e:
+            self.status(e.state, e.reason, req=req)
+            return
+        except Exception as e:  # noqa: BLE001 - say so; a swap that already happened is picked up by watch()
+            print(f"ttywall-update: {type(e).__name__}: {e}", file=sys.stderr)
+            self.status("failed", "helper_error", req=req)
+        if os.path.exists(self.own + "/pending.json"):
+            self.watch()
+
+    def run(self) -> int:
+        os.umask(0o022)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(self.own, 0o755)
+        st = os.lstat(self.own)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+            print(f"ttywall-update: {self.own} is not a root-only directory", file=sys.stderr)
+            return 1
+        lock = os.open(self.own + "/lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if os.path.exists(self.own + "/pending.json"):
+                self.watch()
+            self.handle_request()
+        finally:
+            os.close(lock)
+        return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="install a new ttywall display client (run by ttywall-update.service)")
+    ap.add_argument("--root", default="", help="tests: every path under DIR, the service is not restarted")
+    ap.add_argument("--release-base", help="tests (with --root): where SHA256SUMS comes from")
+    ap.add_argument("--rollback-seconds", type=float, help="tests (with --root)")
+    a = ap.parse_args(argv)
+    root = os.path.abspath(a.root) if a.root else ""
+    if root == "/":
+        root = ""
+    if not root and (a.release_base or a.rollback_seconds is not None):
+        ap.error("--release-base and --rollback-seconds need --root")
+    return Helper(root, a.release_base or RELEASES, a.rollback_seconds).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

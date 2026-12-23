@@ -132,6 +132,7 @@ SUMMARIES: dict[str, str] = {
     "DELETE /tls/next": "Drop the staged certificate and end the announcement",
     "POST /tls/activate": "Switch to the staged TLS certificate",
     "POST /displays/{id}/command": "Send a command to a display (screen, page, camera, ...)",
+    "POST /displays/{id}/client-update": "Tell a display that a new client is available (the device decides)",
     "PUT /displays/{id}/assignment": "What a display shows: dashboard, theme, font, schedules",
     "GET /displays/{id}/screen": "Text mirror of what a display shows now",
     "GET /pairing/requests": "Open pairing requests and the pairing window",

@@ -69,11 +69,14 @@ def display_docs(ctx) -> list[dict[str, Any]]:
             doc.update(row.public())
             doc["client_status"] = (clientver.assess(dict(row.hello), server_info, clientver.wanted(d, (doc.get("effective") or {}).get("mode")))
                                     if row.hello else None)
+            doc["client_update"] = _update_doc(ctx, row, lv["connected"])
+            doc["update_allowed"] = "update" in (row.hello.get("caps") or [])
         else:
             doc.update({"name": did, "key_id": None, "enabled": True, "created": None, "last_seen": None,
                         "last_address": None, "client": None, "hostname": None, "temp_c": None, "throttled": None, "health": {}, "health_extra": {}, "net": None, "clock_skew": None,
                         "rekey_pending": False})
-            doc["client_status"] = None
+            doc["client_status"] = doc["client_update"] = None
+            doc["update_allowed"] = False
         out.append(doc)
     for did, row in paired.items():  # paired just now, not yet in the running configuration
         if did not in cfg.displays:
@@ -91,10 +94,21 @@ def display_docs(ctx) -> list[dict[str, Any]]:
                         "console_rotate": _console_rotate(dict(row.hello)),
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
                         "too_small_pages": [], "radar_views": [], **row.public(),
+                        "client_update": None, "update_allowed": "update" in (row.hello.get("caps") or []),
                         "client_status": clientver.assess(dict(row.hello), server_info, clientver.wanted(
                             DisplayConfig(id=did), effective_mode(cfg, ctx.store.display_state(did), did)))
                         if row.hello else None})  # a new display gets the default settings
     return out
+
+
+def _update_doc(ctx, row, connected: bool) -> dict[str, Any] | None:
+    """#279: the display's update state (live, else the last recorded one) with its text for the page."""
+    reg = ctx.registry
+    u = reg.update_status(row.id) if connected and reg is not None and hasattr(reg, "update_status") else None
+    u = u or clientver.clean_update(row.status.get("update"))
+    if not u:
+        return None
+    return {**u, "text": clientver.update_text(u)}
 
 
 def radar_views_doc(ctx, cfg, did: str) -> list[dict[str, Any]]:
@@ -430,6 +444,21 @@ async def key_revoke(request: web.Request) -> web.Response:
     return web.json_response(ctx.displays.get(row.id).public())
 
 
+@require("admin")
+async def display_client_update(request: web.Request) -> web.Response:
+    """#279: tell one display that the server has another client. Only a hint: the device decides and verifies."""
+    ctx, p = request.app[CTX], request[PRINCIPAL]
+    row = _row(ctx, request)
+    with command_source(f"{p.via} ({p.actor})"):
+        result = ctx.controller.update_client(row.id, audit=False)
+    ctx.settings.audit(p.actor, "client_update", f"{row.id}: {result}", ctx.auth.client_ip(request))
+    errors = {"not_connected": "the display is not connected", "no_client": "this server has no client files",
+              "up_to_date": "the display's client is not older than the server's"}
+    if result in errors:
+        raise ApiError(409, result, errors[result])
+    return web.json_response({"ok": True, "result": result})
+
+
 @require("control")
 async def display_command(request: web.Request) -> web.Response:
     ctx, p = request.app[CTX], request[PRINCIPAL]
@@ -661,6 +690,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     r.add_delete(prefix + "/tls/next", tls_unstage)
     r.add_post(prefix + "/tls/activate", tls_activate)
     r.add_post(prefix + "/displays/{id}/command", display_command)
+    r.add_post(prefix + "/displays/{id}/client-update", display_client_update)
     r.add_get(prefix + "/pairing/requests", pairing_state)
     r.add_post(prefix + "/pairing/window", pairing_window)
     r.add_post(prefix + "/pairing/requests/{id}/approve", pairing_approve)

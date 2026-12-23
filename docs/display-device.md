@@ -133,12 +133,64 @@ echo "<sha256 of the installer>  ttywall-client-install.sh" | sha256sum -c
 sudo sh ttywall-client-install.sh --upgrade
 ```
 
-`--upgrade` keeps the configuration, key and pin. The server never runs anything on a display: you run the command.
+`--upgrade` keeps the configuration, key and pin. The server never runs anything on a display: you run the command, or
+you allow the device to update itself (next section).
 `curl -k` does not check the certificate; the checksum line, copied from the page you trust, verifies the file (the pin
 under Settings > Display connection identifies the server). `sh ttywall-client-install.sh --status` shows the installed build next to the
 installer's. Home Assistant gets an "Update available" binary sensor per display and Prometheus the gauge
-`ttywall_display_client_outdated`. Signed releases (the way to update without a hand-run command) need M13 and are not
-built.
+`ttywall_display_client_outdated`.
+
+## Updating from the web interface (off by default)
+
+The server can **offer** a new client; the device decides, and checks it itself. Nothing happens on a device unless you
+allowed it there:
+
+```sh
+sudo sh ttywall-client-install.sh --upgrade --allow-updates     # this device may update itself
+sudo sh ttywall-client-install.sh --upgrade --no-updates        # no longer: the helper is removed
+```
+
+(`--allow-updates` also works on the first install. A later `--upgrade` keeps the choice.) Then the Displays page has
+**Update client** (More menu, and Settings > Client update; an administrator only, audited), the API has
+`POST /api/v1/displays/{id}/client-update`, and Home Assistant gets an "Update client" button and a "Client update"
+sensor per display. Without the opt-in, or with a client older than this feature, the page says "updates not allowed on
+this device".
+
+What happens:
+
+1. The server sends a hint: a version and a SHA-256. No command, path or address.
+2. The client (user `ttywall`) downloads `/client/ttywall-tty` over its pinned connection into
+   `/var/lib/ttywall/update/` and writes a request there.
+3. `ttywall-update.path` starts the root helper `/usr/local/sbin/ttywall-update`, without arguments. It takes one copy of
+   the file and installs it only if the SHA-256 of that copy is the one in `SHA256SUMS` of that version's release,
+   fetched by the helper itself from GitHub over HTTPS with the system's certificate store. It never installs an older
+   version. The old client is kept, the new one replaces it in one rename, and the display service restarts.
+4. If the new client has not connected to the server within 5 minutes (`update_rollback_minutes` in `client.conf`, 1-60),
+   the helper puts the old one back. A reboot during that time starts the wait again. A server that is down for those
+   minutes therefore also causes a rollback: press the button again.
+
+The result shows on the Displays page: updating, updated to X, or refused / failed with the reason (not allowed, hash
+mismatch, no release found, GitHub unreachable, download failed, did not connect). On the device:
+`journalctl -u ttywall-update`, `--status`, and `/var/lib/ttywall-update/status.json`.
+
+**Trusting the server (a second opt-in, off by default).** `--update-trust-server` (`update_trust_server = yes`) lets the
+helper install a file that no release vouches for, for development builds or a device without internet access. It means
+what it says: **whoever controls the server, or has an administrator account on it, can run code on this device as
+root** (the display unit runs the client once as root at every start to set the rotation). Leave it off unless you need
+it. The helper still refuses older versions and files that are not a client, and still rolls back.
+
+Limits:
+
+- The check against the release is a hash from GitHub over HTTPS: it protects against a taken-over ttywall server, not
+  against a taken-over GitHub account or release. Releases since 1.1.0 carry a sigstore signature of `SHA256SUMS`
+  (`SHA256SUMS.sigstore.json`); checking it would need `cosign` (or a sigstore library) on the device and the expected
+  signer (the publish workflow of `mzac/ttywall`, issuer `token.actions.githubusercontent.com`), and is not done.
+- A release served unchanged by your server is what passes the check: a development build does not.
+- Releases up to 1.1.0 do not have this feature; the helper's rollback would undo a client that cannot report that it
+  connected.
+- An update changes only `/usr/local/bin/ttywall-tty`. The helper, the units and the settings change only with the
+  installer.
+- A read-only root (overlay) is refused: the update would be gone at the next reboot.
 
 ## Configuration
 
@@ -155,6 +207,9 @@ built.
 | `allow_plaintext` | `no` | Allow `http://` (the server must also allow it) |
 | `health_source` | `proc` | `proc` reads `/proc` and `/sys`; `node_exporter` reads a local node_exporter's metrics page (`node_exporter_url`, default `http://127.0.0.1:9100/metrics`, loopback only, no redirects, no proxy; read in the background every 25 s) for the same fixed set of values and keeps the `/proc` ones when it does not answer. Text fields (OS, model, Wi-Fi, ...) always come from files |
 | `report_health` | `yes` | Send the device's health (hottest thermal zone, under-voltage, CPU, load, memory, swap, disk, uptime, network interface, Wi-Fi signal, model, OS, kernel, client version; read from `/proc`, `/sys` and `statvfs`) in status frames, for the built-in `displays` source (docs/plugins/displays.md) |
+| `update` | `no` | Act on the server's "new client" hint ("Updating from the web interface"); the helper reads this itself |
+| `update_trust_server` | `no` | The helper also installs a file no release vouches for: the server can then run code as root here |
+| `update_rollback_minutes` | `5` | How long the new client has to connect before the previous one is restored (1-60) |
 | `graphics` | `auto` | `auto` or `off`. With `auto` the client offers the framebuffer (`/dev/fb0`, 16/24/32 bpp, the service user in group `video`) so a display can show graphics pages when the server is set up to; text stays the default and the fallback. `off` never touches the framebuffer. Wire: docs/wire.md section 5 |
 | `graphics_fps` | `20` | Ceiling for pictures per second, sent in the hello (the server may ask for less) |
 | `framebuffer` | `/dev/fb0` | Framebuffer device |
@@ -288,8 +343,9 @@ The display sits on a desk, so the installer keeps it small:
   VTs except the recovery console on tty2 (see "Install"; `--no-login-console` removes it).
 - The service user `ttywall` has no password, no sudo and no shell, and owns `/var/lib/ttywall/credentials.json` (0600).
   Its API key can do one thing: open this display's stream and receive pictures.
-- The server cannot make the device do anything outside the closed control set (`docs/wire.md`) and never updates the
-  client: an upgrade is a person, or their automation, running the installer.
+- The server cannot make the device do anything outside the closed control set (`docs/wire.md`). It never pushes or runs
+  code: an upgrade is a person, or their automation, running the installer, or, where the device was set up for it, the
+  device's own helper installing a release file ("Updating from the web interface").
 - **A lost or stolen device: revoke its key.** In the web interface open Displays, the display, and revoke the key
   (API: `DELETE /api/v1/displays/{id}/key`). The live session closes at once and the key never works again; a device that
   is still running shows `key revoked`, forgets the key and goes back to pairing, so to reuse the hardware approve its
