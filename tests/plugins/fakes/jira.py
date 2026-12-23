@@ -40,8 +40,12 @@ class FakeJira(FakeBase):
         self.limited = False
         self.fields_seen: list[str] = []
         self.jqls: list[str] = []
+        self.counted: list[str] = []  # JQL of every approximate count
+        self.no_count = False  # a site without the count endpoint
 
     def allowed(self, method: str, path: str) -> bool:
+        if method == "POST":
+            return path == "/rest/api/3/search/approximate-count"
         return method == "GET" and path in ("/rest/api/3/search/jql", "/rest/api/2/search", "/rest/api/3/myself",
                                             "/rest/api/2/myself")
 
@@ -59,6 +63,13 @@ class FakeJira(FakeBase):
         p = request.path
         if p.endswith("/myself"):
             return web.json_response({"accountId": "x", "displayName": "SECRET-ACCOUNT-NAME"})
+        if request.method == "POST":
+            jql = (await request.json())["jql"]
+            self.counted.append(jql)
+            if self.no_count:
+                return web.json_response({}, status=404)
+            found = next((v for k, v in self.searches.items() if k in jql), [])
+            return web.json_response({"count": len(found)})
         q = request.query
         jql = q["jql"]
         self.jqls.append(jql)

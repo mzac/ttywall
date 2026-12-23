@@ -1,13 +1,17 @@
-"""hazards plugin: earthquakes near you and space weather (docs/plugins/hazards.md).
+"""hazards plugin: earthquakes near you, space weather and (opt-in) GDACS disasters (docs/plugins/hazards.md).
 
 Read-only, public feeds, no keys: the USGS earthquake GeoJSON summary feed (``<usgs>/earthquakes/feed/v1.0/summary/
 <feed>_<period>.geojson``) and three NOAA SWPC JSON products (``noaa-scales.json``, ``noaa-planetary-k-index.json``,
 ``alerts.json``). Nothing is a problem unless a threshold is set: quakes are ``ok`` rows until ``warn_magnitude`` /
 ``crit_magnitude`` say otherwise, the Kp index and the G/R/S scales likewise (``warn_kp``, ``warn_scale``, ...).
 
+With ``gdacs: true`` also floods, tropical cyclones and volcanoes from GDACS (one ``GET
+<gdacs_url>/gdacsapi/api/events/geteventlist/SEARCH``; the request carries no position). GDACS is indicative only; its
+content is reused under CC BY 4.0 (European Union), so the widget credits it.
+
 Privacy: the optional ``location`` secret ("lat,lon" or a grid square) is used for the distance only. Quake
 rows carry the distance rounded to 5 km and never a bearing or a coordinate of yours; the feed's own epicentre is not
-published either.
+published either. A GDACS event's distance is measured to its centre point and rounded to 50 km.
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
@@ -29,7 +33,10 @@ MAX_BYTES = 8_000_000
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 SCALES = (("G", "Geomagnetic storm"), ("R", "Radio blackout"), ("S", "Solar radiation storm"))
 PART_TITLES = {"quakes": "Earthquakes (USGS)", "kp": "Kp index (SWPC)", "scales": "NOAA scales (SWPC)",
-               "alerts": "SWPC alerts"}
+               "alerts": "SWPC alerts", "gdacs": "Disasters (GDACS)"}
+GDACS_TYPES = (("floods", "FL", "flood"), ("cyclones", "TC", "cyclone"), ("volcanoes", "VO", "volcano"))
+GDACS_LEVELS = ["green", "orange", "red"]
+GDACS_CREDIT = "Source: GDACS (UN / European Commission), indicative only"
 ALERT_PREFIXES = ("EXTENDED WARNING", "CONTINUED ALERT", "ALERT", "WARNING", "WATCH", "SUMMARY")
 
 
@@ -81,13 +88,14 @@ def _thr(config: Mapping[str, Any], key: str) -> float | None:
 class HazardsPlugin(Plugin):
     api = 1
     name = "hazards"
-    title = "Hazards (earthquakes, space weather)"
+    title = "Hazards (earthquakes, space weather, disasters)"
     category = "weather"
-    summary = "Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales."
-    keywords = ("earthquake", "quake", "usgs", "space weather", "kp", "aurora", "geomagnetic", "noaa", "swpc", "radio")
+    summary = "Earthquakes near you, space weather and, optionally, floods, cyclones and volcanoes."
+    keywords = ("earthquake", "quake", "usgs", "space weather", "kp", "aurora", "geomagnetic", "noaa", "swpc", "radio",
+                "gdacs", "disaster", "flood", "cyclone", "hurricane", "volcano")
     default_interval = 300.0
     secrets = {"location": "Your position as 'lat,lon' or a grid square (locator, such as JJ00aa), "
-                           "used only to filter quakes by distance and to show the distance "
+                           "used only to filter quakes (and disasters) by distance and to show the distance "
                            "(never published, logged or shown). Without it quakes are worldwide, without a distance"}
     config_schema = {
         "type": "object",
@@ -137,6 +145,32 @@ class HazardsPlugin(Plugin):
             "swpc_url": {"type": "string", "format": "uri", "default": "https://services.swpc.noaa.gov", "title": "SWPC URL",
                          "description": "Change only for a mirror or a test server",
                          "x-ttywall": {"order": 17, "advanced": True}},
+            "gdacs": {"type": "boolean", "default": False, "title": "Disasters (GDACS)",
+                      "description": "Floods, tropical cyclones and volcanoes from GDACS (UN / European Commission)",
+                      "x-ttywall": {"order": 18}},
+            "gdacs_min_level": {"enum": GDACS_LEVELS, "default": "orange", "title": "Lowest GDACS alert level",
+                                "description": "green lists many small floods", "x-ttywall": {"order": 19}},
+            "warn_gdacs_level": {"enum": GDACS_LEVELS, "title": "Warn from GDACS level",
+                                 "description": "Unset: no disaster is ever a problem", "x-ttywall": {"order": 20}},
+            "crit_gdacs_level": {"enum": GDACS_LEVELS, "title": "Critical from GDACS level",
+                                 "x-ttywall": {"order": 21}},
+            "gdacs_radius_km": {"type": "integer", "minimum": 0, "maximum": 20000, "default": 0,
+                                "title": "Disaster radius",
+                                "description": "Only events whose centre is this close to the location secret; "
+                                               "0 or no location = worldwide",
+                                "x-ttywall": {"order": 22, "unit": "km"}},
+            "gdacs_days": {"type": "integer", "minimum": 0, "maximum": 30, "default": 3,
+                           "title": "Keep ended events for",
+                           "description": "Current events are always listed", "x-ttywall": {"order": 23, "unit": "days"}},
+            "gdacs_floods": {"type": "boolean", "default": True, "title": "Floods",
+                             "x-ttywall": {"order": 24, "advanced": True}},
+            "gdacs_cyclones": {"type": "boolean", "default": True, "title": "Tropical cyclones",
+                               "x-ttywall": {"order": 25, "advanced": True}},
+            "gdacs_volcanoes": {"type": "boolean", "default": True, "title": "Volcanoes",
+                                "x-ttywall": {"order": 26, "advanced": True}},
+            "gdacs_url": {"type": "string", "format": "uri", "default": "https://www.gdacs.org", "title": "GDACS URL",
+                          "description": "Change only for a mirror or a test server",
+                          "x-ttywall": {"order": 27, "advanced": True}},
         },
     }
 
@@ -299,6 +333,84 @@ class HazardsPlugin(Plugin):
         facts["alerts"] = len(out)
         return [i for _, i in out[:8]]
 
+    # ---- disasters (GDACS) ------------------------------------------------------------------------------------
+
+    async def _gdacs(self, ctx: Context, facts: dict[str, Any]) -> list[Item]:
+        cfg = ctx.config
+        types = [code for key, code, _ in GDACS_TYPES if cfg.get(f"gdacs_{key}", True)]
+        if not types:
+            raise ValueError("enable at least one of floods, cyclones and volcanoes")
+        low = str(cfg.get("gdacs_min_level") or "orange")
+        warn, crit = cfg.get("warn_gdacs_level"), cfg.get("crit_gdacs_level")
+        days = int(cfg.get("gdacs_days", 3))
+        home = None
+        loc = ctx.secret("location")
+        if loc:
+            home = parse_location(loc)
+        radius = float(cfg.get("gdacs_radius_km", 0) or 0)
+        today = datetime.fromtimestamp(self._now(), timezone.utc)
+        params = {"eventlist": ";".join(types),
+                  "alertlevel": ";".join(x.title() for x in GDACS_LEVELS[GDACS_LEVELS.index(low):]),
+                  "fromdate": (today - timedelta(days=days)).strftime("%Y-%m-%d"),
+                  "todate": today.strftime("%Y-%m-%d")}
+        url = f"{self._base(ctx, 'gdacs_url', 'https://www.gdacs.org')}/gdacsapi/api/events/geteventlist/SEARCH"
+        async with ctx.http().get(url, params=params,
+                                  headers={"Accept": "application/json", "User-Agent": USER_AGENT}) as r:
+            if r.status == 204:  # nothing matches
+                raw = b'{"features": []}'
+            elif r.status != 200:
+                raise ConnectionError(f"GDACS answered HTTP {r.status}")
+            else:
+                raw = await read_capped(r, MAX_BYTES, "GDACS")
+        try:
+            feats = json.loads(raw)["features"]
+            if not isinstance(feats, list):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            raise ValueError("unexpected answer from GDACS") from None
+        kinds = {code: word for _, code, word in GDACS_TYPES}
+        found: dict[str, tuple[int, float, Item]] = {}
+        for f in feats:
+            try:
+                p, g = f["properties"], f["geometry"]["coordinates"]
+                code = p.get("eventtype")
+                level = str(p.get("alertlevel") or "").lower()
+                if code not in types or level not in GDACS_LEVELS or GDACS_LEVELS.index(level) < GDACS_LEVELS.index(low):
+                    continue
+                start, end = _utc(p.get("fromdate")), _utc(p.get("todate"))
+                current = str(p.get("iscurrent")).lower() == "true"
+                if start is None or (not current and (end is None or self._now() - end > days * 86400)):
+                    continue
+                lon, lat = _num(g[0], -180, 180), _num(g[1], -90, 90)
+                dist = None
+                if home and lat is not None and lon is not None:
+                    dist = int(round(distance_km(home[0], home[1], lat, lon) / 50.0) * 50)
+                if home and radius > 0 and (dist is None or dist > radius):
+                    continue
+                eid = f"{code}{int(p['eventid'])}"
+                sev = Severity.OK
+                rank = GDACS_LEVELS.index(level)
+                if crit and rank >= GDACS_LEVELS.index(crit):
+                    sev = Severity.CRIT
+                elif warn and rank >= GDACS_LEVELS.index(warn):
+                    sev = Severity.WARN
+                detail = f"{level} alert, " + (f"{dist} km, " if dist is not None else "")
+                detail += "ongoing" if current else "ended"
+                title = clean(p.get("name"), 60) or f"{kinds[code].title()} {eid}"
+                found[eid] = (rank, start, Item(
+                    f"gdacs/{eid}", title, sev, detail, since=start,
+                    labels={"kind": "disaster", "type": kinds[code], "level": level, "at": str(int(start)),
+                            "distance_km": "" if dist is None else str(dist), "country": clean(p.get("country"), 40)}))
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
+                continue
+        ordered = [t[2] for t in sorted(found.values(), key=lambda t: (-t[0], -t[1]))]
+        facts["disasters"] = len(ordered)
+        facts["disasters_red"] = sum(1 for i in ordered if i.labels["level"] == "red")
+        near = [int(i.labels["distance_km"]) for i in ordered if i.labels["distance_km"]]
+        if near:
+            facts["disaster_nearest_km"] = min(near)
+        return ordered[: int(cfg.get("max_quakes") or 20)]
+
     # ---- poll -------------------------------------------------------------------------------------------------
 
     async def poll(self, ctx: Context) -> Snapshot:
@@ -308,8 +420,10 @@ class HazardsPlugin(Plugin):
             parts.append(("quakes", self._quakes))
         if cfg.get("space", True):
             parts += [("kp", self._kp), ("scales", self._scales), ("alerts", self._alerts)]
+        if cfg.get("gdacs"):
+            parts.append(("gdacs", self._gdacs))
         if not parts:
-            raise ValueError("nothing to watch: enable quakes or space")
+            raise ValueError("nothing to watch: enable quakes, space or gdacs")
         items: list[Item] = []
         facts: dict[str, Any] = {}
         errors: list[Exception] = []
@@ -339,6 +453,8 @@ class HazardsPlugin(Plugin):
         n = int(snap.facts.get("quakes", 0)) if "quakes" in snap.facts else None
         bad = sum(1 for i in snap.items if i.severity >= Severity.WARN)
         parts = ([f"{n} quakes in range"] if n is not None else []) + (["space weather read"] if "kp" in snap.facts else [])
+        if "disasters" in snap.facts:
+            parts.append(f"{snap.facts['disasters']} disasters listed")
         return "connected; " + ", ".join(parts) + f", {bad} need attention"
 
 
@@ -421,4 +537,45 @@ class SpaceWidget:
             y += 1
 
 
-HazardsPlugin.widgets = {"quakes": QuakesWidget, "space": SpaceWidget, "problems": ProblemsWidget}
+DISASTER_COLUMNS = (
+    Column("LEVEL", 6, 9),
+    Column("TYPE", 7, 6),
+    Column("DIST", 8, 5, "r"),
+    Column("AGE", 3, 4, "r"),
+    Column("EVENT", 14, 10),
+)
+
+
+class DisastersWidget:
+    """GDACS floods, cyclones and volcanoes: alert level, type, rounded distance, age and name, highest level first.
+    The last line credits GDACS. Options: ``max`` (rows)."""
+
+    size_hints = SizeHints((32, 4), (80, 14), None, "both")
+    options_schema = QuakesWidget.options_schema
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.max = int(o["max"]) if o.get("max") else None
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        events = [i for i in view.items if i.labels.get("kind") == "disaster"]
+        if "disasters" not in view.facts and not events:
+            notice(canvas, view, "no data")
+            return
+        if not events:
+            notice(canvas, view, "no disasters listed (GDACS)")
+            return
+        events.sort(key=lambda i: (-GDACS_LEVELS.index(i.labels["level"]), -int(i.labels["at"])))
+        rows = []
+        for it in events[: self.max] if self.max else events:
+            fg = SEV_FG.get(it.severity, C_GREY)
+            d = it.labels.get("distance_km")
+            rows.append((Cell(it.labels["level"].upper(), fg, it.severity >= Severity.WARN),
+                         Cell(it.labels["type"], C_WHITE), Cell(f"{d} km" if d else "-", C_WHITE),
+                         Cell(fmt_age(view.now - int(it.labels["at"])), C_GREY), Cell(it.title, C_WHITE)))
+        draw_table(canvas.sub(0, 0, canvas.w, max(1, canvas.h - 1)), DISASTER_COLUMNS, rows)
+        canvas.text_ellipsis(0, canvas.h - 1, GDACS_CREDIT, canvas.w, C_DIM)
+
+
+HazardsPlugin.widgets = {"quakes": QuakesWidget, "space": SpaceWidget, "disasters": DisastersWidget,
+                         "problems": ProblemsWidget}

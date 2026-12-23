@@ -13,7 +13,7 @@ from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import AuthError, Severity
 import ttywall.plugins._tickets as T
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.jira import JiraPlugin, sla_state
+from ttywall.plugins.jira import without_order, JiraPlugin, sla_state
 
 NOW = 1_800_000_000.0
 QUEUES = ["incidents | title=Incidents warn=5 | project = OPS AND statusCategory != Done"]
@@ -152,10 +152,49 @@ async def test_queue_counts_truncation_and_count_only(jira):
     assert snap.facts["big_open"] == 250 and len(snap.items) == 1
     jira.searches["project = HUGE"] = [issue(f"HUGE-{n}", "x", ago(n + 10), "Low") for n in range(1, 701)]
     snap = await poll(plugin(), jira, queues=["huge | max=3 | project = HUGE"])
-    if jira.flavour == "cloud":  # no total in the new search: counted up to 500
-        assert snap.facts["huge_open"] == 500 and snap.facts["huge_capped"] == 1
+    assert snap.facts["huge_open"] == 700 and "huge_capped" not in snap.facts
+    assert ("huge_approximate" in snap.facts) == (jira.flavour == "cloud")
+    if jira.flavour == "cloud":  # one search page and one count, without the ORDER BY
+        assert jira.counted[-1] == "project = HUGE"
     else:
-        assert snap.facts["huge_open"] == 700 and "huge_capped" not in snap.facts
+        assert jira.counted == []
+
+
+async def test_cloud_without_the_count_endpoint_counts_by_paging(jira):
+    jira.no_count = True
+    jira.searches["project = HUGE"] = [issue(f"HUGE-{n}", "x", ago(n + 10), "Low") for n in range(1, 701)]
+    for line in ("huge | max=3 | project = HUGE", "huge | count_only=yes | project = HUGE"):
+        snap = await poll(plugin(), jira, queues=[line])
+        if jira.flavour == "cloud":
+            assert snap.facts["huge_open"] == 500 and snap.facts["huge_capped"] == 1
+        else:
+            assert snap.facts["huge_open"] == 700
+
+
+def test_without_order():
+    assert without_order("project = A ORDER BY created") == "project = A"
+    assert without_order('summary ~ "order by" AND project = A') == 'summary ~ "order by" AND project = A'
+
+
+async def test_group_by(jira):
+    jira.searches["project = OPS"] = [
+        issue("OPS-1", "x", ago(100), "Low", components=[{"name": "Network"}, {"name": "DNS"}],
+              issuetype={"name": "Incident"}),
+        issue("OPS-2", "x", ago(100), "Low", components=[], issuetype=None)]
+    for group_by, want in (("component", ["Network, DNS", "no component"]), ("issuetype", ["Incident", "no type"]),
+                           ("project", ["OPS", "OPS"])):
+        snap = await poll(plugin(), jira, queues=["q | | project = OPS"], group_by=group_by)
+        assert [by_key(snap)[f"ticket/OPS-{n}"].labels["group"] for n in (1, 2)] == want
+    assert "components" not in jira.fields_seen[-1]
+
+
+async def test_token_expiry_item(jira):
+    day = lambda n: datetime.fromtimestamp(NOW + n * 86400, timezone.utc).strftime("%Y-%m-%d")  # noqa: E731
+    assert "token/expiry" not in by_key(await poll(plugin(), jira, queues=QUEUES))
+    for days, sev, text in ((60, Severity.OK, "expires"), (5, Severity.WARN, "expires"), (-3, Severity.WARN, "expired")):
+        item = by_key(await poll(plugin(), jira, queues=QUEUES, token_expires=day(days)))["token/expiry"]
+        assert item.severity is sev and item.detail.startswith(text)
+    assert JiraPlugin.check_config({"queues": QUEUES, "email": EMAIL, "token_expires": "2027-13-01"})[0] == ["token_expires"]
 
 
 async def test_rejected_jql_marks_only_that_queue(jira):

@@ -12,6 +12,7 @@ and NWS and never put in facts, items, logs or error texts (the fallback place n
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import hashlib
 import math
 import time
@@ -34,6 +35,70 @@ USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"  # NWS asks for an ide
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 ALERT_DEFAULTS = {"extreme": "crit", "severe": "warn", "moderate": "info", "minor": "info"}
 MAX_ALERTS = 20
+# forecast thresholds (all opt-in): key -> (title, contract hourly field, unit fact, side, warn option, crit option)
+THRESHOLDS = (
+    ("heat", "Heat forecast", "temp", "temp_unit", "max", "warn_temp_above", "crit_temp_above"),
+    ("cold", "Cold forecast", "temp", "temp_unit", "min", "warn_temp_below", "crit_temp_below"),
+    ("wind", "Wind forecast", "wind", "wind_unit", "max", "warn_wind", "crit_wind"),
+    ("gust", "Gust forecast", "gust", "wind_unit", "max", "warn_gust", "crit_gust"),
+    ("rain", "Rain forecast", "rain", "rain_unit", "sum", "warn_rain", "crit_rain"),
+)
+
+
+def _threshold_options() -> dict[str, Any]:
+    """``warn_temp_above`` ... ``crit_rain``: numbers in the source's own units, unset = no item."""
+    what = {"heat": "a forecast temperature at or above", "cold": "a forecast temperature at or below",
+            "wind": "a forecast wind speed at or above", "gust": "a forecast gust at or above",
+            "rain": "forecast rain over the whole window at or above"}
+    names = {"heat": "temperature above", "cold": "temperature below", "wind": "wind", "gust": "gusts",
+             "rain": "rain"}
+    out: dict[str, Any] = {}
+    for n, (key, _title, _field, unit, _side, warn, crit) in enumerate(THRESHOLDS):
+        for i, (name, word) in enumerate(((warn, "Warn"), (crit, "Critical"))):
+            out[name] = {"type": "number", "title": f"{word}: {names[key]}",
+                         "description": f"Problem for {what[key]} this, in the source's {unit.split('_')[0]} unit. "
+                                        "Unset: off",
+                         "x-ttywall": {"order": 14 + 2 * n + i, "advanced": True}}
+            if key in ("wind", "gust", "rain"):
+                out[name]["minimum"] = 0
+    out["warn_hours"] = {"type": "integer", "minimum": 1, "maximum": 48, "default": 24, "title": "Thresholds look ahead",
+                         "description": "Hours of the forecast the thresholds above judge (at most Forecast hours)",
+                         "x-ttywall": {"order": 24, "advanced": True, "unit": "hours"}}
+    return out
+
+
+def forecast_items(config: Mapping[str, Any], facts: Mapping[str, Any]) -> list[Item]:
+    """One item per configured threshold, from the weather data contract's ``hourly`` rows (``ok`` until crossed)."""
+    hours = int(config.get("warn_hours") or 24)
+    rows = [r for r in (wx.get(facts, "hourly") or [])[:hours] if isinstance(r, Mapping)]
+    out: list[Item] = []
+    for key, title, field, unit_fact, side, warn_key, crit_key in THRESHOLDS:
+        warn, crit = config.get(warn_key), config.get(crit_key)
+        if warn is None and crit is None:
+            continue
+        unit = str(facts.get(unit_fact) or "")
+        values = [(float(r[field]), str(r.get("time") or "")) for r in rows
+                  if isinstance(r.get(field), (int, float)) and not isinstance(r.get(field), bool)]
+        labels = {"kind": "forecast", "threshold": key}
+        if not values:
+            out.append(Item(f"forecast/{key}", title, Severity.UNKNOWN, "no forecast values", labels=labels))
+            continue
+        if side == "sum":
+            value, at = sum(v for v, _ in values), ""
+        else:
+            value, at = (min if side == "min" else max)(values, key=lambda t: t[0])
+        digits = _rain_digits(unit) if side == "sum" else 1
+
+        def crossed(limit: Any) -> bool:
+            if limit is None:
+                return False
+            return value <= float(limit) if side == "min" else value >= float(limit)
+
+        sev = Severity.CRIT if crossed(crit) else Severity.WARN if crossed(warn) else Severity.OK
+        text = f"{_fmt(value, digits)} {unit}".strip()
+        text += f" at {at[11:16]}" if len(at) >= 16 else ""
+        out.append(Item(f"forecast/{key}", title, sev, f"{text} (next {len(rows)} h)", labels=labels))
+    return out
 LOCAL_ALERTS = ("canada", "meteoalarm")   # matched here, and re-read at least this often:
 ALERT_EVERY = 300.0   # MeteoAlarm's terms: never more than 10 minutes behind, 5 on average
 ALERT_KEEP = 600.0    # so alerts of an earlier answer are never shown longer than that
@@ -232,6 +297,15 @@ class WeatherPlugin(Plugin):
                                "title": "MeteoAlarm feeds URL", "x-ttywall": {"order": 12, "advanced": True}},
             "air_url": {"type": "string", "format": "uri", "default": DEFAULT_AIR_URL, "title": "Air quality URL",
                         "description": "Only for your own Open-Meteo server", "x-ttywall": {"order": 13, "advanced": True}},
+            "nws_events": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 100},
+                           "title": "NWS: only these events",
+                           "description": "With alerts: nws. One event name per line, * allowed (Tornado Warning, "
+                                          "*Flood*). Empty: all events", "x-ttywall": {"order": 10, "advanced": True}},
+            "nws_events_ignore": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 100},
+                                  "title": "NWS: ignore these events",
+                                  "description": "Same form; wins over the list above",
+                                  "x-ttywall": {"order": 10, "advanced": True}},
+            **_threshold_options(),
         },
     }
 
@@ -320,6 +394,7 @@ class WeatherPlugin(Plugin):
             raise ValueError(f"unexpected answer from Open-Meteo ({type(e).__name__})") from None
         items = [Item("current", str(facts["place"]), Severity.OK,
                       f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}", labels={"kind": "weather"})]
+        items += forecast_items(cfg, facts)
         if cfg.get("air_quality"):
             facts.update(await self._air(ctx, lat, lon, str(cfg.get("aqi_scale") or "eu")))
         facts["strip"] = f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}"
@@ -487,10 +562,16 @@ class WeatherPlugin(Plugin):
             if not isinstance(feats, list):
                 raise ValueError("list expected")
             out: dict[str, Item] = {}
+            only, ignore = ([str(x).strip().casefold() for x in ctx.config.get(k) or [] if str(x).strip()]
+                            for k in ("nws_events", "nws_events_ignore"))
             for f in feats:
                 p = f["properties"]
                 if str(p.get("status") or "Actual") != "Actual":
                     continue  # tests and exercises
+                name = str(p["event"]).casefold()
+                if (only and not any(fnmatch.fnmatchcase(name, g) for g in only)) or any(
+                        fnmatch.fnmatchcase(name, g) for g in ignore):
+                    continue
                 level = sev.get(str(p.get("severity") or "").lower(), "info")
                 if level == "ok":
                     continue

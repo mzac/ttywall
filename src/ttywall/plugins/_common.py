@@ -435,6 +435,7 @@ class KpiTile:
     series: Sequence[float] = field(default_factory=tuple)
     min_span: float | None = None
     dim: bool = False
+    note: str = ""  # a dim last line, in a tile four rows tall or more
 
 
 def shorten_labels(names: Sequence[str]) -> list[str]:
@@ -532,6 +533,9 @@ def _draw_kpi(t: Canvas, k: KpiTile, scale: int) -> None:
     if t.h < 2:
         return
     has_spark = len(k.series) >= SPARK_MIN_POINTS
+    if k.note and t.h >= 4:  # the last row; the rest of the tile is drawn above it
+        t.text_ellipsis(0, t.h - 1, k.note, t.w, C_DIM)
+        t = t.sub(0, 0, t.w, t.h - 1)
     if scale and k.number and not k.dim:
         spark_row = has_spark and t.h >= 6
         avail_h = t.h - 1 - (1 if spark_row else 0)

@@ -2,7 +2,8 @@
 
 Shows open Jira and Jira Service Management (JSM) issues next to the monitoring sources: one queue per JQL search,
 the priority as severity, and, for JSM, the state of the SLA clocks. Works with Jira Cloud and Jira Data Center /
-Server. Read-only: only `GET` requests to a closed list of paths (the search and `myself`).
+Server. Read-only: a closed list of paths, `GET` for the search and `myself` and, on Cloud, one `POST` to
+`/rest/api/3/search/approximate-count`, which only counts the issues of a query.
 
 ## The account to create
 
@@ -42,6 +43,9 @@ site).
 | `severity.unassigned_long` | `ok` / `info` / `warn` / `crit` | `"warn"` | **unassigned for too long.** |
 | `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **SLA breached.** |
 | `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **SLA at risk.** |
+| `severity.token_expiry` | `ok` / `info` / `warn` / `crit` | `"warn"` | **token expires within 14 days.** |
+| `group_by` | `project` / `component` / `issuetype` | `"project"` | **Group by.** What the group shown with each issue is: the project key, its components or its issue type *Advanced.* |
+| `token_expires` | string |  | **Token expires on.** YYYY-MM-DD, as shown when you created the token (Jira does not tell). An item warns 14 days before *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -71,10 +75,20 @@ Items `ticket/<KEY>` per listed issue and `queue/<name>` per queue; facts as for
 (`<queue>_open`, `_p1`..`_p5`, `_unassigned`, `_oldest_age`, `_truncated`, `_more`, `_history`; totals `open`, `p1`,
 `unassigned`, `queues`, `queues_failed`).
 
-**Counting.** Data Center answers a `total`. The current Cloud search (`/rest/api/3/search/jql`) has no total and is
-paged with `nextPageToken`: ttywall reads up to 500 issues (5 requests of 100) per queue and counts them; when more
-exist the fact `<queue>_capped` is 1 and the open count is "500 or more". Make the JQL narrower, or use `warn`/`crit`
-thresholds below 500.
+**Counting.** Data Center answers a `total`. The current Cloud search (`/rest/api/3/search/jql`) has none, so when a
+queue has more issues than its first page (100), or is `count_only`, ttywall asks Cloud for the approximate count
+(`POST /rest/api/3/search/approximate-count` with the JQL, without its `ORDER BY`); the fact `<queue>_approximate` is 1.
+If the site does not answer that request, ttywall pages with `nextPageToken` up to 500 issues instead; when more exist
+the fact `<queue>_capped` is 1 and the open count is "500 or more".
+
+## Group and token expiry
+
+`group_by` chooses the group shown with each issue: `project` (default, the key), `component` (all component names) or
+`issuetype`.
+
+Jira does not tell a client when its token expires, so enter the date in `token_expires` (`YYYY-MM-DD`, the last day
+the token is valid, UTC). The item `token/expiry` is then listed, a problem (`severity.token_expiry`, default warn) from
+14 days before and after it has passed. Change the date when you replace the token.
 
 ## Priority
 
@@ -104,6 +118,7 @@ not matter) count as acknowledged even with `acked_when: never`, their SLA is no
 | Other issues | info |
 | SLA breached / at risk | crit (`sla_breached`) / warn (`sla_risk`) |
 | Unassigned longer than `unassigned_after` | warn (`unassigned_long`) |
+| `token_expires` within 14 days or past | warn (`token_expiry`) |
 | Queue open count at `warn=` / `crit=`, or oldest unassigned past `oldest=` | warn / crit |
 | A JQL Jira rejects (400) | that queue is unknown, the others keep working |
 | Credentials rejected (401, 403) | `auth failed`, not retried quickly |
@@ -125,12 +140,12 @@ The shared ticket widgets, as for GitHub:
 |---|---|
 | `tickets` | Table of issues: ID, PRI, AGE, TITLE, QUEUE, STATE, ASSIGNEE. Box options `queue`, `max`, `sort` (`severity`/`age`), `only` (`all`/`problems`/`unassigned`) |
 | `queues` | One row per queue: open, P1, P2, P3+, unassigned, oldest. Box option `max` |
-| `tiles` | One tile per queue with the open count and history sparkline. Box options `queue`, `max`, `size` |
+| `tiles` | One tile per queue with the open count and history sparkline. Box options `queue`, `max`, `size`, `note` (`true`: a line with the unassigned count and the oldest age, in tiles four rows or taller) |
 | `problems` | The problems of this source |
 
 All render from 40x8.
 
 ## Request rate
 
-Per poll (default every 60 seconds): one `GET` per queue on Data Center; on Cloud one to five (pages of 100, at most
-500 issues). Test uses `GET /rest/api/{2,3}/myself`.
+Per poll (default every 60 seconds): one `GET` per queue on Data Center; on Cloud one, plus one count `POST` for a queue with more than
+100 issues (a `count_only` queue: the `POST` alone). Without the count endpoint up to five pages. Test uses `GET /rest/api/{2,3}/myself`.

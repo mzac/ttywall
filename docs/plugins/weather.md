@@ -122,11 +122,24 @@ Do not rely on a wall display for your safety.
 | `alert_severity.severe` | `ok` / `info` / `warn` / `crit` | `"warn"` | **severe.** |
 | `alert_severity.moderate` | `ok` / `info` / `warn` / `crit` | `"info"` | **moderate.** |
 | `alert_severity.minor` | `ok` / `info` / `warn` / `crit` | `"info"` | **minor.** |
+| `nws_events` | list of text |  | **NWS: only these events.** With alerts: nws. One event name per line, * allowed (Tornado Warning, *Flood*). Empty: all events *Advanced.* |
+| `nws_events_ignore` | list of text |  | **NWS: ignore these events.** Same form; wins over the list above *Advanced.* |
 | `url` | string (uri) | `"https://api.open-meteo.com"` | **Open-Meteo URL.** Only for your own Open-Meteo server *Advanced.* |
 | `canada_url` | string (uri) | `"https://api.weather.gc.ca"` | **Environment Canada URL.** *Advanced.* |
 | `meteoalarm_url` | string (uri) | `"https://feeds.meteoalarm.org"` | **MeteoAlarm feeds URL.** *Advanced.* |
 | `nws_url` | string (uri) | `"https://api.weather.gov"` | **NWS URL.** *Advanced.* |
 | `air_url` | string (uri) | `"https://air-quality-api.open-meteo.com"` | **Air quality URL.** Only for your own Open-Meteo server *Advanced.* |
+| `warn_temp_above` | number |  | **Warn: temperature above.** Problem for a forecast temperature at or above this, in the source's temp unit. Unset: off *Advanced.* |
+| `crit_temp_above` | number |  | **Critical: temperature above.** Problem for a forecast temperature at or above this, in the source's temp unit. Unset: off *Advanced.* |
+| `warn_temp_below` | number |  | **Warn: temperature below.** Problem for a forecast temperature at or below this, in the source's temp unit. Unset: off *Advanced.* |
+| `crit_temp_below` | number |  | **Critical: temperature below.** Problem for a forecast temperature at or below this, in the source's temp unit. Unset: off *Advanced.* |
+| `warn_wind` | number |  | **Warn: wind.** Problem for a forecast wind speed at or above this, in the source's wind unit. Unset: off *Advanced.* |
+| `crit_wind` | number |  | **Critical: wind.** Problem for a forecast wind speed at or above this, in the source's wind unit. Unset: off *Advanced.* |
+| `warn_gust` | number |  | **Warn: gusts.** Problem for a forecast gust at or above this, in the source's wind unit. Unset: off *Advanced.* |
+| `crit_gust` | number |  | **Critical: gusts.** Problem for a forecast gust at or above this, in the source's wind unit. Unset: off *Advanced.* |
+| `warn_rain` | number |  | **Warn: rain.** Problem for forecast rain over the whole window at or above this, in the source's rain unit. Unset: off *Advanced.* |
+| `crit_rain` | number |  | **Critical: rain.** Problem for forecast rain over the whole window at or above this, in the source's rain unit. Unset: off *Advanced.* |
+| `warn_hours` | integer | `24` | **Thresholds look ahead.** Hours of the forecast the thresholds above judge (at most Forecast hours) (hours) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -138,16 +151,37 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | `alert_area` | For alerts: meteoalarm: your warning area, as the area code (EMMA_ID, such as XX001) or the area name as MeteoAlarm writes it; several separated by ';' (write-only, matched here, never sent) | `alert_area_file: /path` or `alert_area_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
+**NWS events.** `nws_events` keeps only the named events (`Tornado Warning`, `*Flood*`; case does not matter, `*`
+matches anything), `nws_events_ignore` drops them and wins. They apply to `alerts: nws` only, before the limit of 20.
+
+## Forecast thresholds
+
+Off until you set one. Each pair makes one item, `ok` until the forecast of the next `warn_hours` hours (default 24, at
+most `hours`) reaches the value:
+
+| Options | Item | Judges |
+|---|---|---|
+| `warn_temp_above`, `crit_temp_above` | `forecast/heat` | the highest hourly temperature |
+| `warn_temp_below`, `crit_temp_below` | `forecast/cold` | the lowest hourly temperature |
+| `warn_wind`, `crit_wind` | `forecast/wind` | the strongest hourly wind speed |
+| `warn_gust`, `crit_gust` | `forecast/gust` | the strongest hourly gust |
+| `warn_rain`, `crit_rain` | `forecast/rain` | the rain of all those hours together |
+
+Values are in the source's units (`units`, `wind_unit`): changing the units does not convert your thresholds. The items
+read the `hourly` rows of the [weather data contract](../weather-contract.md). Without such values the item is
+`unknown`. These are model forecasts, not official warnings.
+
 ## What counts as a problem
 
 | Condition | Severity |
 |---|---|
-| The weather itself | never a problem: item `current` is always `ok` (it carries the text) |
+| The current weather | never a problem: item `current` is always `ok` (it carries the text) |
+| A forecast threshold you set is reached ([Forecast thresholds](#forecast-thresholds)) | warn / crit |
 | A weather alert (`alerts`) | by the alert's severity, mapped by `alert_severity`: extreme crit, severe warn, moderate info, minor info by default; `ok` hides that severity. See [Weather alerts](#weather-alerts) |
 | The alert provider unreachable or unreadable | item `alerts` is `unknown` ("NWS answered HTTP 503"); the weather stays fresh |
 | Open-Meteo unreachable, HTTP error, malformed answer | the source is `failed`: the last data stays on screen with its age, nothing is invented |
 
-For a weather threshold (frost, heat, wind) use a `rules:` entry or a `value` widget with thresholds on the facts below.
+For a threshold on the current values use a `value` widget with thresholds on the facts below.
 
 ## Facts (for the `value` widget and rules)
 
