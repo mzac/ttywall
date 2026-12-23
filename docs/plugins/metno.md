@@ -1,5 +1,7 @@
 # Weather plugin, MET Norway (`metno`)
 
+![Weather page](../images/weather.webp)
+
 Current conditions, the next hours and the next days from the [MET Norway](https://api.met.no/) Locationforecast 2.0
 (public, **no account and no key**). It fills the weather data contract ([weather-contract.md](../weather-contract.md)),
 so the weather widgets and the weather scene take it like any other weather source, and it can be a `fallback` for

@@ -1,5 +1,7 @@
 # Transit plugin (`transit`)
 
+![Departure board page](../images/transit.webp)
+
 A departure board for the stops you choose, from your transit agency's **GTFS-realtime** feeds: the next departures
 with their delay, cancelled departures, and the service alerts that touch your stops and routes. Read-only: only `GET`
 requests to the feed URLs you configure.
@@ -99,8 +101,6 @@ Rows come from the items (kind `departure`, `cancellation`, `alert`); the core `
 Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a departure board that
 can be read from across a room. Text displays stay as they are.
 
-![Departure board](../design/transit-page.png)
-
 In the web interface: **Pages > New departure board**. In YAML:
 
 ```yaml
@@ -123,4 +123,4 @@ widgets as its text version (text displays, the mirror, `/view`); a page with `b
 A `transit.board` box on a mixed page is drawn as a picture too (option `pixels: off` keeps the text). With several
 stops and no `stop` option, the box lists all their departures by time and names the stop on each.
 
-![Departure box](../design/transit-box.png)
+![Departure box](../images/transit-box.webp)

@@ -1,5 +1,7 @@
 # Shelly energy meter plugin (`shelly_em`)
 
+![Energy page](../images/energy.webp)
+
 Power of a Shelly energy meter read over the local network: Generation 2/3 (Pro EM, Pro 3EM, EM Gen3) through the RPC
 API, or the Generation 1 EM / 3EM through `/status`. The meter is either the **grid connection** (`role: grid`,
 positive = import, publishes `grid_w`) or the **solar feed** (`role: pv`, publishes `pv_w`). The facts are those of

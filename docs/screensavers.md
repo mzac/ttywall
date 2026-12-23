@@ -39,7 +39,11 @@ its framebuffer: `rain` (fading tails), `starfield` (stars with streaks), `wiref
 octahedron with depth shading), `bounce`, `clock`, `fireworks` and `snow` (with a drift that piles up). All other
 styles, and every display in text mode or with an older client, show the text saver.
 
-![Six screensavers drawn in pixels](images/screensavers-pixels.png)
+![Six screensavers drawn in pixels](images/screensavers-pixels.webp)
+
+And four of those drawn as text (aquarium, pipes, maze, life):
+
+![Four text screensavers](images/screensavers-text.png)
 
 - The server still decides when a saver starts and ends; it sends only the style, a seed, the speed, the time, the
   number of open problems and the theme's colours ([wire.md 2.5a](wire.md)). No picture goes over the network, and

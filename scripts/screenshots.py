@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the README screenshots in docs/images/ from a throwaway ttywall server with synthetic data only.
+"""Regenerate the text-screen and web-interface screenshots in docs/images/ from a throwaway ttywall server with synthetic data only.
 
     PYTHONPATH=src .venv/bin/python scripts/screenshots.py [--out docs/images] [--keep]
 
@@ -156,6 +156,23 @@ def optimise(path: Path) -> None:
     im.quantize(colors=96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(path, optimize=True)
 
 
+def montage(shots: list[Path], path: Path) -> None:
+    """Four screenshots as one 2x2 picture at half size; the single ones are removed."""
+    from PIL import Image
+    ims = [Image.open(p).convert("RGB") for p in shots]
+    w, h = ims[0].width // 2, ims[0].height // 2
+    sheet = Image.new("RGB", (2 * w + 6, 2 * h + 6), (90, 90, 90))
+    for i, im in enumerate(ims):
+        sheet.paste(im.resize((w, h), Image.LANCZOS), ((i % 2) * (w + 6), (i // 2) * (h + 6)))
+    sheet.save(path, optimize=True)
+    for p in shots:
+        p.unlink()
+    optimise(path)
+
+
+TEXT_SAVERS = ("aquarium", "pipes", "maze", "life")    # drawn by the server as text on every display
+
+
 def shoot(base: str, pw: str, out: Path) -> None:
     from playwright.sync_api import sync_playwright
     out.mkdir(parents=True, exist_ok=True)
@@ -177,18 +194,21 @@ def shoot(base: str, pw: str, out: Path) -> None:
         pg.wait_for_url(lambda u: not u.endswith("/login"))
         csrf = pg.evaluate("fetch('api/v1/auth/me').then(r => r.json()).then(d => d.csrf_token)")
 
-        def api(method: str, path: str, body: dict) -> None:
+        def api(method: str, path: str, body: dict) -> dict:
             r = pg.request.fetch(base + "api/v1/" + path, method=method, data=body,
                                  headers={"X-CSRF-Token": csrf, "Content-Type": "application/json"})
             if not r.ok:
                 raise SystemExit(f"{method} {path}: {r.status} {r.text()}")
+            return r.json()
 
         api("PUT", "displays/living-room/assignment", {"dashboard": "wall"})
 
         # the display itself: Displays > Open (the live view of what the 160x45 console shows)
         for page, theme, name in (("overview", "dark16", "dashboard-overview"),
                                   ("infrastructure", "dark16", "dashboard-infrastructure"),
-                                  ("alerts", "amber", "dashboard-alerts-amber")):
+                                  ("alerts", "amber", "dashboard-alerts-amber"),
+                                  ("overview", "light16", "theme-light"),
+                                  ("infrastructure", "green", "theme-green")):
             api("POST", "displays/living-room/command", {"command": "theme", "theme": theme})
             api("POST", "displays/living-room/command", {"command": "page", "page": page})
             pg.goto(base + "view?display=living-room")
@@ -199,12 +219,38 @@ def shoot(base: str, pw: str, out: Path) -> None:
         api("POST", "displays/living-room/command", {"command": "theme", "theme": "dark16"})
         api("POST", "displays/living-room/command", {"command": "page", "page": "overview"})
 
+        # the savers as the server draws them for a text display, painted by the live view in place of the dashboard
+        shots = []
+        for style in TEXT_SAVERS:
+            frame = api("POST", "screensaver/preview", {"style": style, "cols": 160, "rows": 45, "theme": "dark16"})
+            screen = "**/api/v1/displays/living-room/screen*"
+            pg.route(screen, lambda route, _request, f=frame: route.fulfill(json=f))
+            pg.goto(base + "view?display=living-room")
+            pg.wait_for_timeout(2500)
+            save(pg.locator("#view-screen"), f"saver-{style}.png")
+            shots.append(made.pop())
+            pg.unroute(screen)
+        montage(shots, out / "screensavers-text.png")
+        made.append(out / "screensavers-text.png")
+
+        pg.goto(base)
+        pg.wait_for_timeout(1500)
+        save(pg, "web-overview.png")
+
         pg.goto(base + "displays")
         pg.wait_for_timeout(1500)
         save(pg.locator("#displays"), "displays.png")
+        pg.locator("#displays [data-control]").first.click()
+        pg.wait_for_selector(".modal .ctl:not(.loading)")
+        pg.wait_for_timeout(500)
+        save(pg.locator(".modal").first, "display-control.png")
+        pg.keyboard.press("Escape")
 
         pg.goto(base + "sources")
         pg.wait_for_timeout(1500)
+        # headless Chromium has no font with the padlock of "read-only": drop it rather than show an empty box
+        pg.evaluate("""() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            while (w.nextNode()) w.currentNode.nodeValue = w.currentNode.nodeValue.replace(/\\p{Extended_Pictographic}\\uFE0F?/gu, ''); }""")
         save(pg.locator("table").last, "sources.png")
         pg.click("#new-source")
         pg.fill(".sp-search", "promql")

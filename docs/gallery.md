@@ -1,0 +1,118 @@
+# Gallery
+
+Every picture is rendered by the code itself from synthetic data (`scripts/gfx-screenshots.py`, `scripts/screenshots.py`):
+made-up hosts, places and flights, and CC0 photos ([credits](images/CREDITS.md)). Click a picture for the full size; the
+caption leads to the documentation. Graphics pages need a display in [graphics mode](display-device.md); every page has a
+text version for the other displays.
+
+## Weather and sky
+
+Full-screen graphics pages.
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/weather.webp"><img src="../src/ttywall/web/static/preview-weather.webp" width="300" alt="Weather"></a><br><sub><a href="plugins/weather.md">Weather</a></sub></td>
+<td align="center" valign="top"><a href="images/weather-pro.webp"><img src="images/weather-pro.webp" width="300" alt="Weather, style pro"></a><br><sub><a href="weather.md">Weather, style pro</a></sub></td>
+<td align="center" valign="top"><a href="images/tonight.webp"><img src="../src/ttywall/web/static/preview-tonight.webp" width="300" alt="Tonight (astronomy)"></a><br><sub><a href="plugins/sky.md">Tonight (astronomy)</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/satellites.webp"><img src="../src/ttywall/web/static/preview-satellites.webp" width="300" alt="Satellites"></a><br><sub><a href="plugins/satellites.md">Satellites</a></sub></td>
+<td align="center" valign="top"><a href="images/hfprop.webp"><img src="../src/ttywall/web/static/preview-hfprop.webp" width="300" alt="HF propagation"></a><br><sub><a href="plugins/hfprop.md">HF propagation</a></sub></td>
+<td align="center" valign="top"><a href="images/observatory.webp"><img src="../src/ttywall/web/static/preview-observatory.webp" width="300" alt="Observatory"></a><br><sub><a href="plugins/observatory.md">Observatory</a></sub></td>
+</tr>
+</table>
+
+## Energy and home
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/energy.webp"><img src="../src/ttywall/web/static/preview-energy.webp" width="300" alt="Energy"></a><br><sub><a href="plugins/energy.md">Energy</a></sub></td>
+<td align="center" valign="top"><a href="images/cameras.webp"><img src="../src/ttywall/web/static/preview-cameras.webp" width="300" alt="Cameras"></a><br><sub><a href="plugins/camera.md">Cameras</a></sub></td>
+<td align="center" valign="top"><a href="images/night-red.webp"><img src="images/night-red.webp" width="300" alt="Red night look"></a><br><sub><a href="display-device.md">Red night look</a></sub></td>
+</tr>
+</table>
+
+## Network and servers
+
+The graphics pages, then the text dashboards every display can show.
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/starlink.webp"><img src="../src/ttywall/web/static/preview-starlink.webp" width="300" alt="Starlink"></a><br><sub><a href="plugins/starlink.md">Starlink</a></sub></td>
+<td align="center" valign="top"><a href="images/internet-graph.webp"><img src="images/internet-graph.webp" width="300" alt="Internet traffic graph"></a><br><sub><a href="graph.md">Internet traffic graph</a></sub></td>
+<td align="center" valign="top"><a href="images/dashboard-overview.png"><img src="images/dashboard-overview.png" width="300" alt="Overview page (text)"></a><br><sub><a href="examples.md">Overview page (text)</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/dashboard-infrastructure.png"><img src="images/dashboard-infrastructure.png" width="300" alt="Infrastructure page (text)"></a><br><sub><a href="plugins/promql.md">Infrastructure page (text)</a></sub></td>
+<td align="center" valign="top"><a href="images/dashboard-alerts-amber.png"><img src="images/dashboard-alerts-amber.png" width="300" alt="Alerts page, amber theme"></a><br><sub><a href="plugins/alerts.md">Alerts page, amber theme</a></sub></td>
+</tr>
+</table>
+
+## Travel
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/transit.webp"><img src="../src/ttywall/web/static/preview-transit.webp" width="300" alt="Departure board"></a><br><sub><a href="plugins/transit.md">Departure board</a></sub></td>
+<td align="center" valign="top"><a href="images/radar.webp"><img src="../src/ttywall/web/static/preview-radar.webp" width="300" alt="ADS-B radar, atc look"></a><br><sub><a href="plugins/adsb.md">ADS-B radar, atc look</a></sub></td>
+<td align="center" valign="top"><a href="images/radar-tracker.webp"><img src="images/radar-tracker.webp" width="300" alt="Radar, tracker look"></a><br><sub><a href="plugins/adsb.md">Radar, tracker look</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/radar-phosphor.webp"><img src="images/radar-phosphor.webp" width="300" alt="Radar, phosphor look"></a><br><sub><a href="plugins/adsb.md">Radar, phosphor look</a></sub></td>
+</tr>
+</table>
+
+## Public screens, clocks and fun
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/studio-clock.webp"><img src="../src/ttywall/web/static/preview-clock.webp" width="300" alt="Studio clock"></a><br><sub><a href="display-device.md">Studio clock</a></sub></td>
+<td align="center" valign="top"><a href="images/screensavers-pixels.webp"><img src="images/screensavers-pixels.webp" width="300" alt="Screensavers drawn in pixels"></a><br><sub><a href="screensavers.md">Screensavers drawn in pixels</a></sub></td>
+<td align="center" valign="top"><a href="images/screensavers-text.png"><img src="images/screensavers-text.png" width="300" alt="Screensavers drawn as text"></a><br><sub><a href="screensavers.md">Screensavers drawn as text</a></sub></td>
+</tr>
+</table>
+
+## Boxes on a text page
+
+A graphics display draws these widgets as pictures inside an ordinary page; a text display shows them as text.
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/transit-box.webp"><img src="images/transit-box.webp" width="300" alt="Departures"></a><br><sub><a href="plugins/transit.md">Departures</a></sub></td>
+<td align="center" valign="top"><a href="images/energy-box.webp"><img src="images/energy-box.webp" width="300" alt="Power flow"></a><br><sub><a href="plugins/energy.md">Power flow</a></sub></td>
+<td align="center" valign="top"><a href="images/starlink-box.webp"><img src="images/starlink-box.webp" width="300" alt="Starlink status"></a><br><sub><a href="plugins/starlink.md">Starlink status</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/satellites-box.webp"><img src="images/satellites-box.webp" width="300" alt="Sky plot"></a><br><sub><a href="plugins/satellites.md">Sky plot</a></sub></td>
+<td align="center" valign="top"><a href="images/hfprop-box.webp"><img src="images/hfprop-box.webp" width="300" alt="HF bands"></a><br><sub><a href="plugins/hfprop.md">HF bands</a></sub></td>
+<td align="center" valign="top"><a href="images/tonight-box.webp"><img src="images/tonight-box.webp" width="300" alt="Tonight"></a><br><sub><a href="plugins/sky.md">Tonight</a></sub></td>
+</tr>
+</table>
+
+## Text themes
+
+The same pages in other themes (the alerts page above is the amber one).
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/theme-light.png"><img src="images/theme-light.png" width="300" alt="light16"></a><br><sub><a href="examples.md">light16</a></sub></td>
+<td align="center" valign="top"><a href="images/theme-green.png"><img src="images/theme-green.png" width="300" alt="green"></a><br><sub><a href="examples.md">green</a></sub></td>
+</tr>
+</table>
+
+## Web interface
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="images/web-overview.png"><img src="images/web-overview.png" width="300" alt="Overview"></a><br><sub><a href="docker.md">Overview</a></sub></td>
+<td align="center" valign="top"><a href="images/displays.png"><img src="images/displays.png" width="300" alt="Displays"></a><br><sub><a href="display-device.md">Displays</a></sub></td>
+<td align="center" valign="top"><a href="images/display-control.png"><img src="images/display-control.png" width="300" alt="Display control"></a><br><sub><a href="display-device.md">Display control</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/sources.png"><img src="images/sources.png" width="300" alt="Sources"></a><br><sub><a href="plugins.md">Sources</a></sub></td>
+<td align="center" valign="top"><a href="images/source-add.png"><img src="images/source-add.png" width="300" alt="Adding a source"></a><br><sub><a href="plugins/promql.md">Adding a source</a></sub></td>
+<td align="center" valign="top"><a href="images/page-editor.png"><img src="images/page-editor.png" width="300" alt="Page editor"></a><br><sub><a href="ai-agents.md">Page editor</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/settings.png"><img src="images/settings.png" width="300" alt="Settings"></a><br><sub><a href="home-assistant.md">Settings</a></sub></td>
+</tr>
+</table>

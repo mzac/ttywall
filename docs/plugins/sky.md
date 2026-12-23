@@ -1,5 +1,7 @@
 # Night sky plugin (`sky`)
 
+![Tonight page](../images/tonight.webp)
+
 The night for one observing site: when it gets dark and for how long, how much of that is without the Moon, where the
 Moon and the planets are, Jupiter's moons, and which deep-sky targets are high while it is dark. **No network at all:**
 everything is calculated by ttywall (standard library only, no new dependency). Nothing is a problem, ever.
@@ -38,6 +40,10 @@ None. The default interval of 1 minute only updates "where is it now"; the night
 
 All draw from 40x8. Each takes `hour_format` (`inherit`, `24h`, `12h`); `sky.altitude` also `max` (curves, 1 to 6).
 
+
+The `sky.tonight` box as a picture:
+
+![Tonight box](../images/tonight-box.webp)
 
 ## The Tonight page
 

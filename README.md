@@ -28,41 +28,20 @@
 
 ## Screenshots
 
-All screenshots come from a throwaway instance with synthetic data (`scripts/screenshots.py`).
-
-<p align="center"><img src="docs/images/dashboard-overview.png" alt="The overview page as a 160x45 display shows it"><br>
-<sub>The overview page as a 160&times;45 display shows it (Displays &gt; Live view). A critical alert, warnings, and a stale source.</sub></p>
+<p align="center"><a href="docs/images/weather.webp"><img src="docs/images/weather.webp" width="90%" alt="Weather page in graphics mode: temperature, wind, barometer, rain, UV, the next five days and the last 24 hours"></a></p>
 
 <p align="center">
-  <img src="docs/images/dashboard-infrastructure.png" width="49%" alt="Infrastructure page: tables, tiles, meters">
-  <img src="docs/images/dashboard-alerts-amber.png" width="49%" alt="Alerts page in the amber monochrome theme">
+  <a href="docs/images/energy.webp"><img src="docs/images/energy.webp" width="49%" alt="Energy page in graphics mode: power flowing between solar, grid, battery and house, and today's curves"></a>
+  <a href="docs/images/studio-clock.webp"><img src="docs/images/studio-clock.webp" width="49%" alt="Studio clock page in graphics mode: segment digits, a seconds ring, two world clocks and an NTP LOCK lamp"></a>
 </p>
 
-<p align="center"><img src="docs/images/page-editor.png" width="90%" alt="Page editor with server-rendered preview"></p>
+<p align="center"><img src="docs/images/dashboard-overview.png" width="90%" alt="The text overview page as a 160x45 console shows it: a critical alert, warnings and a stale source"><br>
+<sub>Text is the default: an overview page on a plain 160&times;45 console. The pages above need a display in graphics mode.</sub></p>
 
-<p align="center">
-  <img src="docs/images/sources.png" width="33%" alt="Sources list with a stale source">
-  <img src="docs/images/displays.png" width="64%" alt="A connected display with its health">
-</p>
+<p align="center"><img src="docs/images/web-overview.png" width="72%" alt="The web interface: problem, source and display counts with tables of displays and sources"><br>
+<sub>Everything is configured in the web interface.</sub></p>
 
-<p align="center">
-  <img src="docs/images/source-add.png" width="25.5%" alt="Adding a PromQL source">
-  <img src="docs/images/settings.png" width="72%" alt="Settings, MQTT tab">
-</p>
-
-Displays in the optional graphics mode (framebuffer, no X11) can also show pictures: an ADS-B radar, live camera
-pages, a studio clock and a time-series graph (`scripts/gfx-screenshots.py`; made-up flights, CC0 photos, see [credits](docs/images/CREDITS.md)).
-
-<p align="center">
-  <img src="docs/images/radar.png" width="49%" alt="ADS-B radar page in graphics mode: the atc look with a map, aircraft squares with data blocks, history dots and a flight list">
-  <img src="docs/images/cameras.jpg" width="49%" alt="Camera page in graphics mode: four cameras in a 2x2 grid">
-</p>
-<p align="center">
-  <img src="docs/images/studio-clock.png" width="72%" alt="Studio clock page in graphics mode: blue segment digits, a red seconds ring, AM / PM, the date and time zone, two world clocks and an NTP LOCK lamp">
-</p>
-<p align="center">
-  <img src="docs/images/internet-graph.png" width="72%" alt="Internet page in graphics mode: the WAN address, big current download, upload, latency and 24 hour volume, a mirrored download and upload area graph with 5-minute averages and peaks, and a latency strip with packet-loss ticks">
-</p>
+<p align="center"><b><a href="docs/gallery.md">More pictures: gallery</a></b> (synthetic data only)</p>
 
 ---
 
@@ -75,7 +54,7 @@ pages, a studio clock and a time-series graph (`scripts/gfx-screenshots.py`; mad
   a box's border shows its state, and critical problems flash (at most once a second) until someone
   acknowledges them. Colour is never the only signal: the words CRIT, STALE and ack are always on screen.
 - **All the work happens on the server.** Collecting, rendering and diffing run in one container. The display
-  gets only the characters that changed: a few bytes a second when idle, a few hundred while something flashes.
+  gets only the characters that changed: a few bytes a second when idle, a few hundred while something flashes (text mode).
 - **The screen says when it is lying.** If the server stops talking, the display client draws its own
   *DISCONNECTED since HH:MM* screen within 10 seconds, so a frozen "all green" can never stay on the wall.
 - **Read-only towards your systems.** Plugins only read. ttywall never acknowledges, restarts or changes
@@ -98,7 +77,8 @@ Built and tested:
   and console font (`setfont`) on command, and it reports the Pi's temperature and under-voltage. One generated
   installer script sets the device up and undoes it.
 - **Web interface** (server-rendered, no front-end build, works on a phone): sign-in with local users (first run
-  `admin` / `admin`, then a forced password change), Overview, Problems with acknowledge and mute, and configuration of
+  `admin` / `admin`, then a forced password change; OIDC and a trusted reverse-proxy header are
+  [options](docs/security.md)), Overview, Problems with acknowledge and mute, Messages, Timers, and configuration of
   everything:
   - **Sources** with forms generated from each plugin's schema, write-only secrets and a Test button;
   - **Rename** for sources, pages, dashboards, themes and schedules that rewrites every reference, with a preview;
@@ -129,11 +109,12 @@ Built and tested:
 - **Monitoring of itself**: `/metrics` for Prometheus, health probes, and a read-only state API behind sign-in
   (`/api/v1/state`; every route is listed in [docs/api.md](docs/api.md)).
 - **Inbound webhooks:** secret URLs that let Protect, Frigate, Alertmanager, Grafana, Uptime Kuma or a script change what the displays show, with match rules on the JSON body, `for:` to return afterwards, optional HMAC signature and address allow-list ([docs/webhooks.md](docs/webhooks.md)).
-- **Optional graphics pages** (a display setting, text stays the default): the ADS-B radar can be drawn as pixels (rotating beam,
-  phosphor afterglow, blips, data blocks) on displays with a framebuffer; the server renders and streams changed rectangles
-  (about 450 kB/s at 15 fps, capped per display), the client stays one stdlib-only file, and every other viewer shows the
-  page's text layout. A full-screen **studio clock** (ring of LED ticks, segment digits, zones, indicator lamps fed by any source,
-  colours per part) is a graphics page too, at a few kB/s ([docs](docs/display-device.md)).
+- **Optional graphics pages** (a display setting, text stays the default): on displays with a framebuffer, full-screen
+  pictures for weather, energy, a departure board, Starlink, satellites, HF propagation, an observatory, tonight's
+  astronomy, an ADS-B radar, cameras and a studio clock, and picture boxes on ordinary pages (also a time-series graph).
+  The server renders them and streams changed rectangles with a bandwidth cap per display; the client stays one
+  stdlib-only file, and every other viewer shows the page's text layout ([gallery](docs/gallery.md),
+  [docs](docs/display-device.md)).
 - **Optional screensavers** (a display setting, off by default): digital rain, a starfield, wireframe solids, flying hardware, a bouncing logo, life, pipes, fire, plasma, a maze, an aquarium, fireworks, snow, a flock of boids or a big clock after a quiet time, or on a schedule or
   by MQTT; drawn by the server as ordinary text frames at a few frames per second and a byte cap, ended at once by a problem, a
   message or a key; on a display in graphics mode seven of them are drawn in pixels by the display itself ([docs](docs/screensavers.md)).
@@ -146,17 +127,15 @@ Built and tested:
 
 Not built yet (see the [architecture](docs/architecture.md), section 9):
 
-- **Sign-in options**: OIDC and a trusted reverse-proxy header (M13).
-- **Release work**: `SECURITY.md`, a signed Helm chart (M13). Signed images and installer are built.
-- **More source plugins**: Proxmox, Longhorn, Argo CD, certificates, Docker, TrueNAS, Frigate, ADS-B, SNMP,
-  ticketing (ServiceNow) and [many more in the issues](https://github.com/mzac/ttywall/issues?q=is%3Aissue+is%3Aopen+label%3Aplugins);
-  external plugin types `exec` and `http_snapshot`.
+- **Release work**: signing of the Helm chart. Images and the installer are signed from the release after 1.0.0 on.
+- **More source plugins and pages**: [open issues](https://github.com/mzac/ttywall/issues?q=is%3Aissue+is%3Aopen+label%3Aplugins).
+- **Hardware acceptance**: much of the newest work, graphics pages included, has had little or no testing on real devices.
 
 ## Quick start
 
 Every release publishes the image `ghcr.io/mzac/ttywall` for amd64 and arm64 (tags `X.Y.Z`, `X.Y`, `latest`;
-`edge` follows `main`). The display client's installer is on the [releases page](https://github.com/mzac/ttywall/releases)
-and is also served by your server. Images and the installer are signed with cosign; see
+`edge` follows `main`). The latest release is older than `main`: some features on this page are in `edge` until the next release. The display client's installer is on the [releases page](https://github.com/mzac/ttywall/releases)
+and is also served by your server. Releases after 1.0.0 sign the images and the installer with cosign; see
 [Verifying a download](docs/docker.md#verifying-a-download).
 
 ### Docker Compose
@@ -193,7 +172,8 @@ helm install ttywall oci://ghcr.io/mzac/charts/ttywall --version X.Y.Z -n ttywal
   --set secretKey.existingSecret=ttywall-key --set adminPasswordSecret.existingSecret=ttywall-admin
 ```
 
-`X.Y.Z` is a [release](https://github.com/mzac/ttywall/releases) (chart and image share the version). From a clone,
+`X.Y.Z` is a [release](https://github.com/mzac/ttywall/releases) after 1.0.0 (chart and image share the version; 1.0.0
+has no chart in the registry). From a clone,
 `helm install ttywall charts/ttywall ...` installs the chart of that checkout.
 
 One replica, a PVC for `/data`, a read-only ClusterRole with no access to Secrets, Pod Security `restricted`.
@@ -257,7 +237,7 @@ Example automations are in [examples/ha-automations.yaml](examples/ha-automation
 
 ## What's tested
 
-About 850 pytest tests, no hardware needed:
+Several thousand pytest tests, no hardware needed:
 
 - **Golden frames** at 80&times;24, 160&times;45 and 240&times;67, and a small terminal model that replays the
   emitted bytes and checks they produce exactly the intended screen.
@@ -272,7 +252,7 @@ About 850 pytest tests, no hardware needed:
 - **Schedules** with an injectable clock: precedence, midnight crossing, restarts in the middle of a window.
 - **Backup and restore**: backup, new instance, restore, with and without the key; damaged, truncated and newer
   archives refused with nothing touched; no credential in clear in a key-less archive.
-- **Source plugins** against fake servers for each of the seven services, including that they only read, that wrong
+- **Source plugins** against fake servers or recorded synthetic answers, including that they only read, that wrong
   credentials show "auth failed" without the secret in the log, and that escape sequences from a source reach the
   screen only as printable text.
 - **Deployment**: the Helm chart's RBAC stays read-only, the app entry matches its linters, every CI action is pinned.
@@ -290,14 +270,14 @@ Steps and a ready-to-paste prompt: [docs/ai-agents.md](docs/ai-agents.md).
 
 - **Not an alerting system.** It sends no notifications and has no escalation. Home Assistant can notify from
   the *Problem* sensor.
-- **Not a time-series store.** Sparklines come from a few hours kept in memory.
+- **Not a time-series store.** Sparklines and graphs come from a short history kept by ttywall or read from your source.
 - **16 colours and one console font** on the Linux console, so the layouts are designed for that.
 - **Shows what your systems already know.** Where Icinga, LibreNMS or Prometheus already check something,
   ttywall shows their verdict instead of checking again.
 
 ## Docs
 
-[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Security](docs/security.md) · [Display devices](docs/display-device.md) · [Example dashboards](docs/examples.md) · [Pages with an AI agent](docs/ai-agents.md) · [MCP for AI assistants](docs/mcp.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Inbound webhooks](docs/webhooks.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
+[Architecture](docs/architecture.md) · [Docker](docs/docker.md) · [Home Assistant app](docs/home-assistant.md) · [Kubernetes](docs/kubernetes.md) · [Security](docs/security.md) · [Display devices](docs/display-device.md) · [Example dashboards](docs/examples.md) · [Gallery](docs/gallery.md) · [Pages with an AI agent](docs/ai-agents.md) · [MCP for AI assistants](docs/mcp.md) · [Source plugins](docs/plugins/) · [Writing plugins](docs/plugins.md) · [Inbound webhooks](docs/webhooks.md) · [Display protocol](docs/wire.md) · [Module interfaces](docs/INTERFACES.md) · [Changelog](CHANGELOG.md) · [Development](CLAUDE.md)
 
 ## Contributing
 

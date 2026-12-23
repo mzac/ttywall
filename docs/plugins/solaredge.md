@@ -1,5 +1,7 @@
 # SolarEdge plugin (`solaredge`)
 
+![Energy page](../images/energy.webp)
+
 Solar, house and grid power of a SolarEdge installation, read from the inverter itself over local Modbus TCP
 (SunSpec registers). The facts are those of the [energy](energy.md) source (`pv_w`, `load_w`, `grid_w` with positive =
 import, `*_today_kwh`, sparkline series), so the widgets `flow`, `today` and `power` and the energy page work

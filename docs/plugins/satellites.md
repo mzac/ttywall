@@ -1,5 +1,7 @@
 # Satellites plugin (`satellites`)
 
+![Satellites page](../images/satellites.webp)
+
 Satellites on the wall, computed from orbital element sets: when the ISS (or a weather, amateur-radio or any other
 satellite) passes over you, a sky plot of what is above the horizon now, and where each one is. The element sets come
 from [CelesTrak](https://celestrak.org/NORAD/elements/) GP data (no account) and/or a TLE list you paste; the
@@ -133,8 +135,6 @@ Optional, per display: on a display in graphics mode ([display device](../displa
 sky plot and a countdown, the next passes on a time lane, and a world map with day and night. Text displays stay as
 they are.
 
-![Satellites page](../design/satellites-page.png)
-
 In the web interface: **Pages > New satellites page**. In YAML:
 
 ```yaml
@@ -171,4 +171,4 @@ without `boxes` shows the `sky`, `passes` and `tiles` widgets as its text versio
 A `satellites.sky` box on a mixed page is drawn as a picture too (option `pixels: off` keeps the text): the plot, the
 countdown and the passes that follow.
 
-![Satellites box](../design/satellites-box.png)
+![Satellites box](../images/satellites-box.webp)

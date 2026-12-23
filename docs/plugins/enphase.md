@@ -1,5 +1,7 @@
 # Enphase gateway plugin (`enphase`)
 
+![Energy page](../images/energy.webp)
+
 Solar production, house consumption and grid power of an Enphase IQ Gateway (Envoy) read over the local network.
 The facts are those of the [energy](energy.md) source (`pv_w`, `load_w`, `grid_w` with positive = import,
 `pv_today_kwh`, `load_today_kwh`, sparkline series), so the widgets `flow`, `today` and `power` work unchanged.

@@ -668,7 +668,7 @@ For a bedroom, an observatory or anywhere a bright screen hurts night vision, ea
 | `night` | `off`, `red` | `red` sends only red light: every text page (the palette), every graphics page, camera pictures and pixel boxes |
 | `brightness` | 10 to 100 (%) | Scales the colours that are sent |
 
-![The energy page in the red night look, synthetic data](images/night-red.png)
+![The energy page in the red night look, synthetic data](images/night-red.webp)
 
 Where to set them: Displays > Settings > Screen (the setting) or Displays > Control (at once); a schedule
 (`set: {night: red, brightness: 40}`, back to the setting at the window's end); the Home Assistant entities "Night look"

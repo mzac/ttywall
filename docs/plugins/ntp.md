@@ -1,5 +1,7 @@
 # NTP plugin (`ntp`)
 
+![Studio clock page](../images/studio-clock.webp)
+
 Watches time servers and ttywall's own clock: the offset and round-trip delay of each server, its stratum, reference
 (`GPS`, `PPS` or the upstream address), root delay and dispersion, the leap indicator, a short history for
 sparklines, and a problem when a server is unreachable, unsynchronised, off by too much, higher in the hierarchy than

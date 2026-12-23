@@ -1,5 +1,7 @@
 # Energy plugin (`energy`)
 
+![Energy page](../images/energy.webp)
+
 Solar, battery and grid power flow on the wall: a flow diagram (solar on top, grid, house and battery below, arrows
 with the power between them), bars of today's energy, and problems for a battery that runs low or a grid outage.
 
@@ -51,8 +53,6 @@ day's curve with yesterday's solar as a dashed line. It works for `energy`, [`en
 [`fronius`](fronius.md), [`p1`](p1.md), [`shelly_em`](shelly_em.md), [`solaredge`](solaredge.md) and [`victron`](victron.md) sources. Text displays, the web mirror and `/view` show the
 `flow`, `today` and `power` widgets instead.
 
-![Energy page](../design/energy-page.png)
-
 In the web interface: **Pages > New energy page**. In YAML:
 
 ```yaml
@@ -73,6 +73,8 @@ The curve is made of 5-minute means for today and yesterday. The source keeps th
 restart does not empty it; a new source starts with an empty curve, and yesterday's line appears the next day.
 
 The `energy.flow` box on a mixed page is also drawn as a picture on graphics displays (`pixels: off` keeps the text).
+
+![Energy flow box](../images/energy-box.webp)
 
 ## The account to create
 

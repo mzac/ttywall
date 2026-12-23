@@ -1,5 +1,7 @@
 # Fronius plugin (`fronius`)
 
+![Energy page](../images/energy.webp)
+
 Solar, battery and grid power straight from a Fronius inverter (Symo, Primo, GEN24, Tauro) through its local Solar API
 v1. The source publishes the same facts as the [energy](energy.md) source (`pv_w`, `load_w`, `grid_w` positive =
 import, `battery_w` positive = charging, `battery_pct`, `pv_today_kwh`, the self-sufficiency and self-consumption
