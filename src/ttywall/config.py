@@ -601,7 +601,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "grid": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}},
                             "fit": {"enum": ["fit", "fill"]},
                             "interval": {"type": "number", "minimum": 0.1, "maximum": 3600},   # below 0.5: needs video
-                            "video": {"type": "boolean"},   # #283: one camera, up to 10 pictures a second (opt-in)
+                            "video": {"type": "boolean"},   # #283: 1-4 cameras, up to 10 pictures a second (opt-in)
+                            "thumbnail": {"type": "boolean"},  # #283: half-block pictures on text displays (opt-in)
                             "captions": {"type": "boolean"},
                             "sharpen": {"type": "boolean"},
                             "resolution": {"enum": ["auto", "full", "half"]},

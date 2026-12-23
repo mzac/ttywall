@@ -7,7 +7,7 @@
   var LAYOUTS = ['auto', '1', '2x2', '3x3', '1+3', 'custom'];
   var LAYOUT_LABEL = { auto: 'auto (by number of cameras)', '1': '1 (one camera)', '2x2': '2 x 2', '3x3': '3 x 3', '1+3': '1 large + 3 small', custom: 'Custom (drag and resize)' };
   var GRID_MAX = 24, GRID_DEFAULT = [12, 8], PL = window.PageLayout;
-  var MAX = 9;
+  var MAX = 9, VIDEO_MAX = 4, PICTURES = 'ttywall.picture';
 
   function create(o) {
     var el = o.el, visible = o.visible, root = o.root;
@@ -76,7 +76,8 @@
       });
       if (!shown) { box.appendChild(el('p', { 'class': 'dim', text: 'No camera matches "' + filter + '".' })); return; }
       Object.keys(groups).sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: 'base' }); }).forEach(function (sid) {
-        var g = el('div', { 'class': 'cam-group', role: 'group', 'aria-label': 'cameras of source ' + sid }, [el('h4', { text: sid })]);
+        var still = sid === PICTURES;
+        var g = el('div', { 'class': 'cam-group', role: 'group', 'aria-label': still ? 'uploaded pictures' : 'cameras of source ' + sid }, [el('h4', { text: still ? 'Uploaded pictures (' + PICTURES + ')' : sid })]);
         groups[sid].forEach(function (c) {
           var on = sel.some(function (s) { return key(s) === key(c); });
           var cb = el('input', { type: 'checkbox', 'data-nodirty': true, 'aria-label': 'use camera ' + c.label });
@@ -84,7 +85,7 @@
           cb.addEventListener('change', function () { toggle(c, cb.checked); });
           var st = statusOf(c, now);
           var row = el('label', { 'class': 'cam-row' }, [cb, dot(st[0], st[1]), el('span', { 'class': 'cam-name', text: c.label }),
-            el('span', { 'class': 'dim cam-meta', title: 'cameras are fetched only while a display shows them', text: c.kind + ' - ' + st[1] })]);
+            el('span', { 'class': 'dim cam-meta', title: 'cameras are fetched only while a display shows them', text: c.kind + ' - ' + (still ? c.state.width + 'x' + c.state.height : st[1]) })]);
           if (isCustom() && !on && !locked && sel.length < MAX) {
             row.draggable = true; row.classList.add('cam-drag'); row.title = 'Drag onto the grid to place ' + c.label;
             row.addEventListener('dragstart', function (ev) { dragCam = c; dimTiles(true); ev.dataTransfer.effectAllowed = 'copy'; try { ev.dataTransfer.setData('text/plain', key(c)); } catch (e) { /* ignore */ } });
@@ -96,6 +97,37 @@
         box.appendChild(g);
       });
     }
+    // ---- uploaded still pictures (#283): upload and delete; the server keeps the pixels only, no picture comes back ----
+    function picStatus(t) { dom.picMsg.textContent = t; if (t) o.say(t); }
+    function loadCameras() {
+      return o.api('GET', 'cameras').then(function (d) { listed = d.cameras || []; now = d.now || now; loaded = true; drawAll(); drawPictures(); },
+        function (e) { loaded = true; listed = []; dom.avail.textContent = ''; dom.avail.appendChild(el('p', { 'class': 'dim', text: 'Cannot list cameras: ' + e.message })); });
+    }
+    function drawPictures() {
+      var ul = dom.picList; ul.textContent = '';
+      listed.filter(function (c) { return c.source === PICTURES; }).forEach(function (c) {
+        var rm = el('button', { type: 'button', 'aria-label': 'delete picture ' + c.label, text: 'Delete' });
+        rm.addEventListener('click', function () {
+          o.confirm('Delete picture', 'Delete the picture "' + c.label + '"? Camera pages that show it show "no picture" instead.', function () {
+            return o.api('DELETE', 'pictures/' + encodeURIComponent(c.camera)).then(function () {
+              sel = sel.filter(function (s) { return key(s) !== key(c); }); csel = -1; picStatus('deleted ' + c.label); changed(); return loadCameras();
+            }, function (e) { picStatus('could not delete it: ' + e.message); });
+          });
+        });
+        ul.appendChild(el('li', {}, [el('span', { 'class': 'cam-name', text: c.label }), ' ', el('span', { 'class': 'dim', text: c.state.width + 'x' + c.state.height }), ' ', rm]));
+      });
+    }
+    function uploadPicture() {
+      var f = dom.picFile.files[0], name = dom.picName.value.trim();
+      if (!f) { picStatus('choose a JPEG or PNG file first'); return; }
+      if (f.size > 8 * 1024 * 1024) { picStatus('the picture is larger than 8 MiB'); return; }
+      if (!name) name = f.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9 ._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 40).trim() || 'picture';
+      var fd = new FormData(); fd.append('name', name); fd.append('file', f, f.name);
+      dom.picGo.disabled = true; picStatus('uploading ' + name);
+      o.upload('pictures', fd).then(function () { dom.picFile.value = ''; dom.picName.value = ''; picStatus('uploaded ' + name + ': tick it under Available cameras'); return loadCameras(); },
+        function (e) { picStatus('could not upload it: ' + e.message); }).then(function () { dom.picGo.disabled = locked; });
+    }
+
     // ---- dropping a new camera on a chosen place (#252) -----------------------------------------------------
     // The new box is as big as a third of the grid (smaller when it does not fit), its top left on the chosen cell; the
     // other boxes make room by the page editor's rules (PageLayout.solve). A box that leaves no room shrinks until it fits.
@@ -604,10 +636,16 @@
     dom.interval = el('input', { type: 'number', min: 0.5, max: 3600, step: 0.5, 'aria-label': 'seconds between pictures', placeholder: '2' });
     dom.captions = el('input', { type: 'checkbox', 'aria-label': 'captions' }); dom.captions.checked = true;
     dom.sharpen = el('input', { type: 'checkbox', 'aria-label': 'sharpen' });
+    dom.thumb = el('input', { type: 'checkbox', 'aria-label': 'thumbnails on text displays' });
+    dom.picFile = el('input', { type: 'file', accept: 'image/jpeg,image/png', 'aria-label': 'picture file', 'data-nodirty': true });
+    dom.picName = el('input', { type: 'text', maxlength: 40, 'aria-label': 'picture name', placeholder: 'from the file name', 'data-nodirty': true });
+    dom.picGo = el('button', { type: 'button', text: 'Upload picture' }); dom.picGo.addEventListener('click', uploadPicture);
+    dom.picList = el('ul', { 'class': 'cam-pictures', 'aria-label': 'uploaded pictures' });
+    dom.picMsg = el('p', { 'class': 'dim', role: 'status' });
     dom.video = el('input', { type: 'checkbox', 'aria-label': 'smooth video' });
     dom.video.addEventListener('change', function () { pageGfx.video = dom.video.checked; setIntervalLimits(); drawSelected(); });  // the cameras' own interval fields follow
     function setIntervalLimits() { var v = dom.video.checked; dom.interval.min = v ? '0.1' : '0.5'; dom.interval.step = v ? '0.1' : '0.5'; }
-    [dom.fit, dom.interval, dom.captions, dom.sharpen, dom.video].forEach(function (n) { n.addEventListener('input', changed); n.addEventListener('change', changed); });
+    [dom.fit, dom.interval, dom.captions, dom.sharpen, dom.video, dom.thumb].forEach(function (n) { n.addEventListener('input', changed); n.addEventListener('change', changed); });
     dom.layout.addEventListener('change', function () { layoutChanged(); changed(); });
     dom.gc = el('input', { type: 'number', min: 1, max: GRID_MAX, step: 1, 'aria-label': 'camera grid columns', 'data-nodirty': true });
     dom.gr = el('input', { type: 'number', min: 1, max: GRID_MAX, step: 1, 'aria-label': 'camera grid rows', 'data-nodirty': true });
@@ -650,9 +688,13 @@
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Page' }), el('p', { 'class': 'actions' }, [
       field('Layout', dom.layout), field('Fit', dom.fit), field('Interval (s)', dom.interval),
       el('label', {}, [dom.captions, ' captions']), el('label', {}, [dom.sharpen, ' sharpen']),
-      el('label', { title: 'One camera only: allows an interval from 0.1 s (up to 10 pictures a second). Raise the display fps and bandwidth to use it.' }, [dom.video, ' smooth video'])])]));
+      el('label', { title: 'Up to 4 cameras: allows an interval from 0.1 s (up to 10 pictures a second). Raise the display fps and bandwidth to use it.' }, [dom.video, ' smooth video']),
+      el('label', { title: 'Text displays with block glyphs draw a small picture of every camera in text cells. They then fetch the pictures too.' }, [dom.thumb, ' thumbnails on text displays'])])]));
     root.appendChild(dom.custom);
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Available cameras' }), el('p', {}, [fl]), dom.avail]));
+    root.appendChild(el('fieldset', { 'class': 'pe-group' }, [el('legend', { text: 'Uploaded pictures' }),
+      el('p', { 'class': 'dim pe-help', text: 'A still picture (a floor plan, a map) can be put on a camera page like a camera. JPEG or PNG, at most 8 MiB; it is scaled to 1920x1080 at most and saved without its metadata. A name that exists replaces that picture.' }),
+      el('p', { 'class': 'actions' }, [field('File', dom.picFile), field('Name', dom.picName), dom.picGo]), dom.picMsg, dom.picList]));
     dom.legend = el('legend', { text: 'On this page, in order' });
     root.appendChild(el('fieldset', { 'class': 'pe-group' }, [dom.legend, dom.none, dom.sel]));
 
@@ -694,12 +736,12 @@
         dom.interval.value = pageGfx.interval == null ? '' : pageGfx.interval;
         // #283: a page with video: true (YAML/import) may go down to 0.1 s
         dom.video.checked = !!pageGfx.video; setIntervalLimits();
-        dom.captions.checked = pageGfx.captions !== false; dom.sharpen.checked = !!pageGfx.sharpen;
-        [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen, dom.video, dom.gc, dom.gr, dom.where, dom.half, fl].forEach(function (n) { n.disabled = locked && n !== fl; });
+        dom.captions.checked = pageGfx.captions !== false; dom.sharpen.checked = !!pageGfx.sharpen; dom.thumb.checked = !!pageGfx.thumbnail;
+        picStatus('');
+        [dom.layout, dom.fit, dom.interval, dom.captions, dom.sharpen, dom.video, dom.thumb, dom.picFile, dom.picName, dom.picGo, dom.gc, dom.gr, dom.where, dom.half, fl].forEach(function (n) { n.disabled = locked && n !== fl; });
         histButtons();
         now = Date.now() / 1000; showCanvasUi(); drawAll();
-        o.api('GET', 'cameras').then(function (d) { listed = d.cameras || []; now = d.now || now; loaded = true; drawAll(); },
-          function (e) { loaded = true; listed = []; dom.avail.textContent = ''; dom.avail.appendChild(el('p', { 'class': 'dim', text: 'Cannot list cameras: ' + e.message })); });
+        loadCameras();
       },
       // Esc in the page editor (the dialog sees it first, in the capture phase): true when the form used it, else the
       // editor closes. It cancels placing with the Place button, cancels a box drag, then deselects the selected box.
@@ -713,7 +755,7 @@
       collect: function () {
         var g = JSON.parse(JSON.stringify(pageGfx)); g.scene = 'cameras';
         if (!sel.length) throw new Error('choose at least one camera for the camera page');
-        if (dom.video.checked && sel.length !== 1) throw new Error('smooth video needs exactly one camera on the page');
+        if (dom.video.checked && sel.length > VIDEO_MAX) throw new Error('smooth video is for at most ' + VIDEO_MAX + ' cameras on the page');
         g.cameras = sel.map(entryOf);
         g.layout = dom.layout.value;
         if (isCustom()) g.grid = grid.slice(); else delete g.grid;
@@ -724,6 +766,7 @@
         opt('captions', dom.captions.checked, true);
         opt('sharpen', dom.sharpen.checked, false);
         if (dom.video.checked) g.video = true; else delete g.video;
+        if (dom.thumb.checked) g.thumbnail = true; else delete g.thumbnail;
         return g;
       },
     };

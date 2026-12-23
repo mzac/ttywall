@@ -24,7 +24,8 @@ from ttywall.control.metrics import Metrics
 from ttywall.core import pagescenes
 from ttywall.core import dashboards as dash
 from ttywall.core.keyboard import VIEWER_PREFIX  # noqa: F401  re-exported: registry id of an SSH pty viewer (#266)
-from ttywall.core.camentry import MIN_INTERVAL, VIDEO_MIN_INTERVAL, CamEntry, parse_entry, parse_grid, reading_order
+from ttywall.core.camentry import MIN_INTERVAL, VIDEO_MAX_CAMERAS, VIDEO_MIN_INTERVAL, CamEntry, parse_entry, parse_grid, reading_order
+from ttywall.core.pictures import PICTURE_SOURCE
 from ttywall.plugins._adsb import home_of
 from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
@@ -1035,6 +1036,8 @@ class ViewerRegistry:
                 if gfx_on and (now >= v.mirror_wanted_until or (v.mirror_grid is not None and now < v.mirror_at + 1.0)):
                     v.last_grid = None  # nobody looks at the text mirror (or it is current): no render for it
                     continue
+                if not gfx_on and (dash.page_graphics(self.config, v.page) or {}).get("thumbnail") is True:
+                    info = replace(info, thumbnails=True)   # half-block camera pictures, for a display only (#283)
                 penv = None if gfx_on else self._layer_env(v, now, self.pixel_theme_for(v.display_id))     # pixel boxes over the text (#149)
                 if penv is None and self._is_layer(v):    # S2: G off first, then the text paints over the old boxes
                     self._gfx_stop(v)
@@ -1869,7 +1872,7 @@ class ViewerRegistry:
         if name is None or name not in v.gfx.get("enc", ()):
             return None
         if ov is not None:
-            if ov.source not in self.store.source_ids():
+            if not self._camera_source(ov.source):
                 return None
             e = CamEntry(ov.source, ov.camera, ov.name)
             return {"cameras": [e], "layout": "1", "fit": "fit", "interval": FULL_INTERVAL, "captions": True,
@@ -1880,7 +1883,7 @@ class ViewerRegistry:
                 e = parse_entry(raw, video=bool(g.get("video")))
             except ValueError:
                 continue
-            if e.source in self.store.source_ids():
+            if self._camera_source(e.source):
                 cams.append(e)
         if not cams:
             return None
@@ -1895,15 +1898,19 @@ class ViewerRegistry:
         except ValueError:
             grid = (12, 8)
         return {"cameras": cams, "grid": grid, "layout": layout, "fit": g.get("fit", "fit"),
-                "interval": max(VIDEO_MIN_INTERVAL if g.get("video") and len(cams) == 1 else MIN_INTERVAL,
+                "interval": max(VIDEO_MIN_INTERVAL if g.get("video") and len(cams) <= VIDEO_MAX_CAMERAS else MIN_INTERVAL,
                                 float(g.get("interval", 2.0))),
                 "captions": bool(g.get("captions", True)),
                 "sharpen": bool(g.get("sharpen", False)), "resolution": g.get("resolution", "auto"),
-                "tolerance": int(g.get("tolerance", 8)), "title": v.page}
+                "tolerance": int(g.get("tolerance", 8)), "title": v.page, "video": bool(g.get("video"))}
+
+    def _camera_source(self, sid: str) -> bool:
+        """A source a camera entry may name: a configured one, or the uploaded pictures."""
+        return sid == PICTURE_SOURCE or sid in self.store.source_ids()
 
     def _camera_label(self, source: str, camera: str, label: str) -> str:
-        if label:
-            return label
+        if label or source == PICTURE_SOURCE:
+            return label or camera
         facts = self.store.view(source).facts
         return str(facts.get(f"camera/{camera}/name") or facts.get(f"entity/{camera}/name") or camera.split(".", 1)[-1])
 
@@ -1924,7 +1931,8 @@ class ViewerRegistry:
         interval = opts["interval"]
         scale = 1
         if opts["resolution"] == "half" or (opts["resolution"] == "auto" and kbs and 2 in v.gfx["scale"]
-                                            and v.gfx.get("member_px", v.gfx["w"] * v.gfx["h"]) * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000):
+                                            and v.gfx.get("member_px", v.gfx["w"] * v.gfx["h"]) * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000
+                                            and any(e.source != PICTURE_SOURCE for e in opts["cameras"])):   # stills only: sent once
             scale = 2 if 2 in v.gfx["scale"] else 1
         entries: list[CamEntry] = opts["cameras"]
         labels = tuple((e.source, e.camera, self._camera_label(e.source, e.camera, e.label)) for e in entries)
@@ -1972,7 +1980,7 @@ class ViewerRegistry:
                 continue
             if not full and i >= v.cam_tiles:
                 continue
-            own = e.interval if e.interval is not None else (None if full else interval)
+            own = e.interval if e.interval is not None else (None if full and not opts.get("video") else interval)
             states[i] = self.cameras.want(e.source, e.camera, own if own is not None else FULL_INTERVAL)
         self._gfx_feed_cameras(v, states, now, no_flash, sel, full)
         self._gfx_export(v)

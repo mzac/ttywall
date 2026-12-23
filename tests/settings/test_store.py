@@ -35,7 +35,7 @@ PLUGIN = {"id": "icinga", "type": "icinga", "url": "https://icinga.example.com:5
 
 def test_schema_created_and_versioned(tmp_path):
     st = open_store(tmp_path)
-    assert st.db.version == SCHEMA_VERSION == 3
+    assert st.db.version == SCHEMA_VERSION == 4
     tables = {r["name"] for r in st.db.query("SELECT name FROM sqlite_master WHERE type='table'")}
     for t in ("meta", "settings", "plugins", "pages", "dashboards", "themes", "schedules", "secrets", "displays",
               "pairing", "users", "identities", "sessions", "api_tokens", "viewer_keys", "runtime", "history", "audit"):

@@ -640,7 +640,7 @@ def test_custom_layout_place_button_boxes_make_room_live(base):
 
 
 def test_smooth_video_checkbox(base):
-    """#283: the "smooth video" checkbox sets graphics.video, opens intervals down to 0.1 s, needs exactly one camera."""
+    """#283: the "smooth video" checkbox sets graphics.video and opens intervals down to 0.1 s."""
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
@@ -668,13 +668,7 @@ def test_smooth_video_checkbox(base):
                 assert pg.get_attribute(page_iv, "min") == "0.1" and pg.get_attribute(page_iv, "step") == "0.1"
                 assert pg.get_attribute(cam_iv, "min") == "0.1" and pg.is_visible(cam_iv)
                 pg.fill(page_iv, "0.2")
-                # two cameras: refused in the editor, nothing saved
-                pg.click("#page-apply")
-                pg.wait_for_function("() => document.body.innerText.includes('smooth video needs exactly one camera')")
-                assert not pg.locator("#page-id:disabled").count()
-                shot(pg, f"camera-video-two-{size['width']}")
-                pg.click("[aria-label='remove Garage']")
-                pg.click("#page-apply")
+                pg.click("#page-apply")     # two cameras at video rates are fine (up to four)
                 pg.wait_for_selector("#page-id:disabled")
                 pg.click("#page-cancel")
                 pg.goto(base + "displays#pages")
@@ -690,5 +684,53 @@ def test_smooth_video_checkbox(base):
                 pg.click("#page-apply")
                 pg.wait_for_function("() => document.body.innerText.includes(\"needs 'video: true'\")")
                 assert errors == [], errors
+        finally:
+            br.close()
+
+
+def test_upload_picture_and_thumbnail_checkbox(base, tmp_path):
+    """#283: a picture is uploaded in the camera page editor, put on the page, and deleted; thumbnails are a checkbox."""
+    from PIL import Image
+
+    png = tmp_path / "Floor plan.png"
+    Image.new("RGB", (640, 360), (30, 90, 200)).save(png)
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            for size in (DESKTOP, PHONE):
+                pid, name = f"still{size['width']}", f"Plan {size['width']}"
+                pg = br.new_context(viewport=size).new_page()
+                errors = []
+                pg.on("pageerror", lambda e: errors.append(str(e)))
+                pg.goto(base + "login")
+                pg.fill("#username", "admin"); pg.fill("#password", PW)
+                pg.keyboard.press("Enter")
+                pg.wait_for_url(lambda u: not u.endswith("/login"))
+                pg.goto(base + "displays#pages")
+                pg.click("#page-newcam")
+                pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
+                pg.fill("#page-id", pid)
+                pg.set_input_files("[aria-label='picture file']", str(png))
+                pg.fill("[aria-label='picture name']", name)
+                pg.click("#pe-camform button:has-text('Upload picture')")
+                pg.wait_for_selector(f"[aria-label='use camera {name}']")
+                pg.check(f"[aria-label='use camera {name}']")
+                pg.check("[aria-label='thumbnails on text displays']")
+                pg.locator(".cam-pictures").scroll_into_view_if_needed()
+                shot(pg, f"camera-picture-{size['width']}")
+                assert pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+                pg.click("#page-apply")
+                pg.wait_for_selector("#page-id:disabled")
+                pg.click("#page-cancel")
+                pg.goto(base + "displays#pages")
+                pg.click(f"#pages tr[data-id='{pid}'] button:has-text('Edit')")
+                pg.wait_for_selector("#pe-camform li.cam-sel")
+                assert pg.is_checked("[aria-label='thumbnails on text displays']")
+                assert "ttywall.picture/" + name in pg.inner_text("#pe-camform .cam-selected")
+                pg.click(f"[aria-label='delete picture {name}']")
+                pg.click(".modal button:has-text('Delete'):visible >> nth=-1")
+                pg.wait_for_selector(f"[aria-label='delete picture {name}']", state="detached")
+                assert not pg.locator("#pe-camform li.cam-sel").count()
+                assert not errors, errors
         finally:
             br.close()

@@ -125,6 +125,9 @@ MIGRATIONS.append(("ALTER TABLE viewer_keys ADD COLUMN keyboard TEXT NOT NULL DE
 MIGRATIONS.append(("CREATE TABLE webhooks (id TEXT PRIMARY KEY, json TEXT NOT NULL, origin TEXT NOT NULL "
                    "CHECK (origin IN ('file','ui')), enabled INTEGER NOT NULL DEFAULT 1, "
                    "position INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL)",))
+# #283: uploaded still pictures (core/pictures.py): part of the database, so a backup holds them
+MIGRATIONS.append(("CREATE TABLE pictures (name TEXT PRIMARY KEY, data BLOB NOT NULL, width INTEGER NOT NULL, "
+                   "height INTEGER NOT NULL, updated REAL NOT NULL)",))
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

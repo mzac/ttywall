@@ -325,6 +325,24 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /pairing/window` returns 200: `window`, `requests`, `server`, `now`
 
+## pictures
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/pictures` | read | Uploaded still pictures: names and sizes (never the picture) |
+| POST | `/pictures` | admin | Upload or replace a still picture (JPEG or PNG, at most 8 MiB) |
+| DELETE | `/pictures/{name}` | admin | Delete an uploaded picture |
+
+`GET /pictures` returns 200: `pictures`, `max`
+
+`POST /pictures` body: multipart/form-data: `file` (a JPEG or PNG picture), `name`
+
+`POST /pictures` returns 200: `name`, `width`, `height`, `size`, `updated`, `camera`
+
+`POST /pictures` returns 201: `name`, `width`, `height`, `size`, `updated`, `camera`
+
+`DELETE /pictures/{name}` returns 200: `deleted`
+
 ## plugin-types
 
 | Method | Path | Role | Summary |

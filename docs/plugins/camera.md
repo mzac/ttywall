@@ -11,8 +11,8 @@ Other camera inputs: the `homeassistant` source (`camera.*` entities, [homeassis
 
 ## Privacy, in one place
 
-- A picture is **visible to everyone who can see the display**. The web interface, the API, MQTT, exports and backups
-  never contain a picture; the web interface has no image endpoint at all. `/view` and the text mirror show a text
+- A camera picture is **visible to everyone who can see the display**. The web interface, the API, MQTT, exports and backups
+  never contain a camera picture ([uploaded pictures](#uploaded-pictures) are in backups); the web interface has no image endpoint at all. `/view` and the text mirror show a text
   placeholder (`[camera Driveway] 12:03:04 640x360`).
 - The last picture of a camera lives **in memory only** and is forgotten 30 seconds after the last display stopped
   showing it. Cameras are fetched **only while a display shows them** (start on demand), not otherwise (unless you
@@ -243,6 +243,47 @@ automation:
           payload: '{"camera": "Front Door", "seconds": 60}'
 ```
 
+## Uploaded pictures
+
+A still picture (a floor plan, a map, a sign) can be a tile of a camera page. An administrator uploads it in the camera
+page editor (**Uploaded pictures**: choose a file, give it a name, Upload) and ticks it under Available cameras. In YAML
+it is `ttywall.picture/<name>`:
+
+```yaml
+      scene: cameras
+      cameras: [cams/Driveway, ttywall.picture/Floor plan]
+```
+
+- JPEG or PNG, at most 8 MiB and 40 megapixels; at most 20 pictures. Names: 1 to 40 letters, digits, spaces, `.`, `_`, `-`.
+- The picture is decoded and written again: it is turned as its EXIF says, transparent areas become black, it is scaled
+  to 1920x1080 at most, and **all metadata is dropped** (camera model, GPS position, comments, colour profile).
+- It is stored in the settings database, so **backups contain it**; the YAML export does not. There is no way to
+  download it again.
+- It takes the per-camera settings (fit, rotate, crop, label, caption) and the camera command and MQTT select like a
+  camera. It is never STALE and its caption has no time.
+- Deleting it (same place) takes it off the displays; a page that still names it shows "no picture".
+- Uploading under an existing name replaces the picture.
+- A `<source>.camera` box on a text page does not take uploaded pictures (camera pages only).
+
+## Thumbnails on text displays
+
+A camera page shows one line per camera on a text display. With `thumbnail: true` (the "thumbnails on text displays"
+checkbox in the page editor; **off by default**) it also draws a small picture of each camera in text cells, two pixels
+per cell in the 16 console colours:
+
+```yaml
+      scene: cameras
+      cameras: [cams/Driveway, cams/Porch]
+      thumbnail: true
+```
+
+- Only where the display's font has half blocks: the client's patched console font (`glyphs: blocks`) or an xterm-like
+  viewer. A stock console font keeps the lines.
+- With it a text display **fetches** the pictures (every 5 seconds at most, or the camera's longer `interval`).
+- It is coarse (at most 64x18 cells per camera): enough to see that a car is in the drive, not who is in it. Colours
+  follow the theme's palette.
+- The web interface's text mirror and `/view` leave the thumbnails blank: the web never shows a picture.
+
 ## A camera box on a text page
 
 Any page can hold one or more camera boxes next to the usual widgets (a **pixel box**, [wire.md 5.5](../wire.md)):
@@ -270,9 +311,9 @@ With `monitor: false` (the default) the source makes no problems of its own. A c
 the tile says "no picture" with the redacted reason when there never was one. Errors back off from 1 s to 60 s; the last
 good picture stays until it is forgotten.
 
-## Smooth video (opt-in, one camera)
+## Smooth video (opt-in, up to four cameras)
 
-A camera page with exactly one camera can ask for up to 10 pictures a second with `video: true` (YAML, import or the "smooth video" checkbox in the page editor):
+A camera page with one to four cameras can ask for up to 10 pictures a second with `video: true` (YAML, import or the "smooth video" checkbox in the page editor):
 
 ```yaml
       scene: cameras
@@ -284,5 +325,6 @@ A camera page with exactly one camera can ask for up to 10 pictures a second wit
 It is the same picture path as everything else, so the display's `fps` and `bandwidth` caps still apply and the rate
 falls back when they are spent: raise them on the display for video (a still scene needs 200 to 400 kB/s at 10 pictures
 a second at 1080p, a busy one 1 to 2 MB/s; `resolution: half` quarters it). Snapshot cameras keep one picture a second
-at most; RTSP cameras with the `stream` mode can use it, at about one core on the server. A page with several cameras and
-`video` is refused. Numbers and limits: `docs/design/camera-video.md`.
+at most; RTSP cameras with the `stream` mode can use it, at up to about one core on the server per 1080p camera. With several cameras use
+their low-resolution substreams (640x360 or so: a tile is no larger than 960x540 anyway), which cost little. A page with
+more than four cameras and `video` is refused. Numbers and limits: `docs/design/camera-video.md`.

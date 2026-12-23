@@ -81,7 +81,7 @@ def tile_key(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "
     err = getattr(state, "error", "") if state is not None else ""
     if f is None:
         return ("none", err, label, w, h, caption)
-    stale = now - f.t > stale_after(getattr(state, "interval", 5.0))
+    stale = not f.still and now - f.t > stale_after(getattr(state, "interval", 5.0))
     return ("frame", f.seq, stale, int(now - f.t) if stale else 0, label, w, h, fit, sharpen, caption, tz, rotate, crop)
 
 
@@ -157,11 +157,11 @@ def tile(state: Any, label: str, w: int, h: int, *, now: float, fit: str = "fit"
             _text(d, (6, 4), label[:max(4, w // 8)], (220, 230, 220), 13, True)
         d.rectangle([0, 0, w - 1, h - 1], outline=(40, 52, 40))
         return img
-    stale = now - f.t > stale_after(getattr(state, "interval", 5.0))
+    stale = not f.still and now - f.t > stale_after(getattr(state, "interval", 5.0))
     img = _base(f.image, w, h, fit, sharpen, caption, rotate, crop, stale).copy()   # shared: draw on a copy
     if caption and h >= CAPTION_H * 3:
         d = ImageDraw.Draw(img)
-        clock = w >= 150                     # a narrow tile (layout custom) keeps the name and drops the time
+        clock = w >= 150 and not f.still     # a narrow tile keeps the name and drops the time; a still has none
         room = (w - 12 - (76 if clock else 0)) // 8
         if room > 0:
             _text(d, (6, h - CAPTION_H + 2), label[:min(max(4, w // 14), room)], (235, 240, 235), 13, True)

@@ -617,6 +617,8 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 .cam-dot.cam-ok { background:var(--green); border-color:var(--green); }
 .cam-dot.cam-bad { background:var(--red); border-color:var(--red); }
 .cam-selected { list-style:none; margin:0; padding:0; }
+.cam-pictures { list-style:none; margin:0; padding:0; }
+.cam-pictures li { margin:.25rem 0; overflow-wrap:anywhere; }
 .cam-sel { border:1px solid var(--line); border-radius:4px; margin:.35rem 0; padding:.3rem .5rem; background:var(--panel); }
 .cam-sel.drag { opacity:.5; }
 .cam-head { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }

@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from ttywall.core.pictures import PICTURE_SOURCE
 from ttywall.core import pagescenes
 from ttywall.config import ConfigError
 from ttywall.core.wxkinds import WX_KINDS
@@ -112,7 +113,7 @@ def missing_source_boxes(store: Any) -> list[dict[str, Any]]:
                 out.append(_box_ref(row, doc, i, b, sid))
         g = doc.get("graphics")
         miss = _page_sources(g) | camera_sources(g)
-        for sid in sorted(miss - have):
+        for sid in sorted(miss - have - {PICTURE_SOURCE}):   # uploaded pictures are no configured source
             out.append({"kind": "page", "id": row.id, "box": "", "box_index": None, "widget": "graphics", "source": sid,
                         "text": f"{_page_label(row, doc)}, graphics", "link": page_link(row.id),
                         "removable": False})

@@ -12,6 +12,7 @@ GRID_DEFAULT = (12, 8)
 GRID_MAX = 24
 MIN_INTERVAL, MAX_INTERVAL = 0.5, 60.0
 VIDEO_MIN_INTERVAL = 0.1     # page option ``video: true`` (docs/design/camera-video.md): up to 10 pictures a second
+VIDEO_MAX_CAMERAS = 4        # measured there: four cameras at 10 a second
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,7 @@ def parse_entry(raw: Any, where: str = "camera", video: bool = False) -> CamEntr
     lo = VIDEO_MIN_INTERVAL if video else MIN_INTERVAL
     if interval is not None and (not _num(interval) or not lo <= interval <= MAX_INTERVAL):
         raise ValueError(f"{where}.interval: seconds from {lo:g} to {MAX_INTERVAL:g}"
-                         + ("" if video else " (below 0.5 needs 'video: true' on a one-camera page)"))
+                         + ("" if video else " (below 0.5 needs 'video: true', on a page with at most 4 cameras)"))
     fit = raw.get("fit")
     if fit is not None and fit not in ("fit", "fill"):
         raise ValueError(f"{where}.fit: allowed: fit, fill")
@@ -108,8 +109,11 @@ def parse_camera_page(g: Mapping[str, Any], where: str = "graphics") -> tuple[li
     if not isinstance(video, bool):
         raise ValueError(f"{where}.video: true or false")
     n = len(g.get("cameras") or [])
-    if video and n != 1:
-        raise ValueError(f"{where}.video: smooth video is for a page with exactly one camera (this one has {n})")
+    if video and not 1 <= n <= VIDEO_MAX_CAMERAS:
+        raise ValueError(f"{where}.video: smooth video is for a page with 1 to {VIDEO_MAX_CAMERAS} cameras "
+                         f"(this one has {n})")
+    if not isinstance(g.get("thumbnail", False), bool):
+        raise ValueError(f"{where}.thumbnail: true or false")
     entries = parse_entries(g.get("cameras"), f"{where}.cameras", video)
     iv = g.get("interval")
     if iv is not None and not video and _num(iv) and iv < MIN_INTERVAL:

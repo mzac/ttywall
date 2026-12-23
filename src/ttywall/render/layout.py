@@ -249,36 +249,65 @@ def _reflow(rects: list[tuple[Box, int, int, int, int]], collapsed: set[int]) ->
     return [(rects[k][0], *out[k]) for k in range(len(rects))]
 
 
-def _draw_camera_text(store: Store, area: Canvas, cams: Any, tz: str, page_name: str) -> None:
+def _draw_camera_text(store: Store, area: Canvas, graphics: Mapping[str, Any], tz: str, page_name: str,
+                      thumbnails: bool = False) -> None:
     """The text version of a camera page (text displays, the web mirror, /view): one placeholder line per camera,
-    never a picture and never an error. A text display never causes a fetch: the hub is only asked what it has."""
+    never an error. A text display never causes a fetch (the hub is only asked what it has), except on a page with
+    ``thumbnail: true`` drawn for a display (``thumbnails``) whose font has half blocks: then every camera gets a
+    half-block picture with its line under it."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     from ttywall.core.camentry import parse_entry
+    from ttywall.core.pictures import PICTURE_SOURCE
 
     hub = getattr(store, "cameras", None)
     box = area.box("single", page_name.upper(), "", W.C_CYAN)
-    for i, raw in enumerate(cams[:max(0, box.h)]):
+    pictures = bool(thumbnails and graphics.get("thumbnail") is True and hub is not None and box.glyphs.half_blocks)
+    entries = []
+    for raw in graphics.get("cameras") or []:
         try:
-            c = parse_entry(raw, video=True)   # names only; the page's intervals were checked at load (#283)
+            entries.append(parse_entry(raw, video=True))   # names only; the page's intervals were checked at load (#283)
         except ValueError:
             continue
+    tiles: list[tuple] = []
+    if pictures:
+        from ttywall.render.gfx.cameras import tile_rects
+
+        tiles = tile_rects("auto", len(entries[:9]), 0, 0, box.w, box.h, gap=1) if entries else []
+        pictures = bool(tiles) and min(t[3] for t in tiles) >= 4 and min(t[2] for t in tiles) >= 16
+    for i, c in enumerate(entries[:9 if pictures else max(0, box.h)]):
         src, cid = c.source, c.camera
         facts = store.view(src).facts if src in store.source_ids() else {}
-        name = c.label or facts.get(f"camera/{cid}/name") or facts.get(f"entity/{cid}/name") or cid.split(".", 1)[-1]
-        st = hub.peek(src, cid) if hub is not None else None
+        kind = "picture" if src == PICTURE_SOURCE else "camera"
+        name = c.label or facts.get(f"camera/{cid}/name") or facts.get(f"entity/{cid}/name") \
+            or (cid if src == PICTURE_SOURCE else cid.split(".", 1)[-1])
+        if pictures:
+            every = c.interval if c.interval is not None else graphics.get("interval", 5.0)
+            st = hub.want(src, cid, max(5.0, float(every)))     # a thumbnail needs no video rate
+        else:
+            st = hub.peek(src, cid) if hub is not None else None
         if st is not None and st.frame is not None:
             try:
                 when = datetime.fromtimestamp(st.frame.t, ZoneInfo(tz)).strftime("%H:%M:%S")
             except Exception:  # noqa: BLE001
                 when = "--:--:--"
-            text = f"[camera {name}] {when} {st.frame.size[0]}x{st.frame.size[1]}"
+            when = "" if st.frame.still else f"{when} "
+            text = f"[{kind} {name}] {when}{st.frame.size[0]}x{st.frame.size[1]}"
         elif st is not None:
-            text = f"[camera {name}] " + ("no picture yet" if not st.error else "no picture")
+            text = f"[{kind} {name}] " + ("no picture yet" if not st.error else "no picture")
         else:
-            text = f"[camera {name}] text display"
-        box.text_ellipsis(max(0, (box.w - len(text)) // 2), i, text, box.w, W.C_GREY)
+            text = f"[{kind} {name}] text display"
+        line, row = box, i
+        if pictures:
+            x, y, w, h = tiles[i]
+            line, row = box.sub(x, y, w, h), h - 1
+            if st.frame is not None:
+                from ttywall.render.thumbnail import draw
+
+                draw(line.sub(0, 0, w, h - 1), st.frame, fit=c.fit or str(graphics.get("fit", "fit")),
+                     rotate=c.rotate, crop=c.crop)
+        line.text_ellipsis(max(0, (line.w - len(text)) // 2), row, text, line.w, W.C_GREY)
 
 
 def _draw_camera_tiles(area: Canvas, cams: Any, graphics: Mapping[str, Any], page_name: str) -> None:
@@ -838,7 +867,7 @@ def _render_page(
         return grid
     if bodies is not None and pixels is None and not scroll and header_info.game is None:
         key = (page_name, area.x, area.y, area.w, area.h, profile.name, phase, header_info.no_flash, header_info.timezone,
-               header_info.time_format, header_info.camera_tiles, int(header_info.now),
+               header_info.time_format, header_info.camera_tiles, header_info.thumbnails, int(header_info.now),
                tuple(getattr(m, "id", m) for m in header_info.messages))  # the messages widget is per display
         hit = bodies.get(key)
         if hit is not None:
@@ -898,7 +927,8 @@ def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: Te
         _draw_camera_tiles(area, cams, raw.get("graphics") or {}, page_name)
         return
     if not page.boxes and cams:
-        _draw_camera_text(store, area, cams, header_info.timezone, page_name)
+        _draw_camera_text(store, area, raw.get("graphics") or {}, header_info.timezone, page_name,
+                          header_info.thumbnails)
         return
     gfx = raw.get("graphics") or {}
     if not page.boxes and gfx.get("scene") == "clock":      # #164: the studio clock's text version (render/studiotext.py)

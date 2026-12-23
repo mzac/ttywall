@@ -1224,7 +1224,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 ### 16.z Camera pages: pick, full screen, command (issue #150 follow-up)
 
 - `core/camentry.py` `parse_entry`/`parse_entries`: an entry of `graphics.cameras` is `"<source>/<camera>"` or a mapping
-  (`camera` or `source`+`camera`, `label`, `interval` 0.5-60, `fit`, `rotate` 0|90|180|270, `crop` [x, y, w, h] percent,
+  (`camera` or `source`+`camera`, `label`, `interval` 0.5-60 (0.1 on a `video: true` page: at most 4 cameras), `fit`, `rotate` 0|90|180|270, `crop` [x, y, w, h] percent,
   `sharpen`, `caption`); `build_config` checks it with the page path in the message. `render/gfx/camview.py` `prepare`
   rotates, then crops, before the fit; `tile_key` includes both.
 - Keyboard: context `CAM` in `core/keyboard.py` (`resolve(..., cam="grid|sel|full|override")`): Up/Down `cam_up/cam_down`,
@@ -1251,6 +1251,22 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   grid, no overlap, messages name `...cameras.N.at`); `render/gfx/cameras.py custom_rects` and
   `tile_rects(..., at=, grid=)` draw it; the editor's canvas (`camerapage.js`) uses `static/pagelayout.js`. Tests:
   `tests/web/test_cameras_api.py`, `tests/e2e/test_web_camera_page.py`.
+
+**Uploaded pictures and text thumbnails (#283)**
+
+- `core/pictures.py`: table `pictures (name, data, width, height, updated)` (schema 4), so backups hold it; YAML export does
+  not. `process` decodes a JPEG or PNG (8 MiB, 40 MP), applies the EXIF turn and writes the pixels only (at most
+  1920x1080; a PNG over 2 MiB becomes JPEG); at most 20. `PICTURE_SOURCE = "ttywall.picture"` (no plugin id may hold a
+  "."): `pictures.provider` answers it for the `CameraHub` and leaves every other id to the scheduler. Its frames are
+  `still` (never stale, no time of day), do not count against `max_streams`, and `CameraHub.forget` drops one after an
+  upload or delete. `Store.pictures` (set by `app.py`) lists them for `camctl.choices` and the text page.
+- API (`web/api_cameras.py`): `GET /api/v1/pictures` (read: names and sizes), `POST /api/v1/pictures` (admin, multipart
+  `file`, `name`; 201, or 200 when it replaced one), `DELETE /api/v1/pictures/{name}` (admin); both writes are audited and
+  refused with `TTYWALL_CONFIG_READONLY`. No endpoint returns a picture.
+- Text thumbnails: page option `graphics.thumbnail`. The viewer registry sets `HeaderInfo.thumbnails` for a display that
+  is not showing graphics; `render/layout.py _draw_camera_text` then `want()`s each camera (at least 5 s) and
+  `render/thumbnail.py` draws `▀ ▄` cells (profiles with `half_blocks`, at most 64x18 per camera). The cells carry
+  `cells.ATTR_PICTURE`; `web/api_write.grid_runs` blanks them, so the text mirror and `/view` never show a picture.
 
 ### 16.w Weather pages: the span of the graphs (issue #623)
 

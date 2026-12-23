@@ -306,7 +306,11 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                           secret_factory=config.secret_lookup_factory)
     from ttywall.core.cameras import CameraHub
 
-    cameras = CameraHub(scheduler.frame_source, metrics, on_frame=registry.poke)   # camera pictures, on demand (#150)
+    from ttywall.core import pictures as stills
+
+    store.pictures = stills.PictureStore(settings.db) if settings is not None else None   # uploaded pictures (#283)
+    cameras = CameraHub(stills.provider(store.pictures, scheduler.frame_source), metrics,
+                        on_frame=registry.poke)   # camera pictures, on demand (#150)
     registry.cameras = cameras
     from ttywall.plugins._ffmpeg import find_ffmpeg
 

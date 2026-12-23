@@ -11,6 +11,7 @@ import json
 import math
 import re
 import time
+from contextlib import aclosing
 from typing import Any, Callable
 from urllib.parse import quote
 
@@ -635,8 +636,10 @@ class ProtectPlugin(Plugin):
             if isinstance(url, str) and url.startswith(("rtsps://", "rtsp://")):
                 self._stream_urls.append(url)    # carries a token: a secret, redacted from every error
                 try:
-                    async for pic in _ffmpeg.pictures(url, interval=interval, secrets=lambda: list(self._stream_urls)):
-                        yield pic
+                    async with aclosing(_ffmpeg.pictures(url, interval=interval,
+                                                         secrets=lambda: list(self._stream_urls))) as it:
+                        async for pic in it:
+                            yield pic
                 finally:
                     if url in self._stream_urls:
                         self._stream_urls.remove(url)

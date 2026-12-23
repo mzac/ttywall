@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ttywall.core.pictures import PICTURE_SOURCE
 from ttywall.plugins.base import AuthError
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,8 @@ class CameraFrame:
     size: tuple[int, int]            # decoded size (after the shrink to MAX_SIDE)
     seq: int
     nbytes: int = 0
+    still: bool = False              # an uploaded picture (core/pictures.py): never stale, no time of day
+    thumbs: dict = field(default_factory=dict, compare=False, repr=False)   # text thumbnails (render/thumbnail.py)
 
 
 @dataclass
@@ -138,7 +141,8 @@ class CameraHub:
         key = (source, camera)
         e = self._entries.get(key)
         if e is None:
-            if len(self._entries) >= self.max_streams:
+            # uploaded pictures are no stream: they do not take a camera's place
+            if source != PICTURE_SOURCE and sum(s != PICTURE_SOURCE for s, _c in self._entries) >= self.max_streams:
                 return CameraState(error="too many cameras shown at once", interval=interval)
             e = _Entry(source, camera, CameraState(interval=interval))
             self._entries[key] = e
@@ -190,6 +194,10 @@ class CameraHub:
         while self._entries:
             await asyncio.sleep(max(0.2, min(2.0, self.linger / 3)))
             self.reap()
+
+    def forget(self, source: str, camera: str) -> None:
+        """Drop one camera and its frame now (a changed or deleted picture); the next ``want`` starts it again."""
+        self._stop((source, camera))
 
     def _stop(self, key: tuple[str, str]) -> None:
         e = self._entries.pop(key, None)
@@ -253,7 +261,8 @@ class CameraHub:
                         raise EOFError("camera stream ended") from None
                     img = await asyncio.get_running_loop().run_in_executor(_decoder_pool(), decode, data)
                     self._seq += 1
-                    st.frame = CameraFrame(img, self.wall(), img.size, self._seq, len(data))
+                    st.frame = CameraFrame(img, self.wall(), img.size, self._seq, len(data),
+                                           still=e.source == PICTURE_SOURCE)
                     st.error, st.last_try = "", self.wall()
                     backoff = BACKOFF_START
                     if self._m is not None:
