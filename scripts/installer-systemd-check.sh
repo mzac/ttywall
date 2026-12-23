@@ -109,7 +109,10 @@ fi
 as_user rm -f "$ST/credentials.json.tmp"
 printf '%s\n' "$key" | sh "$INST" --upgrade --no-packages --yes --key-file - >/tmp/key.log 2>&1 || { cat /tmp/key.log >&2; fail "--key-file"; }
 [ "$(stat -c %U:%a "$ST/credentials.json")" = ttywall:600 ] || fail "the key does not belong to the ttywall user"
-rm -f /etc/victim-877.ttywall-orig
+# kept by an uninstall, then the user was made again with another id: the key must stay readable for the service
+chown -R 54321:54321 "$ST"
+sh "$INST" --upgrade --no-packages --no-pair --yes >/dev/null 2>&1 || fail "upgrade with another owner"
+[ "$(stat -c %U:%a "$ST/credentials.json")" = ttywall:600 ] || fail "the kept key does not belong to the ttywall user"
 sh "$INST" --status 2>&1 | grep -q "installed client" || fail "status"
 sh "$INST" --uninstall --purge --yes >/dev/null 2>&1 || fail "uninstall"
 if nft list table inet ttywall >/dev/null 2>&1; then fail "firewall table still loaded after uninstall"; fi

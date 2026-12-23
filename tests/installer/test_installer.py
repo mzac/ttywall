@@ -966,3 +966,12 @@ def test_a_record_directory_that_is_a_link_is_refused(script, tmp_path):
     (r / "var/lib/ttywall-install").symlink_to(tmp_path / "elsewhere")
     res = sh(script, r, *COMMON, check=False)
     assert res.returncode == 1 and "is a link" in res.stderr and not list((tmp_path / "elsewhere").iterdir())
+
+
+def test_another_console_is_unmasked_again(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    sh(script, r, *COMMON, "--tty", "/dev/tty12")
+    assert os.path.islink(r / "etc/systemd/system/getty@tty12.service")
+    res = sh(script, r, "--uninstall", "--purge")
+    assert "ignored" not in res.stderr and snapshot(r) == before

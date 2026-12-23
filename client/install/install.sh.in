@@ -282,7 +282,8 @@ migrate_record() {  # an install made before #877: move its record out of the st
   filter_record < "$WORK/record.old" > "$WORK/record.moved"
   if [ "$DRY" = 1 ]; then MANIFEST="$WORK/record.moved"; return 0; fi
   make_record_dir
-  cat "$WORK/record.moved" >> "$MANIFEST" || die 1 "cannot write $MANIFEST"
+  # a half-written record must not count as "moved already" next time (a full disk)
+  cat "$WORK/record.moved" >> "$MANIFEST" || { rm -f "$MANIFEST"; die 1 "cannot write $MANIFEST"; }
   chmod 0600 "$MANIFEST"
   rm -f "$OLDMANIFEST" 2>/dev/null || true
   note "moved      the install record to $MANIFEST"
@@ -594,8 +595,12 @@ write_build() {
   if mv -T -f "$MDIR/build.new" "$b"; then note "wrote      $b"; else rm -f "$MDIR/build.new"; warn "cannot write $b"; fi
 }
 
-own_state() {  # what systemd does when the service starts: the state directory is the ttywall user's
-  [ "$REAL" = 1 ] && [ -d "$STATE" ] && [ ! -L "$STATE" ] && id ttywall >/dev/null 2>&1 && chown -h ttywall:ttywall "$STATE"
+# What systemd does when the service starts: the state directory is the ttywall user's. Another owner means that it is
+# new, or was kept by an uninstall and the user was made again with another id: then the key in it changes hands too
+# (systemd looks at the directory only, so it would not do that any more). Links are never followed.
+own_state() {
+  [ "$REAL" = 1 ] && [ -d "$STATE" ] && [ ! -L "$STATE" ] && id ttywall >/dev/null 2>&1 || return 0
+  [ "$(stat -c %u "$STATE")" = "$(id -u ttywall)" ] || chown -R -h -P ttywall:ttywall "$STATE" || warn "cannot change the owner of $STATE"
   return 0
 }
 
