@@ -485,3 +485,21 @@ def test_a_filled_solid_has_no_dark_seams_beside_its_edges(tt, tmp_path, rotate)
             total += bool(lit)
             holed += bool(lit) and len(lit) != lit[-1] - lit[0] + 1
     assert total > 5000 and holed < total / 100        # a pixel where two strokes of the outline meet at a corner
+
+
+@pytest.mark.parametrize("rotate", [0, 1, 2, 3])
+def test_a_steep_line_at_the_edge_is_cut_not_left_out(tt, tmp_path, rotate):
+    """A line that runs into the left or right edge reaches it: every row of it is there, and none leaves the screen."""
+    fb, _path = make_fb(tt, tmp_path, W, H, "rgb565")
+    cv = tt.SaverCanvas(fb, rotate)
+    lines = tt._Lines(cv, tt._Kit(cv), 0, cv.h)
+    tab = lines.shade((255, 255, 255))
+    for x0, x1 in ((0, 0), (cv.w - 1, cv.w - 1), (0, 30), (cv.w - 1, cv.w - 31)):
+        out: list = []
+        lines.line(out, x0, 5, x1, 45, 3.0, tab)
+        assert out
+        if rotate in (0, 2):        # turned sideways it lies flat: few, long runs
+            assert len({a // fb.stride for a, _, _ in out}) == 40
+        for a, e, run in out:
+            assert 0 <= a < e <= len(fb.mm) and len(run) == e - a
+            assert a // fb.stride == (e - 1) // fb.stride
