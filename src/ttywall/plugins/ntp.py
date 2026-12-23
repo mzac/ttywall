@@ -92,6 +92,7 @@ class NtpPlugin(Plugin):
     name = "ntp"
     title = "NTP"
     category = "time"
+    page_scenes = ("clock",)
     summary = "Clock offset and lock against an NTP server."
     keywords = ('sntp', 'time sync', 'offset', 'lock')
     default_interval = 64.0

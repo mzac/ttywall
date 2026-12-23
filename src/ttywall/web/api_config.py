@@ -17,6 +17,7 @@ from typing import Any
 from aiohttp import web
 
 from ttywall import __version__
+from ttywall.core.pagescenes import SCENE_INFO
 from ttywall.plugin_api import API_VERSION, CATEGORIES
 from ttywall.plugins.base import CATEGORY_HEADINGS
 from ttywall.plugins.base import Plugin as _Base
@@ -65,6 +66,8 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
                     "category_heading": _CATEGORY_HEADING[cat], "category_order": _CATEGORY_ORDER[cat],
                     "summary": getattr(cls, "summary", "") or "",
                     "keywords": list(getattr(cls, "keywords", ()) or ()),
+                    "page_scenes": [{"scene": s, "name": SCENE_INFO[s][0], "text": SCENE_INFO[s][1]}
+                                    for s in (getattr(cls, "page_scenes", ()) or ()) if s in SCENE_INFO],
                     "requires": missing_programs(cls),
                     "external": (getattr(reg, "origins", {}) or {}).get(name, "built-in") != "built-in",
                     "config_schema": getattr(cls, "config_schema", {}),

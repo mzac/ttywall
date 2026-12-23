@@ -33,6 +33,24 @@ PAGE_SCENES: dict[str, PageScene] = {
 }
 
 
+# Every full-screen scene of ``graphics.scene`` (the ones above and radar, cameras, weather, clock): scene -> (page
+# name, one line). The source picker shows them with the picture ``web/static/preview-<scene>.webp``, made by
+# ``scripts/gfx-screenshots.py``; a plugin names its scenes in ``Plugin.page_scenes`` (#796).
+SCENE_INFO: dict[str, tuple[str, str]] = {
+    "radar": ("Radar", "Aircraft on a radar scope with a flight list."),
+    "cameras": ("Cameras", "Camera pictures in a grid, one large or your own layout."),
+    "weather": ("Weather", "Current conditions, history graphs and the forecast."),
+    "clock": ("Studio clock", "A large clock with a seconds ring and status lamps such as NTP lock."),
+    "transit": ("Departure board", "The next departures of your stops, with delays and alerts."),
+    "energy": ("Energy", "Power flowing between solar, battery, grid and home, with today's curves."),
+    "starlink": ("Starlink", "The dish's link, latency, obstructions and outages."),
+    "satellites": ("Satellites", "A sky plot, a world map and the next passes."),
+    "hfprop": ("HF propagation", "Band conditions by day and night, and the solar numbers."),
+    "observatory": ("Observatory", "Where the telescope points, guiding and the equipment."),
+    "tonight": ("Tonight", "When it is dark, the forecast hour by hour and the targets that are well placed."),
+}
+
+
 def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graphics") -> dict[str, Any]:
     """The options of the page's scene, defaults filled in (hashable values; ``source`` is the source id).
     ``ValueError`` with the option's path on a bad value."""

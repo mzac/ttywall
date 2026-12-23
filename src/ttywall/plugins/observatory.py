@@ -100,6 +100,7 @@ class ObservatoryPlugin(Plugin):
     name = "observatory"
     title = "Observatory (ASCOM Alpaca, PHD2)"
     category = "space"
+    page_scenes = ("observatory",)
     summary = "Telescope mount, guiding, camera, roof and safety monitor. Watch only, no commands."
     keywords = ("astronomy", "telescope", "alpaca", "ascom", "phd2", "guiding", "mount", "dome")
     default_interval = 5.0

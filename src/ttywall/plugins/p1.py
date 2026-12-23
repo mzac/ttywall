@@ -74,6 +74,7 @@ class P1Plugin(Plugin):
     name = "p1"
     title = "P1 smart meter (DSMR)"
     category = "energy"
+    page_scenes = ("energy",)
     summary = "Grid import and export from a smart meter's P1 port, over a serial-to-network bridge."
     keywords = ("dsmr", "smart meter", "slimme meter", "ser2net", "grid", "electricity", "power")
     default_interval = 15.0   # plus the wait for a telegram (up to 20 s on DSMR 4): must stay below 3 intervals

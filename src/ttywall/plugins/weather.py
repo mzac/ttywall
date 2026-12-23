@@ -130,6 +130,7 @@ class WeatherPlugin(Plugin):
     name = "weather"
     title = "Weather (Open-Meteo)"
     category = "weather"
+    page_scenes = ("weather",)
     summary = "Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts."
     keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws", "meteoalarm",
                 "environment canada", "alerts")

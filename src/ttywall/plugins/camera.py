@@ -70,6 +70,7 @@ class CameraPlugin(Plugin):
     name = "camera"
     title = "Camera (snapshot URL or RTSP)"
     category = "cameras"
+    page_scenes = ("cameras",)
     summary = "Camera pictures from a snapshot URL or an RTSP stream."
     requires = ("ffmpeg",)  # RTSP streams only; snapshot URLs work without
     requires_when = {"ffmpeg": {"field": "cameras", "pattern": "rtsps?://"}}

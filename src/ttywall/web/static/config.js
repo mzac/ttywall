@@ -786,6 +786,12 @@
         var ta = form.querySelector('[data-secret="' + t.context_secret + '"]');
         if (ta) reading = readContexts(t, ta, true);
       }
+      // #796: the same example pictures as in the picker, for a new source whose type has a full-screen page
+      if (mode === 'add' && (t.page_scenes || []).length) {
+        var pv = window.TTYSourcePicker.preview(t.page_scenes);
+        pv.classList.add('sp-formprev');
+        form.insertBefore(pv, form.firstChild);
+      }
       M.openBox(box);
       // the context list read on open fills a field: that is not a change by the user
       if (reading) reading.then(function () { M.rebase(box); });

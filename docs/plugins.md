@@ -261,11 +261,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 14)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 15)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 14)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 15)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring and metrics', 'servers': 'Servers and virtual machines', 'storage': 'Storage and backup', 'containers': 'Containers and Kubernetes', 'network': 'Network', 'dns': 'DNS and domains', 'security': 'Security and updates', 'cloud': 'Cloud and status pages', 'ticketing': 'Tickets and on-call', 'code': 'Code and builds', 'chat': 'Chat', 'time': 'Calendar and time', 'home': 'Smart home and sensors', 'energy': 'Energy and power', 'cameras': 'Cameras', 'media': 'Media', 'weather': 'Weather and nature', 'transport': 'Transport', 'space': 'Space and radio', 'generic': 'Generic and scripts', 'builtin': 'Built in'}`: the source type groups: key to label |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -308,6 +308,7 @@ class Plugin:
     category = ''
     summary = ''
     keywords = ()
+    page_scenes = ()
     config_schema = {'type': 'object'}
     secrets = {}
     default_interval = 30.0
@@ -345,6 +346,7 @@ class MyPlugin(Plugin):
     category = "generic"       # 1.5: one of ttywall.plugin_api.CATEGORIES; groups the type in "Add a source"
     summary = "One line about what it shows."   # 1.5: shown on the type's tile in the picker (<= 100 characters)
     keywords = ("rest", "api")  # 1.5: optional extra search words
+    page_scenes = ()           # 1.15: full-screen graphics scenes that show this type (built-in scenes only)
     config_schema = {...}      # JSON Schema of the instance's options (section 9)
     secrets = {"token": "API token of a read-only user"}   # secret option names -> label; never values
     default_interval = 30.0    # seconds; the instance can override it with `interval`
@@ -891,6 +893,21 @@ API 1.14 added `storage`, `security`, `code`, `chat`, `time`, `energy`, `cameras
 unknown one, is listed under "Generic and scripts". `scripts/plugin-check` fails a plugin without a valid `category` and a
 `summary` of one line (at most 100 characters). A plugin written for 1.4 or older without them is still
 loaded and shown under "Generic and scripts" with its title only.
+
+### Full-screen graphics pages (API 1.15)
+
+`page_scenes` names the full-screen graphics scenes (`graphics.scene` of a page) that show the type, for example
+`("transit",)` or `("cameras", "weather")`. The "Add a source" picker then marks the type "Full-screen page", offers
+the filter "With full-screen page" (the search finds "graphics" and "full screen") and shows an example picture of
+each page on hover, on keyboard focus or, on touch screens, with the "Preview" button; the form of a new source
+repeats it. The scenes are built into the server (`core/pagescenes.py` `SCENE_INFO`: `radar`, `cameras`, `weather`,
+`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`); any other name is ignored. An
+external plugin should name a scene only when it publishes that scene's data. Graphics are an option per display;
+text displays show the page's text version.
+
+A new scene needs its entry in `SCENE_INFO`, the attribute in the plugins that feed it and a picture:
+`scripts/gfx-screenshots.py --previews-only` draws `web/static/preview-<scene>.webp` from synthetic data (run it
+again when a page changes). `tests/plugins/test_page_scenes.py` fails when one of the three is missing.
 
 ### Required programs (API 1.6)
 

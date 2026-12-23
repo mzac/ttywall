@@ -2,7 +2,7 @@
 
 Everything a plugin may import comes from this module; anything else in the
 ``ttywall`` package is internal and may change without notice. The contract is
-pinned by ``tests/plugin_api/`` (1.1 added ``big_number``, ``big_size``, ``fit_scale``; 1.2 their ``style``; 1.3 ``PixelCanvas``; 1.5 ``CATEGORIES`` and ``Plugin.category/summary/keywords``; 1.6 ``Plugin.requires``; 1.7 ``Context.load_state/save_state``; 1.8 ``GraphWidget``, ``Series``, ``Snapshot.series``, ``SourceView.series``, ``PixelEnv.colours/role``; 1.9 ``Plugin.requires_when``; 1.10 ``Context.fact``; 1.11 ``Plugin.check_config(options, *, interval)``; 1.12 ``PixelBox.pixel_motion``; 1.13 ``Context.source_state``, ``SourceHealth``; 1.14 more ``CATEGORIES`` keys and new labels): a change to a name or signature here needs a
+pinned by ``tests/plugin_api/`` (1.1 added ``big_number``, ``big_size``, ``fit_scale``; 1.2 their ``style``; 1.3 ``PixelCanvas``; 1.5 ``CATEGORIES`` and ``Plugin.category/summary/keywords``; 1.6 ``Plugin.requires``; 1.7 ``Context.load_state/save_state``; 1.8 ``GraphWidget``, ``Series``, ``Snapshot.series``, ``SourceView.series``, ``PixelEnv.colours/role``; 1.9 ``Plugin.requires_when``; 1.10 ``Context.fact``; 1.11 ``Plugin.check_config(options, *, interval)``; 1.12 ``PixelBox.pixel_motion``; 1.13 ``Context.source_state``, ``SourceHealth``; 1.14 more ``CATEGORIES`` keys and new labels; 1.15 ``Plugin.page_scenes``): a change to a name or signature here needs a
 bump of ``API_VERSION`` (minor: additions only; major: anything else).
 
 A plugin states the major version it was written for (``api = 1``); the

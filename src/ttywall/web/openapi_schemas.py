@@ -163,6 +163,7 @@ COMPONENTS.update({
                   facets={"type": "object", "additionalProperties": arr(STR)}),
     "PluginType": obj("type title category", type=STR, title=STR, api=nullable(INT), category=STR, category_label=STR,
                       category_heading=STR, category_order=INT, summary=STR, keywords=arr(STR),
+                      page_scenes=arr(obj("scene name text", scene=STR, name=STR, text=STR)),
                       requires=arr(obj("name present", name=STR, present=BOOL,
                                        when=nullable(obj("field pattern", field=STR, pattern=STR)))),
                       external=BOOL, config_schema=_Y, secrets={"type": "object", "additionalProperties": STR},

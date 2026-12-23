@@ -5,7 +5,10 @@ Synthetic data only: the radar shows made-up traffic (tests/render/gfx/synth.py)
 bundled vector map; the camera page shows four CC0 photos from Wikimedia Commons (docs/images/src, credits in
 docs/images/CREDITS.md), never a real camera; the studio clock shows a fixed moment; the internet graph is seeded random traffic.
 
-    PYTHONPATH=src .venv/bin/python scripts/gfx-screenshots.py [--out docs/images]
+The small pictures of "Add a source" (``src/ttywall/web/static/preview-<scene>.webp``) are made here too, from the
+same synthetic data: run it again when a graphics page changes.
+
+    PYTHONPATH=src .venv/bin/python scripts/gfx-screenshots.py [--out docs/images] [--previews-only]
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ import argparse
 import math
 import random
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -24,6 +28,7 @@ from PIL import Image, ImageDraw, ImageEnhance  # noqa: E402
 
 import synth  # noqa: E402
 from ttywall.core.cameras import CameraFrame, CameraState  # noqa: E402
+from ttywall.core.pagescenes import SCENE_INFO  # noqa: E402
 from ttywall.render.gfx.cameras import CameraScene  # noqa: E402
 from ttywall.render.gfx.radar import RadarScene  # noqa: E402
 from ttywall.render.gfx.scene import font  # noqa: E402
@@ -134,10 +139,61 @@ def night_look(out: Path) -> None:
     im.resize((960, 540), Image.LANCZOS).save(out / "night-red.png", optimize=True)
 
 
+def _page_image(scene: str):
+    """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
+    sys.path.insert(0, str(ROOT))
+    from ttywall.render import gfx
+    from tests.render.gfx import (energy_data, hfprop_data, observatory_data, satellites_data, starlink_data,
+                                  tonight_data, transit_data, weather_data)
+
+    if scene == "weather":
+        sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style="dashboard", title="Northfield", tz="UTC")
+        sc.set_data(weather_data.full(), None)
+        return sc.render(weather_data.T)
+    data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
+            "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data}[scene]
+    view = data.view(full=True) if scene == "observatory" else data.view()
+    extra, companions = {}, None
+    if scene == "tonight":  # the forecast, the passes and the space weather come from companion sources
+        companions = {"conditions": data.cond_view(), "satellites": data.sats_view(), "space": data.space_view()}
+        extra = {"pinned": data.PINNED, **{k: k for k in companions}}
+    sc = gfx.make_scene(scene, 1920, 1080, fmt="xrgb8888", source=scene, **extra)
+    sc.set_data(view)
+    if companions:
+        sc.set_companions(companions)
+    return sc.render(data.NOW)
+
+
+def previews(out: Path) -> None:
+    """preview-<scene>.webp: the small pictures of "Add a source" (core/pagescenes.py SCENE_INFO), bundled with the
+    web interface. 480x270, at most about 30 kB."""
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        radar(Path(tmp))
+        cameras(Path(tmp))
+        studio(Path(tmp))
+        made = {"radar": Image.open(Path(tmp) / "radar.png"), "cameras": Image.open(Path(tmp) / "cameras.jpg"),
+                "clock": Image.open(Path(tmp) / "studio-clock.png")}
+        for scene in SCENE_INFO:
+            im = made[scene] if scene in made else _page_image(scene)
+            small = im.convert("RGB").resize((480, 270), Image.LANCZOS)
+            for quality in (85, 75, 65, 55, 45):      # the best quality that fits
+                small.save(out / f"preview-{scene}.webp", "WEBP", quality=quality, method=6)
+                if (out / f"preview-{scene}.webp").stat().st_size <= 30_000:
+                    break
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=str(ROOT / "docs" / "images"))
-    out = Path(ap.parse_args().out)
+    ap.add_argument("--previews-only", action="store_true", help="only the small pictures of \"Add a source\"")
+    ap.add_argument("--previews-out", default=str(ROOT / "src" / "ttywall" / "web" / "static"))
+    args = ap.parse_args()
+    previews(Path(args.previews_out))
+    if args.previews_only:
+        print(f"wrote {args.previews_out}/preview-<scene>.webp")
+        return
+    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     radar(out)
     cameras(out)

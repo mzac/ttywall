@@ -104,6 +104,7 @@ class AdsbPlugin(Plugin):
     name = "adsb"
     title = "ADS-B aircraft"
     category = "transport"
+    page_scenes = ("radar",)
     summary = "Aircraft near you from a local ADS-B receiver."
     keywords = ('aircraft', 'radar', 'planes', 'sdr', 'flights')
     default_interval = 2.0

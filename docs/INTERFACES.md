@@ -545,6 +545,11 @@ groups. Every built-in type names a category and no group but `builtin` holds mo
 (`tests/plugins/test_categories.py`). The picker is `web/static/sourcepicker.js`; "recently used"
 types are kept in the browser (`localStorage`, key `ttywall.recentSources`).
 
+Full-screen pages (#796, plugin API 1.15): `Plugin.page_scenes` (tuple of `graphics.scene` names).
+`GET /api/v1/plugin-types` adds `page_scenes: [{scene, name, text}]` (names and lines from
+`core/pagescenes.py` `SCENE_INFO`; unknown scene names are left out). The picker and the form of a new source show
+`static/preview-<scene>.webp` (relative URL, so it works under the ingress path; requested only when shown).
+
 ### 11.1b Required programs (plugin API 1.6)
 
 `Plugin.requires`: tuple of program names outside ttywall (`("talosctl",)`; `talos` and `camera` (ffmpeg, RTSP only) declare it).
