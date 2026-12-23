@@ -60,7 +60,7 @@ clock and fireworks under 0.2 ms (under 1 %). A Raspberry Pi is several times sl
 
 ## Settings
 
-Per display, in the display's settings (Screen > Screensaver), in the YAML file, or by `PUT /api/v1/displays/{id}/assignment`:
+Per display, in the display's settings (section Screensaver), in the YAML file, or by `PUT /api/v1/displays/{id}/assignment`:
 
 ```yaml
 displays:
@@ -100,7 +100,7 @@ Other ways to start one (a "command"; the saver then shows after 30 seconds with
   `off` switches it off until the setting is set back by another command.
 - A schedule: `set: { screensaver: starfield }` (the Schedules page has a Screensaver field). At the end of the window the
   display goes back to its own setting. The usual rule applies: a boundary acts only if it is later than the last command.
-- Preview: on the display's settings page (Screen > Screensaver) the Preview button draws the chosen saver, server
+- Preview: on the display's settings page (section Screensaver) the Preview button draws the chosen saver, server
   rendered, at the display's size and in its theme (`POST /api/v1/screensaver/preview` with `style`, `cols`/`rows` or `display`,
   optional `theme`; admin). Nothing is sent to the display.
 - MQTT: the binary sensor **Screensaver showing** of the display is on while a saver is on its screen (`screensaver_showing` in

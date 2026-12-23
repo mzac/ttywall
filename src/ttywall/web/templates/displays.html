@@ -11,6 +11,7 @@
 {{ sidenav(menus, {"Displays": "displays-tabs", "Pages": "pages-tabs"}, "" if displays else "add") }}
 
 <section id="tab-displays" data-tabpanel="displays" role="tabpanel" aria-labelledby="tabl-displays">
+<p class="dim">The screens. <b>Control</b> changes what a display does right now (screen, dashboard, page, look, screensaver, camera); <b>Settings</b> is what it does by default.</p>
 <table id="displays" class="cards"><thead><tr><th data-sort="name">Display</th><th data-sort="state">State</th><th data-sort="showing">Showing</th><th data-sort="health">Health</th><th><span class="sr">Actions</span></th></tr></thead>
 <tbody>{% for d in displays %}{% set h = d.health or {} %}<tr data-id="{{ d.id|ident }}" data-name="{{ d.name }}" data-state="{{ 'disabled' if not d.enabled else ('connected' if d.connected else 'offline') }}" data-showing="{{ ((d.effective.dashboard if d.effective and d.effective.dashboard else d.page) or '') }}" data-health="{{ h.cpu_pct if h.cpu_pct is defined else '' }}">
 <td data-label="Display" class="who-cell"><strong class="dname">{{ d.name }}</strong>{% if not d.paired %} <span class="dim">(configuration only)</span>{% endif %}
@@ -39,8 +40,9 @@
 {%- else %}<span class="dim">-</span>{% endif %}</td>
 <td data-label="" class="acts-cell">{% if d.paired %}
 <div class="row-acts">
-<button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>
 <a class="button" href="view?display={{ d.id|urlencode }}" target="_blank" rel="noopener" title="open what this display shows right now in a new tab, live">Open</a>
+<button type="button" class="ctl" data-control="{{ d.id }}" aria-haspopup="dialog" title="change what it does right now: screen, dashboard, page, theme, camera, identify">Control</button>
+<button type="button" class="act cfg" data-act="assign"{% if readonly or d.config_locked %} disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}"{% else %} title="dashboard, pages, theme, console font, schedules"{% endif %}>Settings</button>
 <details class="menu"><summary>More</summary><div class="menu-list">
 <button type="button" class="act" data-act="identify" title="show the display's name on its screen for a few seconds">Identify</button>
 {% if d.radar_views %}<button type="button" class="act" data-act="reset-radar" title="forget the remembered radar zoom, pan and sweep of this display: radar pages show their own view again">Reset radar view</button>
@@ -62,10 +64,10 @@
 <nav class="subtabs" id="assign-menu" role="tablist" aria-orientation="vertical" aria-label="Display settings sections">
 <a href="#content" role="tab" id="asec-tab-content" aria-controls="asec-content" data-sec="content">Content</a>
 <a href="#screen" role="tab" id="asec-tab-screen" aria-controls="asec-screen" data-sec="screen">Screen</a>
-<a href="#alerts" role="tab" id="asec-tab-alerts" aria-controls="asec-alerts" data-sec="alerts">Alerts and messages</a>
+<a href="#header" role="tab" id="asec-tab-header" aria-controls="asec-header" data-sec="header">Header</a>
+<a href="#screensaver" role="tab" id="asec-tab-screensaver" aria-controls="asec-screensaver" data-sec="screensaver">Screensaver</a>
+<a href="#messages" role="tab" id="asec-tab-messages" aria-controls="asec-messages" data-sec="messages">Messages and bell</a>
 <a href="#keyboard" role="tab" id="asec-tab-keyboard" aria-controls="asec-keyboard" data-sec="keyboard">Keyboard</a>
-<a href="#health" role="tab" id="asec-tab-health" aria-controls="asec-health" data-sec="health">Health</a>
-<a href="#now" role="tab" id="asec-tab-now" aria-controls="asec-now" data-sec="now">Right now</a>
 </nav>
 <div class="dlg-panels">
 <div id="asec-content" data-dsec="content" role="tabpanel" aria-labelledby="asec-tab-content" tabindex="-1">
@@ -100,9 +102,6 @@
 </div>
 <span class="field-help">Changes the colours that are sent, not the panel's backlight: an LCD still leaks light.<span id="assign-look-info"></span></span>
 </fieldset>
-<fieldset id="assign-hdr"><legend>Header clock</legend>
-<p class="field-help">Empty = the dashboard's setting, then Settings &gt; Display defaults.</p>
-<div class="grid2"><label>Clock <select id="assign-hdr-clock" aria-label="header clock"><option value="">(inherit)</option><option value="left">left</option><option value="center">center</option><option value="right">right</option><option value="off">off</option></select></label><label>Date <select id="assign-hdr-date" aria-label="header date"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Seconds <select id="assign-hdr-seconds" aria-label="header seconds"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Activity spinner <select id="assign-hdr-spinner" aria-label="header spinner"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label></div></fieldset>
 <fieldset id="assign-gfx"><legend>Graphics (an option: text is the default)</legend>
 <div class="grid2">
 <label>Mode <select id="assign-mode" aria-label="display mode"><option value="text">text</option><option value="graphics">graphics (pages with a graphics option)</option></select></label>
@@ -113,6 +112,17 @@
 </div>
 <span class="field-help" id="assign-gfx-info"></span>
 </fieldset>
+<fieldset id="assign-burn"><legend>Burn-in</legend>
+<label class="inline"><input type="checkbox" id="assign-jitter"> move the text picture one cell every hour</label>
+<span class="field-help">Off by default. For an always-on LCD: static borders do not sit on the same pixels all day. The last column and row are hidden for that hour; graphics pictures and pages with pixel boxes do not move.</span>
+</fieldset>
+</div>
+<div id="asec-header" data-dsec="header" role="tabpanel" aria-labelledby="asec-tab-header" tabindex="-1" hidden>
+<fieldset id="assign-hdr"><legend>Header clock</legend>
+<p class="field-help">Empty = the dashboard's setting, then <a href="settings#display-defaults">Settings &gt; Display defaults</a>.</p>
+<div class="grid2"><label>Clock <select id="assign-hdr-clock" aria-label="header clock"><option value="">(inherit)</option><option value="left">left</option><option value="center">center</option><option value="right">right</option><option value="off">off</option></select></label><label>Date <select id="assign-hdr-date" aria-label="header date"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Seconds <select id="assign-hdr-seconds" aria-label="header seconds"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Activity spinner <select id="assign-hdr-spinner" aria-label="header spinner"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label></div></fieldset>
+</div>
+<div id="asec-screensaver" data-dsec="screensaver" role="tabpanel" aria-labelledby="asec-tab-screensaver" tabindex="-1" hidden>
 <fieldset id="assign-ss"><legend>Screensaver (an option: off by default)</legend>
 <div class="grid2">
 <label>Style <select id="assign-ss-style" aria-label="screensaver style"><option value="off">off</option><option value="rain">digital rain</option><option value="starfield">starfield</option><option value="wireframe">wireframe solids</option><option value="flyby">flying hardware</option><option value="bounce">bouncing logo</option><option value="life">game of life</option><option value="pipes">pipes</option><option value="fire">fire (heavy)</option><option value="plasma">plasma (heavy)</option><option value="maze">maze</option><option value="aquarium">aquarium</option><option value="clock">big clock</option><option value="fireworks">fireworks</option><option value="snow">snow</option><option value="boids">boids (flock)</option><option value="random">random</option></select></label>
@@ -163,12 +173,8 @@
 <pre id="assign-ss-pic" class="mirror ss-pic" aria-label="screensaver preview" hidden></pre>
 <span class="field-help" id="assign-ss-info">0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.</span>
 </fieldset>
-<fieldset id="assign-burn"><legend>Burn-in</legend>
-<label class="inline"><input type="checkbox" id="assign-jitter"> move the text picture one cell every hour</label>
-<span class="field-help">Off by default. For an always-on LCD: static borders do not sit on the same pixels all day. The last column and row are hidden for that hour; graphics pictures and pages with pixel boxes do not move.</span>
-</fieldset>
 </div>
-<div id="asec-alerts" data-dsec="alerts" role="tabpanel" aria-labelledby="asec-tab-alerts" tabindex="-1" hidden>
+<div id="asec-messages" data-dsec="messages" role="tabpanel" aria-labelledby="asec-tab-messages" tabindex="-1" hidden>
 <fieldset><legend>Messages and bell</legend>
 <div class="grid2">
 <label>Messages <select id="assign-messages" aria-label="message board on this display"><option value="banner">banner and box</option><option value="widget-only">box only</option><option value="off">off</option></select></label>
@@ -181,7 +187,7 @@
 <label>During quiet hours <select id="assign-bq-mode" aria-label="bell during quiet hours"><option value="off">no bell</option><option value="once">once only (no repeat)</option></select></label>
 </div>
 <span class="field-help" id="assign-bq-info"></span>
-<button type="button" id="assign-bq-drop" class="btn" hidden>Drop override</button>
+<p class="field-help">Never flashing and the whole-screen signal for one display are under <a href="alerts#overrides">Alerts &gt; Overrides</a>.</p>
 </fieldset>
 </div>
 <div id="asec-keyboard" data-dsec="keyboard" role="tabpanel" aria-labelledby="asec-tab-keyboard" tabindex="-1" hidden>
@@ -204,26 +210,6 @@
 <h3>Custom keys</h3>
 <p class="field-help">Bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or identify. They override the dashboard's keys per key; built-in keys cannot be bound.</p>
 <div id="kb-keys" class="keytable"></div>
-</fieldset>
-</div>
-<div id="asec-health" data-dsec="health" role="tabpanel" aria-labelledby="asec-tab-health" tabindex="-1" hidden>
-<fieldset class="stack"><legend>Health the device reports</legend>
-<p class="field-help">As of its last status frame (every 30 seconds while connected). Read-only; the thresholds are options of the <code>displays</code> source.</p>
-<dl id="health-list" class="kv"></dl>
-</fieldset>
-</div>
-<div id="asec-now" data-dsec="now" role="tabpanel" aria-labelledby="asec-tab-now" tabindex="-1" hidden>
-<fieldset class="stack now-box"><legend>Right now</legend>
-<p class="field-help">Takes effect at once and does not change the settings in the other sections. Choose "as assigned" to go back to them.</p>
-<div class="grid2">
-<div class="now-row"><label>Dashboard <select id="now-dashboard" aria-label="dashboard now"></select></label><button type="button" id="now-dashboard-set">Show it</button></div>
-<div class="now-row"><label>Theme <select id="now-theme" aria-label="theme now"></select></label><button type="button" id="now-theme-set">Use it</button></div>
-</div>
-<div class="now-row"><label>Mode <select id="now-mode" aria-label="mode now"><option value="">(as assigned)</option><option value="text">text</option><option value="graphics">graphics</option></select></label><button type="button" id="now-mode-set">Use it</button></div>
-<div class="grid2">
-<div class="now-row"><label>Night look <select id="now-night" aria-label="night look now"><option value="">(as assigned)</option><option value="off">off</option><option value="red">red</option></select></label><button type="button" id="now-night-set">Use it</button></div>
-<div class="now-row"><label>Brightness (%) <input id="now-bright" type="number" min="10" max="100" step="1" placeholder="(as assigned)" aria-label="brightness now"></label><button type="button" id="now-bright-set">Use it</button></div>
-</div>
 </fieldset>
 </div>
 </div>

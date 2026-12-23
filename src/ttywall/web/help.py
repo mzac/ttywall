@@ -35,6 +35,7 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
     "displays": {
         "about": "The screens that show ttywall, and what each one shows: pages, dashboard, theme, font and schedules.",
         "steps": ["Pair a new display with the code shown on its console (Add display).", "Pick pages or a dashboard for a display.",
+                  "Control changes a display now (screen, page, theme, camera); Settings is what it does by default.",
                   "Walls and schedules are in the side menu; pages and dashboards are made under Pages."],
         "links": [("Pages", "displays#pages"), ("Schedules", "schedules"), ("Messages", "messages")], "doc": "display-device.md"},
     "pages": {

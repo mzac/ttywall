@@ -372,7 +372,7 @@ Requirements on the device: `/dev/fb0` writable by the service user (group `vide
 16, 24 or 32 bits per pixel true-colour framebuffer, and `graphics = auto` in `client.conf` (the default). On a Raspberry
 Pi with KMS the framebuffer is the console's. `journalctl -u ttywall-display` and the Displays page say why a device did
 not offer graphics (`gfx_error`). The mode is set in Displays > Settings (with `fps` and the bandwidth cap), by the MQTT
-select "Display mode", or for now only in Displays > Settings > "Right now" (the override goes back to the setting).
+select "Display mode", or for now only in Displays > Control > Mode ("as assigned" goes back to the setting).
 
 The console is only in graphics while a graphics page is shown, or while a [screensaver drawn in pixels](screensavers.md#drawn-in-pixels) runs: the client animates that one itself, and the same rules apply (text mode and a black framebuffer when it ends, on another VT, on screen off, disconnect and exit). On a page change the server first sends the next text
 page (the console keeps it invisibly), then `G off`: no black frame, no stale text. If the connection drops, the client
@@ -670,7 +670,7 @@ For a bedroom, an observatory or anywhere a bright screen hurts night vision, ea
 
 ![The energy page in the red night look, synthetic data](images/night-red.png)
 
-Where to set them: Displays > Settings > Screen (the setting) or > Right now (at once); a schedule
+Where to set them: Displays > Settings > Screen (the setting) or Displays > Control (at once); a schedule
 (`set: {night: red, brightness: 40}`, back to the setting at the window's end); the Home Assistant entities "Night look"
 (select) and "Brightness" (number); the API commands `{"command": "night", "night": "red"}` and
 `{"command": "brightness", "brightness": 40}` (`null` drops the command); and `N` (Shift+n) on the display's keyboard in
@@ -715,7 +715,11 @@ monitor: `vcgencmd display_power` does not work with KMS, and HDMI-CEC does not 
 
 ## Display settings sections
 
-Displays > Settings has a menu on the left (tabs on a phone) with the sections Content, Screen, Alerts and messages, Keyboard and Right now. One Save covers all sections except Right now (those act at once). A dot in the menu marks unsaved changes, a red mark an error. The last section is remembered, and `/displays#display=<id>&section=keyboard` opens a display straight at a section (`content`, `screen`, `alerts`, `keyboard`, `now`).
+Displays > Settings has a menu on the left (tabs on a phone) with the sections Content, Screen, Header, Screensaver, Messages and bell and Keyboard. Everything there is saved, with one Save for all sections. A dot in the menu marks unsaved changes, a red mark an error. The last section is remembered, and `/displays#display=<id>&section=keyboard` opens a display straight at a section (`content`, `screen`, `header`, `screensaver`, `messages`, `keyboard`).
+
+### Control: what a display does now
+
+Displays > Control (also on the Overview, for administrators) changes one display at once: screen on or off, identify, dashboard, page, previous and next page, rotation, theme, mode, night look, brightness, screensaver, a camera on a graphics display, and dropping a quiet-hours override. Nothing there is saved as a setting and there is no Save button; each step says whether it worked. The dialog shows the state as it is and follows changes from the keyboard, MQTT and schedules. "As assigned" takes a command back. While a display is offline, dashboard, theme, mode, night look, brightness and screensaver can still be set and apply when it connects; the other controls are off and say why. It also shows the health the device reports. The buttons use `POST /api/v1/displays/{id}/command`, so they work when the configuration is read-only too.
 
 ## Page preview as a graphics display shows it
 
@@ -753,9 +757,9 @@ most mini PCs; a Raspberry Pi without a speaker is silent. The bell never rings 
 problems that were already open when the display connected. The client must be new enough to list `bell` in its hello (the
 Displays page shows "update available" when it is not).
 
-Pattern (#543, Displays > Settings > Alerts "BELs per ring", "Repeat every", "At most", or `displays.<id>.bell_pattern: {count: 3, every: 60, max: 10}`, also `PUT /displays/{id}/assignment`): BELs per ring (1-5, default 3, also used for messages and timers), seconds between repeats in mode `repeat` (10-3600, default 60) and rings per episode (1-50, default 10); empty fields or missing parts keep the defaults.
+Pattern (#543, Displays > Settings > Messages and bell, "BELs per ring", "Repeat every", "At most", or `displays.<id>.bell_pattern: {count: 3, every: 60, max: 10}`, also `PUT /displays/{id}/assignment`): BELs per ring (1-5, default 3, also used for messages and timers), seconds between repeats in mode `repeat` (10-3600, default 60) and rings per episode (1-50, default 10); empty fields or missing parts keep the defaults.
 
-Quiet hours (Displays > Settings > "Quiet hours", `displays.<id>.bell_quiet: {from: "22:00", to: "07:00", mode: off|once}`, in
+Quiet hours (Displays > Settings > Messages and bell, "Quiet hours", `displays.<id>.bell_quiet: {from: "22:00", to: "07:00", mode: off|once}`, in
 the server's time zone): inside the window the bell is off, or with `mode: once` it rings once and does not repeat. A
 message posted with "Bell: ring once" and a timer with "Ring the bell when finished" also ring the console of displays whose
 bell is not `off` (never in the quiet window with `mode: off`, never while muted). Home Assistant `timer.*` rows shown through

@@ -760,7 +760,7 @@ the top dialog is live when stacked); Tab/Shift+Tab stay inside; Esc closes the 
 control and returns to the opener; a click on the backdrop closes like Esc (asking first when changed); the page does not scroll behind it; the
 Save/Cancel row of a long form stays visible at the bottom of the dialog; an error shown in a dialog is scrolled into view. At 640 px and below a
 dialog is a full-screen sheet (a confirm is a bottom sheet). Text is set with `textContent` only. Pages using it: Sources (add/edit, Test, clear
-secret, delete), Displays (assign + "right now", rename prompt, revoke/delete), Alerts rules (a list on the page; add/edit in a dialog,
+secret, delete), Displays (Settings dialog = saved assignment; Control dialog = commands at once, `static/control.js`, which polls `GET /api/v1/displays/{id}` every 2 s and reads its `control` object: `commanded`, `pages`, `dashboards`, `themes`, `screensavers`, `cameras` (names), `camera` (the one a command shows); rename prompt, revoke/delete), Alerts rules (a list on the page; add/edit in a dialog,
 every save or delete stores the whole list with `PUT`/`DELETE /api/v1/settings/rules`), Alerts overrides per source/display (lists with add/edit dialogs that save at once with `PUT /api/v1/settings/problems`, built from the stored document), Displays (dashboards, pages), Themes, Schedules, Users (add), every
 delete/restore/import confirmation (Settings > MQTT, Backup, Import; History revert). A locked form (file-managed or read-only) keeps its Cancel
 button. Still inline: the page-level Alerts form (flash behaviour and acknowledge/mute only, one shared Save), the General/MQTT/backup

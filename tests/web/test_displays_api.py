@@ -423,3 +423,19 @@ async def test_displays_page_net_line_without_a_link(denv):
     page = await (await denv.client.get("/displays")).text()
     line = page.split('class="sub net"', 1)[1].split(">", 1)[1].split("\n", 1)[0]
     assert line.startswith('<span class="nw">gateway ok</span> &middot; <span class="nw warn-text">dns FAILED')
+
+
+async def test_one_display_says_what_control_needs(denv):
+    """#759: ``control`` of one display: values set by command, what can be chosen; the list does not carry it."""
+    r = await denv.client.post("/api/v1/displays", json={"name": "ctl"}, headers=denv.hdr())
+    did = (await r.json())["display"]["id"]
+    doc = await (await denv.client.get(f"/api/v1/displays/{did}")).json()
+    ctl = doc["control"]
+    assert ctl["commanded"] == {} and ctl["camera"] is None and ctl["cameras"] == []
+    assert "off" in ctl["screensavers"] and "amber" in ctl["themes"] and isinstance(ctl["pages"], list)
+    r = await denv.client.post(f"/api/v1/displays/{did}/command", json={"command": "theme", "theme": "amber"}, headers=denv.hdr())
+    assert r.status == 200
+    ctl = (await (await denv.client.get(f"/api/v1/displays/{did}")).json())["control"]
+    assert ctl["commanded"] == {"theme": "amber"}
+    listed = (await (await denv.client.get("/api/v1/displays")).json())["displays"]
+    assert all("control" not in d for d in listed)

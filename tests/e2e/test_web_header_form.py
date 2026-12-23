@@ -75,7 +75,7 @@ def test_header_form(server, size):
                     row.locator("details.menu summary").click()
                 row.locator("button[data-act=assign]").click()
                 pg.wait_for_selector("#assign-box:not([hidden])")
-                pg.click("#asec-tab-screen")
+                pg.click("#asec-tab-header")
                 pg.select_option("#assign-hdr-clock", "off")
                 pg.select_option("#assign-hdr-seconds", "off")
                 shot(pg, f"header-display-{tag}")
@@ -91,7 +91,7 @@ def test_header_form(server, size):
                 if size["width"] < 600 and row.locator("details.menu").count():
                     row.locator("details.menu summary").click()
                 row.locator("button[data-act=assign]").click()
-                pg.click("#asec-tab-screen")
+                pg.click("#asec-tab-header")
                 for _ in range(50):
                     if pg.input_value("#assign-hdr-clock") == "off":
                         break

@@ -39,6 +39,7 @@ def state_doc(ctx) -> dict:
     for d in doc["displays"]:  # what the Overview rows show
         row = paired.get(d["id"])
         dash = effective_dashboard(cfg, ctx.store.display_state(d["id"]), d["id"])
+        d["paired"] = row is not None
         d["name"] = row.public()["name"] if row is not None else d["id"]
         d["enabled"] = bool(row.public()["enabled"]) if row is not None else True
         d["dashboard"] = dash.id if dash else None

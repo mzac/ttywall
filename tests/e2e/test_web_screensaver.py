@@ -27,7 +27,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.fill("#new-name", name); pg.click("#create-key")
             pg.wait_for_selector("#new-key:has-text('ttw_')")
             _open_settings(pg, base, name, phone)
-            pg.click("#asec-tab-screen")
+            pg.click("#asec-tab-screensaver")
             assert pg.input_value("#assign-ss-style") == "off"  # off by default
             pg.select_option("#assign-ss-style", "starfield")
             assert "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")  # #793
@@ -60,7 +60,7 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
                     pg.click("#assign-form button[type=submit]")
             assert resp.value.status == 200
             _open_settings(pg, base, name, phone)
-            pg.click("#asec-tab-screen")
+            pg.click("#asec-tab-screensaver")
             assert pg.input_value("#assign-ss-style") == "pipes" and pg.input_value("#assign-ss-after") == "3"
             assert pg.input_value("#assign-ss-speed") == "slow" and "always drawn as text" in pg.inner_text("#assign-ss-pixels")
             assert pg.input_value("#assign-ss-resume") == "20" and not pg.is_checked("#assign-ss-int-key")

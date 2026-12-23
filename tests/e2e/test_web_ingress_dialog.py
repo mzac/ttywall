@@ -44,12 +44,12 @@ def test_dialog_under_an_ingress_path_prefix(server, size):  # noqa: F811
             # section menu, arrow keys
             pg.click("#asec-tab-keyboard")
             assert pg.is_visible("#asec-keyboard") and "section=keyboard" in pg.url
-            pg.click("#asec-tab-alerts")
+            pg.click("#asec-tab-messages")
             # the remembered section (localStorage) comes back after closing and opening
             pg.click("#assign-cancel")
             pg.wait_for_selector("#assign-box", state="hidden")
             _open_settings(pg, pbase, name, phone)
-            assert pg.is_visible("#asec-alerts")
+            assert pg.is_visible("#asec-messages")
             pg.click("#assign-cancel")
             pg.wait_for_selector("#assign-box", state="hidden")
             # deep link, fresh and on the page
