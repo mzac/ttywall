@@ -145,9 +145,9 @@ first. The server closes sessions whose write buffer exceeds 256 kB.
 | `client` | 1, 2 | Client name and version. |
 | `cols`, `rows` | 1, 2 | tty size. |
 | `term` | 1, 2 | `linux` or an xterm name; selects the terminal profile. |
-| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key), `gfx` (v2: draw pictures into the framebuffer, section 5), `bell` (v2: ring the console bell, 2.5), `vtlock` (v2: lock or unlock console switching, 2.5), `update` (v2: this device allows client updates, 2.5). The server sends `C {"bell"}` only to a client that lists `bell`. A `--view` client in a terminal window sends none. |
+| `caps` | 1, 2 | What the client can do: `blank` (screen power), `font` (v2: change the console font), `rekey` (v2: store a replacement key), `gfx` (v2: draw pictures into the framebuffer, section 5), `bell` (v2: ring the console bell, 2.5), `vtlock` (v2: lock or unlock console switching, 2.5), `update` (v2: this device allows client updates, 2.5), `rotate` (v2: the console can be turned from the server, 2.5). The server sends `C {"bell"}` only to a client that lists `bell`. A `--view` client in a terminal window sends none. |
 | `gfx` | 2 | Present with the `gfx` capability: the framebuffer, see section 5.1. A server that finds it unusable drops the capability and shows text. |
-| `rotate` | 2 | 1, 2 or 3: the console is turned by that many quarter turns clockwise (fbcon `rotate`); `cols`/`rows` are those of the turned console. Absent: not turned. Also `gfx.rotate`: the server draws the upright picture at the turned size and rotates it clockwise by this much before encoding; `w`/`h` stay the framebuffer's. No pixel boxes (`layer`) when it is set. |
+| `rotate` | 2 | 1, 2 or 3: the console is turned by that many quarter turns clockwise (fbcon `rotate`); `cols`/`rows` are those of the turned console. Absent: not turned. Also `gfx.rotate`: the server draws the upright picture at the turned size and rotates it clockwise by this much before encoding; `w`/`h` stay the framebuffer's. Pixel boxes (5.5) work on a turned console too. |
 | `gfx_error` | 2 | Without the capability: why this client has none (no `/dev/fb0`, unsupported depth, `graphics = off`); a short printable text for the Displays page. |
 | `font`, `fonts` | 2 | Console font in use and fonts available (file names without path or extension). Absent without the `font` capability. |
 | `glyphs` | 2 | `blocks` when the loaded console font has the block elements (`▀ ▄ ▌ ▐ ▓ ▁`-`▇`; the client patches the device's own font to add them), `basic` otherwise. The server then draws with the `linux-blocks` or the stock-font `linux` glyph set. Also in `S` (the font can change). Absent without the `font` capability. |
@@ -175,6 +175,7 @@ The set is closed. A client ignores (and logs) a `C` frame with a key it does no
 | `{"keys": {"send": [...]}}` | 2 | Section 4: the key names to send from now on; an empty list switches keys off. |
 | `{"vt_lock": true}` | 2 | #272: refuse (`true`) or allow (`false`) switching away from the console (section 4.4), applied at once. Sent at attach and on every change of the display's effective setting, only to a client listing `vtlock` in `caps` (an older client would only log the unknown key). A `lock_vt` in `client.conf` wins; the client then reports `vt_lock_local: true` in `S`. `S` carries `vt_lock` (bool): what is in force. |
 | `{"update": {"version": "1.2.0", "sha256": "<64 hex>"}}` | 2 | #279: a hint that the server has another client, sent when an administrator asks (also to a client without `update` in `caps`, which answers or ignores it). The client acts only if its own `client.conf` has `update = yes` and the installer's helper is there: it downloads `/client/ttywall-tty` and leaves a request for the root helper, which verifies and installs on its own (docs/display-device.md). No path, address or command is sent. Answered in `S` (`update`). |
+| `{"rotate": 0}` | 2 | #543: turn the console by 0, 1, 2 or 3 quarter turns clockwise, sent only to a client with `rotate` in `caps` (run by its unit, whose root step `--apply-rotate` ran and can turn this console). The client stores the value in its state directory and restarts; the root step applies it. Any other value is ignored. It reconnects with the new `cols`/`rows` and `rotate`. |
 | `{"saver": {...}}` / `{"saver": null}` | 2 | Starts, updates or ends a screensaver the client draws itself (2.5a). Only sent to a client listing `saver`. |
 | `{"bell": {"count": 3}}` | 2 | Rings the console bell: writes BEL (`0x07`) to the tty `count` times (an integer 1 to 5, default 1, 0.3 s apart; the Linux console turns BEL into a beep). The client rings at most once per 2 s whatever it is sent and ignores `{"bell": true}`. The server decides when (see below); the client has no timers of its own and nothing to stop: an acknowledge or a mute just stops the server sending. |
 
@@ -576,8 +577,10 @@ smaller than the font, and `EINVAL` outside `KD_TEXT`, so the client keeps the s
 picture is shown) and
 `"layer": 1`, and `S` carries `cell` too (it changes with the console font; `S` without `cell` means "no layer now").
 The client offers them only when it offers a true-colour encoding, `cols * cw <= fb.w`, `rows * ch <= fb.h` (fbcon
-puts cell (0,0) at pixel (0,0); what is left to the right and below is a margin) and `/sys/class/graphics/fbcon/rotate`
-is `0` or missing. The server validates `cell` (4 to 64) and keeps `layer` only with a true-colour encoding.
+puts cell (0,0) at pixel (0,0) of the turned picture; what is left to the right and below is a margin). On a console
+turned by 90 or 270 degrees the grid is compared with the framebuffer's height and width swapped. `cell` is always the
+font's own (upright) cell; `boxes` and `P` rectangles are always in framebuffer coordinates, so the server turns the
+boxes (and the picture) it laid out upright. The server validates `cell` (4 to 64) and keeps `layer` only with a true-colour encoding.
 
 **`G` for a layer:**
 

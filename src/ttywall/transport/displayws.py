@@ -595,7 +595,7 @@ def _clean_gfx(g: Any) -> dict[str, Any] | None:
     if rot:
         out["rotate"] = rot
     cell = _clean_cell(g.get("cell"))
-    if not rot and names and cell is not None and g.get("layer") is not None and bool(g.get("layer")):   # pixel boxes (#149)
+    if names and cell is not None and g.get("layer") is not None and bool(g.get("layer")):   # pixel boxes (#149)
         out["layer"], out["cell"] = True, cell
     return out
 

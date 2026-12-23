@@ -43,6 +43,8 @@ DEBOUNCE = 0.5
 POLL = 1.0
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
 MUTE_MIN, MUTE_MAX = 5, 480
+ROTATIONS = ["0", "90", "180", "270"]  # degrees clockwise; the index is the wire value
+ROTATION_UNSUPPORTED = "not supported by this device"
 OFFLINE_TIMEOUT = 3.0  # seconds allowed for the shutdown 'offline' publishes
 
 Message = tuple[str, str, bool]  # topic, payload, retain (QoS decided by caller)
@@ -389,6 +391,9 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
                 command_topic=n.d_entity_set(d, "next_dashboard"), payload_press="PRESS", icon="mdi:view-dashboard")
             add("button", dev, dev_block, "prev_dashboard", "Previous dashboard", both,
                 command_topic=n.d_entity_set(d, "prev_dashboard"), payload_press="PRESS", icon="mdi:view-dashboard")
+        add("select", dev, dev_block, "console_rotate", "Screen rotation", both,
+            command_topic=n.d_entity_set(d, "console_rotate"), state_topic=n.d_entity_state(d, "console_rotate"),
+            options=[*ROTATIONS, ROTATION_UNSUPPORTED], icon="mdi:screen-rotation", entity_category="config")
         add("switch", dev, dev_block, "rotate", "Rotate pages", both,
             command_topic=n.d_entity_set(d, "rotate"), state_topic=n.d_entity_state(d, "rotate"),
             payload_on="ON", payload_off="OFF", icon="mdi:rotate-right")
@@ -699,6 +704,8 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         out.append((n.d_entity_state(d, "screen"), _onoff(_status_screen(v, store, d)), True))
         out.append((n.d_entity_state(d, "page"), page, True))
         out.append((n.d_entity_state(d, "rotate"), _onoff(bool(getattr(v, "rotating", False))), True))
+        turned = registry.console_rotation_of(d) if registry is not None and hasattr(registry, "console_rotation_of") else None
+        out.append((n.d_entity_state(d, "console_rotate"), ROTATION_UNSUPPORTED if turned is None else ROTATIONS[turned], True))
         dash = effective_dashboard(config, ds, d)
         if dash is not None:
             out.append((n.d_entity_state(d, "dashboard"), dash.id, True))
@@ -784,7 +791,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         entity = parts[2]
         valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "night", "brightness", "bell", "screensaver", "ss_after", "ss_resume_after", "ss_blocked_acked", "lock_vt", "motion", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
-                 "reset_radar_view", "update_client"}
+                 "reset_radar_view", "update_client", "console_rotate"}
     elif len(parts) == 3 and parts[0] == "wall":
         wall = config.walls.get(parts[1])
         if wall is None or not wall.enabled or parts[2] not in ("screen", "page", "next_page", "prev_page", "rotate", "identify"):
@@ -826,6 +833,8 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         return Command(entity, display, p) if p in config.dashboards else None
     if entity == "theme":
         return Command(entity, display, p) if p in config.theme_names() else None
+    if entity == "console_rotate":
+        return Command(entity, display, ROTATIONS.index(p)) if p in ROTATIONS else None
     if entity == "night":
         return Command(entity, display, p) if p in ("off", "red") else None
     if entity == "brightness":
@@ -1136,6 +1145,8 @@ class MqttBridge:
             c.reset_radar_view(d)  # type: ignore[arg-type]
         elif cmd.name == "update_client":
             c.update_client(d)  # type: ignore[arg-type,attr-defined]
+        elif cmd.name == "console_rotate":
+            c.console_rotate(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "dashboard":
             c.set_dashboard(d, v)  # type: ignore[arg-type]
         elif cmd.name == "theme":

@@ -35,6 +35,7 @@ import re
 import signal
 import socket
 import ssl
+import stat
 import struct
 import sys
 import termios
@@ -2040,6 +2041,9 @@ FONT_MAX_W, FONT_MAX_H = 64, 128            # capacity passed to KD_FONT_OP_GET 
 FONT_OP = struct.Struct("IIIIIP")           # struct console_font_op: op, flags, width, height, charcount, data
 FBCON_ROTATE = "/sys/class/graphics/fbcon/rotate"
 FBCON_ROTATE_ALL = "/sys/class/graphics/fbcon/rotate_all"
+ROTATE_STATE = "rotate"         # in the state directory: the rotation the server asked for, one digit 0-3
+ROTATE_READY = "rotate-ready"   # in $RUNTIME_DIRECTORY: the unit's root step ran and can turn this console
+ROTATE_MIN_UPTIME = 15.0        # seconds: a turn restarts the client; never so often that systemd gives up
 
 
 def parse_rotate(v: str) -> int:
@@ -2061,18 +2065,71 @@ def console_rotation(path: str = FBCON_ROTATE) -> int:
     return n if 0 <= n <= 3 else 0
 
 
-def apply_rotate(s: "Settings", path: str = FBCON_ROTATE_ALL) -> int:
-    """``--apply-rotate``: write ``rotate`` of client.conf to fbcon's ``rotate_all``. Meant for the unit's
-    ExecStartPre as root (the service user cannot write sysfs); nothing is written when ``rotate`` is not set. Never
-    fatal: a console without fbcon rotation just stays as it is."""
-    if s.rotate is None:
-        return EXIT_OK
+def read_rotate_state(state_dir: str) -> "int | None":
+    """The rotation the server last asked for, None when there is none. Root reads this from a directory the service
+    user owns: no link is followed, only a regular file, and nothing but one of the four values counts."""
     try:
-        with open(path, "w", encoding="ascii") as fh:
-            fh.write(str(s.rotate))
-    except OSError as e:
-        sys.stderr.write(f"ttywall-tty: cannot set the console rotation ({path}): {e.strerror or e}\n")
+        fd = os.open(os.path.join(state_dir, ROTATE_STATE), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return {b"0": 0, b"1": 1, b"2": 2, b"3": 3}.get(os.read(fd, 8).strip())
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def write_rotate_state(state_dir: str, n: int) -> None:
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    path = os.path.join(state_dir, ROTATE_STATE)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as fh:
+        fh.write(str(n))
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def rotate_ready_path() -> str:
+    d = os.environ.get("RUNTIME_DIRECTORY", "").split(":")[0]
+    return os.path.join(d, ROTATE_READY) if d else ""
+
+
+def apply_rotate(s: "Settings", path: str = FBCON_ROTATE_ALL) -> int:
+    """``--apply-rotate``: write the rotation to fbcon's ``rotate_all``: what the server asked for last (the state
+    directory), else ``rotate`` of client.conf; nothing is written when neither is set. Meant for the unit's
+    ExecStartPre as root (the service user cannot write sysfs). Leaves ``rotate-ready`` in the unit's runtime
+    directory when the console can be turned: only then does the client take a rotation from the server. Never fatal:
+    a console without fbcon rotation just stays as it is."""
+    asked = read_rotate_state(s.state_dir)
+    rot = s.rotate if asked is None else asked
+    ok = os.path.exists(path)
+    if rot is not None:
+        try:
+            with open(path, "w", encoding="ascii") as fh:
+                fh.write(str(rot))
+            ok = True
+        except OSError as e:
+            ok = False
+            sys.stderr.write(f"ttywall-tty: cannot set the console rotation ({path}): {e.strerror or e}\n")
+    marker = rotate_ready_path()
+    if marker:
+        try:  # the runtime directory belongs to the service user: never write through anything it left there
+            try:
+                os.unlink(marker)
+            except FileNotFoundError:
+                pass
+            if ok:
+                os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644))
+        except OSError as e:
+            sys.stderr.write(f"ttywall-tty: cannot write {marker}: {e.strerror or e}\n")
     return EXIT_OK
+
+
 MAX_LAYER_BOXES = 16
 
 
@@ -2455,19 +2512,15 @@ class Graphics:
         return self._cell
 
     def layer_cell(self, cols: int, rows: int) -> "tuple[int, int] | None":
-        """The cell size when pixel boxes are possible now: a true-colour encoding, the text grid fits the
-        framebuffer (fbcon puts cell (0,0) at pixel (0,0)) and the console is not rotated."""
+        """The cell size when pixel boxes are possible now: a true-colour encoding and the text grid fits the
+        framebuffer as the console lies on it (fbcon puts cell (0,0) at pixel (0,0) of the turned picture; on a
+        console turned by 90 or 270 degrees the width and height are swapped)."""
         if sys.byteorder != "little" or not any(fmt == self.fb.fmt() for _e, fmt, _b in TRUE_ENC.values()):
             return None
         c = self.cell_size()
-        if c is None or cols * c[0] > self.fb.w or rows * c[1] > self.fb.h or cols < 1 or rows < 1:
+        w, h = (self.fb.h, self.fb.w) if console_rotation(self.rotate_path) in (1, 3) else (self.fb.w, self.fb.h)
+        if c is None or cols * c[0] > w or rows * c[1] > h or cols < 1 or rows < 1:
             return None
-        try:
-            with open(self.rotate_path, encoding="ascii") as fh:
-                if fh.read().strip() not in ("0", ""):
-                    return None
-        except OSError:
-            pass            # no such file: not rotated
         return c
 
     def reblit(self, screen_on: bool = True) -> None:
@@ -4453,6 +4506,7 @@ class Client:
         self._saver_error = ""  # why the last one could not be drawn: the server then draws it as text
         self._update: dict[str, Any] = {}  # this process's own view of a client update (#279)
         self._update_task: asyncio.Task[None] | None = None
+        self._rotate_task: asyncio.Task[None] | None = None
 
     # -- trust
     def trust(self) -> Trust:
@@ -4482,6 +4536,8 @@ class Client:
             h["caps"] = ["blank", "font", "rekey", "bell", "vtlock"]
             if self.updates_allowed:
                 h["caps"].append("update")
+            if self.rotate_supported:
+                h["caps"].append("rotate")
             if self.keys_capable:
                 h["caps"].append("keys")
             fonts = list_fonts()
@@ -4635,7 +4691,7 @@ class Client:
             return
         if not isinstance(msg, dict):
             return
-        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell", "vt_lock", "saver", "update"}
+        known = {"screen", "identify", "reconnect", "name", "font", "rekey", "pin", "keys", "bell", "vt_lock", "saver", "update", "rotate"}
         for k in msg:
             if k not in known:
                 sys.stderr.write(f"ignoring unknown control {str(k)[:20]!r}\n")
@@ -4686,6 +4742,33 @@ class Client:
             self.add_pin(msg["pin"])
         if isinstance(msg.get("update"), dict):
             self.start_update(msg["update"])
+        if "rotate" in msg:
+            self.set_rotation(msg["rotate"])
+
+    # -- console rotation: remembered here, applied by the unit's root step at the next start
+    @property
+    def rotate_supported(self) -> bool:
+        marker = rotate_ready_path()
+        return bool(marker and getattr(self.tty, "owned", False) and os.path.exists(marker))
+
+    def set_rotation(self, n: Any) -> None:
+        """``C {"rotate": 0..3}``: store it and end, so that systemd starts the unit again and its root step turns
+        the console. Nothing else than the four values, and nothing without that root step."""
+        if type(n) is not int or n not in (0, 1, 2, 3) or not self.rotate_supported:
+            return
+        try:
+            write_rotate_state(self.s.state_dir, n)
+        except OSError as e:
+            sys.stderr.write(f"cannot store the rotation: {e.strerror or e}\n")
+            return
+        if self._rotate_task is None or self._rotate_task.done():
+            self._rotate_task = asyncio.ensure_future(self._restart_to_rotate())
+
+    async def _restart_to_rotate(self) -> None:
+        await asyncio.sleep(max(0.0, ROTATE_MIN_UPTIME - (self._clock() - self.started)))
+        if read_rotate_state(self.s.state_dir) not in (None, console_rotation()):
+            sys.stderr.write("restarting to turn the console\n")
+            await self.shutdown()
 
     # -- client updates (#279): the server only hints; this decides, fetches and asks the root helper to verify
     @property

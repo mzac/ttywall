@@ -74,10 +74,11 @@ def test_hello_offers_a_layer_only_when_it_can_work(tt, tmp_path):
     assert "layer" not in gfx.hello(20, 6)
     gfx.cell_fn = lambda: (8, 16)
     rot = tmp_path / "rotate"
-    for val, ok in (("0\n", True), ("1\n", False), ("3\n", False)):
+    gfx.rotate_path = str(rot)
+    for val, fits, too_wide in (("0\n", (20, 6), (12, 10)), ("1\n", (12, 10), (20, 6)), ("2\n", (20, 6), (12, 10)),
+                                ("3\n", (12, 10), (20, 6))):   # turned by 90/270: the 160x96 screen holds 96x160
         rot.write_text(val)
-        gfx.rotate_path = str(rot)
-        assert ("layer" in gfx.hello(20, 6)) is ok
+        assert "layer" in gfx.hello(*fits) and "layer" not in gfx.hello(*too_wide), val
 
 
 def test_no_layer_without_a_true_colour_format(tt, tmp_path):

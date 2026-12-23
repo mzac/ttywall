@@ -574,6 +574,8 @@ step_files() {
   [ -n "$(kv_get "$WORK/conf.new" dim_after)" ] || setk dim_after 1800
   [ "$PLAIN" = 0 ] || setk allow_plaintext yes
   [ -z "$ROTATE" ] || setk rotate "$ROTATE"   # the unit writes it to fbcon before the client starts (#147)
+  # --rotate wins over a rotation the web interface asked for before (rm removes a link itself, never its target)
+  [ -z "$ROTATE" ] || [ "$DRY" = 1 ] || rm -f "$STATE/rotate"
   [ "$UPDATES" != 1 ] || setk update yes
   [ "$UPDATES" != 0 ] || setk update no
   [ "$TRUSTSERVER" != 1 ] || setk update_trust_server yes

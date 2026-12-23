@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 
 import markupsafe
@@ -439,3 +440,30 @@ async def test_one_display_says_what_control_needs(denv):
     assert ctl["commanded"] == {"theme": "amber"}
     listed = (await (await denv.client.get("/api/v1/displays")).json())["displays"]
     assert all("control" not in d for d in listed)
+
+
+async def test_console_rotate_command(denv):
+    """#543: only the four values; a client without ``rotate`` is "not supported by this device"."""
+    ws = await _connect(denv, "turns", {"caps": ["blank"]})
+    asked: list = []
+    try:
+        did = next(d["id"] for d in (await (await denv.client.get("/api/v1/displays")).json())["displays"] if d["name"] == "turns")
+
+        def turn(display, turns, *, audit=True):
+            asked.append((display, turns))
+            return "not_supported" if turns == 1 else "requested"
+
+        denv.ctx.controller.console_rotate = turn
+
+        async def command(value):
+            return await denv.client.post(f"/api/v1/displays/{did}/command",
+                                          json={"command": "console_rotate", "console_rotate": value}, headers=denv.hdr())
+
+        for bad in (4, -1, True, "1", None):
+            assert (await command(bad)).status == 400, bad
+        assert asked == []
+        r = await command(1)
+        assert r.status == 409 and (await r.json())["error"]["message"] == "not supported by this device"
+        assert (await command(3)).status == 200 and asked == [(did, 1), (did, 3)]
+    finally:
+        await ws.close()

@@ -854,6 +854,26 @@ class ViewerRegistry:
         v = self._viewers.get(display)
         return (v.status or {}).get("update") if v is not None else None
 
+    def command_console_rotate(self, display: str, turns: int) -> str:
+        """Turn the console of one display (quarter turns clockwise, 0-3). The client remembers it and restarts
+        itself. Returns ``requested``, ``not_supported`` (its client did not offer it: older, or no root step on the
+        device) or ``not_connected``."""
+        v = self._viewers.get(display)
+        if v is None or v.send_control is None:
+            return "not_connected"
+        if "rotate" not in v.caps:
+            return "not_supported"
+        self._safe_control(v, {"rotate": turns})
+        return "requested"
+
+    def console_rotation_of(self, display: str) -> int | None:
+        """The console rotation a connected display reports (0-3); None when it cannot be turned from here."""
+        v = self._viewers.get(display)
+        if v is None or "rotate" not in v.caps:
+            return None
+        r = (v.client_hello or {}).get("rotate")
+        return r if r in (1, 2, 3) else 0
+
     def command_identify(self, display: str) -> bool:
         v = self._viewers.get(display)
         if v is None:
@@ -2416,7 +2436,8 @@ class ViewerRegistry:
         if dash.effective_mode(self.config, self.store.display_state(v.display_id), v.display_id) != "graphics":
             return None
         cw, ch = g["cell"]
-        if v.cols * cw > g["w"] or v.rows * ch > g["h"] or not self._gfx_available():
+        gw, gh = wallgfx.upright(g)     # the text grid lies on the turned console (#543)
+        if v.cols * cw > gw or v.rows * ch > gh or not self._gfx_available():
             return None
         from ttywall.render.gfx.truecolour import truecolour_format
 
@@ -2449,8 +2470,9 @@ class ViewerRegistry:
         ``G`` first and a full text paint after it; the key picture follows at the pump's next tick)."""
         cw, ch = v.gfx["cell"]
         items, boxes = [], []
+        gw, gh = wallgfx.upright(v.gfx)
         for m in grid.pixel_marks:
-            if (m.x + m.w) * cw <= v.gfx["w"] and (m.y + m.h) * ch <= v.gfx["h"] and self._blank(grid, m):
+            if (m.x + m.w) * cw <= gw and (m.y + m.h) * ch <= gh and self._blank(grid, m):
                 boxes.append((m.x * cw, m.y * ch, m.w * cw, m.h * ch))
                 items.append((m.widget, m.view, m.env, m.token))
         boxes, items = boxes[:MAX_LAYER_BOXES], items[:MAX_LAYER_BOXES]

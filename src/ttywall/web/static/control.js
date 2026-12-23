@@ -124,6 +124,16 @@
     var off = button(screen, 'Off', 'screen', { on: false }, 'Screen off', 'Screen off');
     row(screen, [on, off, button(screen, 'Identify', 'identify', null, 'Identify')]);
 
+    var turnG = group('Screen rotation');
+    var turn = select(turnG, 'Rotation', 'screen rotation');
+    var turnGo = el('button', { type: 'button', text: 'Turn', 'aria-label': 'Turn: screen rotation' });
+    turnGo.addEventListener('click', function () {
+      if (turn.sel.value !== '') send('console_rotate', { console_rotate: Number(turn.sel.value) }, 'Screen rotation ' + Number(turn.sel.value) * 90 + '\u00b0', turn.sel);
+    });
+    control(turn.sel, 'console_rotate', turnG); control(turnGo, 'console_rotate', turnG);
+    row(turnG, [turn.wrap, turnGo]);
+    turnG.box.appendChild(el('p', { class: 'field-help', text: 'Turns the console of the device clockwise. The device restarts its client and is back after a few seconds; it remembers the choice.' }));
+
     var content = group('Content');
     var dashSel = picker(content, 'Dashboard', 'dashboard', 'dashboard now', 'Show');
     var pageG = select(content, 'Page', 'page now');
@@ -220,6 +230,9 @@
       setText(screen.now, 'Now: screen ' + (d.screen_on ? 'on' : 'off') + (up ? '' : ' (when last connected)'));
       pressed(on, off, up ? !!d.screen_on : null);
 
+      setText(turnG.now, 'Now: ' + (up ? 'turned ' + (d.console_rotate || 0) * 90 + '\u00b0' : 'unknown while offline'));
+      fill(turn.sel, [['0', '0\u00b0 (not turned)'], ['1', '90\u00b0 (portrait)'], ['2', '180\u00b0 (upside down)'], ['3', '270\u00b0 (portrait)']], String(d.console_rotate || 0));
+
       var page = up ? d.page : null, dash = eff.dashboard;
       setText(content.now, 'Now: ' + (dash ? 'dashboard ' + dash + by('dashboard') : 'its own pages') + (page ? ', page ' + page : '')
         + (up && eff.rotating !== null && eff.rotating !== undefined ? ', rotation ' + (eff.rotating ? 'on' : 'off') : ''));
@@ -257,6 +270,7 @@
         var why = '';
         if (k.group === cam) why = k.cmd === 'camera_clear' ? (!up ? 'the display is not connected' : note ? '' : 'no camera is shown') : camWhy;
         else if (!up && LATER.indexOf(k.cmd) < 0) why = 'the display is not connected';
+        else if (k.cmd === 'console_rotate' && !d.console_rotate_supported) why = 'not supported by this device';
         // the control with the focus stays focusable: disabling it would drop the keyboard user out of the dialog
         var here = document.activeElement === k.node;
         k.node.disabled = !!why && !here;

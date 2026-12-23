@@ -321,3 +321,19 @@ def test_bad_display_missing_entry_is_skipped(tmp_path, clock):
     store = Store(clock=clock, path=str(path))
     assert store.display_missing == {"d2": 5.0}
     assert store.display_state("d1") == {"screen": True}
+
+
+def test_console_rotate_only_reaches_a_client_that_offers_it(keys, clock):
+    """#543: ``C {"rotate"}`` goes to a client with the capability; its hello says how it lies now."""
+    store, cfg, reg = mk(keys, clock)
+    ctl: list = []
+    v, _ = viewer(ctl=ctl)
+    assert reg.command_console_rotate("d1", 1) == "not_connected"
+    reg.add(v)
+    assert reg.command_console_rotate("d1", 1) == "not_supported" and reg.console_rotation_of("d1") is None
+    assert not [c for c in ctl if "rotate" in c]
+    v.caps = ("rotate",)
+    assert reg.console_rotation_of("d1") == 0
+    v.client_hello = {"rotate": 3}
+    assert reg.console_rotation_of("d1") == 3
+    assert reg.command_console_rotate("d1", 1) == "requested" and ctl[-1] == {"rotate": 1}

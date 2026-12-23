@@ -50,7 +50,7 @@ def test_display_control(server, size):  # noqa: F811
             pg.wait_for_selector(".modal .ctl:not(.loading)")
             assert dlg.get_attribute("role") == "dialog" and f"{name}: control" in dlg.inner_text()
             assert "apply when it connects" in dlg.inner_text()
-            for label in ("Screen on", "Screen off", "Identify", "Next page", "Rotate on", "Show: camera"):
+            for label in ("Screen on", "Screen off", "Identify", "Turn: screen rotation", "Next page", "Rotate on", "Show: camera"):
                 assert btn(label).is_disabled(), label
             assert "the display is not connected" in dlg.inner_text()
             assert btn("Use: theme now").is_enabled() and btn("Use: screensaver now").is_enabled()
@@ -77,6 +77,9 @@ def test_display_control(server, size):  # noqa: F811
             pg.wait_for_selector(".modal .badge.ok", timeout=10000)
             pg.wait_for_function("() => ![...document.querySelectorAll('.modal button')].find(b => b.textContent === 'Identify').disabled")
             sent.clear()
+            # #543: this fake client offers no rotation
+            assert btn("Turn: screen rotation").is_disabled()
+            assert "not supported by this device" in dlg.inner_text()
             for label in ("Screen off", "Identify", "Next page", "Rotate on"):
                 btn(label).click()
                 done()
