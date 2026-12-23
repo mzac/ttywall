@@ -16,6 +16,8 @@ from ttywall.core import walls as W
 
 log = logging.getLogger("ttywall.gfx")
 
+MAX_PIXELS = 20_000_000  # combined pixels of a wall shown as pictures (3x3 of 1920x1080 fits); a larger wall shows text
+
 
 def upright(gfx: dict) -> tuple[int, int]:
     """(w, h) of the picture a scene draws for this framebuffer: swapped on a console turned by 90 or 270 degrees."""
@@ -46,6 +48,14 @@ class SharedScene:
         self.t = 0.0
         self.image: Any = None
         self.renders = 0
+        self.wishes: dict[str, dict[int, Any]] = {"cheap_fade": {}, "motion": {}}  # per member's pump
+
+    def wish(self, name: str, who: int, value: Any) -> Any:
+        """What the scene gets when its pumps ask for different things: the choice that costs least. Without this a pump
+        with little to do would undo, every tick, what an overloaded one asked for."""
+        w = self.wishes[name]
+        w[who] = value
+        return max(w.values()) if name == "cheap_fade" else min(w.values())
 
     def render(self, t: float) -> Any:
         if self.image is None or not 0.0 <= t - self.t < 0.75 / max(1.0, self._fps()):
@@ -71,11 +81,20 @@ class SliceScene:
         return self._part
 
     def __getattr__(self, name: str) -> Any:
+        if name == "cheap_fade" and id(self) in self._shared.wishes[name]:
+            return self._shared.wishes[name][id(self)]  # this pump's own choice, so it logs a change only once
+        if name == "set_motion_scale":
+            fn = getattr(self._shared.scene, name)
+            return lambda scale: fn(self._shared.wish("motion", id(self), scale))
         return getattr(self._shared.scene, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in self._OWN:
             object.__setattr__(self, name, value)
+        elif name == "cheap_fade":
+            self._shared.scene.cheap_fade = self._shared.wish(name, id(self), value)
+        elif name == "max_fps":
+            self._shared.scene.max_fps = self._shared._fps()  # drawn at the slowest member's rate
         else:
             setattr(self._shared.scene, name, value)
 
@@ -90,7 +109,8 @@ class WallPumps:
 
     @property
     def running(self) -> bool:
-        return all(p.running for v, p in self.members if v.gfx_pump is p)
+        # a session that is closing has ended its pump: that is no fault of the scene, the member leaves in a moment
+        return all(p.running or getattr(p.session, "dead", False) for v, p in self.members if v.gfx_pump is p)
 
     @property
     def scene(self) -> Any:

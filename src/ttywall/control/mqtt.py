@@ -32,6 +32,7 @@ from ttywall.core.schedules import fmt_hhmm, parse_hhmm
 from ttywall.core.screensaver import styles as ss_styles, effective as ss_effective, settings as ss_settings
 from ttywall.core.dashboards import effective_bell, effective_look, effective_motion, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
+from ttywall.core.walls import wall_of
 from ttywall.core.state import SourceState, Store
 
 log = logging.getLogger("ttywall.mqtt")
@@ -150,6 +151,9 @@ def page_options(config: Config, display: str) -> list[str]:
     if config.dashboards:
         for d in config.dashboards.values():
             out += [p for p in d.pages if p not in out]
+    wall = wall_of(config.walls, display)
+    if wall is not None and wall.page and wall.page not in out:
+        out.append(wall.page)  # what the display shows must be one of the options
     return out
 
 
@@ -654,7 +658,11 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         v = registry.get(d) if registry is not None else None
         status = (getattr(v, "status", None) or {}) if v is not None else {}
         ds = store.display_state(d)
-        pages = config.page_names_for(d, dashboard=ds.get("dashboard"))
+        wall = wall_of(config.walls, d)
+        lead_ds = store.display_state(wall.lead) if wall is not None else ds
+        pages = config.page_names_for(d, dashboard=lead_ds.get("dashboard"))
+        if wall is not None and wall.page and wall.page not in pages:
+            pages = [*pages, wall.page]
         page = getattr(v, "page", None) if v is not None else ds.get("page")
         if page not in pages:
             page = pages[0] if pages else ""

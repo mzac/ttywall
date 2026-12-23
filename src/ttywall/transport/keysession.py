@@ -268,7 +268,10 @@ class Keyboard:
             return
         names = self._names(v, cfg)
         old = v.keys
-        ks = next((m.keys for m in self.reg._wall_peers(v)  # the members of a wall share one view state (#134)
+        peers = self.reg._wall_peers(v)
+        if old is not None and any(m.keys is old and not any(m is p for p in peers) for m in self.reg.viewers() if m is not v):
+            old = None  # the wall it shared this state with is gone: two displays never move each other's selection
+        ks = next((m.keys for m in peers  # the members of a wall share one view state (#134)
                    if m is not v and m.keys is not None and m.keys.cfg == cfg), None)
         if ks is not None:
             ks.sent = frozenset(names)
@@ -1586,8 +1589,10 @@ class Keyboard:
         if ks.focus is not None and ks.focus not in by_idx:
             ks.focus = None
 
-    def layer(self, v: "Viewer", grid: Grid, now: float, *, tz: str = "UTC", page_no: int = 1, pages: int = 1) -> Grid:
-        """The page with selection, focus and the open overlay drawn on a copy of it."""
+    def layer(self, v: "Viewer", grid: Grid, now: float, *, tz: str = "UTC", page_no: int = 1, pages: int = 1,
+              profile: Any = None) -> Grid:
+        """The page with selection, focus and the open overlay drawn on a copy of it (``profile``: the terminal profile of
+        ``grid`` when it is not that of ``v``: a wall of mixed terminals)."""
         ks = v.keys
         if ks is None or not ks.has_view():
             return grid
@@ -1601,11 +1606,11 @@ class Keyboard:
             O.draw_focus(out, by_idx[ks.focus])
         ov = ks.overlay
         if ov is not None and out.rows >= 3:
-            self._draw_overlay(v, ks, ov, out, now, tz, page_no, pages, by_idx)
+            self._draw_overlay(v, ks, ov, out, now, tz, page_no, pages, by_idx, profile or v.profile)
         return out
 
-    def _draw_overlay(self, v, ks, ov, out, now, tz, page_no, pages, by_idx) -> None:
-        store, prof = self.reg.store, v.profile
+    def _draw_overlay(self, v, ks, ov, out, now, tz, page_no, pages, by_idx, prof) -> None:
+        store = self.reg.store
         title, right, lines, selected = "", "", [], None
         if ov.kind == K.HELP:
             d = self.reg.dashboard_for(v.display_id)

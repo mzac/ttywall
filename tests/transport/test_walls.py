@@ -425,3 +425,104 @@ async def test_radar_keys_on_a_member_move_the_one_picture_of_the_wall():
     r.pass_()
     r.pumps["d2"].with_scene(lambda sc: None)
     assert r.v["d1"].keys.gfx.range_km is not None and scene.view_range
+
+
+# ---- review: what the parts of a wall must not do to each other ------------------------------------------------------
+
+async def test_a_wall_switched_off_and_on_again_starts_new_pictures():
+    r = GfxRig(gfx_cfg())
+    off = build_config({"pages": {"studio": {"boxes": [], "graphics": {"scene": "clock"}}},
+                        "displays": {"d1": {"mode": "graphics"}, "d2": {"mode": "graphics"}},
+                        "walls": {"w": {"grid": [["d1", "d2"]], "enabled": False}}})
+    r.reg.reconfigure(off)
+    r.pass_()
+    assert r.pumps["d1"].scene.size == (320, 192)  # each its own picture
+    r.reg.reconfigure(gfx_cfg())
+    r.pass_()
+    assert r.pumps["d2"].scene._shared.scene.size == (640, 192) and r.v["d2"].gfx_pump is r.pumps["d2"]
+
+
+async def test_a_wall_too_large_for_pictures_shows_text(monkeypatch):
+    from ttywall.transport import wallgfx
+
+    monkeypatch.setattr(wallgfx, "MAX_PIXELS", 640 * 192 - 1)
+    r = GfxRig(gfx_cfg())
+    assert not r.pumps and r.v["d1"].last_grid is not None
+
+
+def test_pumps_that_disagree_get_the_cheaper_choice():
+    from ttywall.transport.wallgfx import SharedScene, SliceScene
+
+    class Scene:
+        cheap_fade, max_fps, motion = False, 0, 1.0
+
+        def set_motion_scale(self, x):
+            self.motion = x
+
+    sc = Scene()
+    shared = SharedScene(sc, lambda: 5.0)
+    a, b = SliceScene(shared, (0, 0, 1, 1)), SliceScene(shared, (1, 0, 2, 1))
+    a.cheap_fade, b.cheap_fade = True, False
+    assert sc.cheap_fade and a.cheap_fade and not b.cheap_fade
+    a.set_motion_scale(0.0), b.set_motion_scale(1.0)
+    b.max_fps = 15.0
+    assert (sc.motion, sc.max_fps) == (0.0, 5.0)
+    a.cheap_fade = False
+    a.set_motion_scale(1.0)
+    assert not sc.cheap_fade and sc.motion == 1.0
+    assert not hasattr(SliceScene(SharedScene(object(), lambda: 5.0), (0, 0, 1, 1)), "set_motion_scale")
+
+
+def test_displays_that_leave_a_wall_no_longer_share_the_keyboard_state():
+    r = KeyRig(rot_cfg(), ["d1", "d2"])
+    assert r.v["d1"].keys is r.v["d2"].keys
+    kb = {"keyboard": {"mode": "navigate"}}
+    r.reg.reconfigure(build_config({**BASE, "displays": {"d1": kb, "d2": kb}}))
+    a, b = r.v["d1"].keys, r.v["d2"].keys
+    assert a is not b and a.sel is not b.sel and a.cam is not b.cam and a.counts is not b.counts
+
+
+def test_an_override_on_a_member_leaves_the_walls_rotation_alone():
+    r = KeyRig(rot_cfg(), ["d1", "d2"])
+    ctl = StoreController(r.store, r.reg)
+    r.pass_(6.0)
+    ctl.set_theme("d2", "dark16")
+    r.pass_(5.0)
+    assert {v.page for v in r.v.values()} == {"p2"}
+    ctl.wall_command(r.config.walls["w"], "rotate", False)
+    ctl.set_theme("d1", "dark16")
+    assert not any(v.rotating for v in r.v.values())
+
+
+def test_a_members_pages_are_those_of_the_lead_everywhere():
+    from ttywall.control.mqtt import page_options
+
+    c = rot_cfg()
+    assert c.page_names_for("d2") == c.page_names_for("d1") == ["p1", "p2"]
+    assert page_options(rot_cfg(page="p2"), "d2") == ["p1", "p2"]
+
+
+@pytest.mark.parametrize("scene", [{"scene": "weather", "source": "wx"}, {"scene": "transit", "source": "bus"},
+                                   {"scene": "cameras", "cameras": ["cams/porch", "cams/gate"]}])
+async def test_every_kind_of_graphics_page_spans_the_wall(scene):
+    from tests.transport.test_camera_pages import FakeHub
+
+    c = build_config({
+        "plugins": [{"id": "cams", "type": "selftest"}, {"id": "wx", "type": "selftest"}, {"id": "bus", "type": "selftest"}],
+        "pages": {"p": {"boxes": [], "graphics": scene}},
+        "displays": {"d1": {"mode": "graphics"}, "d2": {"mode": "graphics"}}, "walls": {"w": {"grid": [["d1", "d2"]]}}})
+
+    class R(GfxRig):
+        def join(self, i, size=(40, 12)):
+            self.reg.cameras = self.store.cameras = FakeHub()
+            if "cams" not in self.store.source_ids():
+                self.store.register_source("cams", 60.0)
+            super().join(i, size)
+
+    r = R(c)
+    r.pass_()
+    assert await r.pumps["d1"].tick() and await r.pumps["d2"].tick()
+    assert r.pumps["d2"].scene._shared.image.size[0] >= 640 // r.pumps["d2"].scale
+    r.reg.want_mirror(r.v["d2"])
+    r.pass_()
+    assert r.v["d2"].mirror_grid is not None and r.v["d2"].gfx_pump is r.pumps["d2"]

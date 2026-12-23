@@ -314,7 +314,7 @@ class ViewerRegistry:
         Returns the ids of displays that changed page or were closed."""
         self.config = config
         self.max_viewers = config.max_viewers
-        for wid in [w for w in self._wall_views if w not in config.walls]:  # the others are checked on their next pass
+        for wid in [w for w in self._wall_views if w not in config.walls or not config.walls[w].enabled]:  # the others: next pass
             del self._wall_views[wid], self._wall_shapes[wid]
         touched: list[str] = []
         for v in list(self._viewers.values()):
@@ -341,6 +341,7 @@ class ViewerRegistry:
                 touched.append(v.display_id)
             wall = self.wall_for(v.display_id)
             if wall is not None:
+                v.cam_override = None  # a camera shown by command does not outlive joining a wall: it would hold the rotation
                 host = self.keyboard_host(v)
                 if wall.page or host.page != v.page:
                     self._set_page(host, host.page)
@@ -426,7 +427,7 @@ class ViewerRegistry:
         v.screen_on = bool(st.get("screen", True))
         v.connected_since = v.connected_since or now
         rot = self._rotate_interval(v.display_id, v.page)
-        v.rotating = bool(st["rotate"]) if "rotate" in st else self._rotate_interval(v.display_id) > 0
+        v.rotating = self._rotates(v.display_id)
         v.next_rotate = now + rot
         v.next_full = now + FULL_REPAINT_EVERY
         self._wall_join(v)
@@ -582,6 +583,11 @@ class ViewerRegistry:
             return d.dwell_for(page) if page else d.every
         c = self.config.displays.get(self.lead_of(display_id))
         return c.rotate if c else 0.0
+
+    def _rotates(self, display_id: str) -> bool:
+        """Rotation on or off: the last command, else on when the dashboard or display has an interval."""
+        st = self.store.display_state(self.lead_of(display_id))
+        return bool(st["rotate"]) if "rotate" in st else self._rotate_interval(display_id) > 0
 
     def _set_page(self, v: Viewer, page: str, *, manual: bool = False) -> None:
         wall = self.wall_for(v.display_id)
@@ -793,23 +799,26 @@ class ViewerRegistry:
     def refresh(self, display: str) -> bool:
         """A dashboard, theme, flash or rotation override changed (command or schedule): the next pass picks up
         the theme and flashing; pages and rotation are re-read here."""
-        v = self._viewers.get(display)
+        wall = self.wall_for(display)
+        v = self._viewers.get(display) or (self._wall_driver(wall) if wall is not None and wall.lead == display else None)
         if v is None:
             return False
-        self._reselect(v)
+        self._reselect(v, clock=wall is None or wall.lead == display)
         self.sync_vt_lock(v)
         self._wake.set()
         return True
 
-    def _reselect(self, v: Viewer) -> None:
+    def _reselect(self, v: Viewer, *, clock: bool = True) -> None:
         """After a dashboard change: stay on the page when the new dashboard has it, else go to its first page;
-        take the rotation setting again."""
-        st = self.store.display_state(v.display_id)
+        take the rotation setting again (``clock``; not for an override of a wall member other than the lead)."""
         if v.page not in self.pages_for(v.display_id):
             self._set_page(v, self.initial_page(v.display_id))
-        v.rotating = bool(st["rotate"]) if "rotate" in st else self._rotate_interval(v.display_id) > 0
-        v.next_rotate = self.clock() + (self._rotate_interval(v.display_id, v.page) or 10.0)
-        v.pause_until = 0.0
+        if not clock:
+            return
+        for m in self._wall_peers(v):
+            m.rotating = self._rotates(m.display_id)
+            m.next_rotate = self.clock() + (self._rotate_interval(m.display_id, m.page) or 10.0)
+            m.pause_until = 0.0
 
     def command_identify(self, display: str) -> bool:
         v = self._viewers.get(display)
@@ -1215,6 +1224,9 @@ class ViewerRegistry:
             m.gfx is not None and m.gfx_start is not None
             and dash.effective_mode(self.config, self.store.display_state(d), d) == "graphics" for d, m in members
         ) and len({m.gfx["fmt"] for _, m in members}) == 1
+        if able:
+            lay = pixel_layout(wall, members)
+            able = lay.cols * lay.rows <= wallgfx.MAX_PIXELS  # the picture is held in memory several times
         host = self.keyboard_host(members[0][1]) if members else None
         page = (wall.page or host.page) if host is not None else ""
         if not able or page not in self.config.pages or dash.page_graphics(self.config, page) is None:
@@ -1226,8 +1238,7 @@ class ViewerRegistry:
         shape = tuple((d, id(m), upright(m.gfx), m.gfx.get("rotate", 0), now < m.identify_until)
                       for d, m in members) + (wall,)
         if wv is None or self._wall_shapes.get(wall.id) != shape:
-            lay = pixel_layout(wall, members)
-            caps = {"w": lay.cols, "h": lay.rows, "bpp": gfx[0]["bpp"], "fmt": gfx[0]["fmt"],
+            caps = {"w": lay.cols, "h": lay.rows, "member_px": max(g["w"] * g["h"] for g in gfx), "bpp": gfx[0]["bpp"], "fmt": gfx[0]["fmt"],
                     "scale": [n for n in gfx[0]["scale"] if all(n in g["scale"] for g in gfx)] or [1],
                     "fps": min(g["fps"] for g in gfx),
                     "enc": [e for e in gfx[0].get("enc", ()) if all(e in g.get("enc", ()) for g in gfx)]}
@@ -1235,9 +1246,10 @@ class ViewerRegistry:
             wv.gfx_start = lambda make, _w=wall, _m=members, **kw: self._wall_start(_w, _m, make, **kw)
             wv.gfx_stop = lambda _m=members: [self._gfx_stop(m) for _, m in _m if m.gfx_pump is not None]
             self._wall_views[wall.id], self._wall_shapes[wall.id] = wv, shape
-        dp = self.store.policy.displays.get(host.display_id)
-        no_flash = bool(dp and dp.never_flash) or self.store.display_state(host.display_id).get("flash") is False
-        self._wall_messages(wall, host, now, no_flash)
+        driver = members[0][1]  # as for the text version: the lead when it is connected
+        dp = self.store.policy.displays.get(driver.display_id)
+        no_flash = bool(dp and dp.never_flash) or self.store.display_state(driver.display_id).get("flash") is False
+        self._wall_messages(wall, driver, now, no_flash)
         wv.cols, wv.rows = self.view_size(host)
         wv.page, wv.profile, wv.keys, wv.msg_banner = page, host.profile, host.keys, host.msg_banner
         wv.screen_on = any(m.screen_on for _, m in members)
@@ -1316,7 +1328,7 @@ class ViewerRegistry:
                         m.marks = marks
                 self.keyboard.reconcile(host, full)
                 full = self.keyboard.layer(host, full, now, tz=self.config.timezone,
-                                           page_no=info.page_index + 1, pages=len(pages))
+                                           page_no=info.page_index + 1, pages=len(pages), profile=v.profile)
             cache[key] = full
         x0, y0 = lay.origin[v.display_id]
         grid = W_.slice_grid(full, x0, y0, v.cols, v.rows)
@@ -1912,7 +1924,7 @@ class ViewerRegistry:
         interval = opts["interval"]
         scale = 1
         if opts["resolution"] == "half" or (opts["resolution"] == "auto" and kbs and 2 in v.gfx["scale"]
-                                            and v.gfx["w"] * v.gfx["h"] * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000):
+                                            and v.gfx.get("member_px", v.gfx["w"] * v.gfx["h"]) * (v.gfx["bpp"] // 8) * 0.85 / interval > kbs * 1000):
             scale = 2 if 2 in v.gfx["scale"] else 1
         entries: list[CamEntry] = opts["cameras"]
         labels = tuple((e.source, e.camera, self._camera_label(e.source, e.camera, e.label)) for e in entries)

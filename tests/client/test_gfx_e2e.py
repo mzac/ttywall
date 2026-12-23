@@ -138,8 +138,10 @@ async def test_graphics_page_end_to_end(srv, term, tt, tmp_path, hubs):
         st, _ = await srv.api("POST", f"displays/{did}/command", {"command": "screen", "on": True})
         await until(lambda: vt.mode == "graphics" and pump.keys == 3, 10, "screen on")
 
-        # leaving the page: text paint (D) and then G off; the console is in text mode
+        # leaving the page: text paint (D) and then G off; the console is in text mode. Also when the pump was replaced a
+        # moment before and has not sent a picture yet (an identify on a member of a video wall)
         screen.mark()
+        assert hub.start_graphics(did, lambda w, h, f: FrozenScene(w, h, f), fps=20) is not pump
         hub.stop_graphics(did)
         await until(lambda: vt.mode == "text" and not gfx.on, 5, "G off")
 

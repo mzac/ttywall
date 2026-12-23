@@ -53,7 +53,8 @@ the scene; a bezel of N cells is N cells of the first member's font in pixels.
 
 The rule is all or nothing: pictures only when **every connected member** is in graphics mode, has a framebuffer, and
 all use the same pixel format. Otherwise the whole wall shows the text version of the page. A disconnected member does
-not count; the wall is redrawn at the remaining size. Pixel boxes on text pages (`pixels`) stay text on a wall. While a
+not count; the wall is redrawn at the remaining size. A wall of more than 20 million pixels together (3x3 of 1920x1080
+fits, 2x2 of 3840x2160 does not) shows text, because the server holds the picture in memory several times. Pixel boxes on text pages (`pixels`) stay text on a wall. While a
 member shows its identify screen, the pictures of all members start again.
 
 Cost, measured on one core of a desktop CPU (AMD Ryzen 5 9600X) for a 2x2 wall of 1920x1080 32-bit framebuffers
@@ -65,8 +66,8 @@ Cost, measured on one core of a desktop CPU (AMD Ryzen 5 9600X) for a 2x2 wall o
 | radar (sweep), 15 fps, no aircraft | 13 % of a core, 580 kB/s, 89 MB | 45 % of a core, 1.7 MB/s, 186 MB |
 
 Memory is the peak size of the whole benchmark process (21 MB before the scene). The first picture of the radar wall
-takes 0.8 s of CPU. A slow server or a `bandwidth` cap lowers the frame rate as on one display. Expect several times
-these CPU figures on a small ARM server. Not tried on real hardware.
+takes 0.8 s of CPU. A slow server or a `bandwidth` cap lowers the frame rate as on one display. The full-screen pages
+need more (weather at 3840x2160 about 350 MB). Expect several times these CPU figures on a small ARM server. Not tried on real hardware.
 
 ## Configuration
 
