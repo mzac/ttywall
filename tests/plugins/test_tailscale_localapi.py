@@ -12,7 +12,7 @@ from tests.plugins.fakes.tailscaled import FakeTailscaled
 from tests.plugins.harness import Harness
 from tests.plugins.s2_helpers import Clock
 from ttywall.plugin_api import AuthError, Severity
-from ttywall.plugins._tailscaled import LOCALAPI_PATHS, local_get
+from ttywall.plugins._tailscaled import LOCALAPI_PATHS, MULLVAD_DOMAIN, local_get
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.tailscale import TailscalePlugin
 
@@ -124,3 +124,19 @@ async def test_a_missing_socket_is_a_connection_error(td):
     await td.stop()
     with pytest.raises(ConnectionError, match="cannot reach tailscaled"):
         await poll(td)
+
+
+async def test_a_daemon_that_does_not_answer_in_time_is_named(td):
+    td.delay = 5
+    with pytest.raises(ConnectionError, match="did not answer within 0.1 s"):
+        await poll(td, timeout=0.1)
+
+
+async def test_mullvad_exit_nodes_are_not_devices_but_an_own_exit_node_is(td):
+    td.data["Peer"]["nodekey:synthetic-6"] = {
+        "ID": "nSYN6", "HostName": "xx-syn-wg-001", "DNSName": f"xx-syn-wg-001{MULLVAD_DOMAIN}.", "Online": True,
+        "ExitNodeOption": True, "AllowedIPs": ["0.0.0.0/0", "::/0"], "Tags": ["tag:mullvad-exit-node"]}
+    td.peer("router1").update(ExitNodeOption=True, AllowedIPs=["100.64.0.1/32", "0.0.0.0/0", "::/0"])
+    snap = await poll(td, watch_routes=["0.0.0.0/0"])
+    assert snap.facts["devices"] == 4 and "device/router1" in by_key(snap)
+    assert snap.facts["route/0.0.0.0/0"] == 1

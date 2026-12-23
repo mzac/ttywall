@@ -39,6 +39,7 @@ What differs from the cloud API:
 
 - Only the node itself and the peers that the tailnet's access rules let it see are listed. A device hidden by the
   rules is simply absent, not a problem: check the device count and allow the node to reach what you want to watch.
+- Exit nodes of the Mullvad add-on and nodes of users this node is shared with are left out, as in `tailscale status`.
 - No "advertised but not approved" routes and no "client update available": the status does not carry them. The client
   version is shown only for the node itself.
 - A watched route is served when an online node lists it in `PrimaryRoutes` or `AllowedIPs`. With several routers for
@@ -206,6 +207,8 @@ acknowledgement concept.
 
 ## Request rate
 
-With `socket_path`, one `GET /localapi/v0/status` on the local socket per interval (60 seconds by default; it is local,
-so a shorter `interval` costs little). There is no stream yet. Otherwise one `GET /api/v2/tailnet/<tailnet>/devices?fields=all` every 60 seconds, plus one token exchange per hour. There
-is no stream (webhooks need a public endpoint). `Test` lists the devices once.
+Cloud API: one `GET /api/v2/tailnet/<tailnet>/devices?fields=all` every 60 seconds, plus one token exchange per hour.
+There is no stream (webhooks need a public endpoint). `Test` lists the devices once.
+
+With `socket_path`: one `GET /localapi/v0/status` on the local socket per interval (60 seconds by default; it is local,
+so a shorter `interval` costs little). The status is polled, there is no stream.

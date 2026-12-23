@@ -5,6 +5,7 @@ It records every request; anything but ``GET /localapi/v0/status`` with the Loca
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 from pathlib import Path
@@ -23,6 +24,7 @@ class FakeTailscaled:
         self.violations: list[str] = []
         self.status_override: int | None = None
         self.raw: str | None = None
+        self.delay = 0.0
         self._runner: web.AppRunner | None = None
 
     def peer(self, host: str) -> dict[str, Any]:
@@ -47,6 +49,7 @@ class FakeTailscaled:
                 or "Referer" in request.headers):
             self.violations.append(f"{request.method} {request.path_qs} host={request.host}")
             return web.Response(status=403, text="invalid localapi request")
+        await asyncio.sleep(self.delay)
         if self.status_override:
             return web.Response(status=self.status_override)
         if self.raw is not None:
