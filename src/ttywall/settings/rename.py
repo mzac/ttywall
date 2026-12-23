@@ -38,7 +38,8 @@ _OBJECTS = ("plugins", "pages", "display_configs", "dashboards", "themes", "sche
 REFERENCES: dict[str, frozenset[str]] = {
     "plugins": frozenset({
         "config.pages.*.boxes[].widget", "config.pages.*.graphics.source", "config.pages.*.graphics.forecast",
-        "config.pages.*.graphics.fallback", "config.pages.*.graphics.cameras", "config.pages.*.graphics.lamps",
+        "config.pages.*.graphics.fallback", "config.pages.*.graphics.conditions",
+        "config.pages.*.graphics.satellites", "config.pages.*.graphics.space", "config.pages.*.graphics.cameras", "config.pages.*.graphics.lamps",
         "config.dashboards.*.kpi[].source", "config.rules[].match.source", "config.problems.sources",
         "config.webhooks.*.rules[].do.camera",
         "widget:value.source", "widget:value.values[].source", "widget:strip.sources", "widget:strip.sources[].source",
@@ -139,7 +140,7 @@ def _box(b: dict, old: str, new: str, types: Mapping[str, str]) -> None:
 
 
 def _graphics(g: dict, old: str, new: str) -> None:
-    for key in ("source", "forecast"):
+    for key in ("source", "forecast", "conditions", "satellites", "space"):
         if g.get(key) == old:
             g[key] = new
     if isinstance(g.get("fallback"), list):

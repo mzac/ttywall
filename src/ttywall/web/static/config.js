@@ -2633,7 +2633,7 @@
     }
     function isBoard(k) { return window.TTYBoardPage.scenes.indexOf(k) >= 0; }  // source pages (boardpage.js)
     function boardForm() {
-      if (!boardUi) boardUi = window.TTYBoardPage.create({ root: $('pe-boardform'), el: el, onChange: schedulePreview });
+      if (!boardUi) boardUi = window.TTYBoardPage.create({ root: $('pe-boardform'), el: el, api: api, onChange: schedulePreview });
       return boardUi;
     }
     function otherScene() { return !!(pgfx && pgfx.scene !== 'cameras' && pgfx.scene !== 'clock' && !isBoard(pgfx.scene)); }  // radar: kept as it is
@@ -2830,6 +2830,7 @@
     $('page-newenergy').addEventListener('click', function () { editPage(null, 'energy'); });
     $('page-newstarlink').addEventListener('click', function () { editPage(null, 'starlink'); });
     $('page-newhfprop').addEventListener('click', function () { editPage(null, 'hfprop'); });
+    $('page-newtonight').addEventListener('click', function () { editPage(null, 'tonight'); });
     $('page-newobservatory').addEventListener('click', function () { editPage(null, 'observatory'); });
     $('page-newsatellites').addEventListener('click', function () { editPage(null, 'satellites'); });
     $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });

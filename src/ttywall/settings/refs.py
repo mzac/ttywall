@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from ttywall.core import pagescenes
 from ttywall.config import ConfigError
 from ttywall.core.wxkinds import WX_KINDS
 
@@ -110,12 +111,19 @@ def missing_source_boxes(store: Any) -> list[dict[str, Any]]:
             for sid in sorted(box_sources(b) - have):
                 out.append(_box_ref(row, doc, i, b, sid))
         g = doc.get("graphics")
-        miss = ({g["source"]} if isinstance(g, dict) and g.get("source") else set()) | camera_sources(g)
+        miss = _page_sources(g) | camera_sources(g)
         for sid in sorted(miss - have):
             out.append({"kind": "page", "id": row.id, "box": "", "box_index": None, "widget": "graphics", "source": sid,
                         "text": f"{_page_label(row, doc)}, graphics", "link": page_link(row.id),
                         "removable": False})
     return out
+
+
+def _page_sources(g: Any) -> set[str]:
+    """The sources a graphics option names: ``source`` and, for a source page, its companions (#800)."""
+    if not isinstance(g, dict):
+        return set()
+    return pagescenes.sources_of(g)
 
 
 def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
@@ -145,6 +153,11 @@ def source_refs(store: Any, sid: str) -> list[dict[str, Any]]:
             what = "graphics source" if g.get("source") else "graphics (first ADS-B source, the default)"
             out.append({"kind": "page", "id": row.id, "box": "", "box_index": None, "widget": "graphics", "source": sid,
                         "text": f"{label}, {what}", "link": link, "removable": False})
+            used_pages.add(row.id)
+            blocked_pages.add(row.id)
+        elif sid in _page_sources(g):
+            out.append({"kind": "page", "id": row.id, "box": "", "box_index": None, "widget": "graphics", "source": sid,
+                        "text": f"{label}, graphics companion source", "link": link, "removable": False})
             used_pages.add(row.id)
             blocked_pages.add(row.id)
         if sid in camera_sources(g):

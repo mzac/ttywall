@@ -10,11 +10,13 @@
     satellites: { name: 'satellites page', widgets: ['sky', 'passes', 'tiles'], title: 'Satellites', check: ['show_position', 'show your position on the world map (anybody who sees the display then sees roughly where you are)'] },
     transit: { name: 'departure board', widgets: ['board', 'alerts'], title: 'Departures', list: ['stops', 'Stops (stop ids, comma separated; empty: all)'] },
     observatory: { name: 'observatory page', widgets: ['status', 'guiding', 'equipment'], title: 'Observatory', check: ['stars', 'bright stars on the sky chart', true], select: ['east', 'East on the chart', [['left', 'left (the sky as you look up)'], ['right', 'right (as a map)']]] },
+    tonight: { name: 'Tonight page', widgets: ['night', 'targets', 'altitude'], title: 'Tonight', pinned: true,
+      companions: [['conditions', 'Sky forecast (skycast), optional', ['hours']], ['satellites', 'Satellites, optional', ['passes']], ['space', 'Hazards (Kp index), optional', ['space']]] },
     energy: { name: 'energy', widgets: ['flow', 'today', 'power'], title: 'Energy', number: ['px_per_kw', 'Ribbon width in pixels per kW (empty: fitted to the installation)', 1, 200] },
   };
 
-  function sources(scene, widgets) {
-    var seen = {}, need = SCENES[scene].widgets;
+  function sources(need, widgets) {
+    var seen = {};
     widgets.forEach(function (w) {
       if (!w.source) return;  // core widgets belong to no source
       var s = seen[w.source] = seen[w.source] || {};
@@ -24,7 +26,7 @@
   }
 
   function create(o) {
-    var el = o.el, root = o.root, g = {}, scene = 'transit', locked = false, dom = {};
+    var el = o.el, root = o.root, g = {}, scene = 'transit', locked = false, dom = {}, seq = 0;
 
     function field(label, node) { return el('label', {}, [label + ' ', node]); }
     function build() {
@@ -38,8 +40,20 @@
       dom.select = spec.select ? el('select', { 'aria-label': spec.select[1], 'data-nodirty': true }) : null;
       if (dom.select) spec.select[2].forEach(function (v) { dom.select.appendChild(el('option', { value: v[0], text: v[1] })); });
       dom.alerts = el('input', { type: 'checkbox', 'aria-label': 'alert border', 'data-nodirty': true });
+      dom.companions = (spec.companions || []).map(function (c) {
+        var s = el('select', { 'aria-label': c[0] + ' source', 'data-nodirty': true });
+        s.addEventListener('change', o.onChange);
+        return { key: c[0], label: c[1], widgets: c[2], node: s };
+      });
+      dom.pinned = spec.pinned ? el('div', { class: 'actions', role: 'group', 'aria-label': 'curves on the chart' }) : null;
       [dom.source, dom.title, dom.list, dom.number, dom.check, dom.select, dom.alerts].forEach(function (n) { if (n) n.addEventListener('change', o.onChange); });
       root.appendChild(el('p', { class: 'actions' }, [field('Source', dom.source), field('Heading', dom.title)]));
+      dom.companions.forEach(function (c) { root.appendChild(el('p', {}, [field(c.label, c.node)])); });
+      if (dom.pinned) {
+        root.appendChild(el('p', {}, ['Curves on the chart (at most 5; none ticked: the first of the source\'s list)']));
+        root.appendChild(dom.pinned);
+        dom.source.addEventListener('change', function () { targetBoxes(picked()); });
+      }
       if (dom.list) root.appendChild(el('p', {}, [field(spec.list[1], dom.list)]));
       if (dom.number) root.appendChild(el('p', {}, [field(spec.number[1], dom.number)]));
       if (dom.check) root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.check, ' ' + spec.check[1]])]));
@@ -50,6 +64,36 @@
       root.dataset.scene = scene;
     }
 
+    // the ids of the sky source's targets, as tick boxes; `chosen` keeps ids the list no longer has
+    function picked() {
+      return Array.prototype.filter.call(dom.pinned.querySelectorAll('input'), function (b) { return b.checked; })
+        .map(function (b) { return b.value; });
+    }
+    function targetBoxes(chosen) {
+      var my = ++seq, box = dom.pinned, source = dom.source.value;
+      function fill(ids) {
+        if (my !== seq || box !== dom.pinned) return;
+        box.textContent = '';
+        chosen.forEach(function (c) { if (ids.indexOf(c) < 0) ids.push(c); });
+        ids.forEach(function (id) {
+          var b = el('input', { type: 'checkbox', value: id, 'aria-label': 'curve ' + id, 'data-nodirty': true });
+          b.checked = chosen.indexOf(id) >= 0;
+          b.disabled = locked;
+          b.addEventListener('change', function () {
+            if (picked().length > 5) b.checked = false;
+            o.onChange();
+          });
+          box.appendChild(el('label', { class: 'inline' }, [b, ' ' + id]));
+        });
+      }
+      fill(chosen.slice());
+      if (!source) return;
+      o.api('GET', 'plugins/' + encodeURIComponent(source) + '/data').then(function (d) {
+        var f = (d.facts || []).filter(function (x) { return x.key === 'target_list'; })[0];
+        fill(f ? f.value.split(', ').filter(Boolean) : []);
+      }).catch(function () {});  // not collected yet: the stored ids stay
+    }
+
     return {
       scenes: function () { return Object.keys(SCENES); },
       // gfx: the page's graphics option or null for a new page; widgets: the editor's widget list
@@ -57,10 +101,19 @@
         scene = name; locked = !!isLocked;
         build();
         g = JSON.parse(JSON.stringify(gfx || { scene: scene }));
-        var ids = sources(scene, widgets), spec = SCENES[scene];
+        var spec = SCENES[scene], ids = sources(spec.widgets, widgets);
         if (g.source && ids.indexOf(g.source) < 0) ids.push(g.source);
         ids.forEach(function (s) { dom.source.appendChild(el('option', { value: s, text: s })); });
         if (g.source) dom.source.value = g.source;
+        dom.companions.forEach(function (c) {
+          var others = sources(c.widgets, widgets);
+          if (g[c.key] && others.indexOf(g[c.key]) < 0) others.push(g[c.key]);
+          c.node.appendChild(el('option', { value: '', text: 'none' }));
+          others.forEach(function (s) { c.node.appendChild(el('option', { value: s, text: s })); });
+          c.node.value = g[c.key] || '';
+          c.node.disabled = locked;
+        });
+        if (dom.pinned) targetBoxes((g.pinned || []).slice());
         dom.title.value = g.title || '';
         if (dom.list) dom.list.value = (g[spec.list[0]] || []).join(', ');
         if (dom.number) dom.number.value = typeof g[spec.number[0]] === 'number' ? g[spec.number[0]] : '';
@@ -77,6 +130,8 @@
         if (dom.source.value) out.source = dom.source.value; else delete out.source;
         var t = dom.title.value.trim();
         if (t) out.title = t; else delete out.title;
+        dom.companions.forEach(function (c) { if (c.node.value) out[c.key] = c.node.value; else delete out[c.key]; });
+        if (dom.pinned) { var pins = picked(); if (pins.length) out.pinned = pins; else delete out.pinned; }
         if (dom.list) {
           var items = dom.list.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
           if (items.length) out[spec.list[0]] = items; else delete out[spec.list[0]];

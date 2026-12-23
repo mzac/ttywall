@@ -23,6 +23,7 @@ from ttywall.plugin_api import (Canvas, Column, Context, Item, Plugin, Severity,
                                 TermProfile)
 from ttywall.plugins._common import (C_BLUE, C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
                                      ProblemsWidget, draw_table, notice, parse_location, zone)
+from ttywall.plugins._tonight_box import PixelTonight
 
 DARK_LIMITS = {"astronomical": astro.ASTRONOMICAL_ALT, "nautical": astro.NAUTICAL_ALT}
 PLACE_STEP = 0.1           # degrees
@@ -108,6 +109,14 @@ def curve_range(night: Mapping[str, Any]) -> tuple[int, int]:
     return int(a // CURVE_STEP * CURVE_STEP), int(math.ceil(b / CURVE_STEP) * CURVE_STEP)
 
 
+CURVE_MARGIN = 3600      # the curves start and end this much before sunset and after sunrise (the Tonight page)
+
+
+def margin_range(night: Mapping[str, Any]) -> tuple[int, int]:
+    a, b = curve_range(night)
+    return a - CURVE_MARGIN, b + CURVE_MARGIN
+
+
 def object_facts(position: Callable[[float], tuple[float, float]], lat: float, lon: float, night: Mapping[str, Any],
                  min_alt: float) -> dict[str, Any]:
     """Altitude curve, meridian time, best time while dark, hours dark and above ``min_alt``, moon distance."""
@@ -115,8 +124,9 @@ def object_facts(position: Callable[[float], tuple[float, float]], lat: float, l
         return sky.altaz(*position(t), lat, lon, t)[0]
 
     c0, c1 = curve_range(night)
-    out: dict[str, Any] = {"curve": {"t0": c0, "step": CURVE_STEP,
-                                     "alt": [round(alt(t)) for t in range(c0, c1 + 1, CURVE_STEP)]}}
+    w0, w1 = margin_range(night)
+    out: dict[str, Any] = {"curve": {"t0": w0, "step": CURVE_STEP,
+                                     "alt": [round(alt(t)) for t in range(w0, w1 + 1, CURVE_STEP)]}}
     t0, t1 = night["night_start"], night["night_end"]
     meridian = sky.transit(position, lon, t0, t1)
     if meridian is not None:
@@ -179,7 +189,7 @@ def build_night(lat: float, lon: float, t0: float, t1: float, *, dark: str, min_
         out_planets.append(p)
     night["targets"] = rows
     night["planets"] = out_planets
-    c0, c1 = curve_range(night)
+    c0, c1 = margin_range(night)
     night["moon_curve"] = {"t0": c0, "step": CURVE_STEP,
                            "alt": [round(sky.moon_altaz(lat, lon, t)[0]) for t in range(c0, c1 + 1, CURVE_STEP)]}
     return night
@@ -358,7 +368,8 @@ class SkyPlugin(Plugin):
         night = self._night
         facts: dict[str, Any] = {**night, **current, "name": str(cfg.get("name") or "Sky"),
                                  "hour_format": str(cfg.get("hour_format") or "24h"), "min_altitude": min_alt,
-                                 "tz": str(cfg.get("timezone") or "")}
+                                 "tz": str(cfg.get("timezone") or ""),
+                                 "target_list": ", ".join(t["id"] for t in night["targets"])}
         facts["targets"] = [{k: v for k, v in t.items() if k not in ("ra", "dec")} for t in night["targets"]]
         for k in ("bortle", "sqm"):
             if cfg.get(k) is not None:
@@ -610,9 +621,11 @@ class AltitudeWidget(_SkyWidget):
             notice(canvas, view, "no targets")
             return
         axis, w, h = 3, canvas.w - 3, canvas.h - 1
-        c0 = targets[0]["curve"]["t0"]
         step = targets[0]["curve"]["step"]
-        end = c0 + step * (len(targets[0]["curve"]["alt"]) - 1)
+        # sunset to sunrise: the curves carry a margin on either side, which only the Tonight page draws
+        c0, end = curve_range(f)
+        skip = max(0, (c0 - targets[0]["curve"]["t0"]) // step)
+        count = (end - c0) // step + 1
         if w < 8 or h < 3 or end <= c0:
             notice(canvas, view, "box too small")
             return
@@ -639,7 +652,7 @@ class AltitudeWidget(_SkyWidget):
         cells: dict[tuple[int, int], list[Any]] = {}       # (x, y) -> [top, bottom, colour, curve]
         peaks = []
         for i, t in enumerate(targets):
-            alts = t["curve"]["alt"]
+            alts = t["curve"]["alt"][skip:skip + count]
             best: tuple[float, int] | None = None
             for x in range(w):
                 pos = (x + 0.5) / w * (len(alts) - 1)
@@ -681,6 +694,20 @@ class AltitudeWidget(_SkyWidget):
             t += 900
 
 
+class TonightWidget(PixelTonight, NightWidget):
+    """The night in brief. On a graphics display it is a picture (hero, Moon, the night as a bar, three targets;
+    ``plugins/_tonight_box.py``), elsewhere the text of the ``night`` widget. Option ``pixels``: auto or off."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "hour_format": _HOURS_SCHEMA,
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        super().__init__(options)
+        self.init_pixels(options or {})
+
+
 class ItemsWidget(ProblemsWidget):
     """The source's items (only the opt-in darkness notice; the sky is never a problem)."""
 
@@ -695,4 +722,5 @@ class ItemsWidget(ProblemsWidget):
 
 
 SkyPlugin.widgets = {"night": NightWidget, "targets": TargetsWidget, "planets": PlanetsWidget,
-                     "altitude": AltitudeWidget, "problems": ItemsWidget}
+                     "altitude": AltitudeWidget, "tonight": TonightWidget,
+                     "problems": ItemsWidget}

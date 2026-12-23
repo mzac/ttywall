@@ -561,7 +561,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight"]},
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
@@ -649,6 +649,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             # #802: scene observatory (core/obsopts.py)
                             "east": {"enum": ["left", "right"]},
                             "stars": {"type": "boolean"},
+                            # #800: scene tonight (core/tonightopts.py): optional companion sources and pinned targets
+                            "conditions": {"type": "string", "maxLength": 64},
+                            "satellites": {"type": "string", "maxLength": 64},
+                            "space": {"type": "string", "maxLength": 64},
+                            "pinned": {"type": "array", "maxItems": 5, "items": {"type": "string", "minLength": 1,
+                                                                                 "maxLength": 24}},
                         },
                         "required": ["scene"],
                         "if": {"properties": {"scene": {"const": "cameras"}}},

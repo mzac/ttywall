@@ -14,7 +14,7 @@ from typing import Any, Mapping
 
 from ttywall.core.keyboard import KeyBinding, parse_bindings
 from ttywall.core.severity import Severity
-from ttywall.core.pagescenes import PAGE_SCENES
+from ttywall.core.pagescenes import PAGE_SCENES, sources_of
 from ttywall.core.wxkinds import WX_KINDS
 from ttywall.render.night import Look, look as night_look
 
@@ -203,7 +203,7 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
     for name in pages:
         raw = config.pages.get(name) or {}
         g = raw.get("graphics")
-        if isinstance(g, Mapping) and g.get("scene") in PAGE_SCENES and str(g.get("source", "")).strip() in sources:
+        if isinstance(g, Mapping) and g.get("scene") in PAGE_SCENES and sources_of(g) & sources:
             out.append(name)                             # a source page (#742) is a box of its source
             continue
         for b in raw.get("boxes") or []:

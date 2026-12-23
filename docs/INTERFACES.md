@@ -1786,6 +1786,22 @@ limits `warn_kp`, `crit_kp`, `warn_xray`, `crit_xray` when set. A source without
 reported as not an hfprop source; a source that is not fresh shows the reason and no values; a feed whose `updated` time
 is 12 h old or more is marked "Old feed". The grey line uses the clock only and is drawn again every 5 minutes.
 
+A scene may name **companion sources** (#800): `PageScene.companions` in `core/pagescenes.py` lists the options that
+name them. The viewer passes their views with `set_companions({option: SourceView | None})` (only the options the page
+gives), `sources_of(graphics)` is used by hold-on-problem, the reference checks and source renames, and the options
+module may give `text_boxes(options)` as `(source, widget, x, y, w, h, options)`.
+
+Scene `tonight` (#800: `core/tonightopts.py`, `render/gfx/tonight.py`, model `render/tonightmodel.py`, also used by the
+`sky.tonight` pixel box): options `source` (a `sky` source), `conditions` (`skycast`), `satellites`, `space`
+(`hazards`), `title`, `pinned` (at most 5 target ids), `tz` (default: the sky source's zone, else the server's),
+`hour_format`, `alerts`. From `sky` it reads the night facts, `targets`, `planets`, `moon_curve` and the `curve` of
+each (they start an hour before sunset and end an hour after sunrise; `sky.altitude` cuts them to sunset-sunrise) and
+`target_list` (the ids as one text, for the page editor). From `skycast`: `hourly`, `good`, `limits`, `updated`,
+`seeing_from`, the units and the item `dew`; a forecast older than 12 h or of a source that is not fresh is marked old.
+From `satellites`: the first visible pass in `passes`; from `hazards`: the item `space/kp` (a pill from the source's
+limit, else from Kp 5). The verdict lane is the dark stretches within `good`, so it is the user's own limits, not a
+rating.
+
 `PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
 its source, so hold-on-problem works without `boxes`.
 

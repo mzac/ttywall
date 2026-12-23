@@ -14,7 +14,7 @@ from ttywall.core import astro, skycatalogue as cat
 from ttywall.core.state import Snapshot
 from ttywall.plugin_api import Severity
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.sky import SkyPlugin, moons_row, night_window, parse_targets
+from ttywall.plugins.sky import SkyPlugin, moons_row, night_window, parse_targets, curve_range
 from ttywall.render.term import LINUX
 
 
@@ -160,9 +160,9 @@ async def test_times_are_shown_in_the_site_zone_across_a_clock_change():
 async def test_hour_labels_in_a_half_hour_zone():
     snap = await poll(place="25,80", now=epoch("2027-02-10 11:00"), targets=["M 42"], suggest=False, timezone="Asia/Kolkata")
     out = render(SkyPlugin.widgets["altitude"](), view_of(snap, now=NOW), 160, 12, LINUX).splitlines()[11]
-    c = snap.facts["targets"][0]["curve"]
+    first, last = curve_range(snap.facts)                # sunset to sunrise: what the box draws
     t = epoch("2027-02-10 14:30")                                             # 20:00 there
-    assert out.index("20") == 3 + int((t - c["t0"]) / (c["step"] * (len(c["alt"]) - 1)) * 157)
+    assert out.index("20") == 3 + int((t - first) / (last - first) * 157)
 
 
 async def test_darkness_item_appears_and_clears():
@@ -223,7 +223,7 @@ async def test_widget_golden_frames():
     soon = await poll(place="40,0", now=start - 600, notify_dark_minutes=15)
     check_golden("sky_problems", SkyPlugin.widgets["problems"]({}), view_of(soon, now=start - 600))
     snap = await poll(place="40,0", targets=TARGETS, timezone="UTC")
-    for name in ("night", "targets", "planets", "altitude"):
+    for name in ("night", "targets", "planets", "altitude", "tonight"):
         check_golden(f"sky_{name}", SkyPlugin.widgets[name]({}), view_of(snap, now=NOW))
 
 
