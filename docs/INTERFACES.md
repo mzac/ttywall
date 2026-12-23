@@ -308,7 +308,7 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   read by the `displays` plugin (`clock_warn`/`clock_crit`) and shown on the Displays page.
   #391: `S` may echo the last heartbeat (`hb {t, held}`); `displayws._round_trip` gives the round trip, half of it is taken off the receipt time;
   `clock_skew` is the offset of the shortest round trip among the session's last `CLOCK_SAMPLES` (8, at most `CLOCK_SAMPLE_AGE` 300 s old) samples, `rtt_ms` is stored in `last_status` (gauge `ttywall_display_rtt_seconds{display}`, MQTT sensors `rtt` in ms and `clock_source`, #427); no echo (older client) = the old behaviour. `net` may also carry
-  `clock_source` / `clock_synced_ago` (client `clock_source()`), shown on the Displays page.
+  `clock_source` / `clock_synced_ago` / `clock_offset_ms` (client `time_service()`, #543; positive offset = the display is behind), shown on the Displays page, MQTT sensors `clock_offset` (ms) and `clock_synced_ago` (s), gauges `ttywall_display_clock_offset_seconds` and `ttywall_display_clock_sync_age_seconds`.
 - Health: `S` frames may carry `cpu_pct`, `load1`, `cores`, `mem_pct`, `disk_pct`, `host_uptime` (with `temp_c`, `throttled`);
   `displayws._clean_status` keeps only in-range numbers; `record_seen` stores them in `displays.last_status` and
   `DisplayRow.public()` exposes `health`. The `displays` plugin reads them through `plugins.displays.set_provider`

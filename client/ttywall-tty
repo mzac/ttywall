@@ -1410,6 +1410,105 @@ def clock_source(root: str = "/") -> dict[str, Any]:
     return out
 
 
+def _ask_udp(addr: tuple[str, int], data: bytes, timeout: float, done: Any) -> Any:
+    """Send one datagram to a local service and feed the answers to ``done(packet)`` until it returns something
+    other than None; None on no answer, a closed port or a packet it cannot read."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout)
+            s.connect(addr)
+            s.send(data)
+            for _ in range(8):
+                got = done(s.recv(4096))
+                if got is not None:
+                    return got
+    except (OSError, ValueError, OverflowError, struct.error):
+        pass
+    return None
+
+
+def chrony_tracking(addr: tuple[str, int] = ("127.0.0.1", 323), timeout: float = 0.5,
+                    now: float | None = None) -> dict[str, Any] | None:
+    """``chronyc tracking`` without chronyc: the monitoring request chronyd answers on localhost for any user
+    (command protocol 6). ``offset_ms`` (positive: this clock is behind) and ``synced_ago``; {} when chronyd answers
+    but is not synchronised, None when nothing answers."""
+    seq = int.from_bytes(os.urandom(4), "big")
+    req = struct.pack(">BBBBHHIII", 6, 1, 0, 0, 33, 0, seq, 0, 0).ljust(104, b"\0")  # as long as the reply
+
+    def done(pkt: bytes) -> dict[str, Any] | None:
+        if len(pkt) < 104 or pkt[:2] != b"\x06\x02":
+            return None
+        command, reply, status, rseq = struct.unpack_from(">HHH6xI", pkt, 4)
+        if (command, reply, status, rseq) != (33, 5, 0, seq):
+            return None
+        d = pkt[28:]
+        leap, = struct.unpack_from(">H", d, 26)
+        hi, lo, nsec = struct.unpack_from(">III", d, 28)
+        ref = (0 if hi == 0x7FFFFFFF else hi << 32) + lo + nsec / 1e9
+        if leap == 3 or ref <= 0:
+            return {}
+        x, = struct.unpack_from(">I", d, 40)  # current correction: 7 bits exponent, 25 bits coefficient
+        exp, coef = x >> 25, x & 0x1FFFFFF
+        exp -= 128 if exp >= 64 else 0
+        coef -= 1 << 25 if coef >= 1 << 24 else 0
+        t = time.time() if now is None else now
+        return {"offset_ms": round(coef * 2.0 ** (exp - 25) * 1000, 3), "synced_ago": max(int(t - ref), 0)}
+
+    return _ask_udp(addr, req, timeout, done)
+
+
+def ntpd_variables(addr: tuple[str, int] = ("127.0.0.1", 123), timeout: float = 0.5,
+                   now: float | None = None) -> dict[str, Any] | None:
+    """``ntpq -c rv`` without ntpq: a mode 6 "read system variables" query to the local ntpd. Keys and None as for
+    ``chrony_tracking``."""
+    seq = int.from_bytes(os.urandom(2), "big")
+    parts: dict[int, bytes] = {}
+    end: list[int] = []
+
+    def done(pkt: bytes) -> dict[str, Any] | None:
+        if len(pkt) < 12:
+            return None
+        head, op, rseq, status, _assoc, offset, count = struct.unpack_from(">BBHHHHH", pkt)
+        if head & 7 != 6 or op & 0x1F != 2 or not op & 0x80 or op & 0x40 or rseq != seq:
+            return None
+        parts[offset] = pkt[12:12 + count]
+        if not op & 0x20:  # no more fragments
+            end[:] = [offset + count]
+        text = b""
+        while len(text) in parts and parts[len(text)]:
+            text += parts[len(text)]
+        if not end or len(text) < end[0]:
+            return None
+        v: dict[str, str] = {}
+        for item in text.decode("ascii", "replace").split(","):
+            k, _, val = item.strip().partition("=")
+            v[k] = val.strip().strip('"')
+        ref = v.get("reftime", "")
+        sec = int(ref[2:].split(".")[0], 16) if ref.startswith("0x") else 0
+        if status >> 14 == 3 or not sec:
+            return {}
+        t = time.time() if now is None else now
+        out: dict[str, Any] = {"synced_ago": max(int(t - (sec - 2208988800)), 0)}
+        if "offset" in v:
+            out["offset_ms"] = round(float(v["offset"]), 3)
+        return out
+
+    return _ask_udp(addr, struct.pack(">BBHHHHH", 0x16, 2, seq, 0, 0, 0, 0), timeout, done)
+
+
+def time_service(root: str = "/") -> dict[str, Any]:
+    """``clock_source`` plus, for chrony and ntpd, the service's own estimated offset and the age of its last
+    sync (#543). A service that answers is named even when its files cannot be read."""
+    out = clock_source(root)
+    for name, ask in (("chrony", chrony_tracking), ("ntpd", ntpd_variables)):
+        if out.get("source") in (None, name):
+            got = ask()
+            if got is not None:
+                out.update(got, source=name)
+                break
+    return out
+
+
 def default_route_iface(route: str = "/proc/net/route") -> str:
     text = _read_first(route) or ""
     for line in text.splitlines()[1:]:
@@ -5976,11 +6075,11 @@ class Client:
                 out: dict[str, Any] = dict(net_checks(host))
                 out["link"] = link_state()
                 try:
-                    cs = clock_source()
-                    if "source" in cs:
-                        out["clock_source"] = cs["source"]
-                    if "synced_ago" in cs:
-                        out["clock_synced_ago"] = cs["synced_ago"]
+                    cs = time_service()
+                    for key, name in (("source", "clock_source"), ("synced_ago", "clock_synced_ago"),
+                                      ("offset_ms", "clock_offset_ms")):
+                        if key in cs:
+                            out[name] = cs[key]
                 except Exception:
                     pass
                 return out
