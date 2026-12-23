@@ -42,6 +42,8 @@ _Y: Schema = {"type": "object", "additionalProperties": True}
 # #256: a display's quiet hours for the bell ({"from": "HH:MM", "to": "HH:MM", "mode": "off|once"})
 _QUIET: Schema = {"type": "object", "properties": {"from": STR, "to": STR, "mode": STR}}
 _BELL_PATTERN: Schema = {"type": "object", "properties": {"count": INT, "every": INT, "max": INT}}  # #543
+_LOG_LINE: Schema = obj("seq time severity host app message", seq=INT, time=TS, severity=STR, host=STR, app=STR,
+                        message=STR)  # #138
 SEVERITY = {"type": "string", "enum": ["ok", "info", "warn", "crit", "unknown"]}
 
 COMPONENTS: dict[str, Schema] = {
@@ -330,6 +332,11 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
         obj("key value", key=STR, value=STR)))))),
     "GET /timers": (200, obj("timers now time sources events", timers=arr(ref("Timer")), now=NUM, time=NUM,
                              sources=arr(STR), events=arr(_Y))),
+    "GET /syslog/{id}/lines": (200, obj("lines seq buffered senders now", lines=arr(_LOG_LINE), seq=INT, buffered=INT,
+                                        senders=arr(obj("address allowed accepted dropped last", address=STR,
+                                                        allowed=BOOL, accepted=INT, dropped=INT, last=TS)), now=TS)),
+    "POST /syslog/{id}/regex": (200, obj("checked matched too_slow lines", checked=INT, matched=INT, too_slow=BOOL,
+                                         lines=arr(_LOG_LINE))),
     "GET /walls": (200, obj("walls displays pages", walls=arr(_WALL), displays=arr(STR), pages=arr(STR))),
     "POST /walls/preview": (200, obj("cols rows lines palette theme page members", **_SCREEN, page=STR,
                                      members=arr(_WALL_MEMBER))),
@@ -464,6 +471,7 @@ REQUESTS: dict[str, Schema] = {
     "POST /config/history/{rev}/revert": obj(dry_run=BOOL),
     "POST /walls/preview": obj(id=STR, wall=_Y, theme=STR, theme_doc=_Y),
     "POST /walls/{id}/command": obj("command", command=STR, on=BOOL, page=STR),
+    "POST /syslog/{id}/regex": obj("pattern", pattern=STR),
     "POST /timers/quick": obj(label=STR, minutes=NUM, seconds=NUM, source=STR),
     "POST /timers/{source}/{id}/{action}": obj(seconds=NUM, minutes=NUM, label=STR),
     "POST /system/backups": obj(passphrase=STR),

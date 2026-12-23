@@ -81,6 +81,14 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
     return out
 
 
+def _secrets_optional(ctx, ptype: str) -> bool:
+    """A type none of whose secrets is needed (``syslog``'s TLS files): nothing is listed as still to enter."""
+    try:
+        return bool(getattr(ctx.plugin_registry.get(ptype), "secrets_optional", False))
+    except (AttributeError, KeyError):
+        return False
+
+
 def _hidden_for(ctx, ptype: str) -> frozenset[str]:
     reg = ctx.plugin_registry
     if reg is None:
@@ -124,7 +132,7 @@ def source_docs(ctx) -> list[dict[str, Any]]:
             "config": redact(doc, hidden),
             "options": opts, "secret_refs": refs,
             # once one secret is there the others are optional or alternatives (token vs pasted kubeconfig)
-            "secrets_missing": [] if (stored & set(hidden)) or (set(refs) & set(hidden)) else
+            "secrets_missing": [] if _secrets_optional(ctx, ptype) or (stored & set(hidden)) or (set(refs) & set(hidden)) else
                                sorted(n for n in hidden if n not in stored and n not in refs),
             "secrets": [{k: s[k] for k in ("name", "set", "updated", "needs_reentry")}
                         for s in secrets if s["owner"] == row.id],

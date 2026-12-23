@@ -1193,6 +1193,13 @@ class Keyboard:
             ks.focus = m.index
             self._select(ks, m, 0)
             return
+        if m.moves is not None:     # a log tail: the box scrolls, the value is the line at the bottom
+            if how in m.moves:
+                if m.moves[how]:
+                    ks.scroll[m.index] = m.moves[how]
+                else:
+                    ks.scroll.pop(m.index, None)
+            return
         if not m.keys:
             return
         cur, cap = self._cur(ks, m), max(1, len(m.rows))
@@ -1222,6 +1229,8 @@ class Keyboard:
         if ks.focus is not None and ks.focus in ks.sel:
             ks.sel.pop(ks.focus, None)
             ks.sel_idx.pop(ks.focus, None)
+            ks.scroll.pop(ks.focus, None)
+        elif ks.scroll.get(ks.focus):
             ks.scroll.pop(ks.focus, None)
         else:
             ks.focus = None

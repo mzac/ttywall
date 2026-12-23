@@ -26,6 +26,7 @@ ports:
   50222/udp: null
   5514/udp: null
   5514/tcp: null
+  6514/tcp: null
 options:
   log_level: INFO
   log_format: text

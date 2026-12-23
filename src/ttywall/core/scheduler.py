@@ -101,6 +101,7 @@ class Scheduler:
         # () -> (mqtt section, its secret lookup) of the broker ttywall itself uses: for a source such as
         # ``mqtt_topic`` that names no broker (set by app.py, refreshed on a configuration reload)
         self.server_mqtt: Callable[[], tuple[Any, Any]] | None = None
+        self.server_tls: Callable[[], tuple[str, str] | None] | None = None  # the server's own certificate files
         self.store = store
         self.registry = registry
         self.rules = rules
@@ -310,6 +311,8 @@ class Scheduler:
         raw = cfg.raw
         try:
             plugin = self.registry.get(cfg.type)()
+            if getattr(plugin, "uses_server_tls", False) and self.server_tls is not None:
+                plugin.server_tls = self.server_tls()
             interval = (
                 parse_duration(raw["interval"]) if "interval" in raw else float(plugin.default_interval)
             )

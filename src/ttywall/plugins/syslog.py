@@ -1,8 +1,9 @@
-"""syslog plugin: a syslog receiver (UDP and TCP) with a scrolling tail (docs/plugins/syslog.md).
+"""syslog plugin: a syslog receiver (UDP, TCP and TLS) with a scrolling tail (docs/plugins/syslog.md).
 
 Log lines are the most sensitive data a source handles, so one rule is not an option: they live in memory only, in the
 buffer of the running instance (``_syslog.Buffer``). The snapshot carries counters, never a line; the widgets read the
-buffer when they are drawn. After a restart the tail is empty. Receive only: nothing is ever sent.
+buffer when they are drawn. After a restart the tail is empty. Receive only: nothing is ever sent. Rules
+(``_syslog_rules``) may turn lines into problems; their items carry the rule's name and the host.
 """
 
 from __future__ import annotations
@@ -10,12 +11,15 @@ from __future__ import annotations
 import asyncio
 import functools
 import ipaddress
+import os
 import re
+import ssl
 import time
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
 import ttywall.plugins._syslog as sl
+import ttywall.plugins._syslog_rules as sr
 from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_BLUE, C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW,
                                      ProblemsWidget, notice, spark, zone)
@@ -26,6 +30,23 @@ SEVERITY_FG = (C_RED, C_RED, C_RED, C_RED, C_YELLOW, C_WHITE, C_GREY, C_DIM)
 DURATION_RE = r"^([0-9]{1,5})([smhd])$"
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 HIGHLIGHT_RE = r"^(%s)\s+\S" % "|".join(COLOURS)
+TLS_RELOAD = 10.0       # seconds between looks at the certificate files
+_DURATION = r"^$|" + DURATION_RE
+_RULE = {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
+    "name": {"type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^/\\x00-\\x1f]+$", "title": "Name",
+             "description": "shown in the problem, with the host"},
+    "severity": {"enum": ["warn", "crit"], "title": "Severity"},
+    "pattern": {"type": "string", "maxLength": sl.PATTERN_MAX, "title": "Message matches",
+                "description": "regular expression"},
+    "level": {"enum": list(sl.SEVERITIES), "title": "Level and worse"},
+    "app": {"type": "string", "maxLength": 48, "title": "Program", "description": "name or pattern"},
+    "host": {"type": "string", "maxLength": 64, "title": "Host", "description": "name or pattern"},
+    "count": {"type": "integer", "minimum": 1, "maximum": 10000, "title": "At least this many"},
+    "window": {"type": "string", "pattern": _DURATION, "title": "Within", "description": "5m"},
+    "hold": {"type": "string", "pattern": _DURATION, "title": "Clear after quiet", "description": "10m"},
+    "group": {"type": "string", "maxLength": 32, "title": "Per group",
+              "description": "name of a (?P<name>...) group"},
+    "include_line": {"type": "boolean", "title": "Put the line in the problem"}}}
 
 
 def seconds(text: Any) -> float:
@@ -59,9 +80,16 @@ class SyslogPlugin(Plugin):
     name = "syslog"
     title = "Syslog receiver"
     category = "monitoring"
-    summary = "Receives syslog (UDP, TCP) and shows it scrolling; kept in memory only."
-    keywords = ("syslog", "rsyslog", "logs", "tail", "rfc5424", "rfc3164", "firewall")
+    summary = "Receives syslog (UDP, TCP, TLS) and shows it scrolling; kept in memory only."
+    keywords = ("syslog", "rsyslog", "logs", "tail", "rfc5424", "rfc3164", "rfc5425", "tls", "firewall")
     default_interval = 30.0
+    secrets = {"tls_cert": "TLS certificate chain (PEM); empty: the server's own certificate",
+               "tls_key": "private key of that certificate (PEM, without a password)",
+               "tls_client_ca": "CA that signs the senders' client certificates (PEM)"}
+    secrets_multiline = ("tls_cert", "tls_key", "tls_client_ca")
+    secrets_optional = True      # none is needed: the sources page does not ask for them
+    uses_server_tls = True       # the runtime sets ``server_tls`` to the server's own (certificate, key) files
+    server_tls: tuple[str, str] | None = None
     config_schema = {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -79,6 +107,17 @@ class SyslogPlugin(Plugin):
             "tcp": {"type": "boolean", "default": True, "title": "TCP", "x-ttywall": {"order": 5}},
             "tcp_port": {"type": "integer", "default": 5514, "minimum": 1, "maximum": 65535, "title": "TCP port",
                          "x-ttywall": {"order": 6}},
+            "tls": {"type": "boolean", "default": False, "title": "TLS",
+                    "description": "Syslog over TLS (RFC 5425), with the server's own certificate (the pin shown under "
+                                   "About) or the one entered below", "x-ttywall": {"order": 6.1}},
+            "tls_port": {"type": "integer", "default": 6514, "minimum": 1, "maximum": 65535, "title": "TLS port",
+                         "x-ttywall": {"order": 6.2}},
+            "tls_client_auth": {"type": "boolean", "default": False, "title": "Require a client certificate",
+                                "description": "Only senders with a certificate signed by the CA entered below (TLS "
+                                               "only; UDP and TCP stay as they are)", "x-ttywall": {"order": 6.3}},
+            "rules": {"type": "array", "maxItems": sr.RULES_MAX, "items": _RULE, "title": "Problem rules",
+                      "description": "Turn lines into problems: what matches, how often, for how long",
+                      "x-ttywall": {"order": 16.5}},
             "severity": {"enum": list(sl.SEVERITIES), "default": "debug", "title": "Keep severity",
                          "description": "Keep messages of this severity and worse", "x-ttywall": {"order": 7}},
             "facilities": _strings("Keep facilities", "Names or patterns such as auth or local*; empty = all", 8,
@@ -125,6 +164,7 @@ class SyslogPlugin(Plugin):
         self.receiver: sl.Receiver | None = None
         self.listeners: sl.Listeners | None = None
         self.no_senders = False
+        self.rules = sr.Rules((), clock)
         # the widgets of this instance read its buffer (the store takes them from the instance)
         self.widgets = {name: functools.partial(cls, plugin=self) for name, cls in
                         (("tail", TailWidget), ("rate", RateWidget), ("top", TopWidget), ("senders", SendersWidget))}
@@ -142,8 +182,16 @@ class SyslogPlugin(Plugin):
                 sl.parse_networks([entry])
             except ValueError:
                 return ["allow", i], "not-an-address-or-network"
-        if not options.get("udp", True) and not options.get("tcp", True):
+        if not options.get("udp", True) and not options.get("tcp", True) and not options.get("tls"):
             return ["udp"], "udp-or-tcp-needed"
+        if options.get("tls") and options.get("tcp", True) \
+                and options.get("tls_port", 6514) == options.get("tcp_port", 5514):
+            return ["tls_port"], "tls-and-tcp-need-different-ports"
+        names: set[str] = set()
+        for i, entry in enumerate(options.get("rules") or []):
+            wrong = sr.rule_error(entry, names)
+            if wrong:
+                return ["rules", i, wrong[0]], wrong[1]
         for key in ("include", "exclude", "redact_patterns"):
             for i, p in enumerate(options.get(key) or []):
                 bad = sl.pattern_error(p)
@@ -168,16 +216,63 @@ class SyslogPlugin(Plugin):
                          sl.options_of(config, "include", "include"), sl.options_of(config, "exclude", "exclude"))
         redactor = sl.Redactor(config.get("redact", sl.DEFAULT_REDACT),
                                sl.options_of(config, "redact_patterns", "redact pattern"))
+        self.rules = sr.Rules(sr.rules_of(config.get("rules"), seconds), self._clock)
         self.receiver = sl.Receiver(self.buffer, allow=allow, redactor=redactor, keep=keep,
-                                    highlights=highlights(config.get("highlights")),
+                                    highlights=highlights(config.get("highlights")), rules=self.rules,
                                     rate=float(config.get("rate", 200)), burst=float(config.get("burst", 1000)),
                                     max_rate=float(config.get("max_rate", 2000)))
         return self.receiver
 
-    def _ports(self, config: Mapping[str, Any]) -> tuple[str, int | None, int | None]:
+    def _ports(self, config: Mapping[str, Any]) -> tuple[str, int | None, int | None, int | None]:
         return (str(config.get("listen", "127.0.0.1")),
                 int(config.get("udp_port", 5514)) if config.get("udp", True) else None,
-                int(config.get("tcp_port", 5514)) if config.get("tcp", True) else None)
+                int(config.get("tcp_port", 5514)) if config.get("tcp", True) else None,
+                int(config.get("tls_port", 6514)) if config.get("tls") else None)
+
+    @classmethod
+    def listen_claims(cls, options: Mapping[str, Any]) -> list[tuple[str, str, int, str]]:
+        """``(udp|tcp, address, port, option)`` of every socket, so that saving can refuse a port used twice."""
+        host = str(options.get("listen", "127.0.0.1"))
+        out = []
+        for kind, proto, default, on in (("udp", "udp", 5514, True), ("tcp", "tcp", 5514, True),
+                                         ("tls", "tcp", 6514, False)):
+            if options.get(kind, on):
+                out.append((proto, host, int(options.get(f"{kind}_port", default)), f"{kind}_port"))
+        return out
+
+    def _certificate_files(self) -> tuple[tuple[str, str] | None, tuple]:
+        """The server's own certificate and a mark that changes when the files do."""
+        files = self.server_tls
+        try:
+            return files, tuple(os.stat(f).st_mtime_ns for f in files or ())
+        except OSError:
+            return files, ()
+
+    def context(self, ctx: Context) -> ssl.SSLContext | None:
+        """The TLS context from the options and secrets; None when TLS is off."""
+        if not ctx.config.get("tls"):
+            return None
+        client_ca = None
+        if ctx.config.get("tls_client_auth"):
+            client_ca = ctx.secret("tls_client_ca")
+            if not client_ca:       # never fall back to accepting everybody
+                raise ValueError("a client certificate is required but no CA is entered (tls_client_ca)")
+        cert, key = ctx.secret("tls_cert"), ctx.secret("tls_key")
+        if cert or key:
+            if not (cert and key):
+                raise ValueError("enter both tls_cert and tls_key, or neither")
+            return sl.tls_context(cert, key, client_ca=client_ca)
+        files = self.server_tls
+        return sl.tls_context(cert_file=files[0] if files else None, key_file=files[1] if files else None,
+                              client_ca=client_ca)
+
+    @staticmethod
+    def check_secret(name: str, text: str, config: Mapping[str, Any]) -> None:
+        marker = "PRIVATE KEY" if name == "tls_key" else "BEGIN CERTIFICATE"
+        if marker not in text:
+            raise ValueError("this is not a PEM " + ("private key" if name == "tls_key" else "certificate"))
+        if name == "tls_key" and "ENCRYPTED" in text:
+            raise ValueError("the key must not have a password")
 
     def snapshot(self, quiet_after: float, started: float) -> Snapshot:
         """Counters and the plugin's own items. No part of any message."""
@@ -189,7 +284,8 @@ class SyslogPlugin(Plugin):
         silent = self._clock() - max(r.last_heard, started)
         if quiet_after and silent > quiet_after:
             items.append(Item("quiet", "syslog", Severity.WARN, "no message from any sender"))
-        patterns = [*r.keep.patterns, *r.redactor.patterns, *(p for _, p in r.highlights)]
+        items.extend(self.rules.items())
+        patterns = [*r.keep.patterns, *r.redactor.patterns, *(p for _, p in r.highlights), *self.rules.patterns]
         for p in patterns:
             if p.disabled:
                 what = "lines are fully redacted" if p in r.redactor.patterns else "it is ignored"
@@ -198,7 +294,8 @@ class SyslogPlugin(Plugin):
         facts: dict[str, Any] = {
             "seq": self.buffer.visible, "buffered": len(self.buffer.lines), "senders": len(r.senders),
             "rate": round(sum(per), 1), "rate_error": round(sum(per[:4]), 1), "rate_warning": round(per[4], 1),
-            "accepted_udp": r.accepted["udp"], "accepted_tcp": r.accepted["tcp"],
+            "accepted_udp": r.accepted["udp"], "accepted_tcp": r.accepted["tcp"], "accepted_tls": r.accepted["tls"],
+            "connections": r.connections,
         }
         facts.update({f"dropped_{k}": v for k, v in r.dropped.items()})
         return Snapshot(items=tuple(items), facts=facts)
@@ -207,12 +304,23 @@ class SyslogPlugin(Plugin):
         receiver = self.setup(ctx.config)
         quiet_after = seconds(ctx.config.get("expect_every"))
         every = 1.0 / float(ctx.config.get("updates", 2))
+        context = self.context(ctx)
+        mark = self._certificate_files()[1]
         self.listeners = sl.Listeners(receiver)
-        await self.listeners.open(*self._ports(ctx.config))
+        await self.listeners.open(*self._ports(ctx.config), context=context)
         try:
-            started = self._clock()
+            started = looked = self._clock()
             last: tuple[Any, Any] | None = None
             while True:
+                if context is not None and self._clock() - looked >= TLS_RELOAD:
+                    looked = self._clock()
+                    now_mark = self._certificate_files()[1]
+                    if now_mark != mark and not ctx.secret("tls_cert"):     # the server changed its certificate
+                        try:
+                            self.listeners.tls_context = self.context(ctx)
+                            mark = now_mark
+                        except ValueError:
+                            ctx.logger.warning("the new certificate cannot be used yet")
                 expired = self.buffer.expire()
                 self.buffer.commit()
                 snap = self.snapshot(quiet_after, started)
@@ -228,17 +336,54 @@ class SyslogPlugin(Plugin):
 
     async def test(self, ctx: Context) -> str:
         receiver = self.setup(ctx.config)
+        context = self.context(ctx)
         probe = sl.Listeners(receiver)
-        host, udp, tcp = self._ports(ctx.config)
+        host, udp, tcp, tls = self._ports(ctx.config)
         try:
-            await probe.open(host, udp, tcp)
+            await probe.open(host, udp, tcp, tls, context)
         except OSError as e:
             raise ValueError(f"{e} (expected when this source is already running)") from None
         await probe.close()
+        allow = "" if ctx.config.get("allow") else " No sender is allowed yet, so nothing would be accepted."
+        if udp is None and tcp is None:
+            return (f"the ports are free. Try rsyslog with the gtls driver to <this server> port {tls} "
+                    f"(logger cannot send TLS).{allow}")
         port = udp if udp is not None else tcp
         flag = "-d" if udp is not None else "-T"
-        allow = "" if ctx.config.get("allow") else " No sender is allowed yet, so nothing would be accepted."
         return f"the ports are free. Try: logger -n <this server> -P {port} {flag} 'hello from ttywall'.{allow}"
+
+    # -- for the web interface's live view and regex tester (web/api_syslog.py): memory only, nothing is stored
+
+    def recent_lines(self, after: int = 0, limit: int = 500) -> list[dict[str, Any]]:
+        """The newest lines after the line number ``after``, oldest first. Already redacted."""
+        out: list[dict[str, Any]] = []
+        for line in reversed(self.buffer.lines):
+            if line.seq <= after or len(out) >= limit:
+                break
+            out.append({"seq": line.seq, "time": line.time, "severity": sl.SEVERITIES[line.severity],
+                        "host": line.host, "app": line.app, "message": line.message})
+        return out[::-1]
+
+    def sender_rows(self) -> list[dict[str, Any]]:
+        r = self.receiver
+        if r is None:
+            return []
+        rows = [{"address": a, "allowed": True, "accepted": s.accepted, "dropped": s.dropped, "last": s.last}
+                for a, s in r.senders.items()]
+        rows += [{"address": a, "allowed": False, "accepted": 0, "dropped": int(n), "last": last}
+                 for a, (n, last) in r.rejected.items()]
+        return sorted(rows, key=lambda x: -x["last"])
+
+    def try_pattern(self, source: str) -> dict[str, Any]:
+        """``source`` (checked with ``pattern_error`` by the caller) against the newest lines in memory."""
+        pattern = sl.Pattern(source, "test")
+        lines = self.recent_lines(limit=sl.TEST_LINES)
+        hits = []
+        for line in lines:
+            if pattern.search(line["message"]):
+                hits.append(line)
+        return {"checked": len(lines), "matched": len(hits), "too_slow": pattern.disabled,
+                "lines": hits[-sl.TEST_MATCHES:]}
 
     async def choices(self, ctx: Context, field: str) -> list[dict[str, Any]]:
         if field != "subnets":
@@ -294,6 +439,15 @@ class TailWidget:
                          _list(o.get("apps")), [sl.Pattern(p, "widget include") for p in include],
                          [sl.Pattern(p, "widget exclude") for p in exclude])
 
+    def _height(self, canvas: Canvas) -> Callable[[sl.Line], int]:
+        """Rows a line takes. With ``wrap`` the message column is taken at its narrowest (the columns before it depend
+        on the lines shown), so scrolling back may overlap by a few lines but never leaves one out."""
+        if not self.o.get("wrap"):
+            return lambda _line: 1
+        w, h = canvas.w, canvas.h
+        width = max(1, w - min(w // 2, 9 + 17 + 15))
+        return lambda line: min(h, max(1, -(-len(line.message) // width)))
+
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         if self.plugin is None or canvas.w <= 0 or canvas.h <= 0:
             _empty(self.plugin, view, canvas)
@@ -301,8 +455,19 @@ class TailWidget:
         o = self.o
         key = ("tail", str(o.get("severity") or "debug"),
                *(_list(o.get(k)) for k in ("facilities", "hosts", "apps", "include", "exclude")))
+        anchor = canvas.scroll      # set by the keyboard: the number of the line at the bottom; 0 = live
+        newer = 0
+        moves: dict[str, int] = {}
         try:
             lines, new = self.plugin.buffer.view(key, self._filter)
+            if anchor:
+                lines, moves, newer = self.plugin.buffer.window(key, self._filter, anchor, canvas.h, self._height(canvas))
+            else:
+                fit = sl.fitting(reversed(lines), canvas.h, self._height(canvas))
+                if len(lines) > fit:
+                    moves = {"up": lines[-2].seq, "pgup": lines[-max(2, fit)].seq, "home": 1}
+            if canvas.marker is not None:
+                canvas.marker.moves = moves
         except ValueError:
             canvas.text_ellipsis(0, 0, "bad filter pattern in the options", canvas.w, C_RED)
             return
@@ -344,7 +509,10 @@ class TailWidget:
                     canvas.text_ellipsis(x, y, line.app, app_w, C_GREY)
             canvas.text_ellipsis(x_msg, y, piece, width, fg, bold=bool(colour))
         shown = len({line.seq for line, _, _ in rows})
-        if new > shown:
+        if anchor:
+            paused = f" PAUSED +{newer} "
+            canvas.text(max(0, w - len(paused)), 0, paused, C_YELLOW, bold=True)
+        elif new > shown:
             more = f" +{new - shown} more "
             canvas.text(max(0, w - len(more)), 0, more, C_YELLOW, bold=True)
 

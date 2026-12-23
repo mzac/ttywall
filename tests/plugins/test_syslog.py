@@ -170,7 +170,7 @@ def test_bad_options_are_refused_at_save_time(bad, path):
 def test_defaults_are_private():
     validate_options(SyslogPlugin, {"id": "s", "type": "syslog"})
     p = SyslogPlugin()
-    assert p._ports({}) == ("127.0.0.1", 5514, 5514)
+    assert p._ports({}) == ("127.0.0.1", 5514, 5514, None)
     receiver = p.setup({})
     receiver.receive(b"<13>x", "127.0.0.1", "udp")   # an empty sender list accepts nothing
     assert not p.buffer.lines and receiver.dropped["not_allowed"] == 1

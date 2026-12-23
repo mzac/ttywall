@@ -68,6 +68,19 @@ spec:
             {{- if $hostKeySecret }}
             - {name: ssh, containerPort: 2222, protocol: TCP}
             {{- end }}
+            {{- with .Values.syslog }}
+            {{- if .service.enabled }}
+            {{- if .service.udp }}
+            - {name: syslog-udp, containerPort: {{ .containerPort }}, protocol: UDP}
+            {{- end }}
+            {{- if .service.tcp }}
+            - {name: syslog-tcp, containerPort: {{ .containerPort }}, protocol: TCP}
+            {{- end }}
+            {{- if .service.tls }}
+            - {name: syslog-tls, containerPort: {{ .containerTlsPort }}, protocol: TCP}
+            {{- end }}
+            {{- end }}
+            {{- end }}
           livenessProbe:
             httpGet: {path: /livez, port: http}
             periodSeconds: 10

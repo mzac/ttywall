@@ -293,6 +293,15 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
         await hit("GET", "/cameras")
         await hit("GET", "/facts")
         await hit("GET", "/schedules/status")
+        from ttywall.plugins.syslog import SyslogPlugin
+
+        log = SyslogPlugin()        # the live view reads the running instance through its widgets (#138)
+        log.setup({"allow": ["192.0.2.1"]})
+        log.receiver.receive(b"<13>hello", "192.0.2.1", "udp")
+        log.receiver.refuse("192.0.2.9")
+        e.store.register_source("log", 30, log.widgets)
+        assert (await hit("GET", "/syslog/{id}/lines", "/syslog/log/lines"))["lines"]
+        assert (await hit("POST", "/syslog/{id}/regex", "/syslog/log/regex", json={"pattern": "hel"}))["matched"] == 1
         await hit("GET", "/timers")
         await hit("POST", "/timers/{source}/{id}/{action}", "/timers/tm/tea/start", json={})
         await hit("POST", "/timers/quick", json={"label": "Tea", "minutes": 3})

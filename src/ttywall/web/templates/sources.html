@@ -42,7 +42,7 @@
 <td data-label="Secrets">{% for s in d.secrets %}{{ s.name }}{% if s.needs_reentry %} (needs re-entry){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.secrets_missing %}<span class="warn-text">{% if d.secrets %}; {% endif %}to enter: {{ d.secrets_missing|join(", ") }}</span>{% elif not d.secrets %}-{% endif %}</td>
 <td data-label="Origin">{{ d.origin }}{% if d.locked %} - <span class="lock" title="{{ d.locked_reason }}">&#128274; {{ d.locked_reason }}</span>{% endif %}</td>
 <td data-label="Last error" class="err-cell">{{ d.last_error or "" }}</td>
-<td class="acts-cell">{% if d.locked or readonly %}<button type="button" disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else d.locked_reason }}">Edit</button>
+<td class="acts-cell">{% if d.type == "syslog" and d.enabled %}<a class="button" href="syslog?source={{ d.id|urlencode }}">Log</a> {% endif %}{% if d.locked or readonly %}<button type="button" disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else d.locked_reason }}">Edit</button>
 {% else %}<button type="button" class="src" data-act="edit">Edit</button>
 <button type="button" class="src" data-act="test">Test</button>
 <button type="button" class="src" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Log: {{ sid }}</h1>
+<p><a class="button" href="sources">Back to Sources</a></p>
+<p class="error" id="form-error" role="alert"></p>
+<p class="dim">The lines this source holds in memory, already redacted. Nothing here is stored or cached; opening this page is written to the audit log (not the lines).</p>
+
+<section>
+<h2>Senders</h2>
+<table id="syslog-senders"><thead><tr><th>Address</th><th>Last seen</th><th>Accepted</th><th>Dropped</th><th>Allowed</th></tr></thead><tbody></tbody></table>
+</section>
+
+<section>
+<h2>Test a regular expression</h2>
+<form id="syslog-regex" novalidate>
+<p class="actions"><label>Expression <input id="syslog-pattern" type="text" maxlength="256" size="40" autocomplete="off" spellcheck="false"></label>
+<button type="submit">Test on the last 200 messages</button></p>
+</form>
+<p id="syslog-regex-result" class="note" role="status"></p>
+<pre id="syslog-regex-lines" class="logbox" hidden></pre>
+</section>
+
+<section>
+<h2>Live view</h2>
+<p class="actions"><button type="button" id="syslog-pause" aria-pressed="false">Pause</button> <span id="syslog-count" class="note" role="status"></span></p>
+<pre id="syslog-lines" class="logbox" tabindex="0" aria-label="log lines"></pre>
+</section>
+<script type="application/json" id="syslog-data">{{ {"source": sid}|tojson }}</script>
+<script src="static/syslogview.js?v={{ asset }}"></script>
+{% endblock %}

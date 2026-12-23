@@ -32,6 +32,34 @@
     "trustedProxies": {"type": "array", "items": {"type": "string"}},
     "allowedHosts": {"type": "array", "items": {"type": "string"}},
     "config": {"type": "object"},
+    "syslog": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "containerPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "containerTlsPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"}, "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]},
+            "udp": {"type": "boolean"}, "tcp": {"type": "boolean"}, "tls": {"type": "boolean"},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "tlsPort": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "annotations": {"type": "object"}, "loadBalancerIP": {"type": "string"},
+            "externalTrafficPolicy": {"enum": ["", "Cluster", "Local"]}
+          }
+        },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"}, "from": {"type": "array", "items": {"type": "string"}},
+            "extraIngress": {"type": "array", "items": {"type": "object"}}
+          }
+        }
+      }
+    },
     "sshHostKey": {
       "type": "object",
       "additionalProperties": false,

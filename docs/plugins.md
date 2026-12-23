@@ -42,7 +42,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `kuma` | [Uptime Kuma](plugins/kuma.md) | Monitors from an Uptime Kuma status page. |
 | `logql` | [Loki (LogQL)](plugins/logql.md) | Counts, log lines and ruler alerts from Grafana Loki. |
 | `promql` | [PromQL queries](plugins/promql.md) | Values and graphs from Prometheus queries. |
-| `syslog` | [Syslog receiver](plugins/syslog.md) | Receives syslog (UDP, TCP) and shows it scrolling; kept in memory only. |
+| `syslog` | [Syslog receiver](plugins/syslog.md) | Receives syslog (UDP, TCP, TLS) and shows it scrolling; kept in memory only. |
 | `zabbix` | [Zabbix](plugins/zabbix.md) | Active problems and host availability from Zabbix. |
 
 **Servers and virtual machines**

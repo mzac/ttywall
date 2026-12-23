@@ -1,11 +1,11 @@
 # Syslog receiver (`syslog`)
 
 Point a router, a switch, a firewall or a Linux host at ttywall and watch its log scroll on the wall. The server
-receives syslog on **UDP and TCP** (RFC 5424, RFC 3164 and the broken variants of both) and shows it in a tail that
-filters with regular expressions. It is the one source that **listens** instead of asking.
+receives syslog on **UDP, TCP and TLS** (RFC 5424, RFC 3164 and the broken variants of both) and shows it in a tail
+that filters with regular expressions. It is the one source that **listens** instead of asking.
 
-**Receive only:** nothing is ever sent, relayed or forwarded. **Memory only:** see below. It is not a log server: for
-search and history use one, and read it with [`logql`](logql.md).
+**Receive only:** nothing is ever sent, relayed or forwarded (TLS answers the handshake, nothing more). **Memory only:** see
+below. It is not a log server: for search and history use one, and read it with [`logql`](logql.md).
 
 ## Privacy: where the lines are, and where they are not
 
@@ -13,11 +13,13 @@ Log lines regularly hold secrets and personal data. These are rules of the plugi
 
 - Lines live only in a bounded **in-memory** ring per instance. They are never written to the settings database, the
   runtime state, history, audit, backups, YAML exports, `/metrics`, `/api/state`, MQTT or ttywall's own log. The
-  source publishes counters and its own warnings only.
+  source publishes counters, its own warnings and the items of your [rules](#rules-lines-that-become-problems) only.
+  A rule's item carries the rule's name and the host, **not the line**, unless that rule says `include_line`.
 - **After a restart the tail is empty.** So it is after a settings change that restarts the source, and after an
   upgrade. Rates and counters start at zero too.
 - Lines do appear where the dashboard appears: on the displays, in the web interface's text mirror, in `/view` and in
-  page previews. **Anyone who may see the dashboard sees the lines.**
+  page previews. **Anyone who may see the dashboard sees the lines.** Administrators also see them in the
+  [live view](#live-view-and-expression-tester).
 - Escape sequences, control characters, bidirectional overrides and zero-width characters are removed on arrival, so
   a log line can never move the cursor or recolour a screen.
 - **Redaction** happens on arrival, before a line is stored. `redact` chooses the built-in sets: `tokens` (bearer and
@@ -34,7 +36,8 @@ None at any source. The senders are limited instead:
 
 - `allow` lists the addresses and networks that may send, one per line (`192.0.2.0/24`). **Empty accepts nothing.**
   "Choose from the list" offers the networks this server is directly connected to (in a container: the container's).
-- A UDP sender address can be forged: the list is a filter, not authentication. Keep the port off untrusted networks.
+- A UDP sender address can be forged: the list is a filter, not authentication. Keep the port off untrusted networks, or
+  use [TLS with client certificates](#tls).
 
 ## Options
 
@@ -47,6 +50,9 @@ None at any source. The senders are limited instead:
 | `udp_port` | integer | `5514` | **UDP port.** Port 514 cannot be bound; map 514 to this one outside |
 | `tcp` | boolean | `true` | **TCP.** |
 | `tcp_port` | integer | `5514` | **TCP port.** |
+| `tls` | boolean | `false` | **TLS.** Syslog over TLS (RFC 5425), with the server's own certificate (the pin shown under About) or the one entered below |
+| `tls_port` | integer | `6514` | **TLS port.** |
+| `tls_client_auth` | boolean | `false` | **Require a client certificate.** Only senders with a certificate signed by the CA entered below (TLS only; UDP and TCP stay as they are) |
 | `severity` | `emerg` / `alert` / `crit` / `err` / `warning` / `notice` / `info` / `debug` | `"debug"` | **Keep severity.** Keep messages of this severity and worse |
 | `facilities` | list of text |  | **Keep facilities.** Names or patterns such as auth or local*; empty = all |
 | `hosts` | list of text |  | **Keep hosts.** Host names or patterns such as sw-*; empty = all |
@@ -57,6 +63,7 @@ None at any source. The senders are limited instead:
 | `redact` | list of text | `["tokens", "secrets"]` | **Redact.** Replaced with [redacted] on arrival (best effort), one per line: tokens, secrets (password=...), email, ip, mac |
 | `redact_patterns` | list of text |  | **Also redact.** Regular expressions; what matches is replaced on arrival |
 | `expect_every` | string |  | **Expect a message every.** e.g. 10m: a warning when no sender says anything for this long |
+| `rules` | list of rows |  | **Problem rules.** Turn lines into problems: what matches, how often, for how long |
 | `lines` | integer | `2000` | **Lines kept.** In memory only *Advanced.* |
 | `buffer_kib` | integer | `4096` | **Memory for lines (KiB).** *Advanced.* |
 | `keep_for` | string |  | **Forget lines after.** e.g. 30m; empty = only the limits above *Advanced.* |
@@ -66,6 +73,14 @@ None at any source. The senders are limited instead:
 | `updates` | number | `2` | **Screen updates per second.** *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `tls_cert` | TLS certificate chain (PEM); empty: the server's own certificate | `tls_cert_file: /path` or `tls_cert_env: VARIABLE` |
+| `tls_key` | private key of that certificate (PEM, without a password) | `tls_key_file: /path` or `tls_key_env: VARIABLE` |
+| `tls_client_ca` | CA that signs the senders' client certificates (PEM) | `tls_client_ca_file: /path` or `tls_client_ca_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## Where it listens
@@ -74,8 +89,10 @@ Nothing listens until a `syslog` source is configured. The default `listen` addr
 machine itself (inside a container: only the container) can reach. To receive from the network set `listen` to
 `0.0.0.0` (IPv4), `::` (IPv4 and IPv6) or one address of the host, and set `allow`.
 
-The default port is 5514 for UDP and TCP: the server runs without privileges and cannot bind 514, so map 514 to it
-outside. Two sources need two different ports (the second one fails with "cannot listen").
+The default port is 5514 for UDP and TCP (6514 for TLS): the server runs without privileges and cannot bind 514, so
+map 514 to it outside. Two sources need two different ports: saving a source in the web interface or the API is refused
+when another enabled source already listens on the port (a configuration that gets there another way, from a file, the
+CLI or an import, leaves the second source `failed` with "cannot listen").
 
 ```yaml
 plugins:
@@ -106,28 +123,32 @@ which breaks `allow` and the per-sender limits (the `senders` widget shows the a
 
 ### Kubernetes
 
-Set `listen: 0.0.0.0` and add a Service of your own for the port (the chart does not make one):
+Set `listen: 0.0.0.0` in the source and turn on the chart's syslog Service (off by default):
 
 ```yaml
-apiVersion: v1
-kind: Service
-metadata: {name: ttywall-syslog}
-spec:
-  type: LoadBalancer
-  externalTrafficPolicy: Local      # keeps the sender's address, which `allow` needs
-  selector: {app.kubernetes.io/name: ttywall}
-  ports:
-    - {name: syslog-udp, protocol: UDP, port: 514, targetPort: 5514}
-    - {name: syslog-tcp, protocol: TCP, port: 514, targetPort: 5514}
+syslog:
+  service:
+    enabled: true
+    type: LoadBalancer
+    udp: true
+    tcp: true
+    tls: false              # with TLS on in the source
+    port: 514               # outside; the source's udp_port and tcp_port stay 5514 (containerPort)
+    externalTrafficPolicy: Local   # keeps the sender's address, which `allow` needs
+  networkPolicy:
+    enabled: false          # limits who reaches the syslog ports
+    from: [192.0.2.0/24]
 ```
 
-UDP and TCP on one LoadBalancer need a load balancer that supports mixed protocols. An Ingress does not carry syslog.
-A NetworkPolicy that limits incoming traffic must also allow these ports.
+UDP and TCP on one LoadBalancer need a load balancer that supports mixed protocols (turn one off otherwise). An Ingress
+does not carry syslog. The NetworkPolicy selects the ttywall pod, so from then on **only the ports it names are
+reachable**: the web interface, the display port and the SSH viewer from anywhere, the syslog ports from `from`. If
+something else listens in the pod (another listening source), add it under `networkPolicy.extraIngress`.
 
 ### Home Assistant app
 
-Set `listen: 0.0.0.0` in the source, and give the ports `5514/udp` and `5514/tcp` a host port in the app's network
-settings (they are not published until you do).
+Set `listen: 0.0.0.0` in the source, and give the ports `5514/udp`, `5514/tcp` (and `6514/tcp` for TLS) a host port in
+the app's network settings (they are not published until you do).
 
 ## Sending
 
@@ -139,6 +160,33 @@ logger -n ttywall.example.com -P 5514 -T 'hello over TCP'
 rsyslog: `*.* @ttywall.example.com:5514` (UDP) or `*.* @@ttywall.example.com:5514` (TCP). The source's **Test** button
 checks that the ports can be bound (they are busy while the source runs).
 
+## TLS
+
+Turn `tls` on for syslog over TLS (RFC 5425) on `tls_port` (6514). UDP and TCP stay as set: switch them off if nothing
+should arrive in clear text. TLS 1.2 or newer.
+
+- **Certificate:** the server's own (the one displays pin, shown under About; for a self-signed one give the sender a
+  copy of `server.crt` from `<data dir>/tls/` as its CA, or check the fingerprint), or enter your own `tls_cert` (the
+  full chain) and `tls_key` (PEM, without a password). Both are stored encrypted and are never shown again; the key is
+  loaded from memory and never written to a file.
+- **Client certificates:** with `tls_client_auth` a sender must present a certificate signed by the CA in
+  `tls_client_ca`, otherwise the handshake fails. This is the only real sender authentication syslog has. Without a CA
+  entered the source does not start. `allow` applies as well, and is checked before the handshake.
+- A handshake that takes more than 10 seconds or fails is counted (`dropped_tls`).
+
+rsyslog (package `rsyslog-gnutls`):
+
+```
+global(DefaultNetstreamDriver="gtls" DefaultNetstreamDriverCAFile="/etc/rsyslog.d/ttywall-ca.pem"
+       DefaultNetstreamDriverCertFile="/etc/rsyslog.d/client.pem" DefaultNetstreamDriverKeyFile="/etc/rsyslog.d/client.key")
+*.* action(type="omfwd" target="ttywall.example.com" port="6514" protocol="tcp" TCP_Framing="octet-counted"
+           StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/certvalid")
+```
+
+`DefaultNetstreamDriver` also applies to plain TCP forwards in the same rsyslog: give those `StreamDriver="ptcp"`.
+(Leave out the two client files when `tls_client_auth` is off. `x509/name` with `StreamDriverPermittedPeers` also checks
+the server's name, which must then be in the certificate.)
+
 ## Limits
 
 Everything is bounded; what is over a limit is dropped and counted, never queued.
@@ -148,16 +196,21 @@ Everything is bounded; what is over a limit is dropped and counted, never queued
 | Senders | `allow`, checked before anything else is read |
 | Rate | `rate` 200 messages/s per sender with a `burst` of 1000, `max_rate` 2000/s in total |
 | Message size | 8 KiB accepted, 2048 characters kept |
-| TCP | 4 connections per sender, 64 in total, closed after 10 minutes of silence; a frame over 8 KiB or a bad octet count closes the connection |
+| TCP and TLS | 4 connections per sender, 64 in total (both together), closed after 10 minutes of silence; a frame over 8 KiB or a bad octet count closes the connection; 10 seconds for a TLS handshake |
+| Rules | 20 per source, 100 live items (more are summed up in one), 1000 host and group combinations watched |
 | Buffer | `lines` 2000 (at most 20000), `buffer_kib` 4 MiB, `keep_for` (optional age) |
 | Patterns | 256 characters, 32 per list; fixed repeats such as `x{500}` multiply to at most 100000; each match has a time limit |
 
-The facts `rate`, `rate_error`, `rate_warning`, `accepted_udp`, `accepted_tcp`, `buffered`, `senders`, `seq` and
-`dropped_not_allowed`, `dropped_rate_sender`, `dropped_rate_total`, `dropped_filtered`, `dropped_too_big`,
-`dropped_invalid`, `dropped_connections` are numbers only; use them in a `value` box.
+The facts `rate`, `rate_error`, `rate_warning`, `accepted_udp`, `accepted_tcp`, `accepted_tls`, `connections`,
+`buffered`, `senders`, `seq` and `dropped_not_allowed`, `dropped_rate_sender`, `dropped_rate_total`, `dropped_filtered`,
+`dropped_too_big`, `dropped_invalid`, `dropped_connections`, `dropped_tls` are numbers only; use them in a `value` box.
 
-TCP accepts both framings of RFC 6587 (a length before each message, or one message per line), chosen by the first
-byte of a connection. TLS (RFC 5425) is not built yet.
+`/metrics` has `ttywall_syslog_received_total{source,transport}`, `ttywall_syslog_dropped_total{source,reason}`,
+`ttywall_syslog_buffered_lines{source}` and `ttywall_syslog_connections{source}`. No label comes from a sender (no host
+or program name, no address).
+
+TCP and TLS accept both framings of RFC 6587 (a length before each message, or one message per line), chosen by the
+first byte of a connection.
 
 ## Filters and highlights
 
@@ -174,9 +227,50 @@ until the source restarts. An `include` or `highlights` pattern then matches not
 nothing, and a redaction pattern redacts every line. For a pattern in the source's options the source also shows a
 warning (a pattern in a widget's options is switched off without one).
 
+## Rules: lines that become problems
+
+Without rules a log line is never a problem. `rules` (up to 20) turns lines that **entered the buffer** (after the
+source's filters, redacted) into problems:
+
+```yaml
+    rules:
+      - {name: out of memory, severity: crit, pattern: "Out of memory", app: kernel, hold: 30m}
+      - {name: many errors, level: err, count: 50, window: 5m}
+      - {name: port flapping, pattern: "port (?P<port>[0-9]+) link down", group: port, count: 3, window: 2m}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required, not used twice, no `/`. Shown in the problem |
+| `severity` | `warn` (default) or `crit` |
+| `pattern`, `level`, `app`, `host` | What matches: an expression on the message, this severity and worse, program and host names or patterns. At least one (or `count` above 1) |
+| `count`, `window` | Raise when this many matches arrive within the window (default 1, `5m`) |
+| `hold` | The problem clears when the condition has not held for this long (default `10m`) |
+| `group` | The name of a `(?P<name>...)` group of `pattern`: one problem per value and host |
+| `include_line` | Off by default. The problem's text then carries the newest matching line (redacted, 200 characters) and the group's value: **that line leaves memory-only handling** (problem history, MQTT, `/api/state`, webhooks) |
+
+One problem per rule and host (and group value). Its text is the rule's name and the host; without `include_line` a
+group is told apart by a number only. A restart or a settings change that restarts the source forgets what the rules
+have seen, so their problems clear.
+
+## Live view and expression tester
+
+**Sources > Log** (administrators only) shows the lines in memory as they arrive, already redacted, the senders with
+their counters ("is my device sending?"), and tests a regular expression against the newest 200 messages (how many
+match, and up to 10 of them). Responses are never cached; opening the view and each test are written to the audit log
+(who and which source, never a line or the expression). API: `GET /api/v1/syslog/{id}/lines?after=N`,
+`POST /api/v1/syslog/{id}/regex`.
+
+## Scrolling back with a keyboard
+
+On a display with a keyboard (keyboard mode navigate or operate): **Tab** to the tail box, then **Up**,
+**PgUp** or **Home** scroll back through the buffer. The box stands still and shows `PAUSED +N` (N newer matching
+lines). **Down** and **PgDn** go forward, **End** or **Esc** return to the live tail, as does the keyboard's idle
+timeout or a change of page.
+
 ## What counts as a problem
 
-A log line is never a problem by itself. The source raises:
+Besides the items of your rules (`rule/<name>/<host>`), the source raises:
 
 | Object | Condition | Severity |
 |---|---|---|
@@ -185,8 +279,7 @@ A log line is never a problem by itself. The source raises:
 | `senders` | `allow` is empty, so nothing is accepted | info |
 
 Silence does not make the source stale: it is fresh while its sockets are open. A port that is taken or an address that
-does not exist makes it `failed` (with the usual back-off). Rules that turn matching lines into problems are not built
-yet.
+does not exist makes it `failed` (with the usual back-off), as does TLS without a usable certificate.
 
 ## Widgets
 

@@ -413,3 +413,27 @@ def test_helm_render_talos_sidecar():
     cmd = [HELM, "template", "ttywall", str(CHART), "--set", "secretKey.existingSecret=k",
            "--set", "adminPasswordSecret.existingSecret=a", "--set", "talos.sidecar.enabled=true"]
     assert subprocess.run(cmd, capture_output=True, text=True).returncode != 0  # no Secret at all: refused
+
+
+@pytest.mark.skipif(not HELM, reason="needs helm")
+def test_syslog_service_and_network_policy_are_off_by_default_and_render_when_on():
+    plain = helm_render()
+    assert not any(d["kind"] == "NetworkPolicy" or d["metadata"]["name"].endswith("-syslog") for d in plain)
+    base = [HELM, "template", "ttywall", str(CHART), "--set", "secretKey.existingSecret=k",
+            "--set", "adminPasswordSecret.existingSecret=a", "--set", "syslog.service.enabled=true",
+            "--set", "syslog.service.tls=true", "--set", "syslog.networkPolicy.enabled=true"]
+    out = subprocess.run(base + ["--set", "syslog.networkPolicy.from={192.0.2.0/24}"],
+                         capture_output=True, text=True, check=True).stdout
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    svc = next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-syslog"))
+    assert [(p["protocol"], p["port"], p["targetPort"]) for p in svc["spec"]["ports"]] == [
+        ("UDP", 514, "syslog-udp"), ("TCP", 514, "syslog-tcp"), ("TCP", 6514, "syslog-tls")]
+    assert svc["spec"]["externalTrafficPolicy"] == "Local"
+    dep = next(d for d in docs if d["kind"] == "Deployment")
+    ports = {p["name"]: p["containerPort"] for p in dep["spec"]["template"]["spec"]["containers"][0]["ports"]}
+    assert ports["syslog-udp"] == ports["syslog-tcp"] == 5514 and ports["syslog-tls"] == 6514
+    np = next(d for d in docs if d["kind"] == "NetworkPolicy")["spec"]
+    assert "from" not in np["ingress"][0] and {p["port"] for p in np["ingress"][0]["ports"]} == {"http", "https"}
+    assert np["ingress"][1]["from"] == [{"ipBlock": {"cidr": "192.0.2.0/24"}}]
+    # no sender list: refused instead of letting everybody in
+    assert subprocess.run(base, capture_output=True, text=True).returncode != 0
