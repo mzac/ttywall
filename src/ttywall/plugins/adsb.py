@@ -29,7 +29,7 @@ from ttywall.plugins._adsb import (ALT_GROUND, ALT_UNKNOWN, EMERGENCY_CODES, EME
                                    ListWidget, StatsWidget, fmt_dist, dist_unit, from_dist, offset_km, polar_km,
                                    range_steps_km, remember_home)
 from ttywall.plugins._adsb_public import (BACKOFF_CAP, BACKOFF_FIRST, DEFAULT_RADIUS_NM, MAX_RADIUS_NM, MIN_ROUNDING, PUBLIC,
-                                          Limited, block, blocked_for, gate_wait)
+                                          RETRY_CAP, Limited, block, blocked_for, gate_wait)
 from ttywall.plugins._adsb_public import fetch as public_fetch, period as public_period
 from ttywall.plugins._adsb_scope import RadarWidget
 from ttywall.plugins._aircraftdb import DEFAULT_URL as AIRCRAFT_DB_URL, AircraftDb, get_db
@@ -324,6 +324,12 @@ class AdsbPlugin(Plugin):
             if fresh:
                 ctx.set_status("fresh")
 
+    @staticmethod
+    async def _keep_fresh(ctx: Context) -> None:
+        while True:
+            await asyncio.sleep(max(ctx.interval, 0.01))
+            ctx.set_status("fresh")
+
     async def _run_public(self, ctx: Context) -> None:
         """Poll a public feed. Errors are handled here: the scheduler's restart back-off is shorter than the floor."""
         key = str(ctx.config.get("input"))
@@ -338,12 +344,18 @@ class AdsbPlugin(Plugin):
                 await self._idle(ctx, wait, ok)
                 continue
             period = self._public_period(ctx)
+            beat = asyncio.create_task(self._keep_fresh(ctx)) if ok else None  # a slow answer is not a stale source
             try:
-                ctx.publish(await self._poll_public(ctx))
+                try:
+                    snap = await self._poll_public(ctx)
+                finally:
+                    if beat is not None:
+                        beat.cancel()
+                ctx.publish(snap)
                 failures, ok, delay = 0, True, period
             except (ConnectionError, ValueError) as e:  # messages from _adsb_public name no URL
                 failures, ok = failures + 1, False
-                delay = min(period * 2 ** min(failures, 8), max(BACKOFF_CAP, period))
+                delay = min(period * 2 ** min(failures, 8), max(RETRY_CAP, period))
                 if isinstance(e, Limited):
                     delay = max(e.after if e.after is not None else min(BACKOFF_FIRST * 2 ** min(failures - 1, 8),
                                                                         BACKOFF_CAP), period)

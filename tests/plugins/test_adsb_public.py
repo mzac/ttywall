@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import math
 
 import jsonschema
 import pytest
@@ -101,13 +102,26 @@ def test_period_floors():
 
 def test_rounded_query():
     lat, lon, nm = P.rounded_query((0.04321, -0.04321), 50, 0.1)
-    assert (lat, lon) == ("0.0000", "0.0000") and nm == 54  # enlarged by the 3.7 nm the centre moved
-    assert P.rounded_query((0.0, 0.0), 50, 0.001) == ("0.0000", "0.0000", 50)
+    assert (lat, lon) == ("0.0000", "0.0000") and nm == 55  # enlarged by half the grid's diagonal (4.25 nm)
+    assert P.rounded_query((0.0, 0.0), 50, 0.001) == ("0.0000", "0.0000", 55)
     assert P.rounded_query((0.04321, 0.0), 400, 0.1)[2] == 250
 
 
-@pytest.mark.parametrize("key,path", [("adsb_fi", "/api/v3/lat/0.0000/lon/0.0000/dist/54"),
-                                      ("adsb_lol", "/v2/point/0.0000/0.0000/54")])
+@pytest.mark.parametrize("lat0", [0.0, 60.0, -85.0])
+def test_the_radius_does_not_tell_where_in_the_grid_cell_home_is(lat0):
+    asked = set()
+    for dlat in (-0.049, 0.0, 0.03, 0.049):
+        for dlon in (-0.049, 0.0, 0.02, 0.049):
+            home = (lat0 + dlat, dlon)
+            lat, lon, nm = P.rounded_query(home, 50, 0.1)
+            asked.add((lat, lon, nm))
+            moved = math.hypot(*A.offset_km(*home, float(lat), float(lon))) / A.NM_KM
+            assert nm >= 50 + moved  # and still covers what was asked for
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("key,path", [("adsb_fi", "/api/v3/lat/0.0000/lon/0.0000/dist/55"),
+                                      ("adsb_lol", "/v2/point/0.0000/0.0000/55")])
 async def test_get_of_the_rounded_position_only(fake, make, key, path):
     h = make({"location": "0.04321,-0.04321"}, input=key)
     snap = await h.plugin.poll(h.ctx)
@@ -184,6 +198,30 @@ async def test_rejected_key_is_an_auth_error(fake, make):
     with pytest.raises(AuthError) as e:
         await h.plugin.poll(h.ctx)
     assert "test-key" not in str(e.value)
+    assert P.blocked_for("adsb_lol") == 0  # a corrected key can be tried at once
+
+
+async def test_a_slow_answer_keeps_the_source_fresh(fake, make, monkeypatch):
+    monkeypatch.setattr(P, "MIN_PERIOD", 0.05)
+    monkeypatch.setattr(P, "DEFAULT_PERIOD", 0.05)
+    h = make(interval=0.02)
+    h.start()
+    await h.until(lambda: len(h.snaps) >= 1)
+    gate = asyncio.Event()
+
+    async def slow(*a):
+        await gate.wait()
+        raise ConnectionError("no answer")
+
+    monkeypatch.setattr("ttywall.plugins.adsb.public_fetch", slow)
+    await asyncio.sleep(0.2)
+    n = len(h.statuses)
+    await h.until(lambda: len(h.statuses) >= n + 3)
+    assert h.statuses[-1][0] is SourceState.FRESH
+    gate.set()
+    await h.until(lambda: h.statuses[-1][0] is SourceState.FAILED)
+    await asyncio.sleep(0.06)
+    assert h.statuses[-1][0] is SourceState.FAILED  # the keep-alive ended with the request
 
 
 async def test_run_keeps_fresh_between_requests_and_keeps_the_floor(fake, make, monkeypatch):

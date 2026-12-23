@@ -129,7 +129,7 @@ For people without a receiver: `input: adsb_fi` or `input: adsb_lol`. Neither is
 
 **Read this first: these feeds send your position to a third party.** Every request asks for "aircraft around this
 point". The point is your `location` secret rounded to `public_centre_rounding` degrees (default and minimum 0.1,
-about 11 km) with the radius enlarged to match, but it is still roughly where you live, together with your public IP
+about 11 km) with the radius enlarged by a fixed margin (the same for every home that rounds to that point), but it is still roughly where you live, together with your public IP
 address. If that is not acceptable, use a receiver.
 
 | `input` | Service | Terms (checked 2026-12, check them again yourself) | Request | Fastest rate here |
@@ -139,9 +139,10 @@ address. If that is not acceptable, use a receiver.
 
 Settings: the `location` secret (required; no decoder or GPS position is used), `max_range` as the radius asked for
 (default 50 nm, at most 250 nm), and optionally `interval`. The limits are enforced in code whatever `interval` says,
-also across restarts of the source. With an adsb.lol key, set an `interval` that fits the key's daily allowance (30 s
+also across restarts of the source. Sources and other programs behind the same public IP address share a provider's
+allowance: use one adsb.lol source without a key. With an adsb.lol key, set an `interval` that fits the key's daily allowance (30 s
 is 2880 requests a day). On `429` the source fails with a clear status and waits as long as `Retry-After` asks (else
-longer each time); after a refused request (400, 401, 403, 404) it waits 15 minutes. Redirects are not followed, and
+longer each time, up to an hour); after a refused request (400, 401, 403, 404) it waits 15 minutes. Redirects are not followed, and
 the request URL never appears in a log, status or error.
 
 ```yaml

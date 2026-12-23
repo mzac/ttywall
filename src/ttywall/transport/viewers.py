@@ -2104,7 +2104,9 @@ class ViewerRegistry:
         change for the facts; the counts every pass: they are cheap)."""
         view = self.store.view(src)
         fresh = view.status.state is SourceState.FRESH and view.status.last_ok is not None
-        at = view.facts.get("fetched_at") or view.status.last_ok  # a source that polls slowly stays fresh in between
+        at = view.facts.get("fetched_at")  # a source that polls slowly stays fresh in between
+        if not isinstance(at, (int, float)):
+            at = view.status.last_ok
         fed = (fresh, at)
         probs = self.store.problems()
         crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)

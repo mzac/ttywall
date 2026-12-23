@@ -2,8 +2,9 @@
 docs/plugins/adsb.md, "Public feeds").
 
 Privacy: the query centre goes to a third party. It comes only from the write-only ``location`` secret, is rounded to
-``public_centre_rounding`` degrees (at least 0.1) with the radius enlarged to match, and the URL is never logged,
-reported or put in an error: errors name the provider and the HTTP status only. Redirects are not followed.
+``public_centre_rounding`` degrees (at least 0.1) with the radius enlarged by a fixed margin (never by the distance the
+centre moved: that would tell how far home is from the rounded point), and the URL is never logged, reported or put in
+an error: errors name the provider and the HTTP status only. Redirects are not followed.
 
 Limits in code: at least ``MIN_PERIOD`` between two requests to a provider whatever the instance says (also across
 restarts of the source), ``LOL_KEYLESS_PERIOD`` for adsb.lol without a key (500 requests a day), and a back-off on
@@ -21,18 +22,19 @@ from typing import Any
 import aiohttp
 
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._adsb import NM_KM, offset_km
 from ttywall.plugins._common import read_capped
 
 MIN_PERIOD = 10.0  # seconds; the floor for any public feed
 DEFAULT_PERIOD = 30.0
 LOL_KEYLESS_PERIOD = 180.0  # adsb.lol without a key: 500 requests per day = one per 172.8 s
 MIN_ROUNDING = 0.1  # degrees
+DEG_NM = 60.1  # nm per degree of latitude, rounded up
 DEFAULT_RADIUS_NM = 50.0
 MAX_RADIUS_NM = 250
 REFUSED_WAIT = 900.0  # after 400/401/403/404 (adsb.fi counts them towards a temporary block)
 BACKOFF_FIRST = 60.0  # after a 429 without Retry-After
 BACKOFF_CAP = 3600.0
+RETRY_CAP = 300.0  # after an outage (no answer, 5xx, an unreadable answer), like the scheduler's own back-off
 RETRY_AFTER_CAP = 86400.0  # adsb.lol's daily window can ask for hours
 MAX_BODY = 2 * 1024 * 1024
 
@@ -88,12 +90,15 @@ def blocked_for(key: str) -> float:
 
 def rounded_query(home: tuple[float, float], radius_nm: float, rounding: float) -> tuple[str, str, int]:
     """(latitude, longitude, radius in nm) as sent: the centre on a grid of ``rounding`` degrees, the radius enlarged
-    by the distance the centre moved, so that everything within ``radius_nm`` of home is still asked for."""
+    by half the grid's diagonal, so that everything within ``radius_nm`` of home is still asked for. The margin
+    depends on the grid point only: every home that rounds to it sends the same request."""
     step = max(float(rounding), MIN_ROUNDING)
     lat = max(-90.0, min(90.0, math.floor(home[0] / step + 0.5) * step))
     lon = max(-180.0, min(180.0, math.floor(home[1] / step + 0.5) * step))
-    moved = math.hypot(*offset_km(home[0], home[1], lat, lon)) / NM_KM
-    nm = min(MAX_RADIUS_NM, max(1, math.ceil(radius_nm + moved)))
+    half = step / 2
+    widest = math.cos(math.radians(max(0.0, abs(lat) - half)))  # a degree of longitude is longest nearest the equator
+    margin = DEG_NM * half * math.hypot(1.0, widest)
+    nm = min(MAX_RADIUS_NM, max(1, math.ceil(radius_nm + margin)))
     return f"{lat:.4f}", f"{lon:.4f}", nm
 
 
@@ -130,8 +135,7 @@ async def fetch(ctx: Context, key: str, home: tuple[float, float], radius_nm: fl
         if after is not None:
             block(key, after)
         raise Limited(f"{prov.name} rate limit (HTTP 429)", after)
-    if status in (401, 403) and token:
-        block(key, REFUSED_WAIT)
+    if status in (401, 403) and token:  # no block: the scheduler waits 15 min itself, and a corrected key works at once
         raise AuthError(f"{prov.name} rejected the API key (HTTP {status})")
     if status in (400, 401, 403, 404):
         block(key, REFUSED_WAIT)
