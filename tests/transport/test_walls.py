@@ -221,3 +221,25 @@ def test_a_dismissed_banner_stays_away_when_the_lead_reconnects():
     r.store.messages.post("second note")
     r.pass_(1.0)
     assert any("second note" in row for row in r.text("d1") + r.text("d2"))  # a new message still shows
+
+
+def test_the_leads_kpi_strip_spans_the_wall():
+    """#11: the lead's dashboard strip is one row across the combined width, and follows its source."""
+    from ttywall.core.state import Snapshot
+
+    c = build_config({**BASE, "walls": {"w": {"grid": [["d1", "d2"]]}},
+                      "dashboards": {"main": {"pages": ["p1"], "kpi": [
+                          {"source": "nas", "fact": "a", "label": "first"},
+                          {"source": "nas", "fact": "b", "label": "second"}]}},
+                      "displays": {"d1": {"dashboard": "main"}, "d2": {}}})
+    r = Rig(c, [], size=(40, 12))
+    r.store.publish("nas", Snapshot(items=[], facts={"a": 11, "b": 22}))
+    r.join("d1")
+    r.join("d2")
+    r.pass_()
+    a, b = r.text("d1"), r.text("d2")
+    assert "FIRST" in a[1] and "11" in a[1] and "SECOND" in b[1] and "22" in b[1], (a[1], b[1])
+    assert "WALLBOX" in a[2]  # the page moved down one row
+    r.store.publish("nas", Snapshot(items=[], facts={"a": 11, "b": 99}))
+    r.pass_()
+    assert "99" in r.text("d2")[1]

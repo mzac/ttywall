@@ -634,6 +634,20 @@ def _page_arg(ctx, body: dict[str, Any], request: web.Request | None = None) -> 
     return doc
 
 
+def _kpi_arg(body: dict[str, Any]) -> tuple:
+    """The unsaved KPI strip (#11) of a preview, checked as a dashboard's is."""
+    cells = body.get("kpi")
+    if cells is None:
+        return ()
+    from ttywall.config import validate_dict
+
+    try:
+        validate_dict({"dashboards": {"preview": {"pages": ["preview"], "kpi": cells}}})
+    except ConfigError as e:
+        raise ApiError(422, "invalid", str(e)[:400]) from None
+    return tuple(cells)
+
+
 def _preview_service(ctx):
     from ttywall.web import gfxpreview
 
@@ -730,7 +744,8 @@ async def _picture(request: web.Request, page: dict[str, Any], screen, theme: T.
 @require("admin")
 async def preview(request: web.Request) -> web.Response:
     """A page as a display shows it: text runs; with ``"mode": "graphics"`` also the picture a graphics display of
-    that screen shows (#243). Camera pictures are placeholders unless ``"cameras": "live"`` is asked for by a
+    that screen shows (#243). ``"kpi": [cells]`` draws the page under that KPI strip (#11, the dashboard editor).
+    Camera pictures are placeholders unless ``"cameras": "live"`` is asked for by a
     signed-in administrator."""
     ctx = request.app[CTX]
     body = await read_json(request)
@@ -740,6 +755,7 @@ async def preview(request: web.Request) -> web.Response:
     screen = _screen_arg(ctx, body) if mode == "graphics" else None
     cols, rows = (screen.cols, screen.rows) if screen is not None else _size(body, ctx)
     page = _page_arg(ctx, body, request)
+    kpi = _kpi_arg(body)
     pid = body.get("page_id")
     pend = _pending(request).values(_pending_owner(request), pid) if isinstance(pid, str) \
         and ctx.settings.get_object("pages", pid) is None else {}  # a page not saved yet draws its qr with the typed password
@@ -748,7 +764,7 @@ async def preview(request: web.Request) -> web.Response:
     theme = _theme_arg(ctx, body)
     tok = qrwidget.preview_pending(pend)
     try:
-        out = render_preview(ctx, page, cols, rows, theme)
+        out = render_preview(ctx, page, cols, rows, theme, kpi=kpi)
         if screen is not None:
             _graphics_options(ctx, page)
             # an API token never gets camera pictures: only a person signed in (and, here, an administrator)

@@ -437,6 +437,7 @@ REQUESTS: dict[str, Schema] = {
     "PUT /pages/{id}/secrets/{name}": _VALUE,
     "POST /pages/preview": obj("page", page={"description": "A page document, or the name of a stored page"},
                                page_id=STR, mode={"type": "string", "enum": ["text", "graphics"]},
+                               kpi={"type": "array", "items": _Y, "description": "KPI strip cells to draw under the header"},
                                display=STR, width=INT, height=INT,
                                cameras={"type": "string", "enum": ["placeholder", "live"],
                                         "description": "mode graphics: live pictures only for a signed-in administrator"},

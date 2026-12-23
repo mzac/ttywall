@@ -34,6 +34,7 @@ import aiohttp
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
 from ttywall.plugin_api import SizeHints
+from ttywall.plugins._common import GroupRow, MeterCell, group_row
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
                                      ProblemsWidget, bar, draw_table, fmt_age, notice, plan_columns, read_since,
                                      write_since)
@@ -1363,6 +1364,27 @@ def _role_text(view: SourceView, node: str, labels: Sequence[str]) -> str:
     return ",".join([roles, *extra]) if roles and extra else roles
 
 
+GROUP_BY_SCHEMA = {"enum": ["role", "none"], "default": "role",
+                   "description": "Group the nodes under a row per role, when the box has room for it"}
+
+
+def _role_groups(view: SourceView, names: Sequence[str], room: int) -> list[tuple[GroupRow, list[str]]]:
+    """The nodes by their standard roles, control plane first, each with its heading; empty (no grouping) when
+    there is one role only, every node has its own, or ``room`` lines cannot hold all headings and nodes."""
+    by: dict[str, list[str]] = {}
+    for n in names:
+        by.setdefault(str(view.facts.get(f"node/{n}/roles") or "worker"), []).append(n)
+    if len(by) < 2 or len(by) == len(names) or len(by) + len(names) > room:
+        return []
+    out = []
+    for role in sorted(by, key=lambda r: ("control-plane" not in r and "master" not in r, r)):
+        members = by[role]
+        down = sum(_node_status(view, n)[2] for n in members)
+        text = f"{len(members)} node{'s' if len(members) != 1 else ''}" + (f", {down} not ready" if down else "")
+        out.append((GroupRow(role, text, C_YELLOW if down else C_DIM), members))
+    return out
+
+
 @dataclass(frozen=True)
 class Meter:
     fraction: float
@@ -1406,19 +1428,22 @@ class NodeUsageWidget:
     """One row per node in long form: status, role, CPU / memory / disk as bars with numbers, network rate,
     kubelet version, uptime and age. The usage columns need metrics.k8s.io (CPU, memory) and the kubelet summary
     through ``nodes/proxy`` (disk, network, uptime); they are hidden when the cluster does not answer and a
-    hint names what is missing. The bars and columns use the width of the box. Options: ``max``, ``warn`` and
-    ``crit`` (percent, colours of the bars), ``roles`` (false hides the ROLES column)."""
+    hint names what is missing. The bars and columns use the width of the box. When there is room the nodes are
+    grouped under a row per role (the ROLES column then goes, unless ``role_labels`` adds to it). Options:
+    ``max``, ``warn`` and ``crit`` (percent, colours of the bars), ``roles`` (false hides roles), ``group_by``
+    (``role`` or ``none``)."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1}, "warn": {"type": "number", "default": 75},
         "roles": {"type": "boolean", "default": True}, "crit": {"type": "number", "default": 90},
-        "role_labels": ROLE_LABELS_SCHEMA}}
+        "role_labels": ROLE_LABELS_SCHEMA, "group_by": GROUP_BY_SCHEMA}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.roles = bool(o.get("roles", True))
         self.role_labels = [str(x) for x in o.get("role_labels") or []]
         self.max = int(o["max"]) if o.get("max") else None
+        self.group = self.roles and o.get("group_by", "role") == "role"
         self.warn, self.crit = float(o.get("warn", 75)), float(o.get("crit", 90))
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
@@ -1479,12 +1504,14 @@ class NodeUsageWidget:
             return Cell(t.replace("SchedulingDisabled", "Cordoned"), fg, bold)  # nodes and details keep the full text
 
         have = lambda key: any(f.get(f"node/{n}/{key}") is not None for n in names)  # noqa: E731
+        groups = _role_groups(view, names, body.h - 1) if self.group else []
+        indent = "  " if groups else ""
         short = body.w < SHORT_HEADERS_BELOW  # shorter headers hand their cells to the bars
         spec: list[tuple[Column, Callable[[str], Any]]] = [
-            (Column("NAME", 6, 10, max_width=24), lambda n: Cell(n, C_WHITE)),
+            (Column("NAME", 6 + len(indent), 10, max_width=24 + len(indent)), lambda n: Cell(indent + n, C_WHITE)),
             (Column("STATUS", 6, 9, max_width=34), status),
         ]
-        if self.roles:
+        if self.roles and (not groups or self.role_labels):
             spec.append((Column("ROLES", 6, 5, max_width=18), role))
         if have("cpu"):
             spec.append((Column("CPU", 9, 8, max_width=BAR_WANT + 16), cpu))
@@ -1499,7 +1526,9 @@ class NodeUsageWidget:
             spec.append((Column("UP" if short else "UPTIME", 4 if short else 6, 3, "r"), up))  # 4: "400d" stays whole
         spec.append((Column("AGE", 5, 3, "r"), age))  # 5: "1400d" stays whole
         cols = tuple(c for c, _ in spec)
-        cells = [[fn(n) for _, fn in spec] for n in names]
+        if groups:
+            names = [n for _, members in groups for n in members]
+        cells: list[Any] = [[fn(n) for _, fn in spec] for n in names]
         text_rows = [[" " * (BAR_WANT + 1 + len(c.full)) if isinstance(c, Meter) else c for c in r] for r in cells]
         plan = plan_columns(cols, text_rows, body.w)
         gap = 2
@@ -1510,18 +1539,25 @@ class NodeUsageWidget:
             body.text_ellipsis(x, 0, t.rjust(cw) if cols[i].align == "r" else t, cw, C_DIM, bold=True)
             x += cw + gap
         room = body.h - 1
+        if groups:  # they all fit (see _role_groups): each heading goes before its nodes
+            it = iter(cells)
+            cells = [r for head, members in groups for r in [head, *(next(it) for _ in members)]]
         shown = cells
         if len(cells) > room:
             keep_n = max(0, room - 1) if room >= 2 else room
             shown = cells[:keep_n]
         meters: dict[int, tuple[bool, int]] = {}
         for i, cw in plan:
-            ms = [r[i] for r in shown if isinstance(r[i], Meter)]
+            ms = [r[i] for r in shown if not isinstance(r, GroupRow) and isinstance(r[i], Meter)]
             if ms:
                 full = cw >= max(len(m.full) for m in ms) + 7
                 meters[i] = (full, max(len(m.full if full else m.short) for m in ms))
         y = 1
         for r in shown:
+            if isinstance(r, GroupRow):
+                group_row(body, y, r)
+                y += 1
+                continue
             x = 0
             for i, cw in plan:
                 c = r[i]
@@ -1547,13 +1583,15 @@ class NodesWidget:
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1}, "long": {"type": "boolean", "default": False},
         "roles": {"type": "boolean", "default": True}, "role_labels": ROLE_LABELS_SCHEMA,
-        "warn": {"type": "number", "default": 75}, "crit": {"type": "number", "default": 90}}}
+        "group_by": GROUP_BY_SCHEMA, "warn": {"type": "number", "default": 75},
+        "crit": {"type": "number", "default": 90}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.roles = bool(o.get("roles", True))
         self.role_labels = [str(x) for x in o.get("role_labels") or []]
         self.max = int(o["max"]) if o.get("max") else None
+        self.group = self.roles and o.get("group_by", "role") == "role"
         self.long = NodeUsageWidget(o) if o.get("long") else None
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
@@ -1566,18 +1604,28 @@ class NodesWidget:
         if not names:
             notice(canvas, view, "no nodes")
             return
-        rows = []
-        for n in names:
+        groups = _role_groups(view, names, canvas.h - 1) if self.group else []
+        indent = "  " if groups else ""
+
+        def row(n: str) -> tuple[Any, ...]:
             g = lambda f, d="": view.facts.get(f"node/{n}/{f}", d)  # noqa: E731
             status, fg, bold = _node_status(view, n)
             created = float(g("created", 0) or 0)
-            rows.append((Cell(n, C_WHITE), Cell(status, fg, bold), _role_text(view, n, self.role_labels), str(g("version")),
-                         fmt_age(view.now - created) if created else "-"))
-        cols = (Column("NAME", 6, 10, max_width=28), Column("STATUS", 6, 9, max_width=34), Column("ROLES", 6, 4, max_width=20),
-                Column("VERSION", 7, 3), Column("AGE", 5, 5, "r"))
-        if not self.roles:
+            return (Cell(indent + n, C_WHITE), Cell(status, fg, bold), _role_text(view, n, self.role_labels),
+                    str(g("version")), fmt_age(view.now - created) if created else "-")
+
+        cols = (Column("NAME", 6 + len(indent), 10, max_width=28 + len(indent)), Column("STATUS", 6, 9, max_width=34),
+                Column("ROLES", 6, 4, max_width=20), Column("VERSION", 7, 3), Column("AGE", 5, 5, "r"))
+        hide = not self.roles or bool(groups and not self.role_labels)  # the group rows name the roles
+        if hide:
             cols = tuple(c for c in cols if c.title != "ROLES")
-            rows = [r[:2] + r[3:] for r in rows]
+
+        def cut(n: str) -> tuple[Any, ...]:
+            r = row(n)
+            return r[:2] + r[3:] if hide else r
+
+        rows: list[Any] = [cut(n) for n in names] if not groups else \
+            [r for head, members in groups for r in [head, *map(cut, members)]]
         draw_table(canvas, cols, rows)
 
 
@@ -1777,7 +1825,8 @@ class PodsSummaryWidget:
 
 
 class WorkloadsWidget:
-    """Workloads with fewer ready replicas than wanted (all others are counted). Options: ``max``."""
+    """Workloads with fewer ready replicas than wanted (all others are counted), with a ready meter; grouped by
+    namespace when there are several and the box has room. Options: ``max``."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
@@ -1794,17 +1843,27 @@ class WorkloadsWidget:
         canvas.text_ellipsis(0, 0, head, canvas.w, C_GREEN if not bad else C_YELLOW, bold=True)
         if not bad or canvas.h < 3:
             return
-        rows = []
-        for b in bad[: self.max or len(bad)]:
+        shown = bad[: self.max or len(bad)]
+        by: dict[str, list[str]] = {}
+        for b in shown:
+            by.setdefault(b.split("/")[1], []).append(b)
+        grouped = 1 < len(by) < len(shown) and len(by) + len(shown) <= canvas.h - 2  # head and column titles
+
+        def row(b: str) -> tuple[Any, ...]:
             kind, _, rest = b.partition("/")
             ready, want = f[f"workload/{b}/ready"], f[f"workload/{b}/desired"]
-            rows.append((Cell(rest, C_WHITE), kind, Cell(f"{ready}/{want}", C_RED if ready == 0 else C_YELLOW, True)))
+            name = "  " + rest.partition("/")[2] if grouped else rest
+            return (Cell(name, C_WHITE), kind,
+                    MeterCell(f"{ready}/{want}", C_RED if ready == 0 else C_YELLOW, True, ready / want if want else 0.0))
+
+        rows: list[Any] = [row(b) for b in shown] if not grouped else \
+            [r for ns in sorted(by) for r in [GroupRow(ns, f"{len(by[ns])} degraded"), *map(row, by[ns])]]
         draw_table(canvas.sub(0, 1, canvas.w, canvas.h - 1),
-                   (Column("WORKLOAD", 10, 9), Column("KIND", 6, 3, max_width=12), Column("READY", 5, 8, "r")), rows)
+                   (Column("WORKLOAD", 10, 9), Column("KIND", 6, 3, max_width=12), Column("READY", 5, 8)), rows)
 
 
 class SummaryWidget:
-    """Nodes ready, pods by phase, workloads, and the worst problem."""
+    """Nodes ready, pods by phase, workloads, and the worst problem; the shares have meters when there is room."""
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         pass
@@ -1816,6 +1875,9 @@ class SummaryWidget:
             return
         nt, nr = f["nodes/total"], f["nodes/ready"]
         unh = int(f.get("pods/unhealthy", 0))
+        meters: dict[str, float] = {"nodes": nr / nt if nt else 0.0}  # label -> share of the lines with a meter
+        if f["workloads/total"]:
+            meters["workloads"] = f["workloads/ok"] / f["workloads/total"]
         # (label, text, colour, optional): optional lines go first when the box is short
         lines: list[tuple[str, str, int, bool]] = [
             ("nodes", f"{nr}/{nt} ready", C_GREEN if nr == nt else C_RED, False),
@@ -1832,6 +1894,7 @@ class SummaryWidget:
                 f[k + "/ok"] == f[k + "/total"] for k in ("deployments", "statefulsets", "daemonsets")
                 if f.get(k + "/total")) else C_YELLOW, True))
         if f.get("pvcs/total"):
+            meters["pvcs"] = f["pvcs/bound"] / f["pvcs/total"]
             lines.append(("pvcs", f"{f['pvcs/bound']}/{f['pvcs/total']} bound",
                           C_GREEN if f["pvcs/bound"] == f["pvcs/total"] else C_YELLOW, True))
         cpu_u = [f[f"node/{n}/cpu"] for n in _names(view) if f.get(f"node/{n}/cpu") is not None]
@@ -1842,8 +1905,10 @@ class SummaryWidget:
             mu, ma = sum(f[f"node/{n}/mem"] for n in ns_ if f.get(f"node/{n}/mem") is not None), sum(
                 f.get(f"node/{n}/alloc_mem", 0) for n in ns_ if f.get(f"node/{n}/mem") is not None)
             if ca:
+                meters["cpu"] = cu / ca
                 lines.append(("cpu", f"{cu / ca * 100:.0f}%  {_cores(cu)}/{_cores(ca)} cores", _pct_fg(cu / ca * 100, 75, 90), True))
             if ma:
+                meters["memory"] = mu / ma
                 lines.append(("memory", f"{mu / ma * 100:.0f}%  {_hb(mu)}/{_hb(ma)}", _pct_fg(mu / ma * 100, 75, 90), True))
         elif f.get("metrics/nodes", "off") != "off":
             lines.append(("metrics", "API " + _METRIC_WORDS.get(str(f.get("metrics/nodes", "off")), "unavailable"), C_DIM, True))
@@ -1858,12 +1923,13 @@ class SummaryWidget:
                 del lines[idx]
                 drop -= 1
         kw = max(len(a) for a, _, _, _ in lines)
+        bx = kw + 4 + max((len(b) for a, b, _, _ in lines if a in meters), default=0)  # the meters line up
+        bw = min(20, canvas.w - bx)
         for y, (a, b, fg, _) in enumerate(lines[: canvas.h]):
             canvas.text_ellipsis(0, y, a, kw, C_DIM)
             canvas.text_ellipsis(kw + 2, y, b, max(0, canvas.w - kw - 2), fg, bold=fg in (C_RED, C_YELLOW))
-            if a == "nodes" and canvas.w - kw - 4 - len(b) >= 10:
-                bar(canvas, kw + 4 + len(b), y, min(20, canvas.w - kw - 4 - len(b)), nr / nt if nt else 0.0,
-                    C_GREEN if nr == nt else C_RED)
+            if a in meters and bw >= 10:
+                bar(canvas, bx, y, bw, meters[a], fg if fg != C_GREY else C_GREEN)
 
 
 KubernetesPlugin.widgets = {"nodes": NodesWidget, "node_usage": NodeUsageWidget, "workloads": WorkloadsWidget,

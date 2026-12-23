@@ -23,6 +23,7 @@ from ttywall.plugin_api import SizeHints, big_number, big_size
 from ttywall.render.bignum import fit_best
 from ttywall.render.cells import sanitize  # noqa: F401 (re-exported to plugins)
 from ttywall.render.tempramp import draw_range_bars, temp_colour  # noqa: F401 (re-exported to plugins)
+from ttywall.render.widgets import GroupRow, group_row  # noqa: F401 (re-exported to plugins)
 from ttywall.render.term import V_BAR, V_BAR_EMPTY, V_SPARK  # noqa: F401 (V_SPARK re-exported to plugins)
 
 SINCE_BUDGET = 48 * 1024  # bytes of JSON (roughly) that write_since saves at most
@@ -88,7 +89,17 @@ def fmt_age(seconds: float | None) -> str:
     return f"{s // 86400}d"
 
 
+@dataclass(frozen=True)
+class MeterCell(Cell):
+    """A table value drawn as a meter: a bar ``width`` cells wide, then ``text``. A narrow column shows the text."""
+
+    fraction: float = 0.0
+    width: int = 8
+
+
 def _txt(c: "str | Cell") -> str:
+    if isinstance(c, MeterCell):
+        return " " * (c.width + 1) + c.text  # the room it wants
     return c.text if isinstance(c, Cell) else str(c)
 
 
@@ -133,16 +144,19 @@ def non_empty_columns(columns: Sequence[Column], rows: Sequence[Sequence["str | 
 def draw_table(canvas: Canvas, columns: Sequence[Column], rows: Sequence[Sequence["str | Cell"]],
                *, header: bool = True, gap: int = 2, hide_empty: bool = True) -> int:
     """Draw a table; low-priority columns drop when narrow; columns empty in every row are hidden (with their
-    header) unless ``hide_empty`` is false; overflow becomes ``+N more``."""
+    header) unless ``hide_empty`` is false; overflow becomes ``+N more``. A ``GroupRow`` among the rows is a
+    heading across the table; it does not count as a row of data."""
     if canvas.w <= 0 or canvas.h <= 0 or not columns:
         return 0
+    data = [r for r in rows if not isinstance(r, GroupRow)]
     if hide_empty:
-        keep = non_empty_columns(columns, rows)
+        keep = non_empty_columns(columns, data)
         if len(keep) < len(columns):
             cols = [columns[i] for i in keep]
-            rows = [[r[i] if i < len(r) else "" for i in keep] for r in rows]
+            rows = [r if isinstance(r, GroupRow) else [r[i] if i < len(r) else "" for i in keep] for r in rows]
+            data = [r for r in rows if not isinstance(r, GroupRow)]
             columns = cols
-    plan = plan_columns(columns, rows, canvas.w, gap)
+    plan = plan_columns(columns, data, canvas.w, gap)
     y = 0
     if header and canvas.h > 1:
         x = 0
@@ -155,12 +169,27 @@ def draw_table(canvas: Canvas, columns: Sequence[Column], rows: Sequence[Sequenc
     shown, overflow = rows, 0
     if len(rows) > room:
         keep_n = max(0, room - 1) if room >= 2 else room
-        overflow = len(rows) - keep_n if room >= 2 else 0
         shown = rows[:keep_n]
+        while shown and isinstance(shown[-1], GroupRow):  # no heading without a row under it
+            shown = shown[:-1]
+        overflow = len(data) - sum(not isinstance(r, GroupRow) for r in shown) if room >= 2 else 0
     for r in shown:
+        if isinstance(r, GroupRow):
+            group_row(canvas, y, r)
+            y += 1
+            continue
         x = 0
         for i, w in plan:
             cell = r[i] if i < len(r) else ""
+            if isinstance(cell, MeterCell):
+                bw = min(cell.width, w - len(cell.text) - 1)
+                if bw >= 3:
+                    bar(canvas, x, y, bw, cell.fraction, cell.fg)
+                    canvas.text(x + bw + 1, y, cell.text, cell.fg, bold=cell.bold, max_w=w - bw - 1)
+                else:
+                    canvas.text_ellipsis(x, y, cell.text, w, cell.fg, bold=cell.bold)
+                x += w + gap
+                continue
             text = _txt(cell)
             if len(text) > w:
                 text = text[: max(0, w - 1)] + canvas.glyphs.ellipsis

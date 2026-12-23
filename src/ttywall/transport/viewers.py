@@ -960,7 +960,7 @@ class ViewerRegistry:
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 hdr = dash.effective_header(self.config, dstate, v.display_id)
-                dash_kpi = (lambda d: d.kpi if d else ())(dash.effective_dashboard(self.config, dstate, v.display_id))
+                dash_kpi = self._dashboard_kpi(v.display_id)
                 info = HeaderInfo(
                     display_id=v.display_id,
                     page_name=v.page,
@@ -996,9 +996,7 @@ class ViewerRegistry:
                     self._gfx_stop(v)
                     v.last_grid = None
                 key = (v.page, v.cols, v.rows, v.profile.name, phase, info, theme.key, scroll, penv is not None)
-                srcs = self._page_sources(v.page)
-                if srcs is not None and dash_kpi:  # the KPI strip (#11) reads its cells' sources too
-                    srcs = srcs | {str(c.get("source") or "") for c in dash_kpi}
+                srcs = self._stamp_sources(v.page, dash_kpi)
                 stamp = self.store.page_stamp(srcs)  # read before the render: a change made
                 # while drawing (an expiry) only costs one more render
                 jit = jitter_offset(now) if self._jitter_on(v.display_id) and penv is None else (0, 0)
@@ -1143,9 +1141,10 @@ class ViewerRegistry:
             header_date=self.config.header_date, header_seconds=self.config.header_seconds,
             header_spinner=self.config.header_spinner, connected_since=lead.connected_since or None,
             screen_on=True, rotating=lead.rotating, no_flash=no_flash,
-            screen_signal=self.store.policy.screen_signal, banner=banner, messages=msgs)
+            screen_signal=self.store.policy.screen_signal, banner=banner, messages=msgs,
+            kpi=self._dashboard_kpi(lead.display_id))  # #11: the lead's strip, across the combined width
         key = ("wall", wall.id, page, lay.cols, lay.rows, v.profile.name, phase, info, theme.key)
-        stamp = self.store.page_stamp(self._page_sources(page))
+        stamp = self.store.page_stamp(self._stamp_sources(page, info.kpi))
         k2 = key + (v.cols, v.rows)
         if v.last_grid is not None and k2 == v.last_key and stamp == v.last_version and now < v.next_full:
             return
@@ -1167,6 +1166,18 @@ class ViewerRegistry:
             self._safe_send(v, data)
         v.last_grid = grid
         v.last_key, v.last_version = k2, stamp
+
+    def _dashboard_kpi(self, display_id: str) -> tuple:
+        """The KPI strip (#11) of the dashboard the display shows now."""
+        d = dash.effective_dashboard(self.config, self.store.display_state(display_id), display_id)
+        return d.kpi if d else ()
+
+    def _stamp_sources(self, page: str, kpi: tuple) -> frozenset[str] | None:
+        """``_page_sources`` plus the sources the KPI strip (#11) reads."""
+        srcs = self._page_sources(page)
+        if srcs is not None and kpi:
+            srcs = srcs | {str(c.get("source") or "") for c in kpi}
+        return srcs
 
     def _page_sources(self, page: str) -> frozenset[str] | None:
         """The sources a page shows when every box is a plain ``<source>.<widget>`` of a known source (#543); None = it may read anything, the whole store version decides. Counts in the header and footer

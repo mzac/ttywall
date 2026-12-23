@@ -364,6 +364,29 @@ def spark(canvas: Canvas, x: int, y: int, w: int, values: Sequence[float], fg: i
         canvas.put(x + i, y, levels[min(n - 1, max(0, idx))], fg)
 
 
+# ---- group rows (17.7) ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GroupRow:
+    """A heading row between the rows of a table: ``▼ name  summary``; the rows under it are indented."""
+
+    name: str
+    summary: str = ""
+    fg: int = C_DIM  # of the summary
+
+
+def group_row(canvas: Canvas, y: int, row: GroupRow) -> None:
+    """Draw ``row`` across the canvas. The marker is ``v`` where the font may lack ``▼`` (the stock console font)."""
+    if y < 0 or y >= canvas.h or canvas.w <= 0:
+        return
+    head = ("\u25bc " if canvas.glyphs.arrows else "v ") + row.name
+    canvas.text_ellipsis(0, y, head, canvas.w, C_CYAN, bold=True)
+    x = len(head) + 2
+    if row.summary and canvas.w - x >= 4:
+        canvas.text_ellipsis(x, y, row.summary, canvas.w - x, row.fg)
+
+
 # ---- problems box -------------------------------------------------------------
 
 _PROBLEM_COLUMNS = (
