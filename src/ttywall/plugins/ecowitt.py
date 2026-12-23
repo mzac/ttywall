@@ -2,7 +2,8 @@
 filling the weather data contract (docs/weather-contract.md, #587).
 
 Read-only: one ``GET <url>/get_livedata_info`` per poll, nothing else (the API also has ``set_*`` calls; none is made).
-Fields are those of Ecowitt's "HTTP API interface Protocol (Generic)" document. Every value is text that carries its
+Ecowitt's own document of
+this API was not at hand: the field ids follow independent open implementations of it. Every value is text that carries its
 unit (``"29.40inHg"``) or has a ``unit`` beside it, in whatever units the gateway is set to."""
 
 from __future__ import annotations

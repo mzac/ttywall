@@ -44,7 +44,9 @@ def wmo_of_text(text: Any) -> int | None:
         return 95
     if "freezing drizzle" in t:
         return 56
-    if "freezing" in t or "sleet" in t or "wintry" in t or ("rain" in t and "snow" in t):
+    if "freezing fog" in t:
+        return 48
+    if "freezing" in t or "sleet" in t or "ice pellet" in t or "wintry" in t or ("rain" in t and "snow" in t):
         return 66
     if "snow" in t or "flurr" in t or "blizzard" in t:
         if "shower" in t:
@@ -68,7 +70,7 @@ def wmo_of_text(text: Any) -> int | None:
         return 1
     if "cloudy" in t or "overcast" in t:
         return 3
-    if "sunny" in t or "clear" in t:
+    if "sunny" in t or re.search(r"\bclear\b", t):   # not "gradual clearing"
         return 0
     return None
 
@@ -181,7 +183,8 @@ class NwsPlugin(Plugin):
             raise ValueError("NWS answered non-JSON") from None
 
     async def _paths(self, ctx: Context, base: str, lat: float, lon: float) -> tuple[str, str]:
-        place = f"{round(lat, 4):g},{round(lon, 4):g}"
+        # four decimals at most and no trailing zeros: NWS redirects anything else
+        place = ",".join(f"{v:.4f}".rstrip("0").rstrip(".") for v in (lat, lon))
         key = (base, place)
         if self._point and self._point[0] == key and 0 <= self._now() - self._point[1] < POINT_TTL:
             return self._point[2]

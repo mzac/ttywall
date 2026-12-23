@@ -1,5 +1,6 @@
 """Fake local weather stations: an Ecowitt gateway (``/get_livedata_info``) and a Davis WeatherLink Live
-(``/v1/current_conditions``), shaped after the vendors' published API documents, synthetic values. Only GET."""
+(``/v1/current_conditions``), shaped after Davis' published document and open
+implementations of the Ecowitt API, synthetic values. Only GET."""
 
 from __future__ import annotations
 

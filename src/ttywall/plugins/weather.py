@@ -650,9 +650,11 @@ class CurrentWidget:
             [("wind ", C_DIM, False), (f"{_val(f.get('wind'))} {f['wind_unit']} {compass(f.get('wind_dir'))}".rstrip(), C_WHITE, False)]
             + ([(f"  gust {_val(f['wind_gust'])}", C_DIM, False)] if f.get("wind_gust") is not None else []),
             [("rain ", C_DIM, False), (_rain_now(f), C_WHITE, False)] + _rain_today(f),
-            [("today ", C_DIM, False), ("high ", C_WHITE, False), (_val(f.get("high"), tu), temp_colour(f.get("high"), tu), False),
-             ("  low ", C_WHITE, False), (_val(f.get("low"), tu), temp_colour(f.get("low"), tu), False)],
         ]
+        if any(k in f for k in ("high", "low", "temp_high", "temp_low")):   # a local station has neither
+            lines.append([("today ", C_DIM, False), ("high ", C_WHITE, False),
+                          (_val(f.get("high"), tu), temp_colour(f.get("high"), tu), False), ("  low ", C_WHITE, False),
+                          (_val(f.get("low"), tu), temp_colour(f.get("low"), tu), False)])
         n = f.get("alerts")
         if n:
             worst = max((i.severity for i in view.items if i.labels.get("kind") == "alert"), default=Severity.INFO)

@@ -45,6 +45,7 @@ def test_schema_and_texts():
         "Sunny", "Mostly Sunny", "Partly Cloudy", "Mostly Cloudy", "Slight Chance Rain Showers then Sunny",
         "Heavy Rain", "Snow Showers", "Freezing Rain", "Chance Showers And Thunderstorms", "Areas Of Fog")] == \
         [0, 1, 2, 3, 80, 65, 85, 66, 95, 45]
+    assert [wmo_of_text(t) for t in ("Areas Of Freezing Fog", "Ice Pellets", "Clear", "Gradual Clearing")] == [48, 66, 0, None]
     assert wmo_of_text("Breezy") is None and wmo_of_text(None) is None
     assert NwsPlugin.check_config({}, interval=60)[0] == ["interval"]
     assert NwsPlugin.check_config({}, interval=1800) is None
@@ -62,6 +63,11 @@ async def test_contract_facts(fake):
     assert fake.violations == [] and [r[1].split("?")[0] for r in fake.requests] == [
         "/points/0,0", "/gridpoints/XXX/1,2/forecast", "/gridpoints/XXX/1,2/forecast/hourly"]
     assert fake.user_agents[0].startswith("ttywall") and "@" not in fake.user_agents[0]
+
+
+async def test_place_keeps_four_decimals(fake):
+    await poll(fake, location="12.34567,-123.45010")
+    assert fake.requests[0][1] == "/points/12.3457,-123.4501"
 
 
 async def test_metric_evening_and_point_cache(fake):

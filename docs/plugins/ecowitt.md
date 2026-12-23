@@ -5,8 +5,8 @@
 An Ecowitt gateway or console (GW1000, GW1100, GW2000, GW3000 and others with the local
 web API), read on your own network: no cloud account. It fills the weather data contract
 ([weather-contract.md](../weather-contract.md)). Read-only: one `GET /get_livedata_info` per poll; the device's `set_*`
-calls are never made. The fields follow Ecowitt's "HTTP API interface Protocol (Generic)" document. Not yet tried
-against a real gateway.
+calls are never made. The field ids follow independent open implementations of this API, not a document of
+Ecowitt's own. Not yet tried against a real gateway.
 
 ## The account to create: none
 
