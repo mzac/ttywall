@@ -50,7 +50,7 @@ None at any source. The senders are limited instead:
 | `udp_port` | integer | `5514` | **UDP port.** Port 514 cannot be bound; map 514 to this one outside |
 | `tcp` | boolean | `true` | **TCP.** |
 | `tcp_port` | integer | `5514` | **TCP port.** |
-| `tls` | boolean | `false` | **TLS.** Syslog over TLS (RFC 5425), with the server's own certificate (the pin shown under About) or the one entered below |
+| `tls` | boolean | `false` | **TLS.** Syslog over TLS (RFC 5425), with the server's own certificate (the pin shown under Settings > Display connection) or the one entered below |
 | `tls_port` | integer | `6514` | **TLS port.** |
 | `tls_client_auth` | boolean | `false` | **Require a client certificate.** Only senders with a certificate signed by the CA entered below (TLS only; UDP and TCP stay as they are) |
 | `severity` | `emerg` / `alert` / `crit` / `err` / `warning` / `notice` / `info` / `debug` | `"debug"` | **Keep severity.** Keep messages of this severity and worse |
@@ -165,7 +165,7 @@ checks that the ports can be bound (they are busy while the source runs).
 Turn `tls` on for syslog over TLS (RFC 5425) on `tls_port` (6514). UDP and TCP stay as set: switch them off if nothing
 should arrive in clear text. TLS 1.2 or newer.
 
-- **Certificate:** the server's own (the one displays pin, shown under About; for a self-signed one give the sender a
+- **Certificate:** the server's own (the one displays pin, shown under Settings > Display connection; for a self-signed one give the sender a
   copy of `server.crt` from `<data dir>/tls/` as its CA, or check the fingerprint), or enter your own `tls_cert` (the
   full chain) and `tls_key` (PEM, without a password). Both are stored encrypted and are never shown again; the key is
   loaded from memory and never written to a file.

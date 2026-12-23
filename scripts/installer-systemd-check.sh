@@ -91,6 +91,25 @@ sh "$INST" --upgrade --no-packages --no-pair --yes --no-updates >/dev/null 2>&1 
 systemctl cat ttywall-update.path >/dev/null 2>&1 && fail "ttywall-update.path still known"
 echo "client updates: the helper answered"
 
+# the state directory is the ttywall user's (#877): what it puts there is never used with root's rights
+printf 'victim\n' > /etc/victim-877
+ST=/var/lib/ttywall
+as_user() { runuser -u ttywall -- "$@"; }
+as_user rm -f "$ST/build" "$ST/credentials.json"
+as_user ln -s /etc/victim-877 "$ST/build"
+as_user ln -s /etc/victim-877 "$ST/credentials.json.tmp"
+as_user sh -c "printf 'created\t/etc/victim-877\nkeep\t/etc\n' > $ST/install-manifest"
+key=ttw_00000000_$(printf 'A%.0s' $(seq 1 43))
+if printf '%s\n' "$key" | sh "$INST" --upgrade --no-packages --yes --key-file - >/tmp/key.log 2>&1; then
+  fail "the key was written through a planted link"
+fi
+[ "$(cat /etc/victim-877)" = victim ] || fail "a file outside the state directory was written"
+[ ! -L "$ST/build" ] || fail "the build id is still a link"
+[ ! -e "$ST/install-manifest" ] || fail "a planted record was left"
+as_user rm -f "$ST/credentials.json.tmp"
+printf '%s\n' "$key" | sh "$INST" --upgrade --no-packages --yes --key-file - >/tmp/key.log 2>&1 || { cat /tmp/key.log >&2; fail "--key-file"; }
+[ "$(stat -c %U:%a "$ST/credentials.json")" = ttywall:600 ] || fail "the key does not belong to the ttywall user"
+rm -f /etc/victim-877.ttywall-orig
 sh "$INST" --status 2>&1 | grep -q "installed client" || fail "status"
 sh "$INST" --uninstall --purge --yes >/dev/null 2>&1 || fail "uninstall"
 if nft list table inet ttywall >/dev/null 2>&1; then fail "firewall table still loaded after uninstall"; fi
