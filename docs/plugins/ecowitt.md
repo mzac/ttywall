@@ -2,7 +2,7 @@
 
 ![Weather page](../images/weather.webp)
 
-An [Ecowitt](https://www.ecowitt.com/) gateway or console (GW1000, GW1100, GW2000, GW3000 and others with the local
+An Ecowitt gateway or console (GW1000, GW1100, GW2000, GW3000 and others with the local
 web API), read on your own network: no cloud account. It fills the weather data contract
 ([weather-contract.md](../weather-contract.md)). Read-only: one `GET /get_livedata_info` per poll; the device's `set_*`
 calls are never made. The fields follow Ecowitt's "HTTP API interface Protocol (Generic)" document. Not yet tried
