@@ -2976,6 +2976,7 @@ class WireframeSaver(PixelSaver):
     memory and only finished lines are copied."""
 
     EVERY = 20.0    # seconds a solid stays
+    PACE = 2.0      # about 6 s for a turn at normal speed
 
     def invalidate(self) -> None:
         super().invalidate()
@@ -2997,7 +2998,7 @@ class WireframeSaver(PixelSaver):
                        for c in (14, 10, 13, 11, 12)]
 
     def shapes(self, dt: float) -> list:
-        self.t += dt
+        self.t += dt * self.PACE
         self.age += dt
         if self.age >= self.EVERY:
             self.age, self.n = 0.0, self.n + 1
@@ -3111,11 +3112,14 @@ class _Mover(PixelSaver):
     def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
         raise NotImplementedError
 
-    def draw(self, dt: float) -> None:
+    def _build(self) -> None:
         key, make = self.bitmap()
         if key != self.key:
             self.key, self.built = key, make()
-        w, h = self.built[0], self.built[1]
+
+    def draw(self, dt: float) -> None:
+        self._build()
+        w, h, colour = self.built[0], self.built[1], self.colour
         free = [max(0, self.w - w), max(0, self.h - h)]
         for i, (pos, d) in enumerate((("x", "dx"), ("y", "dy"))):
             if not free[i]:
@@ -3127,6 +3131,8 @@ class _Mover(PixelSaver):
                 setattr(self, d, -getattr(self, d))
                 self.colour += 1
             setattr(self, pos, max(0.0, min(1.0, v)))
+        if self.colour != colour:       # the new colour shows in the frame that touches the edge
+            self._build()
         self.sprite.show(self.cv, self.built, int(self.x * free[0]), self.top + int(self.y * free[1]))
 
 
@@ -3134,7 +3140,7 @@ _SAVER_ACCENTS = (10, 11, 14, 13, 12, 15)     # no red: red means a problem
 
 
 class BounceSaver(_Mover):
-    PACE = 45.0
+    PACE = 90.0
 
     def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
         slot = _SAVER_ACCENTS[self.colour % len(_SAVER_ACCENTS)]
