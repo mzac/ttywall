@@ -250,6 +250,7 @@ def _hit(a: tuple, b: tuple, gx: float = 0, gy: float = 0) -> bool:
 
 
 class RadarScene:
+    night = False           # the red night look (#799)
     def __init__(self, w: int = 1920, h: int = 1080, *, period: float = 10.0, range_km: float | None = None,
                  kind: str = "p7", fmt: str | None = "rgb565", clutter: bool = False, seed: int = 7, tail: float = 2.4,
                  bg: int = 40, dither: bool = True, label_scale: float = 1.0, fast_deg: float = 20.0,
@@ -1407,6 +1408,9 @@ class RadarScene:
             ph = int(t) % 2 if self.flash else 1             # two phases at 1 Hz, border cells only
             col = (self.emc if crit else AMBER) + (3 if ph else 1)
             ImageDraw.Draw(out).rectangle((0, 0, self.w - 1, self.h - 1), outline=col, width=max(4, self.m // 6))
+            if self.night and not crit:
+                from ttywall.render.gfx.studioclock import dash_border
+                dash_border(ImageDraw.Draw(out), (self.w, self.h), max(4, self.m // 6), 0)
         return out
 
     def _draw_focus(self, out: Image.Image, scope_size: tuple[int, int]) -> None:
@@ -1710,8 +1714,8 @@ class RadarScene:
                 listed += 1
                 ac = tr.ac
                 _, e, n = hits[0]
-                if ac.emergency:                 # a red bar, white text
-                    d.rectangle((3, y - 1, W - 3, y + step - 2), fill=self.emc + 0)
+                if ac.emergency:                 # a red bar, white text; in the night look a bright bar, dark text (#799)
+                    d.rectangle((3, y - 1, W - 3, y + step - 2), fill=self.emc + (3 if self.night else 0))
                 elif tr.key == self.sel:         # the selected row: a dim bar in the accent, text in its top level
                     d.rectangle((3, y - 1, W - 3, y + step - 2), fill=sel_col + 0)
                 if ac.alt == ALT_GROUND:
@@ -1733,7 +1737,11 @@ class RadarScene:
                 for (name, c, al), v in zip(cols, vals):
                     xy = (xl + c * cwd * fit, y)
                     anc = "la" if al == "l" else "ra"
-                    if ac.emergency:
+                    if ac.emergency and self.night:  # white and the bar are the same red then: dark text (#799)
+                        mode, d.fontmode = d.fontmode, "1"
+                        d.text(xy, v, font=fr, fill=0, anchor=anc)
+                        d.fontmode = mode
+                    elif ac.emergency:
                         self._accent(p, xy, v, fr, WHITE, anc)
                     elif tr.key == self.sel:
                         self._accent(p, xy, v, fr, sel_col, anc)

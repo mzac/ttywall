@@ -214,3 +214,13 @@ def test_a_radar_page_waits_for_its_map_tiles(tmp_path):
         assert f.hits and sc.map_drawn
     finally:
         f.close()
+
+
+def test_the_chosen_theme_reaches_text_scenes_and_boxes(wenv):  # noqa: F811
+    """#799 split the theme a display shows from the one its pictures take their accents from: the preview sets both."""
+    from ttywall.render import themes as T
+
+    amber = T.BUILTIN["amber"]
+    reg = gfxpreview._Registry(wenv.store, wenv.ctx.config_getter(), amber, None, time.time)
+    for theme_of in (reg.base_theme_for, reg.theme_for, reg.pixel_theme_for):
+        assert theme_of(gfxpreview.DISPLAY_ID) is amber

@@ -580,6 +580,8 @@ one shows) and a page change by key puts all of them away; nothing is deleted an
 built-in key, so it cannot be a custom key. Navigate mode is enough. The client needs nothing new: the banner is text on a
 text page and part of the picture on a radar or camera page.
 
+**Night look** (#799): `N` (Shift+n; `n` is the next page) switches the red night look on and off, see "Night look and brightness". A custom key on `N` replaces it.
+
 **Default F-keys** (#282): F12 identifies the display; on a camera page F2-F4 pick camera 1-3 and F6-F11 camera 4-9 (F5 stays repaint; again: full screen; a camera the grid has no tile for goes straight to full screen). A custom key on the same F-key replaces the default. A client older than the F-key support does not send F2-F12.
 
 **Custom keys** (#155): an administrator can bind a letter or F2-F4, F6-F12 to a page, a dashboard, the screen, rotation or
@@ -650,6 +652,49 @@ keyboard in each mode):
       after the last key.
 - [ ] Typing a password blind in `navigate` mode: nothing leaves the device but the bound letters; nothing is acted on.
 - [ ] Shift-Tab: on the Linux console it depends on the keymap; if it sends a plain Tab, only Tab works.
+
+## Night look and brightness
+
+For a bedroom, an observatory or anywhere a bright screen hurts night vision, each display has two settings (both off /
+100 by default), independent of its theme:
+
+| Setting | Values | Effect |
+|---|---|---|
+| `night` | `off`, `red` | `red` sends only red light: every text page (the palette), every graphics page, camera pictures and pixel boxes |
+| `brightness` | 10 to 100 (%) | Scales the colours that are sent |
+
+![The energy page in the red night look, synthetic data](images/night-red.png)
+
+Where to set them: Displays > Settings > Screen (the setting) or > Right now (at once); a schedule
+(`set: {night: red, brightness: 40}`, back to the setting at the window's end); the Home Assistant entities "Night look"
+(select) and "Brightness" (number); the API commands `{"command": "night", "night": "red"}` and
+`{"command": "brightness", "brightness": 40}` (`null` drops the command); and `N` (Shift+n) on the display's keyboard in
+`navigate` or `operate` mode, which switches the red look. The latest command wins, as for every display command, and
+changing the setting drops the command.
+
+```yaml
+displays:
+  observatory: {night: red, brightness: 60}
+schedules:
+  dusk:
+    start: "21:00"
+    end: "06:30"
+    displays: [bedroom]
+    set: {night: red, brightness: 40}
+```
+
+- **Text**: in `red` the palette becomes the built-in theme `red` ("Red monochrome (night)", which can also be chosen as an
+  ordinary theme). Severity stays readable by its words and marks; dim labels are lifted so they can still be read.
+- **Graphics**: the finished picture is filtered just before it is sent (the red of each pixel is its own brightness, mid
+  tones lifted). Switching repaints once; afterwards an indexed picture costs the same bandwidth as before, because only its
+  palette changed. Series that a page tells apart by colour get a second cue (the house line of the energy chart is dashed),
+  and the radar does not colour by altitude while the look is on. On graphics pages the alert border is solid for a
+  critical problem and dashed for anything less, since both are the same red.
+- **Screensavers** follow both settings, also those the client draws itself: it uses only the colours the server sends.
+- **Not covered**: the client's own screens (disconnected, pairing), the console before the client starts, and a device
+  running kmscon (no palette escape, so text keeps its colours; graphics pages are not available there either).
+- **It is not the backlight.** An LCD leaks light at any colour, black included. For real dark adaptation, a red film over
+  the panel or turning the backlight down does far more than software can.
 
 ## Screen power
 

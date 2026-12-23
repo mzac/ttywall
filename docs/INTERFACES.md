@@ -906,7 +906,7 @@ Design: architecture.md sections 9 (M11) and 17.
 - **`control/controller.py`**: `command_source("label")` ContextVar stamps who commanded (`web (actor)`, `MQTT command`); `set_dashboard`,
   `set_theme`, `set_schedules`, `set_flash`, `set_rotate_override`; `by=`/`at=` on `set_screen/set_page/rotate`. The rotate command is now persisted.
 - **`render/themes.py`**: `Theme` (palette, `roles` onto console slots, `lines` default|single|ascii), `BUILTIN` (dark16, light16,
-  high-contrast, amber, green, colour-blind, console), `resolve(name, customs)` never fails (falls back to dark16), `apply_profile`, `recolour`.
+  high-contrast, amber, green, red, colour-blind, console), `resolve(name, customs)` never fails (falls back to dark16), `apply_profile`, `recolour`.
   Roles `acked`, `flash_a`, `flash_a_bg`, `flash_b`, `flash_b_bg`, `bar`, `bar_empty`, `spark` are slots 16-23 (and `fill`, slot 24, #535) (`render.term` `V_*`,
   defaults `VIRTUAL_DEFAULTS` = today's colours): widgets draw them, `render_page` resolves them unless the profile is a theme's
   (`TermProfile.virtual`, set by `apply_profile`), which the viewer/preview then recolours; a role set in a theme is final, an unset one
@@ -1018,6 +1018,23 @@ Design: architecture.md sections 9 (M11) and 17.
 - Web: the Pages entry (tabs Pages, with the page editor, and Dashboards of `/displays`; page Themes), page Schedules under Displays; `/pages` and `/dashboards` redirect to `/displays#pages` and `/displays#dashboards`. Tests: `tests/core/test_schedules.py`,
   `tests/render/test_themes.py`, `tests/transport/test_m11_viewers.py`, `tests/control/test_m11_mqtt.py`, `tests/web/test_m11.py`,
   `tests/client/test_m11_e2e.py`, `tests/e2e/test_web_m11.py`.
+
+**Night look and brightness (#799).** Display settings `displays.<id>.night` (`off`|`red`, default `off`) and
+`brightness` (10-100, default 100); runtime overrides of the same names in the display state (with provenance), set by
+`Controller.set_night`/`set_brightness` (`None` drops), effective through `core.dashboards.effective_look` ->
+`render.night.Look(night, brightness)`. Front ends: schedule `set` properties `night`, `brightness`; API commands `night`
+(`night`) and `brightness` (`brightness`), both work offline; display document fields `night`, `brightness` and
+`effective.night|brightness`; `PUT .../assignment` takes both and drops the override; MQTT `select` night and `number`
+brightness per display; built-in key `N` in navigate/operate (`core.keyboard.NIGHT_KEY`, the action `night` of
+`fkey_action`, so a custom key on `N` wins; audited `key N`). Rendering: text = `render.themes.for_look(theme, look)`
+(`ViewerRegistry.theme_for`; `base_theme_for` is the theme without the look, used for graphics scene colours), so the
+mirror and `/view?display=` show it; graphics = `GfxPump.set_look`: the indexed palette goes through `night.palette`, true
+colour and layer tiles through `TrueColourEncoder.post` (`night.image`), then one key picture. A scene reads
+`PageScene.night` (every scene gets the attribute) to add a second cue where colour alone told series apart: the energy
+house line is dashed, a border that is not critical is dashed (`studioclock.dash_border`), text on a coloured fill is dark, the
+grey line map uses `worldmap.TONES_GREYLINE_RED`. The web form sends the two settings only when they were changed, so saving
+another setting keeps the command or schedule in force. Nothing changes in the wire protocol or the
+client.
 
 Side menu (#756; Displays, Pages, Alerts, Settings): `pages.SIDE_MENUS` lists `(group, page, section, label)` per top-bar entry and `templates/_sidenav.html` draws it on every page of the entry (also Walls, Schedules, Themes, History, About), inside `div.sidenav-layout`. A section of the current page is a tab (`[role=tablist]`, `[data-tabpanel]`, chosen by the URL hash, Up/Down/Left/Right/Home/End move, `config.js`); any other page is a plain link, the current one with `aria-current=page`. A group label is shown above its items (none are used yet). Counts: `[data-count=<page or section>]`, kept current by the script of the page that changes the list. From 900 px a sticky column (14.5rem); below, one scrolling row of tabs, or `select.sidenav-select` for more than four items (`app.js`; without script the row stays). All links are relative. `/displays` holds both the Displays and the Pages menu and shows the one of the hash; `/dashboards` and `/pages` still redirect to `displays#...` (a real `/pages` is #761).
 
@@ -1155,7 +1172,7 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   display; on a camera page F2-F4, F6-F11 pick camera 1-9 of the page (a second press of the picked camera's key shows it
   full screen, a camera without a grid tile goes straight to full screen; no such camera answers in the footer; not while a camera command is showing one). A custom key on the same F-key
   wins (display > dashboard > default), the go-to key too. The client is always asked for these names in `navigate`/`operate` (of the 64 names, custom keys come first, the default F-keys last).
-  Hint `F2-F11 camera n` on camera pages (dropped first), help rows `F12` and the camera F-keys.
+  Hint `F2-F11 camera n` on camera pages (dropped first), help rows `F12  N` (identify, night look, #799) and the camera F-keys.
 - Hint bar: `core.keyboard.custom_hints` after the built-ins at rank 20+ (dropped first on a narrow screen), `? help`
   last; text pages, radar and camera pictures. The help (text overlay and the picture help) ends with a "Custom keys"
   section. `GET /api/v1/displays` keyboard document has `keys` (the display's own bindings).

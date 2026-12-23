@@ -136,7 +136,10 @@ _NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "
 # (a second press of the picked camera's key shows it full screen, as Enter does).
 FKEY_IDENTIFY = "f12"
 FKEY_CAMERAS = ("f2", "f3", "f4", "f6", "f7", "f8", "f9", "f10", "f11")
-FKEY_DEFAULTS = frozenset((FKEY_IDENTIFY, *FKEY_CAMERAS))
+# N (Shift+n; n is the next page) switches the red night look of this display (#799). It is a default like the F-keys,
+# so a custom key already bound to N keeps working
+NIGHT_KEY = "N"
+FKEY_DEFAULTS = frozenset((FKEY_IDENTIFY, NIGHT_KEY, *FKEY_CAMERAS))
 
 
 def fkey_action(key: str, *, cam: str | None = None) -> str | None:
@@ -144,6 +147,8 @@ def fkey_action(key: str, *, cam: str | None = None) -> str | None:
     only on a camera page, ``cam`` is its state)."""
     if key == FKEY_IDENTIFY:
         return "identify"
+    if key == NIGHT_KEY:
+        return "night"
     if cam and cam != "override" and key in FKEY_CAMERAS:
         return f"cam_pick_{FKEY_CAMERAS.index(key) + 1}"
     return None
@@ -220,7 +225,7 @@ ACTION_LABELS = {
     "goto": "page list (go to)", "goto_up": "page list", "goto_down": "page list",
     "goto_pgup": "page list", "goto_pgdn": "page list", "goto_home": "page list", "goto_end": "page list",
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
-    "msg_dismiss": "dismiss message", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
+    "msg_dismiss": "dismiss message", "night": "night look", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
     **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_p1_up", "game_p1_down", "game_p2_up", "game_p2_down", "game_none", "game_start", "game_pause", "game_stop", "game_leave")},
 }
@@ -495,7 +500,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
     if clock:
         rows = [("-  +  =", "graphs: shorter / longer span (6, 12, 24, 48 h)")] if weather else []
         rows += [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
-                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
+                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12  N", "identify (flash its name) · night look"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             rows.append(("m", "mute / unmute"))
@@ -508,7 +513,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
                 ("Enter", "camera pages: show the picked camera full screen, again to go back"),
                 ("Esc", "camera pages: back to the grid (also ends a camera shown by a command)"),
                 ("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
-                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
+                ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12  N", "identify (flash its name) · night look"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]
         if _RANK.get(mode, 0) >= _RANK[OPERATE]:
             rows.append(("m", "mute / unmute"))
@@ -525,7 +530,7 @@ def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bo
             ("0", "reset: centre on the receiver, the page's range and sweep (also Esc outside control)"),
             ("s", "sweep on / off (this display only)"),
             ("<  >  p  n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"), ("Space", "pause / resume rotation"),
-            _WAKE_ROW, ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"), ("x", "dismiss the message banner"),
+            _WAKE_ROW, ("F5", "repaint this display"), ("F12  N", "identify (flash its name) · night look"), ("x", "dismiss the message banner"),
             ("?  F1  Esc", "this help / close")]
     if _RANK.get(mode, 0) >= _RANK[OPERATE]:
         rows.append(("m", "mute / unmute"))
@@ -552,7 +557,7 @@ def key_help(mode: str, *, chooser: bool = False, custom: Sequence[tuple[str, st
         ("Enter", "details of the row or box"),
         ("Space", "pause / resume rotation"),
         _WAKE_ROW,
-        ("F5", "repaint this display"), ("F12", "identify this display (flash its name)"),
+        ("F5", "repaint this display"), ("F12  N", "identify (flash its name) · night look"),
         ("?  F1", "this help"),
         ("Esc  q", "close, clear selection, clear focus"),
         ("x", "dismiss the message banner (Esc does too while one is shown; changing the page also does)"),

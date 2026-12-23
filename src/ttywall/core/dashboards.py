@@ -16,6 +16,7 @@ from ttywall.core.keyboard import KeyBinding, parse_bindings
 from ttywall.core.severity import Severity
 from ttywall.core.pagescenes import PAGE_SCENES
 from ttywall.core.wxkinds import WX_KINDS
+from ttywall.render.night import Look, look as night_look
 
 
 class FrozenSpec(Mapping[str, Any]):
@@ -223,6 +224,14 @@ def effective_mode(config: Any, state: Mapping[str, Any], display_id: str) -> st
     d = config.displays.get(display_id)
     m = state.get("mode") or (d.mode if d else None)
     return m if m in ("text", "graphics") else "text"
+
+
+def effective_look(config: Any, state: Mapping[str, Any], display_id: str) -> Look:
+    """#799: night look and brightness: an override (command, schedule, key) > the display's own setting."""
+    d = config.displays.get(display_id)
+    night = state.get("night") or (d.night if d else None)
+    brightness = state.get("brightness") if "brightness" in state else (d.brightness if d else None)
+    return night_look(night, brightness)
 
 
 def effective_vt_lock(config: Any, state: Mapping[str, Any], display_id: str) -> bool:

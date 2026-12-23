@@ -3063,6 +3063,7 @@
       fillSelect($('set-page'), [{ value: '', label: '(unchanged)' }].concat(layout.pages.map(function (n) { return { value: n, label: n }; })), set.page || '');
       fillSelect($('set-theme'), [{ value: '', label: '(unchanged)' }].concat(layout.themes.map(function (n) { return { value: n, label: n }; })), set.theme || '');
       $('set-rotate').value = set.rotate == null ? '' : String(set.rotate); $('set-flash').value = set.flash == null ? '' : String(set.flash); $('set-screensaver').value = set.screensaver || '';
+      $('set-night').value = set.night || ''; $('set-brightness').value = set.brightness == null ? '' : set.brightness;
       $('sched-form').dataset.locked = schedLocked ? 'yes' : 'no'; lockAll($('sched-form'));
       M.openBox($('sched-box'));
     }
@@ -3083,7 +3084,9 @@
       ['dashboard', 'page', 'theme'].forEach(function (k) { if ($('set-' + k).value) set[k] = $('set-' + k).value; });
       ['rotate', 'flash'].forEach(function (k) { if ($('set-' + k).value) set[k] = $('set-' + k).value === 'true'; });
       if ($('set-screensaver').value) set.screensaver = $('set-screensaver').value;
-      if (!Object.keys(set).length) return err(new Error('choose at least one thing for the schedule to set (screen, dashboard, page, theme, rotation, flashing or screensaver)'));
+      if ($('set-night').value) set.night = $('set-night').value;
+      if ($('set-brightness').value.trim()) set.brightness = Number($('set-brightness').value);
+      if (!Object.keys(set).length) return err(new Error('choose at least one thing for the schedule to set (screen, dashboard, page, theme, rotation, flashing, screensaver, night look or brightness)'));
       var doc = { start: $('sched-start').value, end: $('sched-end').value, set: set };
       if ($('sched-title-in').value.trim()) doc.title = $('sched-title-in').value.trim();
       var ds = chosenOf($('sched-displays')); if (ds.length) doc.displays = ds;
@@ -3211,6 +3214,13 @@
         $('assign-font-info').textContent = visible(fo.options.length ? 'now ' + (fo.current || '?') + ' (the grid is for this display\'s resolution)' : 'the device has not reported fonts: connect it with the client of this version');
         var gx = info.graphics || {};
         $('assign-mode').value = info.mode === 'graphics' ? 'graphics' : 'text';
+        $('assign-night').value = info.night === 'red' ? 'red' : 'off';
+        $('assign-bright').value = info.brightness && info.brightness !== 100 ? info.brightness : '';
+        ['assign-night', 'assign-bright'].forEach(function (k) { $(k).dataset.was = $(k).value; });
+        var lk = info.effective || {}, lookNow = [];
+        if (lk.night !== undefined && lk.night !== (info.night || 'off')) lookNow.push('night look ' + lk.night);
+        if (lk.brightness !== undefined && lk.brightness !== (info.brightness || 100)) lookNow.push('brightness ' + lk.brightness + ' %');
+        $('assign-look-info').textContent = visible(lookNow.length ? ' Now ' + lookNow.join(' and ') + ' by a command or a schedule; saving a change here replaces it.' : '');
         $('assign-messages').value = info.messages || 'banner';
         $('assign-bell').value = info.bell || 'off';
         var sv = info.screensaver || {};
@@ -3281,7 +3291,7 @@
         $('kb-info').textContent = visible(
           (kb.client_known ? (kb.capable ? 'This display\'s client can send keys.' : 'Client too old for keyboard support: update the client on the device.') : 'The display has not connected yet.')
           + (kb.last_key ? ' Last key received ' + new Date(kb.last_key * 1000).toLocaleString() + '.' : ' No key received in this session.'));
-        $('now-mode').value = '';
+        $('now-mode').value = ''; $('now-night').value = ''; $('now-bright').value = '';
         fillSelect($('now-dashboard'), [{ value: '', label: '(as assigned)' }].concat(dd.dashboards.map(function (n) { return { value: n, label: n }; })), '');
         fillSelect($('now-theme'), [{ value: '', label: '(as assigned)' }].concat(dd.themes.map(function (n) { return { value: n, label: n }; })), '');
         $('assign-title').textContent = visible('Settings - ' + (info.name || id) + (info.too_small && info.too_small.length ? ' (too small for: ' + info.too_small.map(function (t) { return t.page + ' ' + t.needs[0] + 'x' + t.needs[1]; }).join(', ') + ')' : ''));
@@ -3320,6 +3330,11 @@
     $('assign-ss-pstyle').addEventListener('change', function () { this.dataset.touched = '1'; });
     $('assign-bq-drop').addEventListener('click', function () {
       api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', { command: 'bell_quiet_clear' }).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
+    });
+    $('now-night-set').addEventListener('click', function () { nowCmd('night', 'night', 'now-night'); });
+    $('now-bright-set').addEventListener('click', function () {
+      var v = $('now-bright').value.trim();
+      api('POST', 'displays/' + encodeURIComponent(assignFor) + '/command', { command: 'brightness', brightness: v === '' ? null : Number(v) }).then(function () { note('form-error', ''); dlgClosed(); location.reload(); }, err);
     });
     $('now-mode-set').addEventListener('click', function () { nowCmd('mode', 'mode', 'now-mode'); });
     $('now-theme-set').addEventListener('click', function () { nowCmd('theme', 'theme', 'now-theme'); });
@@ -3438,7 +3453,7 @@
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
     // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
     // message are only the fallback for an answer without one
-    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_pattern: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', header: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'alerts', bell: 'alerts', bell_pattern: 'alerts', bell_quiet: 'alerts', mode: 'screen', screensaver: 'screen', motion: 'screen', jitter: 'screen', header: 'screen', night: 'screen', brightness: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'screen' };
     function secOfError(e) {
       var f = e && e.field;
       if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
@@ -3498,6 +3513,9 @@
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,
         jitter: $('assign-jitter').checked, header: hdrGet('assign'),
+        night: $('assign-night').value === $('assign-night').dataset.was ? undefined : $('assign-night').value,
+        brightness: $('assign-bright').value.trim() === $('assign-bright').dataset.was ? undefined
+          : $('assign-bright').value.trim() === '' ? null : Number($('assign-bright').value),
         fps: $('assign-fps').value.trim() === '' ? null : Number($('assign-fps').value),
         bandwidth: $('assign-bw').value.trim() === '' ? null : Number($('assign-bw').value),
         keyboard: kbd }).then(function () { dlgClosed(); reload(); }, function (e) { secFail(secOfError(e), e); });

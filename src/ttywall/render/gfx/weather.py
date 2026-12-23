@@ -42,6 +42,7 @@ def _module(style: str) -> Any:
 
 
 class WeatherScene:
+    night = False           # the red night look (#799)
     truecolour = True
     exact = True            # drawn, no camera noise: every changed pixel is sent (#774)
 
@@ -270,6 +271,9 @@ class WeatherScene:
             d = ImageDraw.Draw(out)
             for i in range(bt):
                 d.rectangle([i, i, w - 1 - i, h - 1 - i], outline=border)
+            if self.night and not self.alert[0]:
+                from ttywall.render.gfx.studioclock import dash_border
+                dash_border(d, self.size, max(2, h // 160))
         from ttywall.render.gfx.studioclock import ClockScene
 
         if bkey is not None:

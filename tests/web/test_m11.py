@@ -211,7 +211,7 @@ async def test_themes_builtin_custom_preview_and_validation(wenv):
     await seed(e)
     st, d = await call(e, "get", "themes")
     ids = [t["id"] for t in d["themes"]]
-    assert ids[:7] == ["dark16", "light16", "high-contrast", "amber", "green", "colour-blind", "console"]
+    assert ids[:8] == ["dark16", "light16", "high-contrast", "amber", "green", "red", "colour-blind", "console"]
     assert all(t["builtin"] and t["locked"] for t in d["themes"])
     assert "crit" in d["roles"] and d["lines"] == ["default", "single", "ascii"]
     # the built-in ones cannot be replaced or deleted
@@ -258,7 +258,8 @@ async def test_schedules_crud_status_and_validation(wenv):
     st, d = await call(e, "get", "schedules/status")
     assert st == 200 and d["timezone"] == "UTC"
     me = next(x for x in d["displays"] if x["display"] == row.id)
-    assert set(me["properties"]) == {"screen", "dashboard", "page", "theme", "rotate", "flash", "screensaver"} and me["schedules_on"]
+    assert set(me["properties"]) == {"screen", "dashboard", "page", "theme", "rotate", "flash", "screensaver",
+                                     "night", "brightness"} and me["schedules_on"]
     # the engine acts, the status explains
     cfg = e.ctx.config_getter()
     ScheduleEngine(e.store, e.ctx.controller, lambda: cfg).evaluate(1_800_000_000.0 + 86400 * 2)
@@ -627,3 +628,28 @@ def test_content_sizes_asks_the_widget_with_the_live_view():
     doc = {"boxes": [{"widget": "s.sized", "options": {"n": 4}}, {"widget": "s.bad"}, {"widget": "s.plain"},
                      {"widget": "problems"}, {"widget": "gone.sized"}]}
     assert content_sizes(SimpleNamespace(store=store), doc, (200, 40)) == {0: (34, 200)}
+
+
+async def test_night_and_brightness_commands_and_assignment(wenv):
+    """#799: the display command and the assignment take the settings, refuse bad ones and leave an audit entry."""
+    e = wenv
+    await seed(e)
+    row, _ = e.ctx.displays.create("wall-a", actor="t")
+    await e.ctx.reapply("t")
+    cmd = f"displays/{row.id}/command"
+    assert (await call(e, "post", cmd, {"command": "night", "night": "red"}))[0] == 200
+    assert (await call(e, "post", cmd, {"command": "brightness", "brightness": 40}))[0] == 200
+    assert (e.store.display_state(row.id)["night"], e.store.display_state(row.id)["brightness"]) == ("red", 40)
+    st, d = await call(e, "get", f"displays/{row.id}")
+    assert (d["night"], d["brightness"]) == ("off", 100) and (d["effective"]["night"], d["effective"]["brightness"]) == ("red", 40)
+    for bad in ({"command": "night", "night": "blue"}, {"command": "brightness", "brightness": 5},
+                {"command": "brightness", "brightness": "40"}, {"command": "brightness", "brightness": True}):
+        assert (await call(e, "post", cmd, bad))[0] == 400, bad
+    st, d = await call(e, "get", "audit")
+    assert any("night" in json.dumps(x) for x in d["audit"]), d
+    # saving the setting wins over the earlier command
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"night": "off", "brightness": 80})
+    assert st == 200, d
+    assert "night" not in e.store.display_state(row.id) or e.store.display_state(row.id)["night"] is None
+    assert e.ctx.config_getter().displays[row.id].brightness == 80
+    assert (await call(e, "put", f"displays/{row.id}/assignment", {"brightness": 5}))[0] == 422

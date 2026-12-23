@@ -550,3 +550,15 @@ def test_the_reason_names_what_keeps_the_saver_away(keys, clock, monkeypatch):
     monkeypatch.setattr(reg, "_saver_blocked", lambda *a: {"key"})
     run(reg, clock, 70)
     assert v.saver is None and reg.saver_state("d1")["reason"] == "key"
+
+
+def test_the_night_look_reaches_a_saver_the_client_draws(keys, clock):
+    """#799: the client animates with the colours it is told, so a switch sends them again, once."""
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock)
+    run(reg, clock, 70)
+    assert len(orders(ctl)) == 1 and any(c[2:] != "0000" for c in orders(ctl)[0]["colours"])
+    store.set_display_state("d1", night="red", brightness=50)
+    run(reg, clock, 5)
+    assert len(orders(ctl)) == 2 and v.saver is not None
+    colours = orders(ctl)[1]["colours"]
+    assert all(c[2:] == "0000" for c in colours) and colours[15] == "800000"

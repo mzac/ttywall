@@ -287,6 +287,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "schedules": {"type": "boolean"},
                     # D26: graphics is an option, never the default
                     "mode": {"enum": ["text", "graphics"]},
+                    "night": {"enum": ["off", "red", False]},  # #799: the red night look; default off (False: a bare YAML off)
+                    "brightness": {"type": "integer", "minimum": 10, "maximum": 100},  # #799: percent of the picture's brightness
                     "messages": {"enum": ["banner", "widget-only", "off"]},  # #130: how the message board shows here
                     "jitter": {"type": "boolean"},  # #85: move the picture one cell every hour (burn-in); default off
                     "motion": {"type": "boolean"},  # #562: pixel boxes may animate (graphics displays); default on
@@ -377,6 +379,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "rotate": {"type": "boolean"},
                             "flash": {"type": "boolean"},
                             "screensaver": {"enum": list(_SS_STYLES)},
+                            "night": {"enum": ["off", "red", False]},
+                            "brightness": {"type": "integer", "minimum": 10, "maximum": 100},
                         },
                     },
                 },
@@ -800,6 +804,8 @@ class DisplayConfig:
     header: Mapping[str, Any] = field(default_factory=dict)  # #11: header clock overrides (clock/date/seconds/spinner)
     schedules: bool = True  # the "Schedules" switch of the display
     mode: str = "text"  # D26: "graphics" draws graphics pages as pixels (when the client can); never the default
+    night: str = "off"  # #799: "red" = only red light
+    brightness: int = 100  # #799: percent, applied to text palettes and pictures (not the backlight)
     fps: int = 15  # graphics: picture rate ceiling
     bandwidth: float = 500.0  # graphics: kB/s the display may use
     messages: str = "banner"  # #130: banner | widget-only | off
@@ -1000,6 +1006,8 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             header=dict(d.get("header") or {}),
             schedules=bool(d.get("schedules", True)),
             mode=d.get("mode", "text"),
+            night=d.get("night") or "off",
+            brightness=int(d.get("brightness", 100)),
             fps=int(d.get("fps", 15)),
             bandwidth=float(d.get("bandwidth", 500)),
             messages=d.get("messages", "banner"),

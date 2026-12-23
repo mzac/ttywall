@@ -27,7 +27,7 @@ from ttywall.core.screensaver import STYLES as SS_STYLES, ScreensaverConfig
 from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
-COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "schedules",
+COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "night", "brightness", "schedules",
             "font_test", "mode", "camera", "camera_clear", "reset_radar_view", "bell_quiet_clear", "screensaver")
 
 
@@ -79,11 +79,11 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         if did not in cfg.displays:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
-                        "schedules": True, "mode": "text", "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "motion": True, "jitter": False, "header": {}, "fps": 15, "bandwidth": 500.0,
+                        "schedules": True, "mode": "text", "night": "off", "brightness": 100, "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "motion": True, "jitter": False, "header": {}, "fps": 15, "bandwidth": 500.0,
                         "screensaver": dataclasses.asdict(ScreensaverConfig()),
                         "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),
-                        "effective": {"screensaver": {"style": "off", "showing": False, "reason": "off"}, "mode": "text", "dashboard": None, "theme": cfg.theme, "schedules": True,
+                        "effective": {"screensaver": {"style": "off", "showing": False, "reason": "off"}, "mode": "text", "night": "off", "brightness": 100, "dashboard": None, "theme": cfg.theme, "schedules": True,
                                       "lock_vt": False, "motion": True, "rotating": None,
                                       "bell_quiet": _quiet_doc(effective_bell_quiet(cfg, ctx.store.display_state(row.id), row.id)),
                                       "bell_quiet_override": _quiet_override(ctx.store.display_state(row.id))},
@@ -155,11 +155,13 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
                  if not dash.page_fits(cfg, n, cols, rows)]
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
-            "mode": d.mode, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "bell_pattern": dict(zip(("count", "every", "max"), d.bell_pattern)), "lock_vt": d.lock_vt, "motion": d.motion, "jitter": d.jitter, "header": dict(d.header), "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "mode": d.mode, "night": d.night, "brightness": d.brightness, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "bell_pattern": dict(zip(("count", "every", "max"), d.bell_pattern)), "lock_vt": d.lock_vt, "motion": d.motion, "jitter": d.jitter, "header": dict(d.header), "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
             "screensaver": dataclasses.asdict(d.screensaver),
             "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
             "effective": {"screensaver": ctx.registry.saver_state(did) if hasattr(ctx.registry, "saver_state") else None,
-                          "mode": dash.effective_mode(cfg, state, did),"dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
+                          "mode": dash.effective_mode(cfg, state, did),
+                          "night": dash.effective_look(cfg, state, did).night,
+                          "brightness": dash.effective_look(cfg, state, did).brightness, "dashboard": eff.id if eff else None, "theme": dash.effective_theme_name(cfg, state, did),
                           "schedules": dash.schedules_enabled(cfg, state, did), "lock_vt": dash.effective_vt_lock(cfg, state, did),
                           "motion": dash.effective_motion(cfg, state, did),
                           "bell_quiet": _quiet_doc(dash.effective_bell_quiet(cfg, state, did)),
@@ -421,7 +423,7 @@ async def display_command(request: web.Request) -> web.Response:
     if cmd not in COMMANDS:
         raise ApiError(400, "bad_request", "command is one of: " + ", ".join(COMMANDS))
     # dashboard, theme and the schedules switch are desired state: they apply to a display that is offline too
-    if cmd not in ("dashboard", "theme", "schedules", "mode", "camera_clear", "reset_radar_view",
+    if cmd not in ("dashboard", "theme", "night", "brightness", "schedules", "mode", "camera_clear", "reset_radar_view",
                    "bell_quiet_clear", "screensaver") and not ctx.hub.connected(row.id):
         raise ApiError(409, "not_connected", "the display is not connected")
     c = ctx.controller
@@ -465,6 +467,16 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         if value is not None and value not in (cfg.dashboards if cmd == "dashboard" else cfg.theme_names()):
             raise ApiError(422, "invalid", f"unknown {cmd}")
         (c.set_dashboard if cmd == "dashboard" else c.set_theme)(row.id, value)
+    elif cmd == "night":  # #799
+        value = body.get("night")
+        if value not in ("off", "red", None):
+            raise ApiError(400, "bad_request", 'send {"command": "night", "night": "off"|"red"|null (as set)}')
+        c.set_night(row.id, value)
+    elif cmd == "brightness":
+        value = body.get("brightness")
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 10 <= value <= 100):
+            raise ApiError(400, "bad_request", 'send {"command": "brightness", "brightness": 10-100 or null (as set)}')
+        c.set_brightness(row.id, value)
     elif cmd == "mode":
         value = body.get("mode")
         if value not in ("text", "graphics", None):

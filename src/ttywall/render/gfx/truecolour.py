@@ -7,6 +7,7 @@ from __future__ import annotations
 import functools
 import struct
 import zlib
+from typing import Callable
 
 from PIL import Image, ImageChops
 
@@ -81,16 +82,19 @@ def clip_rects(rects: list[Rect], boxes: list[Rect]) -> list[Rect]:
     return out
 
 
-def _native_rects(cur: Image.Image, grp: list[Rect], fmt: str, bpp: int) -> list[bytes]:
+def _native_rects(cur: Image.Image, grp: list[Rect], fmt: str, bpp: int,
+                  post: "Callable[[Image.Image], Image.Image] | None" = None) -> list[bytes]:
     """The native pixels of each rectangle. Many small rectangles are cheaper converted as one box (every conversion
-    has a fixed cost of tens of microseconds) and cut out of the result; a few, or scattered ones, one by one."""
+    has a fixed cost of tens of microseconds) and cut out of the result; a few, or scattered ones, one by one.
+    ``post`` filters each piece before it is converted (night look, brightness)."""
+    cut = post or (lambda im: im)
     if len(grp) >= 8:
         bx0 = min(r[0] for r in grp)
         by0 = min(r[1] for r in grp)
         bx1 = max(r[0] + r[2] for r in grp)
         by1 = max(r[1] + r[3] for r in grp)
         if (bx1 - bx0) * (by1 - by0) <= 3 * sum(r[2] * r[3] for r in grp):
-            native = to_native(cur.crop((bx0, by0, bx1, by1)), fmt)
+            native = to_native(cut(cur.crop((bx0, by0, bx1, by1))), fmt)
             stride = (bx1 - bx0) * bpp
             out = []
             for x, y, w, h in grp:
@@ -101,13 +105,14 @@ def _native_rects(cur: Image.Image, grp: list[Rect], fmt: str, bpp: int) -> list
                 else:
                     out.append(b"".join([native[o : o + n] for o in range(a, a + h * stride, stride)]))
             return out
-    return [to_native(cur.crop((x, y, x + w, y + h)), fmt) for x, y, w, h in grp]
+    return [to_native(cut(cur.crop((x, y, x + w, y + h))), fmt) for x, y, w, h in grp]
 
 
 SMALL_PIXELS, SMALL_LEVEL = 24_000, 6
 
 
-def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: str, level: int = 1) -> list[bytes]:
+def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: str, level: int = 1,
+                post: "Callable[[Image.Image], Image.Image] | None" = None) -> list[bytes]:
     """``P`` payloads for ``rects`` of ``cur`` (RGB) in the pixel format ``fmt``."""
     _name, enc, bpp = ENCODINGS[fmt]
     msgs = []
@@ -120,7 +125,7 @@ def encode_true(seq: int, cur: Image.Image, rects: list[Rect], key: bool, fmt: s
         co = zlib.compressobj(max(level, SMALL_LEVEL) if small and not key else level)
         parts = [P_HDR.pack(seq & 0xFFFFFFFF, flags, enc, len(grp))]
         parts += [RECT.pack(*r) for r in grp]
-        for chunk in _native_rects(cur, grp, fmt, bpp):
+        for chunk in _native_rects(cur, grp, fmt, bpp, post):
             parts.append(co.compress(chunk))
         parts.append(co.flush())
         msgs.append(b"".join(parts))
@@ -137,6 +142,7 @@ class TrueColourEncoder:
             raise ValueError(f"no true-colour encoding for {fmt!r}")
         self.fmt, self.tol, self.level = fmt, tol, level
         self.clip = [tuple(r) for r in clip] if clip else None   # a layer: pictures only exist inside these boxes
+        self.post: "Callable[[Image.Image], Image.Image] | None" = None   # night look / brightness, on what is sent
         self.shown: Image.Image | None = None
         self._last: Image.Image | None = None
         self.seq = 0
@@ -175,4 +181,4 @@ class TrueColourEncoder:
             for x, y, w, h in rects:
                 self.shown.paste(cur.crop((x, y, x + w, y + h)), (x, y))
         self._last = cur
-        return encode_true(self.seq, cur, rects, key, self.fmt, self.level)
+        return encode_true(self.seq, cur, rects, key, self.fmt, self.level, self.post)

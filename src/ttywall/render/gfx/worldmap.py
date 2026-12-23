@@ -43,6 +43,9 @@ TONES = Tones((SEA_DAY, LAND_DAY), (SEA_TWILIGHT, LAND_TWILIGHT), (SEA_NIGHT, LA
 # where the grey line is the subject (#745): brighter day, a violet twilight band, near-black night, both edges drawn
 TONES_GREYLINE = Tones(((40, 60, 92), (84, 108, 144)), ((50, 40, 70), (86, 72, 112)), ((7, 9, 15), (24, 29, 40)),
                        (108, 126, 156), ((228, 186, 110), (132, 112, 176)))
+# the same for the red night look (#799): its filter lifts mid tones, so the day side starts darker (labels stay readable)
+TONES_GREYLINE_RED = Tones(((56, 56, 56), (72, 72, 72)), ((44, 44, 44), (60, 60, 60)), ((7, 9, 15), (24, 29, 40)),
+                           (100, 100, 100), ((228, 186, 110), (110, 110, 110)))
 TWILIGHT_DEG = -6.0
 NIGHT_STEP = 300                    # seconds between two night shadings (the terminator moves 0.25 degree a minute)
 _lock = threading.Lock()            # several displays draw in their own threads: build the shared parts once

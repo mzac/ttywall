@@ -4,7 +4,7 @@
     latest command wins, whoever sent it.
 
 How that is kept simple: every property of a display (``screen``, ``dashboard``, ``page``, ``theme``, ``rotate``,
-``flash``) remembers when and by whom it was last set (``Store.display_prov``). A schedule boundary is applied to
+``flash``, ``night``, ``brightness``, ...) remembers when and by whom it was last set (``Store.display_prov``). A schedule boundary is applied to
 a property only when the boundary is LATER than that. So
 
 * a command after 23:00 (Home Assistant on at 23:30) is later than the 23:00 boundary: nothing re-asserts it;
@@ -33,7 +33,7 @@ from ttywall.core.screensaver import effective as ss_effective
 log = logging.getLogger(__name__)
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-PROPERTIES = ("screen", "dashboard", "page", "theme", "rotate", "flash", "screensaver")
+PROPERTIES = ("screen", "dashboard", "page", "theme", "rotate", "flash", "screensaver", "night", "brightness")
 HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 LOOKBACK_DAYS = 9  # a schedule that has not fired for longer than a week and a bit is not "recent"
 
@@ -91,7 +91,9 @@ def normalise_set(raw: Mapping[str, Any]) -> dict[str, Any]:
     """The ``set`` of a schedule in one form: screen -> bool, rotate/flash -> bool, the rest strings."""
     out: dict[str, Any] = {}
     for k, v in raw.items():
-        if k in ("screen", "rotate", "flash"):
+        if k == "night" and v is False:
+            out[k] = "off"  # YAML reads a bare ``off`` as false (the schema lets no true through)
+        elif k in ("screen", "rotate", "flash"):
             out[k] = v if isinstance(v, bool) else str(v).lower() in ("on", "true", "yes", "1")
         else:
             out[k] = v
@@ -225,6 +227,10 @@ class ScheduleEngine:
             c.set_flash(did, value, **kw)
         elif prop == "screensaver":
             c.set_screensaver(did, value, **kw)
+        elif prop == "night":
+            c.set_night(did, value, **kw)
+        elif prop == "brightness":
+            c.set_brightness(did, value, **kw)
 
     # ---- the Schedules page ------------------------------------------------------------------------------
 
@@ -238,7 +244,8 @@ class ScheduleEngine:
         d = cfg.displays.get(display)
         base = {"screen": True, "dashboard": d.dashboard if d else None, "page": None,
                 "theme": d.theme if d else None, "rotate": None, "flash": True,
-                "screensaver": ss_effective(cfg, {k: v for k, v in state.items() if k != "screensaver"}, display)[0]}
+                "screensaver": ss_effective(cfg, {k: v for k, v in state.items() if k != "screensaver"}, display)[0],
+                "night": d.night if d else "off", "brightness": d.brightness if d else 100}
         props = {}
         for p in PROPERTIES:
             v = state.get(p, base[p])

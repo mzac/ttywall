@@ -30,7 +30,7 @@ from ttywall.core.severity import Severity
 from ttywall.core.state import SourceState, Store
 from ttywall.core import screensaver as ss
 from ttywall.core import walls as W_
-from ttywall.render import savers, themes
+from ttywall.render import night, savers, themes
 from ttywall.render import widgets as W
 from ttywall.render.term import profile_for_term
 from ttywall.render.cells import Grid
@@ -358,7 +358,22 @@ class ViewerRegistry:
     def dashboard_for(self, display_id: str) -> dash.Dashboard | None:
         return dash.effective_dashboard(self.config, self.store.display_state(display_id), display_id)
 
+    def look_for(self, display_id: str) -> night.Look:
+        """The night look and brightness in force on a display (#799)."""
+        return dash.effective_look(self.config, self.store.display_state(display_id), display_id)
+
     def theme_for(self, display_id: str) -> themes.Theme:
+        """The theme as the display's text shows it: with its night look and brightness applied."""
+        return themes.for_look(self.base_theme_for(display_id), self.look_for(display_id))
+
+    def pixel_theme_for(self, display_id: str) -> themes.Theme:
+        """The theme of the pixel boxes on a text page: the pump filters their picture, so no brightness here; in the
+        red look they start from the red theme, so a light theme does not turn them into bright red blocks."""
+        theme = self.base_theme_for(display_id)
+        return themes.for_look(theme, night.Look("red")) if self.look_for(display_id).red else theme
+
+    def base_theme_for(self, display_id: str) -> themes.Theme:
+        """The theme without them: what pictures take their accents from (the pump filters the finished picture)."""
         name = dash.effective_theme_name(self.config, self.store.display_state(display_id), display_id)
         return themes.resolve(name, self.config.themes)
 
@@ -969,11 +984,14 @@ class ViewerRegistry:
                     game=self.keyboard.game_frame(v) if v.keys is not None and v.page in self.config.pages
                     and "game" in self.config.pages[v.page] else None,
                 )
+                lk = self.look_for(v.display_id)
+                self._drop_stale_look(v, lk)
                 gfx_on = self._graphics(v, now, no_flash=info.no_flash)
+                self._apply_look(v, lk)
                 if gfx_on and (now >= v.mirror_wanted_until or (v.mirror_grid is not None and now < v.mirror_at + 1.0)):
                     v.last_grid = None  # nobody looks at the text mirror (or it is current): no render for it
                     continue
-                penv = None if gfx_on else self._layer_env(v, now, theme)     # pixel boxes over the text (#149)
+                penv = None if gfx_on else self._layer_env(v, now, self.pixel_theme_for(v.display_id))     # pixel boxes over the text (#149)
                 if penv is None and self._is_layer(v):    # S2: G off first, then the text paints over the old boxes
                     self._gfx_stop(v)
                     v.last_grid = None
@@ -1009,6 +1027,7 @@ class ViewerRegistry:
                                                pages=len(pages))
                 if penv is not None:
                     self._layer(v, grid, now, theme, info, phase)
+                    self._apply_look(v, lk)
                 if jit != (0, 0):
                     grid = shift_grid(grid, *jit)  # against burn-in (#85): the whole picture one cell over
                 if now >= v.next_full:
@@ -1578,6 +1597,18 @@ class ViewerRegistry:
         d = getattr(self.config, "data_dir", None)
         return os.path.join(d, "cache", "tiles") if d else None
 
+    @staticmethod
+    def _drop_stale_look(v: Viewer, lk: night.Look) -> None:
+        """A scene draws its second cues for the night look it was made with (#799): switching it replaces the pump."""
+        if v.gfx_pump is not None and v.gfx_key and getattr(v.gfx_pump, "night", lk.red) != lk.red:
+            v.gfx_key = (v.gfx_key[0], "stale look")  # [0] stays: it says what kind of stream runs (_is_layer)
+
+    @staticmethod
+    def _apply_look(v: Viewer, lk: night.Look) -> None:
+        set_look = getattr(v.gfx_pump, "set_look", None)
+        if set_look is not None:
+            set_look(lk)
+
     def _graphics(self, v: Viewer, now: float, *, no_flash: bool = False) -> bool:
         """Keep the picture stream of ``v`` in step with what it should show. True = the page is drawn as pixels
         (no text paint); False = text (a running pump is stopped by the caller after the text paint)."""
@@ -1585,7 +1616,9 @@ class ViewerRegistry:
         if spec is None:
             return self._graphics_cameras(v, now, no_flash)
         src, opts = spec
-        opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
+        if self.look_for(v.display_id).red:   # #799: altitude bands differ by colour alone; the labels give the level
+            opts = {**opts, "colour_by": "none"}
+        opts = {**opts, "tc": self.base_theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
         if v.gfx_pump is not None and not v.gfx_pump.running:  # a scene bug stopped it: text for a while
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
@@ -1704,7 +1737,7 @@ class ViewerRegistry:
         scene_opts = {"cameras": labels, "layout": opts["layout"], "fit": opts["fit"], "captions": opts["captions"],
                       "sharpen": opts["sharpen"], "tz": self.config.timezone, "title": opts["title"],
                       "tile_opts": tuple(e.tile_opts() for e in entries),
-                      "tc": self.theme_for(v.display_id).scene_colours()}
+                      "tc": self.base_theme_for(v.display_id).scene_colours()}
         if opts["layout"] == "custom":
             scene_opts.update(grid=tuple(opts["grid"]), at=tuple(e.at for e in entries))
         key = ("cameras", tuple(sorted(scene_opts.items(), key=lambda kv: kv[0])), fps, kbs, scale, opts["tolerance"])
@@ -1790,7 +1823,7 @@ class ViewerRegistry:
         opts = self.clock_spec(v)
         if opts is None:
             return self._graphics_weather(v, now, no_flash)
-        opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
+        opts = {**opts, "tc": self.base_theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
@@ -1880,7 +1913,7 @@ class ViewerRegistry:
         if opts is None:
             return self._graphics_page(v, now, no_flash)
         src, fsrc, fbs = opts.pop("source"), opts.pop("forecast"), opts.pop("fallback")
-        opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
+        opts = {**opts, "tc": self.base_theme_for(v.display_id).scene_colours()}   # the theme's accents (#404)
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
             v.gfx_pump = v.gfx_key = None
@@ -1984,7 +2017,7 @@ class ViewerRegistry:
             return False
         scene_name, opts = spec
         src = opts.pop("source")
-        opts = {**opts, "tc": self.theme_for(v.display_id).scene_colours()}
+        opts = {**opts, "tc": self.base_theme_for(v.display_id).scene_colours()}
         if scene_name in ("energy", "observatory"):      # named in the header even when there is no such source
             opts["source"] = src
         if v.gfx_pump is not None and not v.gfx_pump.running:

@@ -105,7 +105,9 @@ Built and tested:
   - **Displays**: pairing, assignment, rename, identify, key rotation and revocation, and a live text mirror;
   - **Dashboards and pages** with a page editor and a server-rendered preview at any screen size, page rotation
     with dwell times that pauses on a page holding an unacknowledged critical problem;
-  - **Themes**: seven built in (dark, light, high contrast, amber, green, colour-blind, console) and your own 16-colour palettes;
+  - **Themes**: eight built in (dark, light, high contrast, amber, green, red, colour-blind, console) and your own 16-colour palettes;
+  - **Night look**: a red-only mode and a brightness level per display for every text and graphics page, by setting, schedule,
+    Home Assistant, API or a key;
   - **Schedules** (screen off at night, another dashboard on weekends) with a clear precedence rule: a schedule acts
     at its start and end, in between the latest command wins;
   - **Alerts and rules**, **MQTT**, **Users** and roles, **History** with revert, **YAML export and import** with a
@@ -249,7 +251,7 @@ ttywall shows up in Home Assistant through MQTT discovery, with no YAML:
 | **Problems**, **Critical problems**, **Warnings**, **Top problem** (sensors) | Dashboards, conditions |
 | **Acknowledge all** (button), **Mute** (switch) | A Zigbee button on the desk |
 | **Flashing** (switch) | Calm the wall during a meeting |
-| Per display: **Screen**, **Rotate pages**, **Schedules** (switches), **Dashboard**, **Page**, **Theme** (selects), **Next page**, **Identify** (buttons) | Screen off when the office is empty, another dashboard at night |
+| Per display: **Screen**, **Rotate pages**, **Schedules** (switches), **Dashboard**, **Page**, **Theme**, **Night look** (selects), **Brightness** (number), **Next page**, **Identify** (buttons) | Screen off when the office is empty, another dashboard at night |
 
 Example automations are in [examples/ha-automations.yaml](examples/ha-automations.yaml).
 

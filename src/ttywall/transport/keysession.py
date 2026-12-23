@@ -563,6 +563,12 @@ class Keyboard:
             action = "goto"
         if action == "goto":
             self._do_goto(v, ks, now, action)
+        elif action == "night":  # #799: the look of the display one stands at
+            did, by = v.display_id, self.origin(v)
+            want = "off" if self.reg.look_for(did).red else "red"
+            self.reg.command_by_keyboard(lambda c: c.set_night(did, want, by=by))
+            self._audit(v, f"key {key}", f"night {want}")
+            self._say(ks, "night look on" if want == "red" else "night look off", now)
         elif action == "identify":
             did = v.display_id
             self.reg.command_by_keyboard(lambda c: c.identify(did))

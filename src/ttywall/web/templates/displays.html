@@ -93,6 +93,13 @@
 <span class="field-help" id="font-preview-note"></span>
 </div>
 </fieldset>
+<fieldset><legend>Night look and brightness</legend>
+<div class="grid2">
+<label>Night look <select id="assign-night" aria-label="night look"><option value="off">off</option><option value="red">red (only red light)</option></select></label>
+<label>Brightness (%) <input id="assign-bright" type="number" min="10" max="100" step="1" placeholder="100"></label>
+</div>
+<span class="field-help">Changes the colours that are sent, not the panel's backlight: an LCD still leaks light.<span id="assign-look-info"></span></span>
+</fieldset>
 <fieldset id="assign-hdr"><legend>Header clock</legend>
 <p class="field-help">Empty = the dashboard's setting, then Settings &gt; General.</p>
 <div class="grid2"><label>Clock <select id="assign-hdr-clock" aria-label="header clock"><option value="">(inherit)</option><option value="left">left</option><option value="center">center</option><option value="right">right</option><option value="off">off</option></select></label><label>Date <select id="assign-hdr-date" aria-label="header date"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Seconds <select id="assign-hdr-seconds" aria-label="header seconds"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label><label>Activity spinner <select id="assign-hdr-spinner" aria-label="header spinner"><option value="">(inherit)</option><option value="on">on</option><option value="off">off</option></select></label></div></fieldset>
@@ -213,6 +220,10 @@
 <div class="now-row"><label>Theme <select id="now-theme" aria-label="theme now"></select></label><button type="button" id="now-theme-set">Use it</button></div>
 </div>
 <div class="now-row"><label>Mode <select id="now-mode" aria-label="mode now"><option value="">(as assigned)</option><option value="text">text</option><option value="graphics">graphics</option></select></label><button type="button" id="now-mode-set">Use it</button></div>
+<div class="grid2">
+<div class="now-row"><label>Night look <select id="now-night" aria-label="night look now"><option value="">(as assigned)</option><option value="off">off</option><option value="red">red</option></select></label><button type="button" id="now-night-set">Use it</button></div>
+<div class="now-row"><label>Brightness (%) <input id="now-bright" type="number" min="10" max="100" step="1" placeholder="(as assigned)" aria-label="brightness now"></label><button type="button" id="now-bright-set">Use it</button></div>
+</div>
 </fieldset>
 </div>
 </div>
