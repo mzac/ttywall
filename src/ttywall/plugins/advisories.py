@@ -81,7 +81,7 @@ class AdvisoriesPlugin(Plugin):
     api = 1
     name = "advisories"
     title = "Security advisories (CISA KEV, GitHub)"
-    category = "servers"
+    category = "security"
     summary = "New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run."
     keywords = ("cve", "kev", "vulnerability", "security", "ghsa", "advisory", "cisa")
     default_interval = 3600.0

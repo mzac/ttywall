@@ -846,12 +846,15 @@
         var st = tr.dataset.state;
         return c === 'all' || (c === 'problems' && (st === 'failed' || st === 'auth_failed' || st === 'stale')) || (c === 'disabled' && st === 'disabled') || (c === 'file' && tr.dataset.origin === 'file');
       }
-      // #254: category chips, built from the categories the configured sources are in; kept like the other choices
+      // #254: category chips, built from the categories the configured sources are in; kept like the other choices.
+      // #795: the groups of "Add a source", in the same menu order (the server's, from the plugin types)
+      var catRank = {};
+      try { JSON.parse($('plugin-types').textContent).forEach(function (t) { catRank[t.category] = t.category_order; }); } catch (e) { /* no types: the order of the rows */ }
       var catKeys = ['all'], catLabels = {};
       Array.prototype.forEach.call(document.querySelectorAll('#sources-body tr[data-cat]'), function (r) {
         if (!catLabels[r.dataset.cat]) { catLabels[r.dataset.cat] = r.dataset.category; catKeys.push(r.dataset.cat); }
       });
-      catKeys = ['all'].concat(catKeys.slice(1).sort(function (a, b) { return catLabels[a].localeCompare(catLabels[b]); }));
+      catKeys = ['all'].concat(catKeys.slice(1).sort(function (a, b) { return (catRank[a] || 0) - (catRank[b] || 0); }));
       var catBox = $('src-cats');
       if (catBox && catKeys.length > 2) {
         catBox.hidden = false;

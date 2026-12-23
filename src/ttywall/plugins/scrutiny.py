@@ -28,7 +28,7 @@ class ScrutinyPlugin(Plugin):
     api = 1
     name = "scrutiny"
     title = "Scrutiny"
-    category = "servers"
+    category = "storage"
     summary = "Disk health (SMART) from Scrutiny."
     keywords = ('smart', 'disk', 'hdd', 'ssd', 'nvme', 'temperature')
     default_interval = 900.0

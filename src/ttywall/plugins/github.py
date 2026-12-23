@@ -93,7 +93,7 @@ class GitHubPlugin(Plugin):
     api = 1
     name = "github"
     title = "GitHub"
-    category = "ticketing"
+    category = "code"
     summary = "Open issues, pull requests and Actions runs from GitHub."
     keywords = ("issues", "pull requests", "ci", "actions", "tickets")
     default_interval = 60.0

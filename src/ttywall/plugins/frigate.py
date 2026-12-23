@@ -28,7 +28,7 @@ class FrigatePlugin(Plugin):
     api = 1
     name = "frigate"
     title = "Frigate"
-    category = "media"
+    category = "cameras"
     summary = "Camera and detector health from Frigate (no images)."
     keywords = ('nvr', 'camera', 'detector', 'coral', 'recordings', 'storage')
     default_interval = 30.0

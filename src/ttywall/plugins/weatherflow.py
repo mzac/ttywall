@@ -122,7 +122,7 @@ class WeatherFlowPlugin(Plugin):
     api = 1
     name = "weatherflow"
     title = "WeatherFlow Tempest"
-    category = "home"
+    category = "weather"
     summary = "A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API."
     keywords = ("weather", "tempest", "weatherflow", "wind", "rain", "lightning", "udp", "api", "forecast")
     secrets = {"token": "Tempest personal access token (tempestwx.com > Settings > Data Authorizations). Only for mode "

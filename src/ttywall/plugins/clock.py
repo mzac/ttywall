@@ -218,7 +218,7 @@ class ClockWidget:
 class ClockPlugin(Plugin):
     api = 1
     name = "clock"
-    category = "builtin"
+    category = "time"
     summary = "Time and date as a clock box."
     keywords = ('time', 'date', 'timezone')
     default_interval = 1.0

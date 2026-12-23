@@ -116,7 +116,7 @@ class GiteaPlugin(Plugin):
     api = 1
     name = "gitea"
     title = "Gitea / Forgejo"
-    category = "ticketing"
+    category = "code"
     summary = "Open issues, pull requests and Actions runs from Gitea or Forgejo (self-hosted, Codeberg)."
     keywords = ("forgejo", "codeberg", "issues", "pull requests", "actions", "ci", "tickets")
     default_interval = 60.0

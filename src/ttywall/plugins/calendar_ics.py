@@ -51,7 +51,7 @@ class CalendarPlugin(Plugin):
     api = 1
     name = "calendar"
     title = "Calendar (ICS, CalDAV, Home Assistant)"
-    category = "generic"
+    category = "time"
     summary = "Upcoming events of an ICS feed, a CalDAV calendar or Home Assistant calendars: agenda, next, today."
     keywords = ("ics", "ical", "caldav", "nextcloud", "radicale", "home assistant", "agenda", "events", "schedule", "google calendar", "outlook")
     default_interval = 600.0

@@ -19,6 +19,14 @@ def shown(pg):
     return pg.eval_on_selector_all(".sp-tile", "e => e.map(x => x.dataset.type)")
 
 
+def pick_cat(pg, phone, key):
+    if phone:
+        pg.select_option(".sp-catsel", key)
+        pg.focus(".sp-search")
+    else:
+        pg.click(f".sp-cat[data-cat='{key}']")
+
+
 @pytest.mark.parametrize("size", SIZES, ids=IDS)
 def test_picker(base, size, request):  # noqa: F811
     tag = request.node.callspec.id
@@ -35,8 +43,19 @@ def test_picker(base, size, request):  # noqa: F811
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             # grouped by category, with the badge for what is already configured
             groups = pg.eval_on_selector_all(".sp-group h3", "e => e.map(x => x.textContent)")
-            assert groups[0] == "Built-in" or "Monitoring" in groups
-            assert "Servers" in groups and "DNS" in groups and "Containers" in groups
+            assert groups[0] == "Monitoring and metrics" and groups[-1] == "Built in"
+            assert "Storage and backup" in groups and "DNS and domains" in groups and "Space and radio" in groups
+            # the menu (a drop-down on a phone): headings, a count per group, in menu order
+            headings = ["IT", "Work", "Home and world", "Build your own"]
+            if phone:
+                assert pg.is_hidden(".sp-cats") and pg.is_visible(".sp-catsel")
+                assert pg.eval_on_selector_all(".sp-catsel optgroup", "e => e.map(x => x.label)") == headings
+                assert "DNS and domains (5)" in pg.inner_text(".sp-catsel")
+            else:
+                assert pg.is_hidden(".sp-catsel")
+                assert pg.eval_on_selector_all(".sp-cats .sidegrp", "e => e.map(x => x.textContent)") == headings
+                assert pg.inner_text(".sp-cat[data-cat=dns] .count") == "5"
+                assert pg.eval_on_selector(".sp-side", "e => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY") == "auto"
             assert "added: 8" in pg.inner_text(".sp-tile[data-type=clock]")
             assert "added: 1" in pg.inner_text(".sp-tile[data-type=selftest]")
             shot(pg, f"picker-all-{tag}")
@@ -49,11 +68,12 @@ def test_picker(base, size, request):  # noqa: F811
             assert shown(pg) == [] and "No source type matches" in pg.inner_text(".sp-list")
             # a category filter
             pg.fill(".sp-search", "")
-            pg.click(".sp-cat[data-cat=dns]")
+            pick_cat(pg, phone, "dns")
             assert set(shown(pg)) == {"adguard", "dns", "domains", "pihole", "technitium"}
             assert pg.get_attribute(".sp-cat[data-cat=dns]", "aria-pressed") == "true"
+            assert pg.input_value(".sp-catsel") == "dns"
             shot(pg, f"picker-dns-{tag}")
-            pg.click(".sp-cat[data-cat='']")
+            pick_cat(pg, phone, "")
             # keyboard: Down moves into the tiles and along them, Up leaves them again
             pg.fill(".sp-search", "dns")
             pg.keyboard.press("ArrowDown")

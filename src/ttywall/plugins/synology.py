@@ -79,7 +79,7 @@ class SynologyPlugin(Plugin):
     api = 1
     name = "synology"
     title = "Synology DSM"
-    category = "servers"
+    category = "storage"
     summary = "Synology NAS volumes, disks, SMART state, temperature and pending updates."
     keywords = ("nas", "dsm", "diskstation", "raid", "smart", "volume", "disk", "storage")
     default_interval = 60.0

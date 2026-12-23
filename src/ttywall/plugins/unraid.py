@@ -80,7 +80,7 @@ class UnraidPlugin(Plugin):
     api = 1
     name = "unraid"
     title = "Unraid"
-    category = "servers"
+    category = "storage"
     summary = "Array state, disk status and errors, parity check and cache usage from the Unraid GraphQL API."
     keywords = ("nas", "array", "parity", "cache", "disks", "graphql", "unraid api")
     default_interval = 60.0

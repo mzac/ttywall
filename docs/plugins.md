@@ -26,13 +26,14 @@ that the web interface can never change.
 The built-in source types by category (the groups of "Add a source" in the web interface):
 
 <!-- BEGIN GENERATED:index -->
-**Monitoring**
+### IT
+
+**Monitoring and metrics**
 
 | Type | Source | What it shows |
 |---|---|---|
 | `alerts` | [Alerts (Prometheus / Alertmanager)](plugins/alerts.md) | Firing alerts from Prometheus or Alertmanager. |
 | `checkmk` | [Checkmk](plugins/checkmk.md) | Host and service problems from Checkmk. |
-| `cloudflare` | [Cloudflare](plugins/cloudflare.md) | Zones, edge certificates, tunnels, DNS records and traffic from Cloudflare. |
 | `fleet` | [Fleet](plugins/fleet.md) | Fleet device management: offline hosts and failing policies. |
 | `gatus` | [Gatus](plugins/gatus.md) | Endpoint health from a Gatus status page. |
 | `healthchecks` | [Healthchecks](plugins/healthchecks.md) | Cron and job check-ins from Healthchecks. |
@@ -42,40 +43,31 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `logql` | [Loki (LogQL)](plugins/logql.md) | Counts, log lines and ruler alerts from Grafana Loki. |
 | `promql` | [PromQL queries](plugins/promql.md) | Values and graphs from Prometheus queries. |
 | `syslog` | [Syslog receiver](plugins/syslog.md) | Receives syslog (UDP, TCP) and shows it scrolling; kept in memory only. |
-
-**Network**
-
-| Type | Source | What it shows |
-|---|---|---|
-| `bgp` | [BGP (RIPEstat)](plugins/bgp.md) | Your prefixes on the internet: visibility, origin AS and RPKI, from RIPEstat. |
-| `certs` | [Certificate expiry](plugins/certs.md) | Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself. |
-| `crowdsec` | [CrowdSec](plugins/crowdsec.md) | Active decisions and recent alerts from a CrowdSec Local API. |
-| `internet_outages` | [Internet outages (IODA, Cloudflare Radar)](plugins/internet_outages.md) | Regional internet outages for the countries and AS numbers you name: is it us or the internet? |
-| `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
-| `mikrotik` | [MikroTik RouterOS](plugins/mikrotik.md) | RouterOS health, interfaces and BGP/OSPF state. |
-| `npm` | [Nginx Proxy Manager](plugins/npm.md) | Nginx Proxy Manager proxy hosts and certificate expiry. |
-| `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
-| `opnsense` | [OPNsense](plugins/opnsense.md) | OPNsense gateways (status, latency, loss), firmware updates, optionally interfaces and services. |
-| `ping` | [Ping](plugins/ping.md) | Reachability and round-trip time of hosts. |
-| `snmp` | [SNMP](plugins/snmp.md) | Switches, printers, UPSes and appliances over SNMP v2c/v3 (read-only). |
-| `speedtest` | [Speedtest Tracker](plugins/speedtest.md) | Download, upload and latency from Speedtest Tracker. |
-| `starlink` | [Starlink dish](plugins/starlink.md) | Link state, throughput, latency, obstruction and outages of a Starlink dish. |
-| `tailscale` | [Tailscale](plugins/tailscale.md) | Devices and keys of a tailnet. |
-| `traefik` | [Traefik](plugins/traefik.md) | Router, service and middleware errors from the Traefik API. |
-| `unifi` | [UniFi Network](plugins/unifi.md) | Devices, clients and alerts of a UniFi Network controller. |
 | `zabbix` | [Zabbix](plugins/zabbix.md) | Active problems and host availability from Zabbix. |
 
-**DNS**
+**Servers and virtual machines**
 
 | Type | Source | What it shows |
 |---|---|---|
-| `adguard` | [AdGuard Home](plugins/adguard.md) | AdGuard Home protection, queries and blocked share. |
-| `dns` | [DNS resolvers](plugins/dns.md) | Resolve names against chosen DNS servers and check answers. |
-| `domains` | [Domain registration](plugins/domains.md) | Registration expiry of your domain names, read over RDAP. |
-| `pihole` | [Pi-hole](plugins/pihole.md) | Pi-hole status, queries and blocked share. |
-| `technitium` | [Technitium DNS](plugins/technitium.md) | Technitium DNS Server blocking, queries, blocked share and zone health. |
+| `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
+| `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
+| `proxmox` | [Proxmox VE](plugins/proxmox.md) | Nodes, VMs and containers, storage, HA, replication, backups and quorum of a Proxmox VE cluster. |
 
-**Containers**
+**Storage and backup**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `ceph` | [Ceph](plugins/ceph.md) | Cluster health, OSDs, PGs and capacity from the Ceph manager's Prometheus module. |
+| `nextcloud` | [Nextcloud](plugins/nextcloud.md) | Free storage, active users, updates and load from the Nextcloud serverinfo app. |
+| `pbs` | [Proxmox Backup Server](plugins/pbs.md) | Datastore usage, backup age per group and failed jobs from Proxmox Backup Server. |
+| `scrutiny` | [Scrutiny](plugins/scrutiny.md) | Disk health (SMART) from Scrutiny. |
+| `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
+| `synology` | [Synology DSM](plugins/synology.md) | Synology NAS volumes, disks, SMART state, temperature and pending updates. |
+| `truenas` | [TrueNAS](plugins/truenas.md) | Alerts, pool health and usage, disk errors and replication/snapshot tasks from TrueNAS. |
+| `unraid` | [Unraid](plugins/unraid.md) | Array state, disk status and errors, parity check and cache usage from the Unraid GraphQL API. |
+| `zfs` | [ZFS](plugins/zfs.md) | ZFS pool health and capacity from zfs_exporter or node_exporter. |
+
+**Containers and Kubernetes**
 
 | Type | Source | What it shows |
 |---|---|---|
@@ -87,114 +79,180 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `portainer` | [Portainer](plugins/portainer.md) | Environments up/down and unhealthy, exited and restarting containers through Portainer. |
 | `talos` | [Talos Linux](plugins/talos.md) | Nodes and services of a Talos Linux cluster (talosctl). |
 
-**Servers**
+**Network**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `bgp` | [BGP (RIPEstat)](plugins/bgp.md) | Your prefixes on the internet: visibility, origin AS and RPKI, from RIPEstat. |
+| `internet_outages` | [Internet outages (IODA, Cloudflare Radar)](plugins/internet_outages.md) | Regional internet outages for the countries and AS numbers you name: is it us or the internet? |
+| `librenms` | [LibreNMS](plugins/librenms.md) | Devices and alerts from LibreNMS. |
+| `mikrotik` | [MikroTik RouterOS](plugins/mikrotik.md) | RouterOS health, interfaces and BGP/OSPF state. |
+| `npm` | [Nginx Proxy Manager](plugins/npm.md) | Nginx Proxy Manager proxy hosts and certificate expiry. |
+| `opnsense` | [OPNsense](plugins/opnsense.md) | OPNsense gateways (status, latency, loss), firmware updates, optionally interfaces and services. |
+| `ping` | [Ping](plugins/ping.md) | Reachability and round-trip time of hosts. |
+| `snmp` | [SNMP](plugins/snmp.md) | Switches, printers, UPSes and appliances over SNMP v2c/v3 (read-only). |
+| `speedtest` | [Speedtest Tracker](plugins/speedtest.md) | Download, upload and latency from Speedtest Tracker. |
+| `starlink` | [Starlink dish](plugins/starlink.md) | Link state, throughput, latency, obstruction and outages of a Starlink dish. |
+| `tailscale` | [Tailscale](plugins/tailscale.md) | Devices and keys of a tailnet. |
+| `traefik` | [Traefik](plugins/traefik.md) | Router, service and middleware errors from the Traefik API. |
+| `unifi` | [UniFi Network](plugins/unifi.md) | Devices, clients and alerts of a UniFi Network controller. |
+
+**DNS and domains**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `adguard` | [AdGuard Home](plugins/adguard.md) | AdGuard Home protection, queries and blocked share. |
+| `dns` | [DNS resolvers](plugins/dns.md) | Resolve names against chosen DNS servers and check answers. |
+| `domains` | [Domain registration](plugins/domains.md) | Registration expiry of your domain names, read over RDAP. |
+| `pihole` | [Pi-hole](plugins/pihole.md) | Pi-hole status, queries and blocked share. |
+| `technitium` | [Technitium DNS](plugins/technitium.md) | Technitium DNS Server blocking, queries, blocked share and zone health. |
+
+**Security and updates**
 
 | Type | Source | What it shows |
 |---|---|---|
 | `advisories` | [Security advisories (CISA KEV, GitHub)](plugins/advisories.md) | New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run. |
-| `ceph` | [Ceph](plugins/ceph.md) | Cluster health, OSDs, PGs and capacity from the Ceph manager's Prometheus module. |
+| `certs` | [Certificate expiry](plugins/certs.md) | Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself. |
+| `crowdsec` | [CrowdSec](plugins/crowdsec.md) | Active decisions and recent alerts from a CrowdSec Local API. |
 | `endoflife` | [End of life (endoflife.date)](plugins/endoflife.md) | End-of-life and support dates of the software you run, from endoflife.date. |
-| `glances` | [Glances](plugins/glances.md) | CPU, memory, disk and load of a host running Glances. |
-| `netdata` | [Netdata](plugins/netdata.md) | Alarms and key metrics from Netdata. |
-| `nextcloud` | [Nextcloud](plugins/nextcloud.md) | Free storage, active users, updates and load from the Nextcloud serverinfo app. |
-| `nut` | [UPS (NUT)](plugins/nut.md) | UPS status, battery and load from a NUT server. |
-| `pbs` | [Proxmox Backup Server](plugins/pbs.md) | Datastore usage, backup age per group and failed jobs from Proxmox Backup Server. |
-| `proxmox` | [Proxmox VE](plugins/proxmox.md) | Nodes, VMs and containers, storage, HA, replication, backups and quorum of a Proxmox VE cluster. |
-| `scrutiny` | [Scrutiny](plugins/scrutiny.md) | Disk health (SMART) from Scrutiny. |
-| `syncthing` | [Syncthing](plugins/syncthing.md) | Folders out of sync and devices not seen from Syncthing. |
-| `synology` | [Synology DSM](plugins/synology.md) | Synology NAS volumes, disks, SMART state, temperature and pending updates. |
-| `truenas` | [TrueNAS](plugins/truenas.md) | Alerts, pool health and usage, disk errors and replication/snapshot tasks from TrueNAS. |
-| `unraid` | [Unraid](plugins/unraid.md) | Array state, disk status and errors, parity check and cache usage from the Unraid GraphQL API. |
 | `updates` | [Updates](plugins/updates.md) | Containers and projects with a newer version (What's Up Docker, Diun, GitHub, GitLab releases). |
-| `zfs` | [ZFS](plugins/zfs.md) | ZFS pool health and capacity from zfs_exporter or node_exporter. |
 
-**Home**
-
-| Type | Source | What it shows |
-|---|---|---|
-| `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
-| `energy` | [Energy (solar, battery, grid)](plugins/energy.md) | Solar, battery and grid power flow from the energy sensors of a Home Assistant source. |
-| `enphase` | [Enphase gateway](plugins/enphase.md) | Solar production, house load and grid power from an Enphase IQ Gateway (Envoy) local API. |
-| `fronius` | [Fronius inverter](plugins/fronius.md) | Solar, battery and grid power from a Fronius inverter's local Solar API. |
-| `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
-| `p1` | [P1 smart meter (DSMR)](plugins/p1.md) | Grid import and export from a smart meter's P1 port, over a serial-to-network bridge. |
-| `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
-| `rtl433` | [rtl_433 sensors](plugins/rtl433.md) | 433/868/915 MHz sensors (weather stations, thermometers, leak and door sensors) decoded by rtl_433. |
-| `shelly_em` | [Shelly energy meter](plugins/shelly_em.md) | Grid or solar power from a Shelly EM / 3EM / Pro EM over the local API. |
-| `solaredge` | [SolarEdge inverter (Modbus TCP)](plugins/solaredge.md) | Solar and grid power from a SolarEdge inverter over local Modbus TCP, read-only. |
-| `transit` | [Transit departures (GTFS-realtime)](plugins/transit.md) | Next departures, delays, cancellations and service alerts for your stops (GTFS-realtime). |
-| `victron` | [Victron GX (Modbus TCP)](plugins/victron.md) | Solar, battery and grid power from a Victron GX device over Modbus TCP, read-only. |
-| `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API. |
-
-**Ticketing**
+**Cloud and status pages**
 
 | Type | Source | What it shows |
 |---|---|---|
-| `discord` | [Discord](plugins/discord.md) | Recent messages and mentions of chosen Discord channels (read-only bot). |
+| `aws` | [AWS](plugins/aws.md) | CloudWatch alarms and AWS Health events. |
+| `cloudflare` | [Cloudflare](plugins/cloudflare.md) | Zones, edge certificates, tunnels, DNS records and traffic from Cloudflare. |
+| `statuspage` | [Status pages](plugins/statuspage.md) | Status of the SaaS services you depend on, from their public status pages. |
+
+### Work
+
+**Tickets and on-call**
+
+| Type | Source | What it shows |
+|---|---|---|
 | `freshservice` | [Freshservice / Freshdesk](plugins/freshservice.md) | Open Freshservice or Freshdesk tickets by filter query, read-only. |
-| `gitea` | [Gitea / Forgejo](plugins/gitea.md) | Open issues, pull requests and Actions runs from Gitea or Forgejo (self-hosted, Codeberg). |
-| `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
-| `gitlab` | [GitLab](plugins/gitlab.md) | Open issues, incidents, merge requests and pipelines from GitLab (gitlab.com or self-managed). |
 | `jira` | [Jira](plugins/jira.md) | Open Jira and Jira Service Management issues by JQL, with SLA (Cloud and Data Center). |
 | `jsm_ops` | [JSM Operations alerts](plugins/jsm_ops.md) | Open alerts of Jira Service Management Operations (the successor of Opsgenie), read-only. |
 | `linear` | [Linear](plugins/linear.md) | Open issues from Linear, with priority and SLA. |
-| `matrix` | [Matrix](plugins/matrix.md) | Recent messages and mentions of chosen Matrix rooms (read-only account, unencrypted rooms). |
-| `mattermost` | [Mattermost](plugins/mattermost.md) | Recent posts and mentions of chosen Mattermost channels (read-only account). |
 | `pagerduty` | [PagerDuty](plugins/pagerduty.md) | Open PagerDuty incidents and who is on call. |
 | `redmine` | [Redmine](plugins/redmine.md) | Open Redmine issues by filter, read-only. |
 | `servicenow` | [ServiceNow](plugins/servicenow.md) | ServiceNow incidents, changes and requests by encoded query, with SLA (Table API, read-only). |
-| `slack` | [Slack](plugins/slack.md) | Recent messages and mentions of chosen Slack channels (read-only bot). |
 | `youtrack` | [YouTrack](plugins/youtrack.md) | Unresolved issues from JetBrains YouTrack (Cloud or self-hosted). |
 | `zammad` | [Zammad](plugins/zammad.md) | Open Zammad tickets by search query (self-hosted or cloud), read-only. |
 | `zendesk` | [Zendesk](plugins/zendesk.md) | Open Zendesk tickets by search query or view, read-only. |
 
-**Media**
+**Code and builds**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `gitea` | [Gitea / Forgejo](plugins/gitea.md) | Open issues, pull requests and Actions runs from Gitea or Forgejo (self-hosted, Codeberg). |
+| `github` | [GitHub](plugins/github.md) | Open issues, pull requests and Actions runs from GitHub. |
+| `gitlab` | [GitLab](plugins/gitlab.md) | Open issues, incidents, merge requests and pipelines from GitLab (gitlab.com or self-managed). |
+
+**Chat**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `discord` | [Discord](plugins/discord.md) | Recent messages and mentions of chosen Discord channels (read-only bot). |
+| `matrix` | [Matrix](plugins/matrix.md) | Recent messages and mentions of chosen Matrix rooms (read-only account, unencrypted rooms). |
+| `mattermost` | [Mattermost](plugins/mattermost.md) | Recent posts and mentions of chosen Mattermost channels (read-only account). |
+| `slack` | [Slack](plugins/slack.md) | Recent messages and mentions of chosen Slack channels (read-only bot). |
+
+**Calendar and time**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `calendar` | [Calendar (ICS, CalDAV, Home Assistant)](plugins/calendar.md) | Upcoming events of an ICS feed, a CalDAV calendar or Home Assistant calendars: agenda, next, today. |
+| `clock` | [clock](plugins/clock.md) | Time and date as a clock box. |
+| `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
+| `timer` | [Timers and countdowns](plugins/timer.md) | Countdowns, timers and stopwatches. |
+
+### Home and world
+
+**Smart home and sensors**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
+| `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
+| `rtl433` | [rtl_433 sensors](plugins/rtl433.md) | 433/868/915 MHz sensors (weather stations, thermometers, leak and door sensors) decoded by rtl_433. |
+
+**Energy and power**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `energy` | [Energy (solar, battery, grid)](plugins/energy.md) | Solar, battery and grid power flow from the energy sensors of a Home Assistant source. |
+| `enphase` | [Enphase gateway](plugins/enphase.md) | Solar production, house load and grid power from an Enphase IQ Gateway (Envoy) local API. |
+| `fronius` | [Fronius inverter](plugins/fronius.md) | Solar, battery and grid power from a Fronius inverter's local Solar API. |
+| `nut` | [UPS (NUT)](plugins/nut.md) | UPS status, battery and load from a NUT server. |
+| `p1` | [P1 smart meter (DSMR)](plugins/p1.md) | Grid import and export from a smart meter's P1 port, over a serial-to-network bridge. |
+| `shelly_em` | [Shelly energy meter](plugins/shelly_em.md) | Grid or solar power from a Shelly EM / 3EM / Pro EM over the local API. |
+| `solaredge` | [SolarEdge inverter (Modbus TCP)](plugins/solaredge.md) | Solar and grid power from a SolarEdge inverter over local Modbus TCP, read-only. |
+| `victron` | [Victron GX (Modbus TCP)](plugins/victron.md) | Solar, battery and grid power from a Victron GX device over Modbus TCP, read-only. |
+
+**Cameras**
 
 | Type | Source | What it shows |
 |---|---|---|
 | `camera` | [Camera (snapshot URL or RTSP)](plugins/camera.md) | Camera pictures from a snapshot URL or an RTSP stream. |
 | `frigate` | [Frigate](plugins/frigate.md) | Camera and detector health from Frigate (no images). |
+| `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect: cameras (pictures), sensors, lights and NVR status. |
+
+**Media**
+
+| Type | Source | What it shows |
+|---|---|---|
 | `hdhomerun` | [HDHomeRun](plugins/hdhomerun.md) | HDHomeRun tuners in use, signal quality, firmware and lineup scan. |
 | `jellyfin` | [Jellyfin](plugins/jellyfin.md) | Who is streaming from a Jellyfin or Emby server, and how many transcodes. |
 | `plex` | [Plex](plugins/plex.md) | Who is streaming from a Plex Media Server, and how many transcodes. |
-| `protect` | [UniFi Protect cameras](plugins/protect.md) | UniFi Protect: cameras (pictures), sensors, lights and NVR status. |
 | `servarr` | [Sonarr / Radarr / Prowlarr](plugins/servarr.md) | Health checks of Sonarr, Radarr, Lidarr, Readarr and Prowlarr. |
 
-**Cloud**
+**Weather and nature**
 
 | Type | Source | What it shows |
 |---|---|---|
-| `aws` | [AWS](plugins/aws.md) | CloudWatch alarms and AWS Health events. |
-| `statuspage` | [Status pages](plugins/statuspage.md) | Status of the SaaS services you depend on, from their public status pages. |
-
-**Generic**
-
-| Type | Source | What it shows |
-|---|---|---|
-| `calendar` | [Calendar (ICS, CalDAV, Home Assistant)](plugins/calendar.md) | Upcoming events of an ICS feed, a CalDAV calendar or Home Assistant calendars: agenda, next, today. |
-| `exec` | [Command (exec)](plugins/exec.md) | Run a command of yours that prints snapshot JSON (needs TTYWALL_ALLOW_EXEC=1). |
 | `hazards` | [Hazards (earthquakes, space weather)](plugins/hazards.md) | Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales. |
-| `hfprop` | [HF propagation (HAMQSL)](plugins/hfprop.md) | Solar flux, K index, X-ray and calculated day/night HF band conditions (HAMQSL.com). |
-| `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
-| `http_snapshot` | [HTTP snapshot](plugins/http_snapshot.md) | An endpoint of your own that answers ttywall's snapshot JSON. |
 | `metno` | [Weather (MET Norway)](plugins/metno.md) | Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key. |
-| `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
+| `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts. |
+| `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API. |
+
+**Transport**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from a local ADS-B receiver. |
+| `transit` | [Transit departures (GTFS-realtime)](plugins/transit.md) | Next departures, delays, cancellations and service alerts for your stops (GTFS-realtime). |
+
+**Space and radio**
+
+| Type | Source | What it shows |
+|---|---|---|
+| `hfprop` | [HF propagation (HAMQSL)](plugins/hfprop.md) | Solar flux, K index, X-ray and calculated day/night HF band conditions (HAMQSL.com). |
 | `observatory` | [Observatory (ASCOM Alpaca, PHD2)](plugins/observatory.md) | Telescope mount, guiding, camera, roof and safety monitor. Watch only, no commands. |
 | `pskreporter` | [Digital-mode spots (PSK Reporter)](plugins/pskreporter.md) | Who hears your station and whom it hears (FT8 and other digital modes), from PSK Reporter. |
 | `satellites` | [Satellites (TLE tracking)](plugins/satellites.md) | ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4). |
 | `sky` | [Night sky (observing)](plugins/sky.md) | When it is dark tonight, where the Moon and planets are, which targets are well placed. No network. |
 | `skycast` | [Sky forecast (astronomy)](plugins/skycast.md) | Cloud layers, wind, dew margin, optional seeing and transparency for the coming nights. |
-| `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts. |
 
-**Built-in**
+### Build your own
+
+**Generic and scripts**
 
 | Type | Source | What it shows |
 |---|---|---|
-| `clock` | [clock](plugins/clock.md) | Time and date as a clock box. |
+| `exec` | [Command (exec)](plugins/exec.md) | Run a command of yours that prints snapshot JSON (needs TTYWALL_ALLOW_EXEC=1). |
+| `http_json` | [HTTP JSON](plugins/http_json.md) | Any JSON HTTP endpoint turned into items and facts. |
+| `http_snapshot` | [HTTP snapshot](plugins/http_snapshot.md) | An endpoint of your own that answers ttywall's snapshot JSON. |
+| `mqtt_topic` | [MQTT topics](plugins/mqtt_topic.md) | Values and states from any MQTT topic, read from your broker. |
+
+**Built in**
+
+| Type | Source | What it shows |
+|---|---|---|
 | `displays` | [Display health](plugins/displays.md) | Health of ttywall's own displays. |
 | `self` | [ttywall health](plugins/self.md) | ttywall's own health: every source's state, viewers, MQTT. |
 | `selftest` | [selftest](plugins/selftest.md) | Synthetic items to try ttywall out. |
-| `timer` | [Timers and countdowns](plugins/timer.md) | Countdowns, timers and stopwatches. |
 <!-- END GENERATED:index -->
 
 ## 2. The public surface
@@ -203,13 +261,13 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 13)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 14)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 13)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 14)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
-| `CATEGORIES` | constant | `{'monitoring': 'Monitoring', 'network': 'Network', 'dns': 'DNS', 'containers': 'Containers', 'servers': 'Servers', 'home': 'Home', 'ticketing': 'Ticketing', 'media': 'Media', 'cloud': 'Cloud', 'generic': 'Generic', 'builtin': 'Built-in'}`: (major, minor) of the contract |
+| `CATEGORIES` | constant | `{'monitoring': 'Monitoring and metrics', 'servers': 'Servers and virtual machines', 'storage': 'Storage and backup', 'containers': 'Containers and Kubernetes', 'network': 'Network', 'dns': 'DNS and domains', 'security': 'Security and updates', 'cloud': 'Cloud and status pages', 'ticketing': 'Tickets and on-call', 'code': 'Code and builds', 'chat': 'Chat', 'time': 'Calendar and time', 'home': 'Smart home and sensors', 'energy': 'Energy and power', 'cameras': 'Cameras', 'media': 'Media', 'weather': 'Weather and nature', 'transport': 'Transport', 'space': 'Space and radio', 'generic': 'Generic and scripts', 'builtin': 'Built in'}`: the source type groups: key to label |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
 | `Column` | class | Table column. |
 | `Context` | class | What the scheduler hands to `Plugin.run`. |
@@ -811,7 +869,7 @@ read request per configured queue (and at most one count request), maps the answ
 - **Widgets**: `widgets()` returns `tickets`, `queues`, `tiles` (and `runs` for CI); an adapter reuses them and has golden
   frames in all three privacy modes.
 - **Tests**: `tests/plugins/test_tickets_base.py` covers the base and checks the contract of every adapter (category
-  `ticketing`, write-only secrets, `show` enum with default `ids`); add yours to its parametrised list. The adapter's own
+  `ticketing` or `code`, write-only secrets, `show` enum with default `ids`); add yours to its parametrised list. The adapter's own
   tests cover the closed `(method, path)` allow-list (the fake server saw nothing else), the secret in no item, log or
   snapshot, "title not requested", rate limits and a bad query that makes only that queue `unknown`.
 
@@ -819,10 +877,20 @@ read request per configured queue (and at most one count request), maps the answ
 
 "Add a source" in the web interface is a searchable picker. It lists each type by `category` and matches the
 search text against `title`, `name`, the category, `summary` and `keywords`. Categories are a closed list,
-`ttywall.plugin_api.CATEGORIES`: `monitoring`, `network`, `dns`, `containers`, `servers`, `home`, `ticketing`,
-`media`, `cloud`, `generic`, `builtin`. `scripts/plugin-check` fails a plugin without a valid `category` and a
+`ttywall.plugin_api.CATEGORIES` (in menu order; the headings over them belong to the web interface):
+
+| Heading | Keys |
+|---|---|
+| IT | `monitoring`, `servers`, `storage`, `containers`, `network`, `dns`, `security`, `cloud` |
+| Work | `ticketing`, `code`, `chat`, `time` |
+| Home and world | `home`, `energy`, `cameras`, `media`, `weather`, `transport`, `space` |
+| Build your own | `generic`, `builtin` (built-in plugins only, please) |
+
+API 1.14 added `storage`, `security`, `code`, `chat`, `time`, `energy`, `cameras`, `weather`, `transport` and
+`space` and renamed labels; every older key is still valid. A plugin that uses a new key on an older server, or an
+unknown one, is listed under "Generic and scripts". `scripts/plugin-check` fails a plugin without a valid `category` and a
 `summary` of one line (at most 100 characters). A plugin written for 1.4 or older without them is still
-loaded and shown under "Generic" with its title only.
+loaded and shown under "Generic and scripts" with its title only.
 
 ### Required programs (API 1.6)
 

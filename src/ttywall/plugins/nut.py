@@ -103,7 +103,7 @@ class NutPlugin(Plugin):
     api = 1
     name = "nut"
     title = "UPS (NUT)"
-    category = "servers"
+    category = "energy"
     summary = "UPS status, battery and load from a NUT server."
     keywords = ('ups', 'battery', 'power', 'mains')
     default_interval = 10.0

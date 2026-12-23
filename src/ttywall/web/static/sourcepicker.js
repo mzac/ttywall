@@ -1,7 +1,9 @@
 // ttywall web: the "Add a source" picker (issue #93). A searchable, grouped list of source types in one dialog.
+// The groups and their small headings (#795) come from the server; the menu looks like the side menu of the pages
+// (#756) and is a drop-down on a phone. A group without a type does not show.
 //
 //   TTYSourcePicker.open({types, refused, counts, onPick(type)})
-//     types    [{type, title, category, category_label, summary, keywords, requires: [{name, present, when: {field, pattern}|null}], external}]   (GET /api/v1/plugin-types)
+//     types    [{type, title, category, category_label, category_heading, category_order, summary, keywords, requires: [{name, present, when: {field, pattern}|null}], external}]   (GET /api/v1/plugin-types)
 //     refused  {type: reason}   types that could not be loaded: shown greyed, not pickable
 //     counts   {type: n}        instances already configured
 //   The search box has the focus on open and matches title, type, category, summary and keywords (every word must
@@ -32,18 +34,22 @@
     var counts = o.counts || {}, refused = o.refused || {};
     var items = (o.types || []).map(function (t) {
       return { type: t.type, title: t.title || t.type, cat: t.category || 'generic', catLabel: t.category_label || 'Generic',
+               heading: t.category_heading || '', rank: t.category_order == null ? 998 : t.category_order,
                summary: t.summary || '', requires: t.requires || [], external: !!t.external, off: null,
                hay: [t.title, t.type, t.category_label, t.category, t.summary].concat(t.keywords || []).join(' ').toLowerCase() };
     });
     Object.keys(refused).forEach(function (n) {
-      items.push({ type: n, title: n, cat: 'unavailable', catLabel: 'Unavailable', summary: '', external: false, requires: [], off: String(refused[n]),
+      items.push({ type: n, title: n, cat: 'unavailable', catLabel: 'Unavailable', heading: '', rank: 999, summary: '', external: false, requires: [], off: String(refused[n]),
                    hay: (n + ' unavailable ' + refused[n]).toLowerCase() });
     });
     items.sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : a.title.toLowerCase() > b.title.toLowerCase() ? 1 : 0; });
     var byType = {}; items.forEach(function (i) { byType[i.type] = i; });
-    var catOrder = [], catLabels = {};
-    items.forEach(function (i) { if (!catLabels[i.cat]) { catLabels[i.cat] = i.catLabel; catOrder.push(i.cat); } });
-    catOrder.sort(function (a, b) { return (a === 'unavailable') - (b === 'unavailable') || (a === 'builtin') - (b === 'builtin') || (catLabels[a] < catLabels[b] ? -1 : 1); });
+    var catOrder = [], catLabels = {}, catHeadings = {}, catRank = {}, catCount = {};
+    items.forEach(function (i) {
+      if (!catLabels[i.cat]) { catLabels[i.cat] = i.catLabel; catHeadings[i.cat] = i.heading; catRank[i.cat] = i.rank; catOrder.push(i.cat); }
+      catCount[i.cat] = (catCount[i.cat] || 0) + 1;
+    });
+    catOrder.sort(function (a, b) { return catRank[a] - catRank[b]; });  // menu order
     var cat = '';  // '' = all
     var order = catOrder;  // the order of the groups on show
 
@@ -52,7 +58,8 @@
     var nav = el('div', 'sp-cats'); nav.setAttribute('role', 'group'); nav.setAttribute('aria-label', 'Categories');
     var list = el('div', 'sp-list'); list.id = 'sp-list';
     var status = el('p', 'note sp-status'); status.setAttribute('role', 'status');
-    var side = el('div', 'sp-side'); side.appendChild(nav);
+    var sel = el('select', 'sp-catsel'); sel.setAttribute('aria-label', 'Categories'); sel.setAttribute('aria-controls', 'sp-list');
+    var side = el('div', 'sp-side'); side.appendChild(nav); side.appendChild(sel);
     var main = el('div', 'sp-main'); main.appendChild(list);
     var body = el('div', 'sp');
     body.appendChild(q); body.appendChild(el('div', 'sp-cols')); body.lastChild.appendChild(side); body.lastChild.appendChild(main); body.appendChild(status);
@@ -127,15 +134,30 @@
       Array.prototype.forEach.call(nav.querySelectorAll('button'), function (b) {
         var on = (b.dataset.cat || '') === cat; b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+      sel.value = cat;
     }
-    function navButton(key, label, n) {
-      var b = el('button', 'chip sp-cat'); b.type = 'button'; b.dataset.cat = key; b.setAttribute('aria-pressed', 'false');
-      b.appendChild(document.createTextNode(label + ' ')); b.appendChild(el('span', 'chipn', n));
-      b.addEventListener('click', function () { cat = key; render(); q.focus(); });
+    function choose(key) { cat = key; render(); list.scrollTop = 0; }
+    // one entry of the menu: a button (wide screens) and the same as an option of the drop-down (phones)
+    function entry(key, label, n, optParent) {
+      var b = el('button', 'sp-cat'); b.type = 'button'; b.dataset.cat = key; b.setAttribute('aria-pressed', 'false');
+      b.appendChild(el('span', 'sp-catname', label)); b.appendChild(document.createTextNode(' ')); b.appendChild(el('span', 'count', n));
+      b.addEventListener('click', function () { choose(key); q.focus(); });
       nav.appendChild(b);
+      var op = el('option', null, label + ' (' + n + ')'); op.value = key; optParent.appendChild(op);
     }
-    navButton('', 'All', items.length);
-    catOrder.forEach(function (c) { navButton(c, catLabels[c], items.filter(function (i) { return i.cat === c; }).length); });
+    entry('', 'All', items.length, sel);
+    var heading = null, optgroup = sel;
+    catOrder.forEach(function (c) {
+      if (catHeadings[c] !== heading) {
+        heading = catHeadings[c]; optgroup = sel;
+        if (heading) {
+          var h = el('span', 'sidegrp', heading); h.setAttribute('role', 'presentation'); nav.appendChild(h);
+          optgroup = el('optgroup'); optgroup.label = heading; sel.appendChild(optgroup);
+        }
+      }
+      entry(c, catLabels[c], catCount[c], heading ? optgroup : sel);
+    });
+    sel.addEventListener('change', function () { choose(sel.value); });
 
     function tiles() { return Array.prototype.slice.call(list.querySelectorAll('.sp-tile')); }
     function enabledFirst() { var t = tiles().filter(function (b) { return b.getAttribute('aria-disabled') !== 'true'; }); return t[0] || null; }

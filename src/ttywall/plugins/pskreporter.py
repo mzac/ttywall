@@ -217,7 +217,7 @@ class PskReporterPlugin(Plugin):
     api = 1
     name = "pskreporter"
     title = "Digital-mode spots (PSK Reporter)"
-    category = "generic"
+    category = "space"
     summary = "Who hears your station and whom it hears (FT8 and other digital modes), from PSK Reporter."
     keywords = ("ham", "amateur radio", "psk reporter", "pskreporter", "ft8", "ft4", "js8", "spots", "reception reports",
                 "propagation", "digital modes")

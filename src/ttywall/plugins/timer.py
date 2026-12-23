@@ -299,7 +299,7 @@ class TimerPlugin(Plugin):
     api = 1
     name = "timer"
     title = "Timers and countdowns"
-    category = "builtin"
+    category = "time"
     summary = "Countdowns, timers and stopwatches."
     keywords = ('countdown', 'stopwatch', 'alarm')
     default_interval = 10.0

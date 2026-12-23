@@ -94,7 +94,7 @@ class CrowdsecPlugin(Plugin):
     api = 1
     name = "crowdsec"
     title = "CrowdSec"
-    category = "network"
+    category = "security"
     summary = "Active decisions and recent alerts from a CrowdSec Local API."
     keywords = ("security", "ban", "intrusion", "fail2ban", "bouncer")
     default_interval = 60.0

@@ -116,7 +116,7 @@ class HfPropPlugin(Plugin):
     api = 1
     name = "hfprop"
     title = "HF propagation (HAMQSL)"
-    category = "generic"
+    category = "space"
     summary = "Solar flux, K index, X-ray and calculated day/night HF band conditions (HAMQSL.com)."
     keywords = ("ham", "amateur radio", "hf", "propagation", "solar flux", "sfi", "k index", "muf", "bands", "hamqsl", "n0nbh",
                 "shortwave", "space weather")

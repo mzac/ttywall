@@ -18,6 +18,7 @@ from aiohttp import web
 
 from ttywall import __version__
 from ttywall.plugin_api import API_VERSION, CATEGORIES
+from ttywall.plugins.base import CATEGORY_HEADINGS
 from ttywall.plugins.base import Plugin as _Base
 from ttywall.settings.refs import missing_source_boxes
 from ttywall.web.auth import PRINCIPAL, ApiError, require  # noqa: F401
@@ -45,6 +46,10 @@ def missing_programs(cls) -> list[dict[str, Any]]:
     return out
 
 
+_CATEGORY_ORDER = {key: i for i, key in enumerate(CATEGORIES)}
+_CATEGORY_HEADING = {key: heading for heading, keys in CATEGORY_HEADINGS.items() for key in keys}
+
+
 def plugin_type_docs(ctx) -> list[dict[str, Any]]:
     reg = ctx.plugin_registry
     out = []
@@ -56,7 +61,9 @@ def plugin_type_docs(ctx) -> list[dict[str, Any]]:
         if cat not in CATEGORIES:
             cat = "generic"
         out.append({"type": name, "title": getattr(cls, "title", "") or name, "api": getattr(cls, "api", None),
-                    "category": cat, "category_label": CATEGORIES[cat], "summary": getattr(cls, "summary", "") or "",
+                    "category": cat, "category_label": CATEGORIES[cat],
+                    "category_heading": _CATEGORY_HEADING[cat], "category_order": _CATEGORY_ORDER[cat],
+                    "summary": getattr(cls, "summary", "") or "",
                     "keywords": list(getattr(cls, "keywords", ()) or ()),
                     "requires": missing_programs(cls),
                     "external": (getattr(reg, "origins", {}) or {}).get(name, "built-in") != "built-in",

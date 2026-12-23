@@ -267,7 +267,7 @@ class CertsPlugin(Plugin):
     api = 1
     name = "certs"
     title = "Certificate expiry"
-    category = "network"
+    category = "security"
     summary = "Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself."
     keywords = ("certificate", "tls", "ssl", "expiry", "x509", "starttls", "smtp", "imap", "https")
     default_interval = 3600.0

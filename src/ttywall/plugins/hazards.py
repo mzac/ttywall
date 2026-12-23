@@ -82,7 +82,7 @@ class HazardsPlugin(Plugin):
     api = 1
     name = "hazards"
     title = "Hazards (earthquakes, space weather)"
-    category = "generic"
+    category = "weather"
     summary = "Earthquakes near you (USGS) and space weather (NOAA SWPC): Kp index, storm and blackout scales."
     keywords = ("earthquake", "quake", "usgs", "space weather", "kp", "aurora", "geomagnetic", "noaa", "swpc", "radio")
     default_interval = 300.0

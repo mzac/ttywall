@@ -30,7 +30,7 @@ class CephPlugin(Plugin):
     api = 1
     name = "ceph"
     title = "Ceph"
-    category = "servers"
+    category = "storage"
     summary = "Cluster health, OSDs, PGs and capacity from the Ceph manager's Prometheus module."
     keywords = ('storage', 'osd', 'pg', 'rados', 'rbd', 'cephfs', 'cluster')
     default_interval = 60.0

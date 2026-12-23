@@ -19,7 +19,7 @@ class EnphasePlugin(Plugin):
     api = 1
     name = "enphase"
     title = "Enphase gateway"
-    category = "home"
+    category = "energy"
     summary = "Solar production, house load and grid power from an Enphase IQ Gateway (Envoy) local API."
     keywords = ("solar", "pv", "envoy", "iq gateway", "microinverter", "grid", "consumption")
     default_interval = 15.0

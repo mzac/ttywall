@@ -68,7 +68,7 @@ class SatellitesPlugin(Plugin):
     api = 1
     name = "satellites"
     title = "Satellites (TLE tracking)"
-    category = "generic"
+    category = "space"
     summary = "ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4)."
     keywords = ("satellite", "iss", "tle", "celestrak", "sgp4", "pass", "orbit", "starlink", "amateur radio", "weather satellite")
     default_interval = 10.0

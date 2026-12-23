@@ -69,7 +69,7 @@ class ZabbixPlugin(Plugin):
     api = 1
     name = "zabbix"
     title = "Zabbix"
-    category = "network"
+    category = "monitoring"
     summary = "Active problems and host availability from Zabbix."
     keywords = ("monitoring", "triggers", "nms")
     default_interval = 60.0

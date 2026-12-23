@@ -46,7 +46,7 @@ class VictronPlugin(Plugin):
     api = 1
     name = "victron"
     title = "Victron GX (Modbus TCP)"
-    category = "home"
+    category = "energy"
     summary = "Solar, battery and grid power from a Victron GX device over Modbus TCP, read-only."
     keywords = ("solar", "pv", "battery", "cerbo", "venus os", "multiplus", "inverter", "grid")
     default_interval = 5.0

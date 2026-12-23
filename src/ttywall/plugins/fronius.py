@@ -19,7 +19,7 @@ class FroniusPlugin(Plugin):
     api = 1
     name = "fronius"
     title = "Fronius inverter"
-    category = "home"
+    category = "energy"
     summary = "Solar, battery and grid power from a Fronius inverter's local Solar API."
     keywords = ("solar", "pv", "inverter", "battery", "grid", "symo", "gen24", "primo")
     default_interval = 10.0
