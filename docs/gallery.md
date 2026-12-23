@@ -105,11 +105,14 @@ The same pages in other themes (the alerts page above is the amber one).
 <tr>
 <td align="center" valign="top"><a href="images/web-overview.png"><img src="images/web-overview.png" width="300" alt="Overview"></a><br><sub><a href="docker.md">Overview</a></sub></td>
 <td align="center" valign="top"><a href="images/displays.png"><img src="images/displays.png" width="300" alt="Displays"></a><br><sub><a href="display-device.md">Displays</a></sub></td>
-<td align="center" valign="top"><a href="images/sources.png"><img src="images/sources.png" width="300" alt="Sources"></a><br><sub><a href="plugins.md">Sources</a></sub></td>
+<td align="center" valign="top"><a href="images/display-control.png"><img src="images/display-control.png" width="300" alt="Display control"></a><br><sub><a href="display-device.md">Display control</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/sources.png"><img src="images/sources.png" width="300" alt="Sources"></a><br><sub><a href="plugins.md">Sources</a></sub></td>
 <td align="center" valign="top"><a href="images/source-add.png"><img src="images/source-add.png" width="300" alt="Adding a source"></a><br><sub><a href="plugins/promql.md">Adding a source</a></sub></td>
 <td align="center" valign="top"><a href="images/page-editor.png"><img src="images/page-editor.png" width="300" alt="Page editor"></a><br><sub><a href="ai-agents.md">Page editor</a></sub></td>
+</tr>
+<tr>
 <td align="center" valign="top"><a href="images/settings.png"><img src="images/settings.png" width="300" alt="Settings"></a><br><sub><a href="home-assistant.md">Settings</a></sub></td>
 </tr>
 </table>

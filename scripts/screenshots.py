@@ -240,6 +240,11 @@ def shoot(base: str, pw: str, out: Path) -> None:
         pg.goto(base + "displays")
         pg.wait_for_timeout(1500)
         save(pg.locator("#displays"), "displays.png")
+        pg.locator("#displays [data-control]").first.click()
+        pg.wait_for_selector(".modal .ctl:not(.loading)")
+        pg.wait_for_timeout(500)
+        save(pg.locator(".modal").first, "display-control.png")
+        pg.keyboard.press("Escape")
 
         pg.goto(base + "sources")
         pg.wait_for_timeout(1500)
