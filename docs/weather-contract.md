@@ -41,7 +41,7 @@ Rules:
 | `pollen_tree`, `pollen_grass`, `pollen_weed` | | grains/m3 |
 | `condition`, `condition_code` | | text and the fixed set above |
 | `observed_ts` | | epoch seconds of the observation |
-| `sunrise_ts`, `sunset_ts`, `day_length_change` | | today's sunrise and sunset (epoch) and the day length against yesterday in minutes |
+| `sunrise_ts`, `sunset_ts`, `day_length_change` | | today's sunrise and sunset (epoch) and the day length against yesterday in minutes (`weather`: tomorrow's against today's) |
 | `moonrise_ts`, `moonset_ts` | | today's moonrise and moonset (epoch); a widget with a place works them out when missing |
 | `temp_high`, `temp_low`, `temp_high_time`, `temp_low_time` | `temp_unit` | today's extremes and their times |
 | `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` (optionally `feels`, `rain`, `wind`, `gust`, for the forecast graphs; `weather`, `metno` (rain and wind) and Home Assistant fill them) and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |

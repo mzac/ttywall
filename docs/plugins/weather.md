@@ -155,7 +155,7 @@ For a weather threshold (frost, heat, wind) use a `rules:` entry or a `value` wi
 (hPa), `condition` (text), `weather_code` (WMO), `is_day`, `high`, `low`, `rain_chance` (today, %), `temp_unit`,
 `wind_unit`, `rain_unit`, `place`, `observed` (local time of the reading), `alerts` (count, with `alerts` set), `alerts_source` (the attribution, Canada and MeteoAlarm),
 and `hourly` / `daily` (lists for the widgets; an hour has `temp`, `pop`, `feels`, `rain`, `wind` and `gust`), today's
-`sunrise_ts` and `sunset_ts` (epoch seconds) and `day_length_change` (minutes). The `strip` text is such as `21C Partly cloudy`.
+`sunrise_ts` and `sunset_ts` (epoch seconds) and `day_length_change` (minutes, from today to tomorrow: the forecast has no yesterday). The `strip` text is such as `21C Partly cloudy`.
 The core `forecast` widget with `mode: chart` graphs the hours ([weather widgets](../weather-widgets.md)).
 There are no `latitude`/`longitude` facts: the place stays private.
 

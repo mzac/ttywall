@@ -755,6 +755,7 @@ def draw_forecast_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, 
 CHART_ROWS = (("temp", "Temperature", "temp_unit", None), ("feels", "Feels like", "temp_unit", None),
               ("pop", "Rain chance", "", W.C_CYAN), ("rain", "Rain", "rain_unit", W.C_CYAN),
               ("wind", "Wind", "wind_unit", W.V_SPARK))
+CHART_SHORT = {"temp": "Temp", "feels": "Feels", "pop": "Rain %", "rain": "Rain", "wind": "Wind"}   # beside one-row graphs
 
 
 def _bars(canvas: Canvas, values: Sequence[float | None], lo: float, hi: float, colour: Any) -> None:
@@ -821,9 +822,9 @@ def draw_forecast_chart(canvas: Canvas, view: SourceView | None, o: Mapping[str,
 
         tall = block + (1 if i < spare else 0)   # the rows left over go to the first graphs
         if tall == 1:
-            lw = min(13, max(5, w // 4))
+            lw = 13 if w >= 52 else 7
             sw = min(len(summary), max(0, w - lw - 6))
-            canvas.text(0, y, label, W.C_DIM, max_w=lw - 1)
+            canvas.text(0, y, label if lw == 13 else CHART_SHORT[key], W.C_DIM, max_w=lw - 1)
             if w - lw - sw - 1 >= 2:
                 _bars(canvas.sub(lw, y, w - lw - sw - 1, 1), vals, lo, hi, paint)
             if sw:

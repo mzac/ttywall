@@ -220,7 +220,7 @@ async def test_weather_template_pages_with_optional_sources():
     w = FakeWeather()
     await w.start()
     try:
-        snap = await tw.poll(w, air_quality=True)
+        snap = await tw.poll(w, air_quality=True, air_url=w.url)
     finally:
         await w.stop()
     out = T.instantiate(T.get("weather"), {"weather": "wx", "indoor": "ha/sensor.hall", "outdoor": "ha/sensor.porch"}, "t",
