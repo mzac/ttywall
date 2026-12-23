@@ -19,7 +19,7 @@ pages:
 `examples/dashboards/weather.yaml` has two pages like this: `example-weather-wall` (style `dashboard`) and
 `example-weather-pro` (style `pro`).
 
-The two styles (synthetic data; the mockups linked above are the designs, these are real renders):
+The two styles (synthetic data; the mockups named above are the designs, these are real renders):
 
 ![Weather page, style dashboard](images/weather.webp)
 ![Weather page, style pro](images/weather-pro.webp)
