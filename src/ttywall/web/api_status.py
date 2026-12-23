@@ -10,6 +10,7 @@ import time
 from aiohttp import web
 
 from ttywall.control.http import build_problems, build_state
+from ttywall.core.dashboards import effective_dashboard
 from ttywall.web.auth import PRINCIPAL, ApiError, read_json, require
 from ttywall.web.context import CTX
 
@@ -22,8 +23,33 @@ SSE_SHARE_AGE = 1.0  # a state document encoded for a version is reused by the o
 SSE_MIN_GAP = 0.5  # at most two state events per second per stream
 
 
+def mqtt_word(status: dict | None) -> str:
+    """The MQTT bridge's state in one word: no host and no error text, which are Settings."""
+    if status is None:
+        return "not running"
+    if not status.get("configured", True):
+        return "not configured"
+    return "connected" if status.get("connected") else "disconnected"
+
+
 def state_doc(ctx) -> dict:
-    return build_state(ctx.config_getter(), ctx.store, ctx.registry)
+    cfg = ctx.config_getter()
+    doc = build_state(cfg, ctx.store, ctx.registry)
+    paired = {r.id: r for r in ctx.displays.list()} if ctx.displays is not None else {}
+    for d in doc["displays"]:  # what the Overview rows show
+        row = paired.get(d["id"])
+        dash = effective_dashboard(cfg, ctx.store.display_state(d["id"]), d["id"])
+        d["name"] = row.public()["name"] if row is not None else d["id"]
+        d["enabled"] = bool(row.public()["enabled"]) if row is not None else True
+        d["dashboard"] = dash.id if dash else None
+    doc["mqtt"] = mqtt_word(ctx.mqtt_status() if ctx.mqtt_status else None)
+    return doc
+
+
+def _live_key(payload: str) -> str:
+    """What can change without a new store version and is shown live (MQTT, displays, source states)."""
+    d = json.loads(payload)
+    return json.dumps([d["mqtt"], d["displays"], [[s["id"], s["state"]] for s in d["sources"]], d["muted_until"]])
 
 
 def state_payload(ctx) -> str:
@@ -129,7 +155,7 @@ async def events(request: web.Request) -> web.StreamResponse:
     resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store",
                                        "X-Accel-Buffering": "no"})
     await resp.prepare(request)
-    version = -1
+    version, sent = -1, ""
     try:
         while True:
             v = await _next_version(ctx, version)
@@ -138,9 +164,9 @@ async def events(request: web.Request) -> web.StreamResponse:
             p = ctx.auth.principal(request)
             if p is None or not p.allows("read") or p.must_change:
                 break
-            if v != version:
-                version = v
-                payload = state_payload(ctx)
+            payload = state_payload(ctx)
+            if v != version or _live_key(payload) != _live_key(sent):  # else looked at again each keep-alive
+                version, sent = v, payload
                 await resp.write(f"event: state\ndata: {payload}\n\n".encode())
                 await asyncio.sleep(SSE_MIN_GAP)
             else:

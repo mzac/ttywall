@@ -499,7 +499,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/state` | read | Whole state document: sources, problems, displays, mute |
 
-`GET /state` returns 200: `version`, `now`, `starting_sources`, `counts`, `muted_until`, `flashing_enabled`, `sources`, `problems`, `displays`
+`GET /state` returns 200: `version`, `now`, `starting_sources`, `counts`, `muted_until`, `flashing_enabled`, `sources`, `problems`, `displays`, `mqtt`
 
 ## system
 

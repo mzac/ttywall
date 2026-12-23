@@ -279,6 +279,98 @@
     });
   }
 
+  // ---- Overview (#758): changed in place, so a live update never takes the focus or moves the page ----
+  function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
+  function setCls(el, cls) { if (el && el.className !== cls) el.className = cls; }
+  function part(cls, text, sr) {
+    var s = document.createElement('span'); s.className = cls; s.textContent = visible(text);
+    if (sr) { var e = document.createElement('span'); e.className = 'sr'; e.textContent = sr; s.appendChild(e); }
+    return s;
+  }
+  function setParts(el, parts) {   // the big number of a tile: rebuilt only when it says something else
+    if (!el) return;
+    var key = parts.map(function (p) { return p.className + ':' + p.textContent; }).join(' ');
+    var now = Array.prototype.map.call(el.children, function (p) { return p.className + ':' + p.textContent; }).join(' ');
+    if (key === now) return;
+    el.textContent = '';
+    parts.forEach(function (p, i) { if (i) el.appendChild(document.createTextNode(' ')); el.appendChild(p); });
+  }
+  // the rows of a table by their key: kept, changed, added or removed one by one (never the whole body)
+  function syncRows(tbody, items, attr, make, update, cols, empty) {
+    if (!tbody) return;
+    var have = new Map(), want = new Set(items.map(function (x) { return visible(x.id); }));
+    Array.prototype.slice.call(tbody.children).forEach(function (tr) {
+      var k = tr.getAttribute(attr);
+      if (k !== null && want.has(k)) have.set(k, tr);
+      else if (k !== null || items.length) tbody.removeChild(tr);
+    });
+    if (!items.length) {
+      if (!tbody.firstElementChild) { var none = document.createElement('tr'); none.className = 'none'; cell(none, empty, 'empty').colSpan = cols; tbody.appendChild(none); }
+      return;
+    }
+    var at = tbody.firstElementChild;
+    items.forEach(function (x) {
+      var tr = have.get(visible(x.id));
+      if (!tr) { tr = make(x); tr.setAttribute(attr, visible(x.id)); }
+      update(tr, x);
+      if (tr === at) at = at.nextElementSibling; else tbody.insertBefore(tr, at);
+    });
+  }
+  function renderOverview(state) {
+    var c = state.counts, n = c.crit + c.warn + c.unknown;
+    setParts($('counts'), n ? [part(c.crit ? 'sev-crit' : 'dim', c.crit, ' critical,'), part(c.warn ? 'sev-warn' : 'dim', c.warn, ' warning,'),
+                               part(c.unknown ? 'sev-unknown' : 'dim', c.unknown, ' unknown')] : [part('st-fresh', 0)]);
+    setText($('t-problems'), n ? 'problems: critical, warning, unknown \u00b7 ' + c.unacked + ' not acknowledged' : 'no open problems');
+
+    var bad = state.sources.filter(function (s) { return s.state !== 'fresh'; }), total = state.sources.length;
+    setParts($('t-sources'), total ? [part('', total - bad.length), part(bad.length ? 'sev-warn' : '', '/ ' + total)] : [part('dim', 0)]);
+    var note = 'no sources yet';
+    if (total) note = 'sources fresh';
+    if (bad.length === 1) note += ' \u00b7 ' + bad[0].id + ' is ' + bad[0].state.replace('_', ' ');
+    else if (bad.length) note += ' \u00b7 ' + bad.length + ' are not: ' + bad.slice(0, 3).map(function (s) { return s.id; }).join(', ') + (bad.length > 3 ? ', ...' : '');
+    setText($('t-srcnote'), visible(note));
+
+    var shown = state.displays.filter(function (d) { return d.enabled; });
+    var up = shown.filter(function (d) { return d.connected; }).length;
+    setParts($('t-displays'), shown.length ? [part('', up), part(up < shown.length ? 'sev-warn' : '', '/ ' + shown.length)] : [part('dim', 0)]);
+    setText($('t-dispnote'), shown.length ? 'displays connected' : 'no displays yet');
+
+    var mq = $('t-mqtt');
+    setText(mq, state.mqtt);
+    setCls(mq, 'big ' + (state.mqtt === 'connected' ? 'st-fresh' : state.mqtt === 'disconnected' ? 'st-failed' : 'dim'));
+
+    syncRows(document.querySelector('#sources tbody'), state.sources, 'data-source', function (x) {
+      var tr = document.createElement('tr'), b = document.createElement('button');
+      b.type = 'button'; b.className = 'link srcopen'; b.dataset.source = x.id; b.setAttribute('aria-haspopup', 'dialog');
+      b.title = 'Show what this source publishes'; b.textContent = visible(x.id);
+      cell(tr, '').appendChild(b); cell(tr, ''); cell(tr, ''); cell(tr, ''); return tr;
+    }, function (tr, x) {
+      var td = tr.children;
+      setText(td[1], x.state); setCls(td[1], 'st-' + x.state); setText(td[2], age(x.age)); setText(td[3], String(x.items));
+    }, 4, 'no sources');
+
+    syncRows(document.querySelector('#displays tbody'), state.displays, 'data-id', function (x) {
+      var tr = document.createElement('tr');
+      cell(tr, '', 'who-cell').dataset.label = 'Display';
+      var st = cell(tr, ''); st.dataset.label = 'State'; st.appendChild(document.createElement('span'));
+      cell(tr, '').dataset.label = 'Showing'; cell(tr, '').dataset.label = 'Screen';
+      var a = document.createElement('a'); a.className = 'button'; a.href = 'view?display=' + encodeURIComponent(x.id);
+      a.target = '_blank'; a.rel = 'noopener'; a.title = 'open what this display shows right now in a new tab, live'; a.textContent = 'Open';
+      cell(tr, '', 'acts-cell').appendChild(a); return tr;
+    }, function (tr, x) {
+      var td = tr.children, badge = td[1].firstElementChild, showing = [];
+      if (x.dashboard) showing.push('dashboard ' + x.dashboard);
+      if (x.page) showing.push('page ' + x.page);
+      if (x.size) showing.push(x.size[0] + 'x' + x.size[1]);
+      setText(td[0], visible(x.name));
+      setText(badge, !x.enabled ? 'disabled' : x.connected ? 'connected' : 'offline');
+      setCls(badge, 'badge ' + (!x.enabled ? 'off' : x.connected ? 'ok' : 'bad'));
+      setText(td[2], visible(showing.join(' \u00b7 ') || '-'));
+      setText(td[3], x.screen_on ? 'on' : 'off');
+      td[4].firstElementChild.setAttribute('aria-label', 'Open ' + visible(x.name));
+    }, 5, 'no displays');
+  }
+
   // ---- live update from the event stream ----
   function render(state) {
     var open = state.counts.crit + state.counts.warn + state.counts.unknown;
@@ -288,30 +380,9 @@
       e.title = state.counts.crit + ' critical, ' + state.counts.warn + ' warning, ' + state.counts.unknown + ' unknown';
       e.querySelector('.n').textContent = open;
     });
-    var c = $('counts');
-    if (c) {
-      var spans = c.querySelectorAll('span');
-      if (spans.length >= 4) {
-        spans[0].textContent = state.counts.crit + ' critical';
-        spans[1].textContent = state.counts.warn + ' warning';
-        spans[2].textContent = state.counts.unknown + ' unknown';
-        spans[3].textContent = state.counts.unacked + ' unacknowledged';
-      }
-    }
     var m = $('muted');
     if (m) m.textContent = state.muted_until ? 'muted until ' + ts(state.muted_until) : '';
-    var s = document.querySelector('#sources tbody');
-    if (s) fill(s, state.sources, 4, function (x) {
-      var tr = document.createElement('tr');
-      var b = document.createElement('button'); b.type = 'button'; b.className = 'link srcopen'; b.dataset.source = x.id; b.setAttribute('aria-haspopup', 'dialog'); b.title = 'Show what this source publishes'; b.textContent = visible(x.id);
-      tr.dataset.source = x.id; cell(tr, '').appendChild(b); cell(tr, x.state, 'st-' + x.state); cell(tr, age(x.age)); cell(tr, x.items); return tr;
-    });
-    var d = document.querySelector('#displays tbody');
-    if (d) fill(d, state.displays, 5, function (x) {
-      var tr = document.createElement('tr');
-      cell(tr, x.id); cell(tr, x.connected ? 'yes' : 'no'); cell(tr, x.size ? x.size[0] + 'x' + x.size[1] : '-');
-      cell(tr, x.page || '-'); cell(tr, x.screen_on ? 'on' : 'off'); return tr;
-    });
+    if (document.body.dataset.page === 'overview') renderOverview(state);
     var p = document.querySelector('#problems tbody');
     if (p) fill(p, state.problems, 6, function (x) {
       var tr = document.createElement('tr'); tr.className = 'sev-' + x.severity;

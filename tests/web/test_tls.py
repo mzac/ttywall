@@ -118,7 +118,8 @@ def test_expiry_warning(tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "staleness", lambda db, d: None)
     m = tls.ensure_certificate(str(tmp_path))
     ctx = SimpleNamespace(tls=m, data_dir=str(tmp_path), auth=SimpleNamespace(setup_pending=False), readonly=False,
-                          settings=SimpleNamespace(secret_info=lambda: [], db=None), restore_staged=False,
+                          settings=SimpleNamespace(secret_info=lambda: [], db=None, list_objects=lambda *a, **k: [],
+                                                       get_section=lambda *a: None), restore_staged=False,
                           plugin_registry=None, config_getter=lambda: SimpleNamespace(allow_plaintext_displays=False))
     assert api_config.tls_expiry(ctx)["days"] > 3000  # the generated one lasts years: no warning
     assert not [w for w in pages.warnings(ctx) if "TLS" in w]

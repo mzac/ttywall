@@ -76,6 +76,19 @@ td.empty { color:var(--dim); text-align:center; }
 .sev-unknown { color:var(--dim); }
 .st-fresh { color:var(--green); }
 .counts span { margin-right:1.2rem; }
+/* #758: Overview tiles (a link where the user may open the page) and the headings with a "Manage" button */
+.tiles { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:.85rem; margin:1rem 0; }
+.tile { display:block; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:.75rem .85rem; color:var(--fg); text-decoration:none; overflow-wrap:anywhere; }
+a.tile:hover { border-color:var(--green); }
+.tile .big { display:block; font-size:1.6rem; line-height:1.3; }
+.tile .note { display:block; color:var(--dim); font-size:.85rem; }
+.tile .note .go { display:inline; text-decoration:underline; color:var(--fg); }
+.tile .note:empty { display:none; }
+.sec-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem 1rem; margin:1.5rem 0 .4rem; }
+.sec-head h2 { margin:0; }
+body[data-page=overview] .warn a { color:inherit; }
+@media (max-width:900px) { .tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+@media (max-width:640px) { .tiles { grid-template-columns:minmax(0, 1fr); } }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:1.2rem; }
 .narrow { max-width:26rem; margin:3rem auto; }
 label { display:block; margin:.7rem 0; color:var(--dim); }

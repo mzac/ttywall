@@ -12,8 +12,9 @@ DOCS = "https://github.com/mzac/ttywall/blob/main/docs/"
 
 PAGE_HELP: dict[str, dict[str, Any]] = {
     "overview": {
-        "about": "The overview: how many problems there are, which sources are healthy and which displays are connected.",
+        "about": "The overview: how many problems there are, which sources are healthy, which displays are connected and whether MQTT is.",
         "steps": ["Open Problems to acknowledge or mute what is flashing.", "A source that is stale or failed shows as unknown.",
+                  "Open on a display row shows what that display shows now.",
                   "Add a source, make a page and pair a display to get started."],
         "links": [("Sources", "sources"), ("Displays", "displays"), ("Problems", "problems")], "doc": "architecture.md"},
     "problems": {

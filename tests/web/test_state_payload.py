@@ -11,7 +11,8 @@ from ttywall.web import api_status
 def _ctx():
     st, cfg = Store(), build_config({"displays": {"a": {}}})
     st.register_source("s")
-    return SimpleNamespace(store=st, config_getter=lambda: cfg, registry=None, state_cache=None)
+    return SimpleNamespace(store=st, config_getter=lambda: cfg, registry=None, state_cache=None, displays=None,
+                           mqtt_status=None)
 
 
 def test_state_payload_is_shared_per_version_and_expires(monkeypatch):

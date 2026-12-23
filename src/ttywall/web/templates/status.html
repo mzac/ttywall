@@ -1,33 +1,49 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>Overview</h1>
-{% for w in warnings %}<p class="warn">{{ w }}</p>{% endfor %}
+{% for w in warnings %}<p class="warn">{{ w.text }}{% for label, href in w.links %}{% if not loop.first %} &middot;{% endif %} <a href="{{ href }}">{{ label }}</a>{% endfor %}</p>{% endfor %}
 {% if checklist and not checklist|selectattr("done")|list|length == checklist|length %}
 <section id="checklist" class="checklist" aria-labelledby="checklist-title" hidden>
   <div class="help-head"><h2 id="checklist-title">Getting started</h2><button type="button" id="checklist-dismiss" class="link">Dismiss</button></div>
   <ul>{% for c in checklist %}<li class="{{ 'done' if c.done else 'todo' }}"><span aria-hidden="true">{{ '✓' if c.done else '☐' }}</span> <a href="{{ c.href }}">{{ c.label }}</a>{% if c.done %} <span class="muted">(done)</span>{% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
-<section>
-  <h2>Problems</h2>
-  <p id="counts" class="counts">
-    <span class="sev-crit">{{ state.counts.crit }} critical</span>
-    <span class="sev-warn">{{ state.counts.warn }} warning</span>
-    <span class="sev-unknown">{{ state.counts.unknown }} unknown</span>
-    <span>{{ state.counts.unacked }} unacknowledged</span>
-    <span id="muted">{% if state.muted_until %}muted until {{ state.muted_until|ts }}{% endif %}</span>
-  </p>
+{# the tiles: each is a link to the page it sums up, when the user may open it; app.js keeps their texts current #}
+{% set c = state.counts %}
+{% set problems = c.crit + c.warn + c.unknown %}
+{% set fresh = state.sources|selectattr("state", "equalto", "fresh")|list|length %}
+{% set unfresh = state.sources|rejectattr("state", "equalto", "fresh")|list %}
+{% set shown = state.displays|selectattr("enabled")|list %}
+{% set connected = shown|selectattr("connected")|list|length %}
+<div class="tiles">
+  <a class="tile" id="tile-problems" href="problems">
+    <b id="counts" class="big">{% if problems %}<span class="{{ 'sev-crit' if c.crit else 'dim' }}">{{ c.crit }}<span class="sr"> critical,</span></span> <span class="{{ 'sev-warn' if c.warn else 'dim' }}">{{ c.warn }}<span class="sr"> warning,</span></span> <span class="{{ 'sev-unknown' if c.unknown else 'dim' }}">{{ c.unknown }}<span class="sr"> unknown</span></span>{% else %}<span class="st-fresh">0</span>{% endif %}</b>
+    <span class="note"><span id="t-problems">{% if problems %}problems: critical, warning, unknown &middot; {{ c.unacked }} not acknowledged{% else %}no open problems{% endif %}</span> &middot; <span class="go">open Problems</span></span>
+    <span class="note" id="muted">{% if state.muted_until %}muted until {{ state.muted_until|ts }}{% endif %}</span>
+  </a>
+  <{{ 'a href="sources"'|safe if admin else 'div' }} class="tile" id="tile-sources">
+    <b class="big" id="t-sources">{% if state.sources %}{{ fresh }}<span class="{{ 'sev-warn' if unfresh else '' }}"> / {{ state.sources|length }}</span>{% else %}<span class="dim">0</span>{% endif %}</b>
+    <span class="note" id="t-srcnote">{% if not state.sources %}no sources yet{% elif not unfresh %}sources fresh{% elif unfresh|length == 1 %}sources fresh &middot; {{ unfresh[0].id }} is {{ unfresh[0].state|replace('_', ' ') }}{% else %}sources fresh &middot; {{ unfresh|length }} are not: {{ unfresh[:3]|map(attribute="id")|join(", ") }}{% if unfresh|length > 3 %}, ...{% endif %}{% endif %}</span>
+  </{{ 'a' if admin else 'div' }}>
+  <{{ 'a href="displays"'|safe if admin else 'div' }} class="tile" id="tile-displays">
+    <b class="big" id="t-displays">{% if shown %}{{ connected }}<span class="{{ 'sev-warn' if connected < shown|length else '' }}"> / {{ shown|length }}</span>{% else %}<span class="dim">0</span>{% endif %}</b>
+    <span class="note" id="t-dispnote">{{ "displays connected" if shown else "no displays yet" }}</span>
+  </{{ 'a' if admin else 'div' }}>
+  <{{ 'a href="settings#mqtt"'|safe if admin else 'div' }} class="tile" id="tile-mqtt">
+    <b class="big {{ 'st-fresh' if state.mqtt == 'connected' else ('st-failed' if state.mqtt == 'disconnected' else 'dim') }}" id="t-mqtt">{{ state.mqtt }}</b>
+    <span class="note">MQTT{% if mqtt_host and state.mqtt in ("connected", "disconnected") %} &middot; {{ mqtt_host }}{% endif %}</span>
+  </{{ 'a' if admin else 'div' }}>
+</div>
+<section aria-labelledby="h-displays">
+  <div class="sec-head"><h2 id="h-displays">Displays</h2>{% if admin %}<a class="button" href="displays">Manage displays</a>{% endif %}</div>
+  <table id="displays" class="cards"><thead><tr><th>Display</th><th>State</th><th>Showing</th><th>Screen</th><th><span class="sr">Actions</span></th></tr></thead>
+  <tbody>{% for d in state.displays %}<tr data-id="{{ d.id }}"><td class="who-cell" data-label="Display">{{ d.name }}</td><td data-label="State">{% if not d.enabled %}<span class="badge off">disabled</span>{% elif d.connected %}<span class="badge ok">connected</span>{% else %}<span class="badge bad">offline</span>{% endif %}</td><td data-label="Showing">{% set parts = [] %}{% if d.dashboard %}{% set _ = parts.append("dashboard " ~ d.dashboard) %}{% endif %}{% if d.page %}{% set _ = parts.append("page " ~ d.page) %}{% endif %}{% if d.size %}{% set _ = parts.append(d.size[0] ~ "x" ~ d.size[1]) %}{% endif %}{{ parts|join(" · ") or "-" }}</td><td data-label="Screen">{{ "on" if d.screen_on else "off" }}</td><td class="acts-cell"><a class="button" href="view?display={{ d.id|urlencode }}" target="_blank" rel="noopener" aria-label="Open {{ d.name }}" title="open what this display shows right now in a new tab, live">Open</a></td></tr>
+  {% else %}<tr class="none"><td colspan="5" class="empty">no displays{% if admin %} &middot; <a href="displays#add">Add a display</a>{% endif %}</td></tr>{% endfor %}</tbody></table>
 </section>
-<section>
-  <h2>Sources</h2>
+<section aria-labelledby="h-sources">
+  <div class="sec-head"><h2 id="h-sources">Sources</h2>{% if admin %}<a class="button" href="sources">Manage sources</a>{% endif %}</div>
   <table id="sources"><thead><tr><th>Source</th><th>State</th><th>Age</th><th>Items</th></tr></thead>
   <tbody>{% for s in state.sources %}<tr data-source="{{ s.id }}"><td><button type="button" class="link srcopen" data-source="{{ s.id }}" aria-haspopup="dialog" title="Show what this source publishes">{{ s.id }}</button></td><td class="st-{{ s.state }}">{{ s.state }}</td><td>{{ s.age|age }}</td><td>{{ s["items"] }}</td></tr>
-  {% else %}<tr><td colspan="4" class="empty">no sources</td></tr>{% endfor %}</tbody></table>
-</section>
-<section>
-  <h2>Displays</h2>
-  <table id="displays"><thead><tr><th>Display</th><th>Connected</th><th>Size</th><th>Page</th><th>Screen</th></tr></thead>
-  <tbody>{% for d in state.displays %}<tr><td>{{ d.id }}</td><td>{{ "yes" if d.connected else "no" }}</td><td>{% if d.size %}{{ d.size[0] }}x{{ d.size[1] }}{% else %}-{% endif %}</td><td>{{ d.page or "-" }}</td><td>{{ "on" if d.screen_on else "off" }}</td></tr>
-  {% else %}<tr><td colspan="5" class="empty">no displays</td></tr>{% endfor %}</tbody></table>
+  {% else %}<tr class="none"><td colspan="4" class="empty">no sources{% if admin %} &middot; <a href="sources">Add a source</a>{% endif %}</td></tr>{% endfor %}</tbody></table>
 </section>
 {% endblock %}
