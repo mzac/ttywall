@@ -52,6 +52,17 @@ def test_dialog_under_an_ingress_path_prefix(server, size):  # noqa: F811
             assert pg.is_visible("#asec-messages")
             pg.click("#assign-cancel")
             pg.wait_for_selector("#assign-box", state="hidden")
+            # the Control dialog (#759): its reads and commands stay under the prefix
+            api = []
+            pg.on("request", lambda r: api.append(r.url) if "/api/v1/displays/" in r.url else None)
+            pg.click(f"#displays button[data-control='{name}']")
+            pg.wait_for_selector(".modal .ctl:not(.loading)")
+            pg.select_option("select[aria-label='theme now']", "amber")
+            pg.click("button[aria-label='Use: theme now']")
+            pg.wait_for_selector(".ctl-now:has-text('theme amber')")
+            pg.keyboard.press("Escape")
+            pg.wait_for_selector(".modal", state="detached")
+            assert any(u.endswith("/command") for u in api) and all(PREFIX in u for u in api)
             # deep link, fresh and on the page
             pg.goto(pbase + f"displays#display={name}&section=keyboard")
             pg.wait_for_selector("#assign-box:not([hidden])")

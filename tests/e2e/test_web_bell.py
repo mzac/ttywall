@@ -58,8 +58,12 @@ def test_bell_setting_in_the_browser(server, size):  # noqa: F811
             assert pg.input_value("#assign-bq-mode") == "once"
             assert pg.input_value("#assign-bp-count") == "2" and pg.input_value("#assign-bp-every") == "30"
             assert pg.input_value("#assign-bp-max") == ""  # the default stays empty
-            assert not pg.is_visible("#assign-bq-drop")  # #464: no override, no button
             assert "22:00 to 07:00" in pg.inner_text("#assign-bq-info")
+            pg.click("#assign-cancel")
+            pg.wait_for_selector("#assign-box", state="hidden")
+            pg.click(f"#displays button[data-control='{name}']")
+            pg.wait_for_selector(".modal .ctl:not(.loading)")
+            assert not pg.get_by_role("button", name="Drop override").is_visible()  # #464: no override, no button
         finally:
             br.close()
 
