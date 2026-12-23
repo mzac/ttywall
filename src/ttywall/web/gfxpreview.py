@@ -114,7 +114,7 @@ class _Registry(ViewerRegistry):
     def _init_display_metrics(self) -> None:
         pass
 
-    def theme_for(self, display_id: str) -> T.Theme:
+    def base_theme_for(self, display_id: str) -> T.Theme:
         return self._preview_theme
 
 
