@@ -1270,7 +1270,11 @@
       if (st_tabs.id === 'settings-tabs' && want && st_names.indexOf(want) < 0) {   // #757: a link to a field that moved
         if (want === 'g-selfsource') { location.replace('sources'); return; }
         var field = $(want), panel = field && field.closest('[data-tabpanel]');
-        if (panel) { location.replace('#' + panel.getAttribute('data-tabpanel')); return; }
+        if (panel) {   // the address changes without a navigation, so the other listeners are told
+          want = panel.getAttribute('data-tabpanel');
+          history.replaceState(null, '', '#' + want);
+          setTimeout(function () { window.dispatchEvent(new Event('hashchange')); }, 0);
+        }
       }
       var cur = st_names.indexOf(want) >= 0 ? want : (st_names.indexOf(st_tabs.getAttribute('data-default')) >= 0 ? st_tabs.getAttribute('data-default') : st_names[0]);
       var menu = document.querySelector('nav.sidemenu a[data-tab="' + cur + '"]').closest('nav');
