@@ -29,6 +29,7 @@ import json
 import math
 import mmap
 import os
+import pwd
 import random
 import re
 import signal
@@ -778,6 +779,30 @@ def identity(state_dir: str) -> dict[str, str]:
             out["build"] = f"{VERSION}+{sha[:12]}"  # updated since the installer wrote it (#279)
         _IDENT = out
     return dict(_IDENT)
+
+
+def drop_to_state_owner(state_dir: str) -> None:
+    """Started as root (by the installer, or by hand with sudo): become the owner of the state directory before
+    touching anything in it, so that nothing that user put there (a link in place of a file) is followed with
+    root's rights (#877). The console is opened before. The installer looks for this function by name."""
+    if os.geteuid() != 0:
+        return
+    try:
+        st = os.stat(state_dir)
+    except FileNotFoundError:
+        return
+    if st.st_uid == 0:
+        return
+    try:
+        pw = pwd.getpwuid(st.st_uid)
+    except KeyError:
+        os.setgroups([])
+        gid = st.st_gid
+    else:
+        os.initgroups(pw.pw_name, pw.pw_gid)
+        gid = pw.pw_gid
+    os.setgid(gid)
+    os.setuid(st.st_uid)
 
 
 def credentials_path(state_dir: str) -> str:
@@ -5742,6 +5767,7 @@ async def pair_main(s: Settings, timeout: float) -> int:
         print(m, flush=True)
         lines.append(m)
 
+    drop_to_state_owner(s.state_dir)  # after the console is open: the service user cannot open it
     client = Client(s, tty, say=say)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -5753,6 +5779,7 @@ async def pair_main(s: Settings, timeout: float) -> int:
 
 
 async def check_main(s: Settings) -> int:
+    drop_to_state_owner(s.state_dir)
     c = load_credentials(s.state_dir)
     trust = Trust.of(s.pin or c.pin, c.extra_pins, c.trust)
     target = parse_server(s.server)
@@ -5782,6 +5809,7 @@ def store_key(s: Settings, source: str) -> int:
     if not KEY_RE.match(key):
         print("that is not an API key (ttw_<8 hex>_<43 characters>)", file=sys.stderr)
         return EXIT_USAGE
+    drop_to_state_owner(s.state_dir)  # after the key file is read: it may be readable by root only
     c = load_credentials(s.state_dir)
     c.api_key, c.key_id = key, key.split("_")[1]
     if s.pin:
@@ -5799,6 +5827,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.store_key:
             return store_key(s, a.store_key)
         if a.forget_key:
+            drop_to_state_owner(s.state_dir)
             c = load_credentials(s.state_dir)
             c.api_key = c.key_id = ""
             c.pin, c.trust, c.extra_pins = "", "", []  # a changed certificate is accepted only by pairing afresh

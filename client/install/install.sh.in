@@ -169,24 +169,139 @@ shasum_of() {
   if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else cksum "$1" | cut -d' ' -f1,2 | tr ' ' '-'; fi
 }
 
+# A file the ttywall user can write (its state directory): read only when it is a plain file, never through a link.
+plain_read() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  dd if="$1" iflag=nofollow,nonblock bs=65536 count=1 2>/dev/null
+}
+
+# ---- the install record (#877): what --uninstall removes and restores. It lives in a directory only root writes.
+# It used to be in the state directory of the ttywall user, so an old one is data from that user: a line is taken
+# over, and any line is acted on, only when it names something this installer itself can have made.
+
+# record_file PATH-WITHOUT-ROOT: 0 the installer may create or change it, 1 it only ever changes it, 2 not ours
+record_file() {
+  case "$1" in
+    /usr/local/bin/ttywall-tty|/usr/local/sbin/ttywall-update|/etc/ttywall/client.conf|/var/lib/ttywall/build) return 0 ;;
+    /etc/systemd/system/ttywall-display.service|/etc/systemd/system/ttywall-firewall.service) return 0 ;;
+    /etc/systemd/system/ttywall-update.service|/etc/systemd/system/ttywall-update.path|/etc/ttywall-firewall.nft) return 0 ;;
+    /etc/systemd/logind.conf.d/ttywall.conf|/etc/systemd/logind.conf.d/ttywall-keys.conf|/etc/systemd/logind.conf.d/ttywall-lid.conf) return 0 ;;
+    /etc/systemd/system.conf.d/ttywall-keys.conf|/etc/systemd/system.conf.d/ttywall-watchdog.conf|/etc/systemd/journald.conf.d/ttywall.conf) return 0 ;;
+    /etc/sysctl.d/ttywall.conf|/etc/sysctl.d/ttywall-keys.conf|/etc/udev/rules.d/99-ttywall-blank.rules) return 0 ;;
+    /etc/default/grub.d/ttywall.cfg|/etc/default/console-setup|/etc/overlayroot.local.conf) return 0 ;;
+    /etc/fstab|/boot/cmdline.txt|/boot/config.txt|/boot/firmware/cmdline.txt|/boot/firmware/config.txt) return 1 ;;  # the system's: never deleted
+  esac
+  return 2
+}
+
+is_getty() {  # getty@ttyN.service
+  case "$1" in getty@tty*.service) ;; *) return 1 ;; esac
+  num=${1#getty@tty}; num=${num%.service}
+  case "$num" in ''|*[!0-9]*) return 1 ;; esac
+  return 0
+}
+
+record_link() {  # record_link PATH-WITHOUT-ROOT: a link the installer makes
+  case "$1" in
+    /etc/systemd/system/multi-user.target.wants/ttywall-firewall.service|/etc/systemd/system/multi-user.target.wants/ttywall-update.path) return 0 ;;
+    /etc/systemd/system/ctrl-alt-del.target|/etc/systemd/system/sleep.target|/etc/systemd/system/suspend.target) return 0 ;;
+    /etc/systemd/system/hibernate.target|/etc/systemd/system/hybrid-sleep.target|/etc/systemd/system/wpa_supplicant.service) return 0 ;;
+    /etc/systemd/system/bluetooth.service|/etc/systemd/system/hciuart.service|/etc/systemd/system/avahi-daemon.service) return 0 ;;
+    /etc/systemd/system/avahi-daemon.socket|/etc/systemd/system/triggerhappy.service|/etc/systemd/system/triggerhappy.socket) return 0 ;;
+    /etc/systemd/system/ModemManager.service) return 0 ;;
+    /etc/systemd/system/getty@*) is_getty "${1#/etc/systemd/system/}"; return ;;
+  esac
+  return 1
+}
+
+record_ok() {  # record_ok KIND PATH VALUE: one line of the record
+  case "$1" in
+    user) [ "$2" = ttywall ] && [ -z "$3" ]; return ;;
+    overlay) case "$2" in raspi|overlayroot) [ -z "$3" ]; return ;; esac; return 1 ;;
+    getty-enabled) is_getty "$2" && [ -z "$3" ]; return ;;
+    created|modified|link|dir|keep|sha) ;;
+    *) return 1 ;;
+  esac
+  case "$2" in "$ROOT"/*) rel=${2#"$ROOT"} ;; *) return 1 ;; esac
+  if [ "$1" = sha ]; then
+    case "$3" in ''|*[!0-9a-f-]*) return 1 ;; esac
+    record_file "$rel"; [ $? -ne 2 ]; return
+  fi
+  [ -z "$3" ] || return 1
+  case "$1" in
+    created) record_file "$rel"; return ;;
+    modified) record_file "$rel"; [ $? -ne 2 ]; return ;;
+    link) record_link "$rel"; return ;;
+    keep) case "$rel" in /etc/ttywall|/var/lib/ttywall) return 0 ;; esac ;;
+    dir) case "$rel" in  # only ever removed when empty
+           /etc|/etc/ttywall|/etc/default|/etc/default/grub.d|/etc/sysctl.d|/etc/udev|/etc/udev/rules.d|/etc/systemd) return 0 ;;
+           /etc/systemd/system|/etc/systemd/system/multi-user.target.wants|/etc/systemd/logind.conf.d) return 0 ;;
+           /etc/systemd/system.conf.d|/etc/systemd/journald.conf.d|/usr|/usr/local|/usr/local/bin|/usr/local/sbin) return 0 ;;
+           /var|/var/lib|/var/lib/ttywall|/var/lib/ttywall-update|/var/lib/ttywall-install|/boot|/boot/firmware) return 0 ;;
+         esac ;;
+  esac
+  return 1
+}
+
+filter_record() {  # stdin: a record; stdout: its lines that are the installer's own; the others are reported
+  tab=$(printf '\t')
+  bad=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    r_kind= r_path= r_value=
+    IFS="$tab" read -r r_kind r_path r_value <<RECORD_END
+$line
+RECORD_END
+    if [ "$line" = "$r_kind$tab$r_path${r_value:+$tab$r_value}" ] && record_ok "$r_kind" "$r_path" "$r_value"; then
+      printf '%s\n' "$line"
+    else
+      bad=$((bad + 1))
+      [ "$bad" -gt 20 ] || warn "install record: ignored a line the installer cannot have written: $(printf '%s' "$line" | LC_ALL=C tr -c ' -~' '?' | cut -c1-160)"
+    fi
+  done
+  [ "$bad" -le 20 ] || warn "install record: $bad lines ignored in all"
+}
+
+make_record_dir() {  # the directory of the record; what is missing above it is recorded too, outermost first
+  [ ! -L "$MDIR" ] || die 1 "$MDIR is a link: remove it and run again"
+  [ ! -d "$MDIR" ] || return 0
+  rmiss= rd=$MDIR
+  while [ ! -d "$rd" ]; do rmiss="$rd $rmiss"; rd=$(dirname "$rd"); done
+  mkdir -p "$MDIR" && chmod 0700 "$MDIR" || die 1 "cannot create $MDIR"
+  for rd in $rmiss; do printf 'dir\t%s\n' "$rd" >> "$MANIFEST"; done
+  chmod 0600 "$MANIFEST"
+}
+
+migrate_record() {  # an install made before #877: move its record out of the state directory, checking every line
+  [ -e "$OLDMANIFEST" ] || [ -L "$OLDMANIFEST" ] || return 0
+  if [ -f "$MANIFEST" ]; then  # moved already: what lies there now was not written by the installer
+    [ "$DRY" = 1 ] || rm -f "$OLDMANIFEST" 2>/dev/null || true
+    return 0
+  fi
+  plain_read "$OLDMANIFEST" > "$WORK/record.old" || warn "$OLDMANIFEST is not a plain file: ignored"
+  filter_record < "$WORK/record.old" > "$WORK/record.moved"
+  if [ "$DRY" = 1 ]; then MANIFEST="$WORK/record.moved"; return 0; fi
+  make_record_dir
+  # a half-written record must not count as "moved already" next time (a full disk)
+  cat "$WORK/record.moved" >> "$MANIFEST" || { rm -f "$MANIFEST"; die 1 "cannot write $MANIFEST"; }
+  chmod 0600 "$MANIFEST"
+  rm -f "$OLDMANIFEST" 2>/dev/null || true
+  note "moved      the install record to $MANIFEST"
+}
+
 manifest_has() { [ -f "$MANIFEST" ] && grep -Fxq -- "$1" "$MANIFEST"; }
 
 manifest_add() {  # one line; never twice
   [ "$DRY" = 1 ] && return 0
   manifest_has "$1" && return 0
-  if [ ! -d "$STATE" ]; then  # the state directory (and parents) belong to us: record them first, outermost first
-    miss= d=$STATE
-    while [ ! -d "$d" ]; do miss="$d $miss"; d=$(dirname "$d"); done
-    mkdir -p "$STATE" || die 1 "cannot create $STATE"
-    for d in $miss; do printf 'dir\t%s\n' "$d" >> "$MANIFEST"; done
-  fi
+  make_record_dir
   printf '%s\n' "$1" >> "$MANIFEST"
   chmod 0600 "$MANIFEST"
 }
 
 manifest_set_sha() {  # remember what we wrote into a shared file: uninstall restores the original only if untouched
   [ "$DRY" = 1 ] && return 0
-  mkdir -p "$STATE"
+  make_record_dir
   tabs=$(printf 'sha\t%s\t' "$1")
   if [ -f "$MANIFEST" ]; then
     grep -Fv -- "$tabs" "$MANIFEST" > "$WORK/manifest.new" || true
@@ -320,8 +435,10 @@ derive_paths() {
   UPDIR="$ROOT/var/lib/ttywall-update"
   CONF_DIR="$ROOT/etc/ttywall"
   CONF="$CONF_DIR/client.conf"
-  STATE="$ROOT/var/lib/ttywall"
-  MANIFEST="$STATE/install-manifest"
+  STATE="$ROOT/var/lib/ttywall"          # the ttywall user's: nothing in it is trusted
+  MDIR="$ROOT/var/lib/ttywall-install"   # root's
+  MANIFEST="$MDIR/manifest"
+  OLDMANIFEST="$STATE/install-manifest"  # where it was before #877
   UNIT="$ROOT/etc/systemd/system/ttywall-display.service"
   OSREL="$ROOT/etc/os-release"
   if [ "$DRY" = 1 ] || [ -n "$ROOT" ]; then REAL=0; else REAL=1; fi
@@ -441,8 +558,8 @@ step_files() {
   [ "$DRY" = 1 ] || chmod 0700 "$STATE"
   manifest_add "$(printf 'keep\t%s' "$CONF_DIR")"
   manifest_add "$(printf 'keep\t%s' "$STATE")"
-  [ ! -L "$STATE/build" ] || rm -f "$STATE/build"   # the ttywall user owns the directory: never write through a link
-  printf '%s\n' "$BUILD" | put "$STATE/build" 0644   # the build id the client reports in its hello (#154)
+  write_build
+  own_state
   # configuration: written when missing; server, pin and tty are updated when given (re-runs stay quiet)
   if [ -f "$CONF" ]; then cp "$CONF" "$WORK/conf.cur"; else
     printf '# ttywall display client (written by the installer; kept on upgrade)\n' > "$WORK/conf.cur"
@@ -464,6 +581,27 @@ step_files() {
   cp "$WORK/conf.new" "$WORK/conf.final"
   put "$CONF" 0644 < "$WORK/conf.final"
   render_unit | put "$UNIT" 0644
+}
+
+# The build id the client reports in its hello (#154). The directory is the ttywall user's: the file is written where
+# only root can and renamed into place, which replaces whatever is there and follows no link.
+write_build() {
+  b="$STATE/build"
+  if [ ! -L "$b" ] && [ "$(plain_read "$b")" = "$BUILD" ]; then note "unchanged  $b"; return 0; fi
+  CHANGED=1
+  if [ "$DRY" = 1 ]; then note "would write $b"; return 0; fi
+  make_record_dir
+  printf '%s\n' "$BUILD" > "$MDIR/build.new" && chmod 0644 "$MDIR/build.new" || die 1 "cannot write $MDIR/build.new"
+  if mv -T -f "$MDIR/build.new" "$b"; then note "wrote      $b"; else rm -f "$MDIR/build.new"; warn "cannot write $b"; fi
+}
+
+# What systemd does when the service starts: the state directory is the ttywall user's. Another owner means that it is
+# new, or was kept by an uninstall and the user was made again with another id: then the key in it changes hands too
+# (systemd looks at the directory only, so it would not do that any more). Links are never followed.
+own_state() {
+  [ "$REAL" = 1 ] && [ -d "$STATE" ] && [ ! -L "$STATE" ] && id ttywall >/dev/null 2>&1 || return 0
+  [ "$(stat -c %u "$STATE")" = "$(id -u ttywall)" ] || chown -R -h -P ttywall:ttywall "$STATE" || warn "cannot change the owner of $STATE"
+  return 0
 }
 
 conf_yes() { case "$(kv_get "$CONF" "$1" | tr 'A-Z' 'a-z')" in yes|true|1|on) return 0 ;; esac; return 1; }
@@ -995,10 +1133,12 @@ do_overlay() {
       [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --overlay on)"
       if overlay_active && overlay_configured; then say "Already active."; return 0; fi
       if [ "$DRY" = 0 ] && ! have_key; then die 1 "the display is not paired, so the key would be lost at reboot: pair it first (--pair)"; fi
+      overlay_active || migrate_record
       overlay_set on
       overlay_active || manifest_add "$(printf 'overlay\t%s' "$kind")" ;;
     off)
       [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --overlay off)"
+      overlay_active || migrate_record
       overlay_set off ;;
   esac
   say "Done. Reboot to apply it$([ "$OVERLAYCMD" = off ] && echo '; then run --upgrade (or pair, rotate keys) and switch it on again with --overlay on')."
@@ -1015,11 +1155,19 @@ uninstall_overlay() {  # a Raspberry Pi overlay we switched on (an overlayroot f
   REBOOT=1; note "overlay switched off (takes effect at the next boot)"
 }
 
-have_key() { [ -f "$STATE/credentials.json" ] && grep -q '"api_key": "ttw_' "$STATE/credentials.json"; }
+have_key() { plain_read "$STATE/credentials.json" | grep -q '"api_key": "ttw_'; }
 
-client_cmd() {  # the installed client, with this install's configuration and state directory
-  if [ "$REAL" = 1 ]; then python3 "$BIN" --config "$CONF" --state-dir "$STATE" "$@"
-  else python3 "$BIN" --config "$CONF" --state-dir "$STATE" --tty /dev/null "$@"; fi  # never touch the real console
+# The installed client, with this install's configuration and state directory. Started as root, it opens the console
+# and then becomes the owner of the state directory before it touches anything in there (#877). A client older than
+# that stays root: the installer's own copy runs instead.
+client_cmd() {
+  cbin=$BIN
+  if ! grep -q '^def drop_to_state_owner(' "$BIN" 2>/dev/null; then
+    cbin="$WORK/ttywall-tty"
+    payload_client > "$cbin" || die 1 "cannot write to $WORK"
+  fi
+  if [ "$REAL" = 1 ]; then python3 "$cbin" --config "$CONF" --state-dir "$STATE" "$@"
+  else python3 "$cbin" --config "$CONF" --state-dir "$STATE" --tty /dev/null "$@"; fi  # never touch the real console
 }
 
 service_active() { [ "$REAL" = 1 ] && have systemctl && systemctl is-active --quiet ttywall-display.service; }
@@ -1028,7 +1176,6 @@ step_enroll() {
   if [ -n "$KEYFILE" ]; then
     [ "$DRY" = 0 ] || { note "would store the key from $KEYFILE"; return 0; }
     client_cmd --store-key "$KEYFILE" || die 2 "the key was not accepted by the client"
-    fix_state_owner
     return 0
   fi
   [ "$PAIR" = 1 ] || { note "pairing skipped (--no-pair): the screen shows the pairing code whenever a pairing window is open"; return 0; }
@@ -1039,15 +1186,10 @@ step_enroll() {
   client_cmd --pair --pair-timeout "$PAIR_TIMEOUT"
   rc=$?
   case $rc in
-    0) fix_state_owner ;;
+    0) ;;
     4) die 4 "the server could not be reached, or its certificate is not the pinned one" ;;
     *) die 5 "pairing did not finish (timed out, denied, or refused)" ;;
   esac
-}
-
-fix_state_owner() {
-  [ "$REAL" = 1 ] && chown -R ttywall:ttywall "$STATE" 2>/dev/null
-  return 0
 }
 
 step_start() {
@@ -1077,6 +1219,7 @@ do_install() {
     fi
   fi
   check_system
+  migrate_record
   if [ "$READONLY" = 1 ]; then
     overlay_kind >/dev/null || overlay_refuse
     [ "$PAIR" = 1 ] || [ -n "$KEYFILE" ] || [ "$DRY" = 1 ] || have_key || die 2 "--readonly-root needs a paired display: drop --no-pair or give --key-file (the key must be on the card before the overlay)"
@@ -1119,6 +1262,7 @@ do_pair() {
   check_system
   if [ "$DRY" = 1 ]; then say "would forget the stored key and pair again"; return 0; fi
   service_active && run systemctl stop ttywall-display.service
+  own_state
   client_cmd --forget-key >/dev/null
   if [ "$PIN_GIVEN" = 0 ]; then  # a server without its old certificate: accept what is seen now (or give --pin)
     kv_del "$CONF" pin > "$WORK/conf.nopin" && cat "$WORK/conf.nopin" > "$CONF"
@@ -1174,7 +1318,8 @@ do_status() {
   say "ttywall display client: status${ROOT:+ (under $ROOT)}"
   inst=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$BIN" 2>/dev/null | head -n1)
   note "installer version   $VERSION ($BUILD)"
-  note "installed build     $(cat "$STATE/build" 2>/dev/null || echo unknown)"
+  ib=$(plain_read "$STATE/build" | head -n1 | LC_ALL=C tr -cd 'A-Za-z0-9.+_-' | cut -c1-60)
+  note "installed build     ${ib:-unknown}"
   note "installed client    ${inst:-not installed}"
   if [ -z "$inst" ]; then say "Not installed."; return 0; fi
   note "server              $(kv_get "$CONF" server)"
@@ -1183,7 +1328,7 @@ do_status() {
     s=$(sed -n 's/.*"state": "\([a-z_]*\)", "reason": "\([a-z_]*\)".*/\1 \2/p' "$UPDIR/status.json" 2>/dev/null | head -n1)
     [ -z "$s" ] || note "last update         $s"
   else note "client updates      not allowed (--allow-updates)"; fi
-  p=$(kv_get "$CONF" pin); c=$(sed -n 's/.*"pin": "\([^"]*\)".*/\1/p' "$STATE/credentials.json" 2>/dev/null | head -n1)
+  p=$(kv_get "$CONF" pin); c=$(plain_read "$STATE/credentials.json" | sed -n 's/.*"pin": "\([^"]*\)".*/\1/p' | head -n1 | LC_ALL=C tr -cd 'A-Za-z0-9:')
   note "pin                 ${p:-${c:-none (system trust, or trust on first use)}}"
   note "console             $(kv_get "$CONF" tty)"
   if have_key; then note "key                 stored"; else note "key                 none: this display is not paired"; fi
@@ -1214,12 +1359,13 @@ do_status() {
 }
 
 do_uninstall() {
-  [ -f "$MANIFEST" ] || [ -f "$BIN" ] || { say "Nothing is installed here."; return 0; }
+  [ -f "$MANIFEST" ] || [ -f "$OLDMANIFEST" ] || [ -f "$BIN" ] || { say "Nothing is installed here."; return 0; }
   if [ ! -f "$BIN" ] && [ "$PURGE" = 0 ] && [ -f "$MANIFEST" ] && ! grep -q '^\(created\|modified\|link\|user\)' "$MANIFEST"; then
     say "Nothing is installed here (the configuration and key are kept: --uninstall --purge deletes them)."; return 0
   fi
   check_uninstall_root
   overlay_guard
+  migrate_record
   say "removing the ttywall display client${ROOT:+ (under $ROOT)}"
   if [ "$REAL" = 1 ] && have systemctl; then
     systemctl disable --now ttywall-display.service >/dev/null 2>&1 || true
@@ -1230,25 +1376,36 @@ do_uninstall() {
     remove_updates
   fi
   if [ -f "$MANIFEST" ]; then
-    awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$MANIFEST" > "$WORK/manifest.rev"
+    filter_record < "$MANIFEST" > "$WORK/manifest.ok"
+    awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$WORK/manifest.ok" > "$WORK/manifest.rev"
     while IFS="$(printf '\t')" read -r kind path extra; do
       case "$kind" in
-        created|modified) case "$path" in "$CONF_DIR"/*|"$STATE"/*) [ "$PURGE" = 1 ] || continue ;; esac ;;
+        created|modified)
+          case "$path" in
+            "$CONF_DIR"/*) [ "$PURGE" = 1 ] || continue ;;
+            # the ttywall user's directory: root never copies anything into it; --purge deletes it as a whole
+            "$STATE"/*) [ "$PURGE" = 1 ] && [ "$kind" = created ] || continue ;;
+          esac ;;
       esac
       case "$kind" in
         created) rm_path "$path" ;;
         modified) restore_path "$path" ;;
-        link) if [ -L "$path" ]; then [ "$DRY" = 1 ] && note "would remove $path" || { rm -f "$path"; note "removed    $path"; }; fi ;;
+        link) if [ -L "$path" ] && link_is_ours "$path"; then [ "$DRY" = 1 ] && note "would remove $path" || { rm -f "$path"; note "removed    $path"; }; fi ;;
         dir) if [ -d "$path" ]; then [ "$DRY" = 1 ] || rmdir "$path" 2>/dev/null || true; fi ;;
         overlay) uninstall_overlay "$path" ;;
         getty-enabled) [ "$REAL" = 0 ] || { [ "$DRY" = 1 ] && note "would enable $path" || { systemctl enable "$path" >/dev/null 2>&1 && note "enabled    $path"; }; } ;;
         user) [ "$REAL" = 0 ] || { userdel ttywall 2>/dev/null && note "removed user ttywall"; } ;;
-        keep) [ "$PURGE" = 0 ] || { [ "$DRY" = 1 ] && note "would delete $path" || { rm -rf "$path"; note "deleted    $path"; }; } ;;
       esac
     done < "$WORK/manifest.rev"
+    # the client and its unit go even when the record lost their lines
+    for f in "$BIN" "$UNIT"; do
+      grep -Fxq -- "$(printf 'created\t%s' "$f")" "$WORK/manifest.ok" || grep -Fxq -- "$(printf 'modified\t%s' "$f")" "$WORK/manifest.ok" || rm_path "$f"
+    done
+    [ "$PURGE" = 0 ] || purge_dirs
     if [ "$DRY" = 0 ]; then
       if [ "$PURGE" = 1 ]; then  # directories last: the manifest itself lives in one of them
-        rm -f "$MANIFEST"
+        rm -f "$MANIFEST" "$MDIR/build.new"
+        rmdir "$MDIR" 2>/dev/null || true
         while IFS="$(printf '\t')" read -r kind path extra; do
           [ "$kind" = dir ] && [ -d "$path" ] && rmdir "$path" 2>/dev/null
         done < "$WORK/manifest.rev"
@@ -1258,7 +1415,8 @@ do_uninstall() {
           case "$kind" in
             keep) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;;
             dir) case "$STATE/" in "$path"/*) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;; esac
-                 case "$CONF_DIR/" in "$path"/*) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;; esac ;;
+                 case "$CONF_DIR/" in "$path"/*) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;; esac
+                 case "$MDIR/" in "$path"/*) printf '%s\t%s\n' "$kind" "$path" >> "$WORK/manifest.keep" ;; esac ;;
           esac
         done < "$WORK/manifest.rev"
         awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) if (!seen[a[i]]++) print a[i] }' "$WORK/manifest.keep" > "$MANIFEST"
@@ -1267,12 +1425,29 @@ do_uninstall() {
   else
     # installed without a manifest (older or damaged): remove what is certainly ours
     rm_path "$BIN"; rm_path "$UNIT"
+    [ "$PURGE" = 0 ] || purge_dirs
   fi
   [ "$DRY" = 1 ] || rmdir "$STATE" 2>/dev/null || true
   [ "$REAL" = 0 ] || { systemctl daemon-reload || true; }
   if [ "$PURGE" = 1 ]; then say "Done (configuration and key deleted). Reboot to return to the old console settings."
   else say "Done. The configuration and the key were kept ($CONF_DIR, $STATE): add --purge to delete them. Reboot to return to the old console settings."; fi
   [ "$REBOOT" = 0 ] || say "The read-only root was switched off: reboot to apply it."
+}
+
+# --purge: the configuration and state directories, both at fixed places (rm never follows a link out of them)
+purge_dirs() {
+  for d in "$STATE" "$CONF_DIR"; do
+    if [ -e "$d" ] || [ -L "$d" ]; then
+      if [ "$DRY" = 1 ]; then note "would delete $d"; else rm -rf "$d"; note "deleted    $d"; fi
+    fi
+  done
+}
+
+link_is_ours() {  # only a link that still points where the installer pointed it
+  case "$1" in
+    */multi-user.target.wants/*) [ "$(readlink "$1")" = "/etc/systemd/system/${1##*/}" ] ;;
+    *) [ "$(readlink "$1")" = /dev/null ] ;;
+  esac
 }
 
 check_uninstall_root() { [ "$REAL" = 0 ] || [ "$(id -u)" = 0 ] || die 1 "run as root (sudo sh $0 --uninstall)"; }
@@ -1287,7 +1462,7 @@ rm_path() {
 restore_path() {
   f=$1
   [ -e "$f.ttywall-orig" ] || [ -L "$f.ttywall-orig" ] || { warn "no saved original for $f"; return 0; }
-  want=$(awk -F'\t' -v p="$f" '$1 == "sha" && $2 == p { s = $3 } END { print s }' "$MANIFEST")
+  want=$(awk -F'\t' -v p="$f" '$1 == "sha" && $2 == p { s = $3 } END { print s }' "$WORK/manifest.ok")
   if [ -n "$want" ] && [ -f "$f" ] && [ "$(shasum_of "$f")" != "$want" ]; then
     warn "$f was changed after the installation: left as it is (the original is $f.ttywall-orig)"
     return 0

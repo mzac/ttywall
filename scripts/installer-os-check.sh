@@ -57,4 +57,19 @@ sh "$INST" --root "$R" --status | grep -q "installed client" || fail "status"
 
 sh "$INST" --root "$R" --uninstall --purge --yes >/dev/null || fail "uninstall"
 snap > "$R.after"; cmp -s "$R.before" "$R.after" || { diff "$R.before" "$R.after" >&2; fail "uninstall left a difference"; }
+
+# an install of an older release kept its record in the directory of the ttywall user (#877): upgrade moves it, lines the
+# installer cannot have written are reported and not acted on, and uninstall still puts everything back
+printf 'victim\n' > "$R/etc/shadow"
+snap > "$R.before"
+# shellcheck disable=SC2086
+sh "$INST" --root "$R" $COMMON >/dev/null || fail "install again"
+grep -v ttywall-install "$R/var/lib/ttywall-install/manifest" > "$R/var/lib/ttywall/install-manifest"
+rm -rf "$R/var/lib/ttywall-install"
+printf 'created\t%s/etc/shadow\nkeep\t%s/etc\n' "$R" "$R" >> "$R/var/lib/ttywall/install-manifest"
+sh "$INST" --root "$R" --upgrade --no-pair --no-packages --yes >/dev/null 2>"$R.err" || fail "upgrade of an old record"
+[ "$(grep -c 'ignored a line' "$R.err")" = 2 ] || { cat "$R.err" >&2; fail "planted lines were not reported"; }
+[ ! -e "$R/var/lib/ttywall/install-manifest" ] || fail "the old record is still there"
+sh "$INST" --root "$R" --uninstall --purge --yes >/dev/null || fail "uninstall of an old install"
+snap > "$R.after"; cmp -s "$R.before" "$R.after" || { diff "$R.before" "$R.after" >&2; fail "uninstall left a difference (old install)"; }
 echo "OK: $PRETTY_NAME"

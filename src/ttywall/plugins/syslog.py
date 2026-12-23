@@ -109,7 +109,7 @@ class SyslogPlugin(Plugin):
                          "x-ttywall": {"order": 6}},
             "tls": {"type": "boolean", "default": False, "title": "TLS",
                     "description": "Syslog over TLS (RFC 5425), with the server's own certificate (the pin shown under "
-                                   "About) or the one entered below", "x-ttywall": {"order": 6.1}},
+                                   "Settings > Display connection) or the one entered below", "x-ttywall": {"order": 6.1}},
             "tls_port": {"type": "integer", "default": 6514, "minimum": 1, "maximum": 65535, "title": "TLS port",
                          "x-ttywall": {"order": 6.2}},
             "tls_client_auth": {"type": "boolean", "default": False, "title": "Require a client certificate",

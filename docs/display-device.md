@@ -62,8 +62,14 @@ mismatch, 5 pairing timed out or denied, 6 reboot required (`--non-interactive`)
 
 CI runs the installer in Debian 12/13 and Ubuntu 22.04/24.04 containers on x86-64 and arm64 on every pull request (`scripts/installer-os-check.sh`: packages, `--dry-run`, install, upgrade, uninstall against a copy of the file tree). A second job does a real install (no `--root`) in a privileged container with systemd as PID 1 (`scripts/installer-systemd-check.sh`): the unit is enabled and started, getty is masked, `--firewall` loads the nftables table, and `--uninstall --purge` restores the system files. A container has no console, so the display itself is checked on a real device only.
 
-The installer is idempotent. It records what it changes in `/var/lib/ttywall/install-manifest` and keeps `*.ttywall-orig`
-copies of every file it edits, so `--uninstall` restores them byte for byte (a file changed since is left alone). It sets up:
+The installer is idempotent. It records what it changes in `/var/lib/ttywall-install/manifest` (root only) and keeps
+`*.ttywall-orig` copies of every file it edits, so `--uninstall` restores them byte for byte (a file changed since is left
+alone). Releases up to 1.1.0 kept the record in `/var/lib/ttywall/`, which the `ttywall` user can write: the next
+`--upgrade` or `--uninstall` moves it, and takes over only lines that name something the installer itself can have made.
+Other lines are reported ("ignored a line") and never acted on. `--purge` always deletes `/var/lib/ttywall` and
+`/etc/ttywall`. Run a newer installer's `--uninstall` on a device it installed: an older one does not find the record.
+
+It sets up:
 
 - the client, the `ttywall` user (groups `video`, `tty`) and `ttywall-display.service`;
 - `getty@tty1` masked, so nothing else owns the display's console; `NAutoVTs=2` keeps one login console on tty2 for
@@ -343,6 +349,9 @@ The display sits on a desk, so the installer keeps it small:
   VTs except the recovery console on tty2 (see "Install"; `--no-login-console` removes it).
 - The service user `ttywall` has no password, no sudo and no shell, and owns `/var/lib/ttywall/credentials.json` (0600).
   Its API key can do one thing: open this display's stream and receive pictures.
+- Root does not trust that user's directory: the installer's record lives elsewhere, the files root writes there replace
+  what is in place without following links, and a client started as root (pairing, `--key-file`, `--status`) becomes the
+  `ttywall` user before it reads or writes anything in it.
 - The server cannot make the device do anything outside the closed control set (`docs/wire.md`). It never pushes or runs
   code: an upgrade is a person, or their automation, running the installer, or, where the device was set up for it, the
   device's own helper installing a release file ("Updating from the web interface").

@@ -18,7 +18,7 @@ real cluster is still open everywhere):
 - M7 web foundation: `src/ttywall/web/` (login, first-run `admin`/`admin` with forced change, scrypt users,
   server-side sessions, CSRF + cross-site checks, roles, audit, throttling, Jinja2 shell, `/api/v1`; authorisation
   model in docs/INTERFACES.md section 12).
-- M8 display API: TLS listener (`web/tls.py`, self-signed, pin on About), pairing + hashed API keys + WebSocket stream
+- M8 display API: TLS listener (`web/tls.py`, self-signed, pin under Settings > Display connection), pairing + hashed API keys + WebSocket stream
   (`transport/pairing.py`, `displayws.py`, `web/api_displays.py`), the stdlib-only client `client/ttywall-tty` (wire
   v2), the generated installer (`client/install/install.sh.in`, `web/clientpack.py`, `scripts/build-installer.py`);
   SSH framed mode is gone, the pty viewer is optional/off by default.
@@ -155,8 +155,10 @@ A display device (Raspberry Pi, mini PC, any Linux console) only writes received
   systemd service bound to tty1; own minimal WebSocket client over TLS with a SHA-256 pin, pairing with a code on the
   console, `--view` mode; writes `D` frames to the tty, handles blanking and `setfont`, draws its own
   "DISCONNECTED since HH:MM" screen. One generated installer script (`ttywall-client-install.sh`:
-  install/upgrade/pair/status/uninstall, `--root`/`--dry-run`, manifest). The server can never run
-  commands on or update a client. Docs: `docs/display-device.md`.
+  install/upgrade/pair/status/uninstall, `--root`/`--dry-run`, manifest in the root-only
+  `/var/lib/ttywall-install`; nothing in the `ttywall` user's state directory is trusted by root). The server cannot run
+  commands on a client; it can offer a new client, which the device decides on and verifies (#279, D28; off by
+  default). Docs: `docs/display-device.md`.
 - **Packaging**: one image, no `USER` (entrypoint drops root to uid 10001; runs as-is when started non-root).
   Helm chart `charts/ttywall` + kustomize in `deploy/kubernetes`: 1 replica, `Recreate`; Pod Security
   `restricted`; ClusterRole read-only (CI must fail if any rule has `secrets`, `*` or a write verb); chart

@@ -83,8 +83,8 @@ entities through MQTT discovery.
   only navigates and, where allowed, acknowledges and mutes: D24, 17.8).
 - No web dashboard (D2). The web interface never lays out status boxes in HTML.
 - No remote management of the display device: the server can blank it, change its console font, ask it to
-  identify itself or reconnect, replace its key, and nothing else (section 3.7). It cannot run commands or
-  update the client.
+  identify itself or reconnect, replace its key, and nothing else (section 3.7). It cannot run commands; it can
+  only offer a new client, which the device decides on and verifies (D28).
 - No multi-tenant use and no high availability: one replica, one data volume, a handful of users.
 
 ### 0.4 State of the code
@@ -894,7 +894,8 @@ on the last line), and piped use works when every answer is given as a flag.
 | Enrollment: pair with the server, or store a given key (below) | yes | yes | `--no-pair` |
 | Start the service; say whether a reboot is needed (boot settings changed) | yes | yes | `--no-start` |
 
-Every file it writes or edits is recorded in `/var/lib/ttywall/install-manifest` with a copy of the original
+Every file it writes or edits is recorded in `/var/lib/ttywall-install/manifest` (a directory only root writes,
+apart from the `ttywall` user's state directory; #877) with a copy of the original
 (`*.ttywall-orig`), and edits to shared files (`cmdline.txt`) are single marked changes. That is what makes
 re-runs idempotent and uninstall exact.
 

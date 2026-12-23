@@ -135,7 +135,7 @@ def test_install_idempotent_and_uninstall_restores_every_byte(script, tmp_path):
     fstab = (r / "etc/fstab").read_text()
     assert "# static" in fstab and "UUID=x / ext4 defaults,noatime 0 1" in fstab and "UUID=y /data ext4 defaults 0 2" in fstab
     assert (r / "etc/systemd/journald.conf.d/ttywall.conf").read_text().strip().endswith("Storage=volatile")
-    assert (r / "var/lib/ttywall/install-manifest").exists()
+    assert (r / "var/lib/ttywall-install/manifest").exists()
     assert oct((r / "var/lib/ttywall").stat().st_mode & 0o777) == "0o700"
     from ttywall.web.clientpack import build_id
     assert (r / "var/lib/ttywall/build").read_text().strip() == build_id(REPO / "client")   # #154: reported in the hello
@@ -419,7 +419,7 @@ def test_firewall_uninstall_restores_every_byte(script, tmp_path):
     r = make_root(tmp_path)
     before = snapshot(r)
     sh(script, r, *COMMON, "--firewall", "--ssh-from", "192.0.2.0/24")
-    assert "ttywall-firewall.service" in (r / "var/lib/ttywall/install-manifest").read_text()
+    assert "ttywall-firewall.service" in (r / "var/lib/ttywall-install/manifest").read_text()
     sh(script, r, "--uninstall", "--purge")
     assert snapshot(r) == before
 
@@ -609,7 +609,7 @@ def test_readonly_root_on_a_pi_uses_raspi_config(script, tmp_path):
     out = sh(script, r, *COMMON, "--readonly-root").stdout
     assert "raspi-config nonint enable_overlayfs" in out and "raspi-config nonint enable_bootro" in out
     assert "reboot" in out.lower()
-    assert "overlay\traspi" in (r / "var/lib/ttywall/install-manifest").read_text()
+    assert "overlay\traspi" in (r / "var/lib/ttywall-install/manifest").read_text()
     # dry run changes nothing and still shows the commands
     r2 = make_root(tmp_path / "b")
     before = snapshot(r2)
@@ -778,3 +778,200 @@ def test_upgrade_does_not_write_the_build_id_through_a_link(script, tmp_path):
     build.symlink_to(victim)
     sh(script, r, "--upgrade", "--no-packages", "--no-pair")
     assert victim.read_text() == "keep" and not build.is_symlink()
+
+
+# -- the install record and the ttywall user's directory (#877) ---------------------------------------------------
+
+RECORD = "var/lib/ttywall-install/manifest"
+OLD_RECORD = "var/lib/ttywall/install-manifest"
+
+
+def _as_old_install(r: Path) -> None:
+    """Put the record where 1.0.0 and 1.1.0 kept it (with the build line they wrote): an installed old device."""
+    text = (r / RECORD).read_text()
+    state = r / "var/lib/ttywall"
+    text = "".join(ln for ln in text.splitlines(True) if "ttywall-install" not in ln)
+    text += f"created\t{state}/build\n"
+    (r / OLD_RECORD).write_text(text)
+    shutil.rmtree(r / "var/lib/ttywall-install")
+
+
+def test_the_record_is_outside_the_state_directory(script, tmp_path):
+    r = make_root(tmp_path)
+    res = sh(script, r, *COMMON, "--firewall", "--allow-updates")
+    assert (r / RECORD).is_file() and not (r / OLD_RECORD).exists()
+    assert (r / RECORD).parent.stat().st_mode & 0o777 == 0o700 and (r / RECORD).stat().st_mode & 0o777 == 0o600
+    assert "ignored" not in res.stderr
+    # every line an install writes is one the uninstall accepts
+    out = sh(script, r, "--uninstall")
+    assert "install record" not in out.stderr
+
+
+@pytest.mark.parametrize("extra", [[], ["--firewall"], ["--allow-updates"], ["--rotate", "1"]])
+@pytest.mark.parametrize("then", ["upgrade", "uninstall"])
+def test_an_old_install_upgrades_and_uninstalls_byte_for_byte(script, tmp_path, extra, then):
+    r = make_root(tmp_path)
+    add_units(r, ["bluetooth.service"])
+    before = snapshot(r)
+    sh(script, r, *COMMON, *extra)
+    _as_old_install(r)
+    if then == "upgrade":
+        res = sh(script, r, "--upgrade", "--no-pair", "--no-packages", "--yes")
+        assert "moved      the install record" in res.stdout and "ignored" not in res.stderr
+        assert (r / RECORD).is_file() and not (r / OLD_RECORD).exists()
+    res = sh(script, r, "--uninstall", "--purge")
+    assert "ignored" not in res.stderr
+    assert snapshot(r) == before
+
+
+def test_old_install_uninstall_without_purge_then_purge(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    sh(script, r, *COMMON)
+    _as_old_install(r)
+    sh(script, r, "--uninstall")
+    assert (r / RECORD).is_file() and (r / "etc/ttywall/client.conf").exists() and not (r / OLD_RECORD).exists()
+    sh(script, r, "--uninstall", "--purge")
+    assert snapshot(r) == before
+
+
+def test_dry_run_of_an_old_install_changes_nothing(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    _as_old_install(r)
+    before = snapshot(r)
+    assert "would remove" in sh(script, r, "--uninstall", "--purge", "--dry-run").stdout
+    sh(script, r, "--upgrade", "--no-pair", "--no-packages", "--yes", "--dry-run")
+    assert snapshot(r) == before
+
+
+def _victims(r: Path) -> dict[str, Path]:
+    (r / "home/node1/.ssh").mkdir(parents=True)
+    out = {"file": r / "etc/shadow", "nested": r / "home/node1/.ssh/authorized_keys",
+           "unit": r / "etc/systemd/system/ssh.service", "orig": r / "etc/sudoers"}
+    for name, p in out.items():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"victim {name}\n")
+    (r / "etc/sudoers.ttywall-orig").write_text("planted\n")
+    (r / "etc/systemd/system/sshd-alias.service").symlink_to("/dev/null")
+    return out
+
+
+def _planted(r: Path) -> str:
+    lines = [f"created\t{r}/etc/shadow", f"modified\t{r}/etc/sudoers", f"keep\t{r}/home/node1", f"keep\t{r}/etc",
+             f"keep\t{r}", "keep\t/", f"keep\t{r}/var/lib/ttywall/../../../etc", f"created\t{r}/etc/ttywall/../shadow",
+             f"created\t{r}/var/lib/ttywall/../../../etc/shadow", f"created\t{r}//etc/shadow", "created\t../../etc/shadow",
+             f"link\t{r}/etc/systemd/system/sshd-alias.service", f"link\t{r}/etc/systemd/system/getty@tty1/../x.service",
+             f"dir\t{r}/home/node1/.ssh", f"created\t{r}/home/node1/.ssh/authorized_keys", f"created\t{r}/etc/fstab",
+             f"created\t{r}/boot/firmware/cmdline.txt", "user\troot", "user\tnode1", "getty-enabled\tssh.service",
+             "overlay\tother", f"purge\t{r}/etc", f"created\t{r}/etc/shadow\textra", f"created\t\t{r}/etc/shadow",
+             f"sha\t{r}/etc/shadow\tabc", "created\t*", f"created\t{r}/*", "rm -rf /", f"keep\t{r}/var/lib/ttywall\t{r}/etc"]
+    return "\n".join(lines)  # no newline at the end: the last line counts too
+
+
+@pytest.mark.parametrize("where", ["old", "new"])
+@pytest.mark.parametrize("purge", [[], ["--purge"]])
+def test_planted_record_lines_are_reported_and_never_acted_on(script, tmp_path, where, purge):
+    r = make_root(tmp_path)
+    victims = _victims(r)
+    sh(script, r, *COMMON)
+    if where == "old":
+        _as_old_install(r)
+        f = r / OLD_RECORD
+    else:
+        f = r / RECORD
+    f.write_text(f.read_text() + _planted(r))
+    fstab = (r / "etc/fstab").read_text()
+    res = sh(script, r, "--uninstall", *purge)
+    assert res.stderr.count("ignored a line") >= 20 and "lines ignored in all" in res.stderr
+    for name, p in victims.items():
+        assert p.read_text() == f"victim {name}\n"
+    assert os.path.islink(r / "etc/systemd/system/sshd-alias.service")
+    assert fstab != (r / "etc/fstab").read_text()  # restored, not deleted
+    assert (r / "boot/firmware/cmdline.txt").exists() and not (r / "usr/local/bin/ttywall-tty").exists()
+    if not purge:
+        assert "/home/" not in (r / RECORD).read_text() and "shadow" not in (r / RECORD).read_text()
+
+
+def test_record_that_is_a_link_is_not_read(script, tmp_path):
+    r = make_root(tmp_path)
+    secret = tmp_path / "secret"
+    secret.write_text("root:hash-of-a-password\n")
+    before = snapshot(r)
+    sh(script, r, *COMMON)
+    _as_old_install(r)
+    (r / OLD_RECORD).unlink()
+    (r / OLD_RECORD).symlink_to(secret)
+    res = sh(script, r, "--uninstall", "--purge")
+    assert "hash-of-a-password" not in res.stdout + res.stderr and "not a plain file" in res.stderr
+    assert secret.read_text() == "root:hash-of-a-password\n"
+    # the client and unit go anyway, and --purge deletes the key and configuration without a record of them
+    assert not (r / "usr/local/bin/ttywall-tty").exists() and not (r / "var/lib/ttywall").exists()
+    assert not (r / "etc/ttywall").exists() and snapshot(r) != before
+
+
+def test_a_record_planted_after_the_move_is_dropped(script, tmp_path):
+    r = make_root(tmp_path)
+    victims = _victims(r)
+    sh(script, r, *COMMON)
+    (r / OLD_RECORD).write_text(f"created\t{r}/etc/default/console-setup\n")
+    sh(script, r, "--upgrade", "--no-pair", "--no-packages", "--yes")
+    assert not (r / OLD_RECORD).exists()
+    sh(script, r, "--uninstall", "--purge")
+    assert (r / "etc/default/console-setup").exists() and victims["file"].exists()
+
+
+def test_links_planted_in_the_state_directory_are_never_followed(script, tmp_path):
+    r = make_root(tmp_path)
+    victim = tmp_path / "victim"
+    victim.write_text('"pin": "\x1b]0;owned\x07"\n')
+    state = r / "var/lib/ttywall"
+    sh(script, r, *COMMON)
+    _as_old_install(r)
+    with (r / OLD_RECORD).open("a") as fh:
+        fh.write(f"modified\t{state}/build\n")
+    for name in ("build", "build.ttywall-orig", "credentials.json"):
+        (state / name).unlink(missing_ok=True)
+    (state / "build").symlink_to(victim)
+    (state / "build.ttywall-orig").write_text("planted\n")
+    (state / "credentials.json").symlink_to(victim)
+    st = sh(script, r, "--status").stdout
+    assert "owned" not in st and "\x1b" not in st and "installed build     unknown" in st
+    sh(script, r, "--upgrade", "--no-pair", "--no-packages", "--yes")
+    assert not (state / "build").is_symlink() and (state / "build").is_file()
+    (state / "build").unlink()
+    (state / "build").symlink_to(victim)
+    sh(script, r, "--uninstall", "--purge")
+    assert victim.read_text() == '"pin": "\x1b]0;owned\x07"\n' and not state.exists()
+
+
+def test_purge_removes_links_and_not_their_targets(script, tmp_path):
+    r = make_root(tmp_path)
+    keep = tmp_path / "keep"
+    (keep / "sub").mkdir(parents=True)
+    (keep / "sub/f").write_text("x")
+    sh(script, r, *COMMON)
+    (r / "var/lib/ttywall/fonts").symlink_to(keep)
+    (r / "var/lib/ttywall/deep").mkdir()
+    (r / "var/lib/ttywall/deep/up").symlink_to("../../../../etc")
+    sh(script, r, "--uninstall", "--purge")
+    assert (keep / "sub/f").read_text() == "x" and (r / "etc/os-release").exists()
+    assert not (r / "var/lib/ttywall").exists()
+
+
+def test_a_record_directory_that_is_a_link_is_refused(script, tmp_path):
+    r = make_root(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    (r / "var/lib").mkdir(parents=True)
+    (r / "var/lib/ttywall-install").symlink_to(tmp_path / "elsewhere")
+    res = sh(script, r, *COMMON, check=False)
+    assert res.returncode == 1 and "is a link" in res.stderr and not list((tmp_path / "elsewhere").iterdir())
+
+
+def test_another_console_is_unmasked_again(script, tmp_path):
+    r = make_root(tmp_path)
+    before = snapshot(r)
+    sh(script, r, *COMMON, "--tty", "/dev/tty12")
+    assert os.path.islink(r / "etc/systemd/system/getty@tty12.service")
+    res = sh(script, r, "--uninstall", "--purge")
+    assert "ignored" not in res.stderr and snapshot(r) == before
