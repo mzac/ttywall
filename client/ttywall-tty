@@ -2976,7 +2976,7 @@ class WireframeSaver(PixelSaver):
     memory and only finished lines are copied."""
 
     EVERY = 20.0    # seconds a solid stays
-    PACE = 2.0      # about 6 s for a turn at normal speed
+    PACE = 3.0      # about 4 s for a turn at normal speed
 
     def invalidate(self) -> None:
         super().invalidate()
@@ -3140,7 +3140,7 @@ _SAVER_ACCENTS = (10, 11, 14, 13, 12, 15)     # no red: red means a problem
 
 
 class BounceSaver(_Mover):
-    PACE = 90.0
+    PACE = 135.0
 
     def bitmap(self) -> tuple[Any, Callable[[], tuple]]:
         slot = _SAVER_ACCENTS[self.colour % len(_SAVER_ACCENTS)]
