@@ -51,7 +51,7 @@ that connect later get it at attach (also after a server restart). Once every di
 offline during the announcement must be paired again. The client keeps at most 2 extra pins and, after
 the first connection to the new certificate, trusts only that one.
 
-The pin is shown in the web interface (About, and the pairing dialog). Compare it before you trust it: `-k` above only
+The pin is shown in the web interface (Settings > Display connection, and the pairing dialog). Compare it before you trust it: `-k` above only
 fetches the script, and the script itself checks the certificate against the pin before anything else. The same file is a
 release asset (`ttywall-client-install.sh`, built by `scripts/build-installer.py`) with `SHA256SUMS`, attached automatically by the release workflow after it checked the bytes equal what the image serves.
 
@@ -109,7 +109,7 @@ Steps:
    [docker.md](docker.md). The defaults publish both ports on **127.0.0.1** only, which is exactly right here: the
    display connects locally and nothing is reachable from the network. To use the web interface from another computer,
    set `TTYWALL_WEB_BIND` to the Pi's address (or use an SSH tunnel, `ssh -L 8080:127.0.0.1:8080 pi`).
-2. Install the client on the same Pi against the local server, with the pin from About:
+2. Install the client on the same Pi against the local server, with the pin from Settings > Display connection:
 
        curl -fsSk https://127.0.0.1:8443/client/install.sh -o install.sh
        sh install.sh --server https://127.0.0.1:8443 --pin sha256:...

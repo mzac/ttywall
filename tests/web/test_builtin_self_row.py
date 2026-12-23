@@ -35,6 +35,10 @@ async def test_builtin_row_shown_readonly_off_and_replaced(env):
     assert (await put(env, "plugins/self", {"enabled": False}, "patch"))[0] == 200
     page = await (await env.client.get("/sources")).text()
     assert _row(page) and 'data-act="builtin-edit"' not in page
+    # and turned off next to the disabled stored one, it can still be turned on again
+    assert (await put(env, "settings/general", {"settings": {"self_source": False}}, "patch"))[0] == 200
+    page = await (await env.client.get("/sources")).text()
+    assert _row(page) and 'data-act="builtin-on"' in page
 
 
 async def test_builtin_self_in_plugins_api(env):

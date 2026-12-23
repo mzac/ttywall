@@ -992,7 +992,7 @@ do_install() {
   if [ "$DRY" = 0 ] && [ "$PAIR" = 1 ] && [ -z "$KEYFILE" ] && ! have_key; then
     out=$(client_cmd --check 2>&1) || { printf '%s\n' "$out" >&2; die 4 "the server could not be reached, or its certificate is not the pinned one"; }
     printf '%s\n' "$out" | sed 's/^/  /'
-    [ -n "$PIN" ] || [ -n "$(kv_get "$CONF" pin)" ] || say "No pin was given: compare the certificate fingerprint above with the one shown in the web interface (About, or Displays > Add display)."
+    [ -n "$PIN" ] || [ -n "$(kv_get "$CONF" pin)" ] || say "No pin was given: compare the certificate fingerprint above with the one shown in the web interface (Settings > Display connection, or Displays > Add display)."
   fi
   step_enroll
   step_start

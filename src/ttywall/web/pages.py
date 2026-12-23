@@ -327,9 +327,10 @@ def _lock(d: dict) -> str:
 async def sources_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     general, g_locked = _section(ctx.settings, "general", {})
-    # #757: the built-in self source has its switch on its row here; turned off (and no stored "self") it keeps a row
-    off = (not builtin_self_wanted(general, []) and
-           not any(r.id == "self" or r.doc.get("type") == "self" for r in ctx.settings.list_objects("plugins")))
+    # #757: the built-in self source has its switch on its row here. Turned off it keeps a row, wherever it would run if
+    # it were on (a disabled stored "self" does not replace it), or it could not be turned on again
+    off = general.get("self_source", True) is False and builtin_self_wanted(
+        None, [r.doc for r in ctx.settings.list_objects("plugins") if r.enabled and isinstance(r.doc, dict)])
     return render(request, "sources.html", title="Sources", page="sources", sources=source_docs(ctx),
                   builtin=builtin_source_doc(ctx), builtin_off=off, general_locked=g_locked, timezone_groups=timezone_groups(),
                   types=plugin_type_docs(ctx), refused=dict(getattr(ctx.plugin_registry, "refused", {}) or {}))

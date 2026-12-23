@@ -1760,7 +1760,7 @@ Until the first password change there is no menu besides theme and sign out.
 | Settings > Viewer keys | SSH public keys for the optional pty viewer; enable/disable the viewer. | admin |
 | Settings > Backup | Backup now, download, schedule and retention, restore from upload; YAML export and import (with a dry-run diff). | admin |
 | Settings > History | Configuration revisions (who, when, what) with revert; audit log. | admin |
-| Settings > About and log | Version, plugin API version, loaded plugins and where they came from, listeners, certificate fingerprint, data directory usage, the last 200 log lines (already redacted). | admin |
+| Settings > About and log | Version, plugin API version, loaded plugins and where they came from, listeners, data directory usage, the last 200 log lines (already redacted). | admin |
 
 File-managed objects (3.5) appear everywhere with a lock and the words "managed by the configuration file".
 With `TTYWALL_CONFIG_READONLY=true` every configuration control is disabled and says why.

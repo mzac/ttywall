@@ -59,7 +59,7 @@ def not_after(path: str) -> float | None:
         from cryptography import x509
 
         t: float | None = x509.load_pem_x509_certificate(Path(path).read_bytes()).not_valid_after_utc.timestamp()
-    except Exception:  # noqa: BLE001 - only a warning on About/Status
+    except Exception:  # noqa: BLE001 - only a warning on Overview
         t = None
     if len(_NOT_AFTER) > 16:
         _NOT_AFTER.clear()
@@ -155,7 +155,7 @@ def _self_issued(path: Path) -> bool:
 
         c = x509.load_pem_x509_certificate(path.read_bytes())
         return c.issuer == c.subject
-    except Exception:  # noqa: BLE001 - only a label on About
+    except Exception:  # noqa: BLE001 - only a label on Settings > Display connection
         return False
 
 
