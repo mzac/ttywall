@@ -44,7 +44,7 @@ Rules:
 | `sunrise_ts`, `sunset_ts`, `day_length_change` | | today's sunrise and sunset (epoch) and the day length against yesterday in minutes |
 | `moonrise_ts`, `moonset_ts` | | today's moonrise and moonset (epoch); a widget with a place works them out when missing |
 | `temp_high`, `temp_low`, `temp_high_time`, `temp_low_time` | `temp_unit` | today's extremes and their times |
-| `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
+| `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` (optionally `feels`, `rain`, `wind`, `gust`, for the forecast graphs; `weather`, `metno` (rain and wind) and Home Assistant fill them) and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | as above | evenly spaced lists ending now |
 | `wind_dir_history` | | the same, wind directions in degrees (`null` where unknown), for the wind trace |
 | `temp_history_long`, `pressure_history_long`, `wind_history_long`, `wind_dir_history_long`, `rain_history_long`, `history_long_hours` | as above | optional: the same lists over a longer time (`weatherflow`: 48 h, one point per 10 minutes), all ending now, equally long, covering `history_long_hours`. A graph that shows a span longer than `history_hours` (the display's `-` / `+` keys, `graphics.hours`) uses them; a source without them shows its `history_hours` and says "(all kept)" |

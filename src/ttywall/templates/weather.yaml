@@ -1,15 +1,17 @@
-# Built-in template "Weather" (#144): four text pages and a dashboard that rotates through them. The pages name ROLES
+# Built-in template "Weather" (#144): five text pages and a dashboard that rotates through them. The pages name ROLES
 # (@weather, @station, @hazards), not source ids: "Add from template" asks which source fills each role and writes normal,
 # editable pages. A box that needs a role nobody fills is left out. tests/test_templates.py keeps these pages equal to
 # examples/dashboards/weather.yaml (roles replaced by wx, wf, hz).
 id: weather
 title: Weather
-description: Now, next hours, next days and around, from a weather source, your own station and the hazards source.
+description: Text pages for now, next hours, next days, forecast graphs and around, from a weather source, your own station, the hazards source and Home Assistant sensors.
 prefix: weather
 roles:
-  weather: {label: Weather source (forecast and alerts), types: [weather], help: "Open-Meteo or NWS: a source of type weather."}
+  weather: {label: Weather source (forecast and alerts), types: [weather], help: "A source of type weather. Its air quality option adds the air quality box."}
   station: {label: Weather station source, types: [weatherflow], help: "Your own station on the local network (Tempest, AIR+SKY)."}
   hazards: {label: Hazards source, types: [hazards], help: "A source of type hazards."}
+  indoor: {label: Indoor temperature sensor, kind: entity, class: temperature, types: [homeassistant], help: "A Home Assistant temperature sensor that the source shows (display label or listed)."}
+  outdoor: {label: Outdoor temperature sensor, kind: entity, class: temperature, types: [homeassistant], help: "Used beside the indoor one; without it the station or weather source gives the outdoor temperature."}
 pages:
   now:
     grid: {cols: 24, rows: 12}
@@ -34,13 +36,24 @@ pages:
       - {widget: "@hazards.quakes", at: [0, 5, 14, 4], title: Earthquakes}
       - {widget: "@hazards.space", at: [14, 5, 10, 4], title: Space weather}
       - {widget: "@weather.problems", at: [0, 9, 24, 3], title: Weather alerts}
-  around:
+  charts:
     grid: {cols: 24, rows: 12}
     boxes:
-      - {widget: suntimes, at: [0, 0, 12, 3], title: Sun, options: {source: "@station"}}
-      - {widget: trend, at: [12, 0, 12, 5], title: Pressure, options: {source: "@station"}}
-      - {widget: "@hazards.quakes", at: [0, 3, 12, 6], title: Earthquakes nearby}
-      - {widget: "@hazards.space", at: [12, 5, 12, 4], title: Space weather}
+      - {widget: forecast, at: [0, 0, 24, 9], title: "Forecast, next hours", options: {source: "@weather", mode: chart}}
+      - {widget: "@weather.problems", at: [0, 9, 24, 3], title: Weather alerts}
+  around:
+    grid: {cols: 24, rows: 12}
+    # boxes of one "flex" group share their row, so a box without its source leaves no hole
+    boxes:
+      - {widget: sun_arc, at: [0, 0, 12, 4], flex: sky, title: Sun and moon, options: {source: "@station|weather", pixels: auto}}
+      - {widget: trend, at: [12, 0, 12, 4], flex: sky, title: Pressure, options: {source: "@station"}}
+      - {widget: value, at: [0, 0, 8, 4], flex: sky, needs: [indoor], title: "Indoor and outdoor", options: {values: [
+          {source: "@indoor", fact: "@indoor.fact", unit_fact: "@indoor.unit", label: Indoor},
+          {source: "@outdoor", fact: "@outdoor.fact", unit_fact: "@outdoor.unit", label: Outdoor},
+          {source: "@station|weather", fact: temperature, unit_fact: temp_unit, label: Outdoor, unless: [outdoor]}]}}
+      - {widget: "@hazards.quakes", at: [0, 4, 12, 5], flex: near, title: Earthquakes nearby}
+      - {widget: air_quality, at: [0, 4, 8, 5], flex: near, if_config: [weather, air_quality], title: Air quality, options: {source: "@weather"}}
+      - {widget: "@hazards.space", at: [12, 4, 12, 5], flex: near, title: Space weather}
       - {widget: "@weather.problems", at: [0, 9, 24, 3], title: Weather alerts}
 # the dashboard has the name of the prefix; its pages are <prefix>-<page>
 dashboard: {every: 25}

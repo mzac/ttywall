@@ -47,6 +47,7 @@ _COMMON = {
     "fact": {"type": "string", "maxLength": 200},
     "label": {"type": "string", "maxLength": 80},
     "unit": {"type": "string", "maxLength": 16},
+    "unit_fact": {"type": "string", "maxLength": 200},
     "digits": {"type": "integer", "minimum": 0, "maximum": 6},
     "format": {"enum": ["plain", "compact"]},
     "thresholds": _THRESHOLDS,
@@ -211,6 +212,8 @@ def read(store: Store, spec: Mapping[str, Any], default_source: str, now: float,
         raw = _number(f)
         if raw is None and isinstance(f, str) and f.strip():
             rd.text = sanitize(f.strip())[:40]
+    if not unit and spec.get("unit_fact"):
+        unit = sanitize(str(view.facts.get(str(spec["unit_fact"])) or ""))[:16]
     live = view.status.state is SourceState.FRESH
     num = raw if isinstance(raw, float) else None
     if num is None:

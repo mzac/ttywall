@@ -7,12 +7,22 @@ addresses and hosts are placeholders (`example.com`, `192.0.2.1`, `node1`); no f
 ## Built-in templates (Pages > New from template)
 
 Templates are dashboards whose pages name roles instead of sources (`src/ttywall/templates/*.yaml`, `ttywall.core.templates`).
-In the web interface choose **New from template**, pick which source fills each role (a role may stay empty: the boxes
-that need it are left out) and a name; ttywall creates ordinary pages `<name>-<page>` and a dashboard `<name>` that you can
-edit like any other. Nothing is overwritten (a name in use is refused). The same through the API:
-`GET /api/v1/templates`, `POST /api/v1/templates/{id}/instantiate` (admin, `dry_run` supported). The template `weather` has
-the roles `weather` (source type weather), `station` (weatherflow) and `hazards`, and four pages: Now, Next hours, Next days,
-Around (the same as `weather.yaml` below, kept equal by `tests/test_templates.py`).
+In the web interface choose **New from template** on Displays > Pages, or **New dashboard from a template** in a display's
+**Settings** (the new dashboard is chosen there at once; **Save** shows it on the display). Pick which source fills each
+role (a role may stay empty: the boxes that need it are left out) and a name; ttywall creates ordinary pages
+`<name>-<page>` and a dashboard `<name>` that you can edit like any other. Nothing is overwritten (a name in use is
+refused). The same through the API: `GET /api/v1/templates`, `POST /api/v1/templates/{id}/instantiate` (admin, `dry_run`
+supported; a sensor role is written `<source id>/sensor.<name>`).
+
+| Template | Roles | Pages |
+|---|---|---|
+| `weather` (text) | `weather` (type weather), `station` (weatherflow), `hazards`, `indoor` and `outdoor` (a temperature sensor of a Home Assistant source) | Now, Next hours, Next days, Forecast graphs (temperature, feels like, rain chance and amount, wind), Around (sun and moon, pressure, indoor and outdoor temperature, earthquakes, air quality and pollen, space weather, alerts). The same as `weather.yaml` below, kept equal by `tests/test_templates.py` |
+| `weather-graphics` | `weather`, `station` | the full-screen weather pictures (docs/weather.md): `dashboard` from the station, else the weather source; `pro` only with a station. Text displays show the boxes |
+
+In the Around page the indoor/outdoor box needs an `indoor` sensor (outdoor: the `outdoor` sensor, else the station, else
+the weather source), and the air quality box needs the weather source's **air quality and pollen** option. The sensor
+lists show the temperature sensors the Home Assistant source has published (display label or listed entities), so the
+source has to be running. Records of the day are not shown: no source gives them.
 
 | File | Page and dashboard | Sources (ids) |
 |---|---|---|
@@ -24,7 +34,7 @@ Around (the same as `weather.yaml` below, kept equal by `tests/test_templates.py
 | `syncthing.yaml` | `example-syncthing`: folders out of sync, devices away and the problems of one Syncthing instance | `sync` (syncthing) |
 | `home.yaml` | `example-home`: Home Assistant entities by area, climate, weather, presence, updates | `ha` |
 | `quiet.yaml` | `example-quiet`: a big clock, the weather, one line per source and a small problems box, for the evening | `clock`, `ha` |
-| `weather.yaml` | dashboards `example-weather` (four text pages: `example-weather-now`, `-hours`, `-days` and `-around`: current weather, a station, wind, history, forecast, alerts, sun, pressure, earthquakes, space weather), `example-weather-wall` (the pixel weather widgets on a 192x54 graphics display, docs/weather-widgets.md) and `example-weather-pro` (the page Weather (pro): meteogram, station plot, METAR-style line, observation table, wind limit and crosswind, docs/weather-pro.md) | `wx` (weather), `wf` (weatherflow), `hz` (hazards); each optional |
+| `weather.yaml` | dashboards `example-weather` (five text pages: `example-weather-now`, `-hours`, `-days`, `-charts` and `-around`: current weather, a station, wind, history, forecast and forecast graphs, alerts, sun and moon, pressure, earthquakes, space weather), `example-weather-wall` (the pixel weather widgets on a 192x54 graphics display, docs/weather-widgets.md) and `example-weather-pro` (the page Weather (pro): meteogram, station plot, METAR-style line, observation table, wind limit and crosswind, docs/weather-pro.md) | `wx` (weather), `wf` (weatherflow), `hz` (hazards); each optional |
 | `sources.yaml` | placeholder sources with the ids above (all but `clock` disabled) | |
 
 The page files hold only `pages:` and `dashboards:`, so importing one never touches your sources. A box names its

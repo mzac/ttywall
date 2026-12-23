@@ -23,7 +23,7 @@ async def test_list_names_the_candidates_of_each_role(tenv):
     assert st == 200 and d["readonly"] is False
     t = next(t for t in d["templates"] if t["id"] == "weather")
     cands = {r["role"]: [c["id"] for c in r["candidates"]] for r in t["roles"]}
-    assert cands == {"weather": ["wx"], "station": [], "hazards": ["hz"]}
+    assert cands == {"weather": ["wx"], "station": [], "hazards": ["hz"], "indoor": [], "outdoor": []}
 
 
 async def test_dry_run_then_create_then_name_in_use(tenv):
@@ -32,7 +32,7 @@ async def test_dry_run_then_create_then_name_in_use(tenv):
     assert st == 200 and d["dry_run"] and "wall" in d["dashboards"]
     assert tenv.settings.get_object("dashboards", "wall") is None
     st, d = await call(tenv, "post", "templates/weather/instantiate", body)
-    assert st == 201 and set(d["pages"]) <= {"wall-now", "wall-hours", "wall-days", "wall-around"}
+    assert st == 201 and set(d["pages"]) <= {"wall-now", "wall-hours", "wall-days", "wall-charts", "wall-around"}
     dash = tenv.settings.get_object("dashboards", "wall")
     assert dash is not None and dash.origin == "ui" and dash.doc["pages"] == d["pages"]
     page = tenv.settings.get_object("pages", d["pages"][0])
@@ -76,3 +76,44 @@ async def test_viewer_cannot_use_templates(tenv):
         assert r.status == 403
     finally:
         await c2.close()
+
+
+async def test_a_sensor_role_offers_the_temperature_sensors_the_source_published(tenv):
+    from ttywall.core.state import Snapshot
+
+    tenv.settings.put_object("plugins", "ha", {"id": "ha", "type": "homeassistant", "url": "http://ha.example.com:8123"})
+    tenv.ctx.store.register_source("ha", 60)
+    tenv.ctx.store.publish("ha", Snapshot(facts={
+        "entity/sensor.hall/class": "temperature", "entity/sensor.hall/name": "Hall",
+        "entity/sensor.damp/class": "humidity", "entity/climate.a/class": "temperature"}))
+    _, d = await call(tenv, "get", "templates")
+    t = next(t for t in d["templates"] if t["id"] == "weather")
+    role = next(r for r in t["roles"] if r["role"] == "indoor")
+    assert role["kind"] == "entity"
+    assert [(c["id"], c["label"]) for c in role["candidates"]] == [("ha/sensor.hall", "Hall (ha)")]
+    st, d = await call(tenv, "post", "templates/weather/instantiate",
+                       {"roles": {"weather": "wx", "indoor": "ha/sensor.hall"}, "name": "in"})
+    assert st == 201
+    around = tenv.settings.get_object("pages", "in-around").doc
+    value = next(b for b in around["boxes"] if b["widget"] == "value")
+    assert [v["source"] for v in value["options"]["values"]] == ["ha", "wx"]
+
+
+@pytest.mark.parametrize("indoor", ["wx/sensor.hall", "ha", "ha/light.x", "nope/sensor.a"])
+async def test_a_bad_sensor_is_refused(tenv, indoor):
+    tenv.settings.put_object("plugins", "ha", {"id": "ha", "type": "homeassistant", "url": "http://ha.example.com:8123"})
+    st, _ = await call(tenv, "post", "templates/weather/instantiate", {"roles": {"indoor": indoor}})
+    assert st == 422
+
+
+async def test_air_quality_box_follows_the_source_option_and_graphics_pages_save(tenv):
+    tenv.settings.put_object("plugins", "aq", {"id": "aq", "type": "weather", "air_quality": True})
+    for sid, name, boxes in (("wx", "a", 0), ("aq", "b", 1)):
+        st, _ = await call(tenv, "post", "templates/weather/instantiate", {"roles": {"weather": sid}, "name": name})
+        assert st == 201
+        page = tenv.settings.get_object("pages", f"{name}-around").doc
+        assert sum(b["widget"] == "air_quality" for b in page["boxes"]) == boxes
+    st, d = await call(tenv, "post", "templates/weather-graphics/instantiate", {"roles": {"weather": "wx"}, "name": "g"})
+    assert st == 201 and d["pages"] == ["g-dashboard"]
+    g = tenv.settings.get_object("pages", "g-dashboard").doc["graphics"]
+    assert g == {"scene": "weather", "style": "dashboard", "source": "wx", "forecast": "wx"}

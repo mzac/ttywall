@@ -17,7 +17,8 @@ pages:
 ```
 
 `examples/dashboards/weather.yaml` has two pages like this: `example-weather-wall` (style `dashboard`) and
-`example-weather-pro` (style `pro`).
+`example-weather-pro` (style `pro`). The built-in template **Weather (graphics)** ([examples.md](examples.md)) creates such
+pages for your own sources.
 
 The two styles (synthetic data; the mockups named above are the designs, these are real renders):
 

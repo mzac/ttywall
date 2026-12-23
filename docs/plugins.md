@@ -574,6 +574,7 @@ the room. Options (checked like every widget option; `render/valuewidget.py` `OP
 | `fact` / `item` | What to read: a fact key, or an item key (the number is the first number in the item's `detail`, else its `value` label; an item without one shows its detail text; the colour is the item's severity). One of them, or `values`, is required. |
 | `label` | Name above the number (overrides the item title; else the key). |
 | `unit` | Beside the digits (below when they leave no room). |
+| `unit_fact` | A fact that holds the unit (`temp_unit`, `entity/<id>/unit`), used when `unit` is not set. |
 | `digits`, `format` | Decimals (0-6; default up to two, trailing zeros dropped); `format: compact` writes 1234 as `1.2` with `k` (M, G, T) put in front of the unit. |
 | `min`, `max` | Both set: a bar under the number. |
 | `thresholds` | `{warn, crit, direction: above\|below}`: green, amber, red; without them the number is white. |

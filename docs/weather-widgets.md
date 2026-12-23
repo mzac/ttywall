@@ -12,7 +12,7 @@ end values, the limits as dashed lines, points past a limit in amber or red); `p
 | `wind` | A ring of 16 compass points with the from-direction marked `@`, the speed in the middle; `avg`, `gust`, `lull` with unit, Beaufort force, the 10 minute spread of directions | 24x9 (below that, lines of text) |
 | `trend` | Pressure with its 3 hour change and a word (`steady`, `rising`, `falling rapidly`), or rain; a 24 h graph | 24x5 |
 | `suntimes` | Sunrise, sunset, daylight length and a day bar with the sun at its time | 24x3 |
-| `forecast` | A strip of days (or hours): condition, high/low with unit, chance and amount of rain; days also get high/low bars on one shared scale when the box has a spare row | 36x5 |
+| `forecast` | A strip of days (or hours): condition, high/low with unit, chance and amount of rain; days also get high/low bars on one shared scale when the box has a spare row. `mode: chart`: bar graphs of the hourly forecast, one row each for temperature, feels like, rain chance, rain amount and wind (a row the source does not give is left out) | 36x5 |
 | `history` | Up to six rows on one shared time axis, 24 h by default | 30x6 |
 
 ## Temperature colours and bars
@@ -59,8 +59,8 @@ All widgets: `source`, `stale`. The page editor shows a form generated from the 
   `digits` (default 1, 2 for `inHg` and `in`), `label`.
 - `suntimes`: `sunrise`, `sunset` (fact keys; epoch seconds, ISO time or `HH:MM`), or `latitude` and `longitude` to
   compute them here (about a minute accurate, polar day and night are said so).
-- `forecast`: `mode` (`daily` | `hourly`), `count`, `step` (hourly: hours between columns). Reads the `daily` / `hourly`
-  facts of the `weather` source.
+- `forecast`: `mode` (`daily` | `hourly` | `chart`), `count` (columns, or hours of the chart), `step` (hourly: hours between
+  columns). Reads the `daily` / `hourly` facts of a weather source.
 - `history`: `hours` (1 to 168; default 24, or the source's `history_hours` when every row reads a list fact), `rows`, each with `label`, `series` (name of a published series) or `fact` (a list fact
   of evenly spaced values ending now, as the `*_history` facts of `weatherflow`, with `step` seconds between points),
   `value` (fact with the current value), `unit` / `unit_fact`, `min`, `max`, `digits`, `style` (`area` | `line`),

@@ -113,8 +113,10 @@ SUN_SCHEMA: dict[str, Any] = {
 FORECAST_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
     "properties": {**_COMMON, "stale": {**_STALE, "default": int(STALE_FORECAST)},
-                   "mode": {"enum": ["daily", "hourly"], "default": "daily"},
-                   "count": {"type": "integer", "minimum": 1, "maximum": 14, "description": "columns (default: as many as fit)"},
+                   "mode": {"enum": ["daily", "hourly", "chart"], "default": "daily",
+                            "description": "chart: graphs of the hourly forecast (temperature, feels like, rain, wind)"},
+                   "count": {"type": "integer", "minimum": 1, "maximum": 48,
+                             "description": "columns (at most 14), or hours of the chart (default: as many as fit)"},
                    "step": {"type": "integer", "minimum": 1, "maximum": 24, "default": 3, "description": "hourly: hours between columns"}},
 }
 _PIXELS = {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
@@ -151,7 +153,9 @@ WX_SCHEMAS: dict[str, dict[str, Any]] = {
     "comfort": _wx_schema(),
     "air_quality": _wx_schema(),
     "today": _wx_schema(**{"latitude": SUN_SCHEMA["properties"]["latitude"], "longitude": SUN_SCHEMA["properties"]["longitude"]}),
-    "forecast_strip": _wx_schema(**{k: v for k, v in FORECAST_SCHEMA["properties"].items() if k in ("mode", "count", "step")}),
+    "forecast_strip": _wx_schema(**{k: v for k, v in FORECAST_SCHEMA["properties"].items() if k == "step"},
+                                 mode={"enum": ["daily", "hourly"], "default": "daily"},
+                                 count={"type": "integer", "minimum": 1, "maximum": 14, "description": "columns (default: as many as fit)"}),
 }
 SCHEMAS = {"wind": WIND_SCHEMA, "trend": TREND_SCHEMA, "suntimes": SUN_SCHEMA, "forecast": FORECAST_SCHEMA, "history": HISTORY_SCHEMA,
            **WX_SCHEMAS}
@@ -677,6 +681,9 @@ def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float
 def draw_forecast_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, Any], now: float) -> None:
     from ttywall.plugins.weather import WEEKDAYS, describe
 
+    if o.get("mode") == "chart":
+        draw_forecast_chart(canvas, view, o)
+        return
     w, h = canvas.w, canvas.h
     live = is_live(view, float(o.get("stale") or STALE_FORECAST))
     hourly = o.get("mode") == "hourly"
@@ -740,6 +747,105 @@ def draw_forecast_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, 
             if len(what) + len(span) + 2 + len(age) <= w:
                 what += span
         canvas.text(0, h - 1, f"{what}  {age}", W.C_DIM, max_w=w)
+
+
+# ---- forecast chart --------------------------------------------------------------------------------------------
+
+# (row field, label, unit fact, colour; None = the temperature ramp)
+CHART_ROWS = (("temp", "Temperature", "temp_unit", None), ("feels", "Feels like", "temp_unit", None),
+              ("pop", "Rain chance", "", W.C_CYAN), ("rain", "Rain", "rain_unit", W.C_CYAN),
+              ("wind", "Wind", "wind_unit", W.V_SPARK))
+
+
+def _bars(canvas: Canvas, values: Sequence[float | None], lo: float, hi: float, colour: Any) -> None:
+    """One bar per forecast hour across the whole canvas, from ``lo`` (bottom) to ``hi``; an unknown hour is empty."""
+    pc = PixelCanvas(canvas.w, canvas.h, canvas.glyphs)
+    n = len(values)
+    for px in range(pc.pw):
+        v = values[min(n - 1, px * n // pc.pw)]
+        if v is None or v <= lo and lo == 0:
+            continue
+        top = pc.ph - 1 - min(pc.ph - 1, max(0, round((v - lo) / (hi - lo) * (pc.ph - 1))))
+        for y in range(top, pc.ph):
+            pc.set(px, y, colour(v))
+    pc.flush(canvas)
+
+
+def draw_forecast_chart(canvas: Canvas, view: SourceView | None, o: Mapping[str, Any]) -> None:
+    """Graphs of the hourly forecast, one row per quantity the source gives (a quantity it lacks has no row)."""
+    w, h = canvas.w, canvas.h
+    raw = view.facts.get("hourly") if view is not None else None
+    items = [x for x in raw if isinstance(x, Mapping)] if isinstance(raw, list) else []
+    items = items[: int(num(o.get("count")) or 48)]
+    if view is None or not items:
+        canvas.text(0, 0, "no forecast" if view is not None else "no source", W.C_GREY, max_w=w)
+        return
+    age, age_fg = age_line(view, is_live(view, float(o.get("stale") or STALE_FORECAST)))
+    if not is_live(view, float(o.get("stale") or STALE_FORECAST)):
+        canvas.text(0, 0, NO_VALUE, W.C_DIM)
+        canvas.text(0, min(1, h - 1), age, age_fg, max_w=w)
+        return
+    rows = []
+    for key, label, unit_fact, colour in CHART_ROWS:
+        vals = [num(x.get(key)) for x in items]
+        if any(v is not None for v in vals):
+            unit = "%" if key == "pop" else sanitize(str(view.facts.get(unit_fact) or ""))[:8]
+            rows.append((key, label, unit, colour, vals))
+    if not rows:
+        canvas.text(0, 0, "no forecast", W.C_GREY, max_w=w)
+        return
+    axis = 1 if h >= 3 else 0
+    rows = rows[: max(1, h - axis)]
+    block, spare = divmod(h - axis, len(rows))
+    block = max(1, block)
+    if block == 1:
+        spare = 0
+    y = 0
+    for i, (key, label, unit, colour, vals) in enumerate(rows):
+        known = [v for v in vals if v is not None]
+        digits = 2 if unit.lower() in ("in", "inch") else 1 if key == "rain" else 0
+        if key == "rain":
+            summary = f"total {fmt_num(sum(known), digits)} {unit}".rstrip()
+            lo, hi = 0.0, max(max(known), 0.08 if digits == 2 else 2.0)
+        elif key == "pop":
+            summary, lo, hi = f"max {fmt_num(max(known), 0)}{unit}", 0.0, 100.0
+        elif key == "wind":
+            summary = f"max {fmt_num(max(known), 0)} {unit}".rstrip()
+            lo, hi = 0.0, nice_range(0.0, max(max(known), 1.0))[1]
+        else:
+            summary = f"{fmt_num(min(known), 0)}..{fmt_num(max(known), 0)} {unit}".rstrip()
+            lo, hi = nice_range(min(known), max(known))
+
+        def paint(v: float, fg: int | None = colour, unit: str = unit) -> int:
+            return temp_colour(v, unit) if fg is None else fg
+
+        tall = block + (1 if i < spare else 0)   # the rows left over go to the first graphs
+        if tall == 1:
+            lw = min(13, max(5, w // 4))
+            sw = min(len(summary), max(0, w - lw - 6))
+            canvas.text(0, y, label, W.C_DIM, max_w=lw - 1)
+            if w - lw - sw - 1 >= 2:
+                _bars(canvas.sub(lw, y, w - lw - sw - 1, 1), vals, lo, hi, paint)
+            if sw:
+                canvas.text_ellipsis(w - sw, y, summary, sw, W.C_WHITE)
+            y += tall
+            continue
+        canvas.text(0, y, label, W.C_DIM, max_w=w)
+        if len(label) + len(summary) + 2 <= w:
+            canvas.text(w - len(summary), y, summary, W.C_WHITE)
+        _bars(canvas.sub(0, y + 1, w, tall - 1), vals, lo, hi, paint)
+        y += tall
+    if axis:
+        yy = y
+        end, room = -1, w - len(age) - 2 if w >= 56 else w
+        for i, it in enumerate(items):
+            text = sanitize(_zoned(str(it.get("time") or ""), view.tz))[11:16]
+            x = i * w // len(items)
+            if text and x > end and x + 5 <= room:
+                canvas.text(x, yy, text, W.C_DIM)
+                end = x + 6
+        if w >= 56:
+            canvas.text(w - len(age), yy, age, age_fg)
 
 
 # ---- dispatch --------------------------------------------------------------------------------------------------

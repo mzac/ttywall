@@ -1,10 +1,10 @@
-# Example: weather in four text pages: Now, Next hours, Next days, Around. Sources: wx (weather: forecast from Open-Meteo),
+# Example: weather in five text pages: Now, Next hours, Next days, Forecast graphs, Around. Sources: wx (weather: forecast from Open-Meteo),
 # wf (weatherflow: your own station on the local network) and hz (hazards: earthquakes and space weather), see
 # docs/plugins/weather.md, weatherflow.md and hazards.md. Each source is optional: a box whose source is missing or
 # disabled says so, the others stay as they are. Enter the place of wx (a secret) in Sources before enabling it.
 # The wind and forecast boxes are the core widgets that read the weather data contract (docs/weather-contract.md):
 # set their `source` to any weather source (weatherflow, weather, a Home Assistant weather entity).
-# The pages example-weather-now/-hours/-days/-around are text and work on every display. The page example-weather-wall is the
+# The pages example-weather-now/-hours/-days/-charts/-around are text and work on every display. The page example-weather-wall is the
 # weather wall for a 1920x1080 graphics display (192x54 cells): the pixel weather widgets (compass, windsock, anemometer,
 # thermometer, UV, barometer, humidity, rain gauge) read the weather data contract from the source named in `source`
 # (wf here, any weather source works), the forecast strip reads wx (Open-Meteo). On text displays, the mirror and /view
@@ -37,16 +37,23 @@ pages:
       - {widget: hz.space, at: [14, 5, 10, 4], title: Space weather}
       - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
 
-  # "Around" (#144): the sun, the pressure, and what is happening nearby. Every box reads the sources wf, hz and wx; a box
-  # whose source is missing says so, delete it or change its source. The Sun box needs latitude/longitude on wf (or set
-  # them in the box's options); without them it says "no sun times".
+  example-weather-charts:
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: forecast, at: [0, 0, 24, 9], title: "Forecast, next hours", options: {source: wx, mode: chart}}
+      - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
+
+  # "Around" (#144): the sun and moon, the pressure, and what is happening nearby. Every box reads the sources wf, hz and
+  # wx; a box whose source is missing says so, delete it or change its source. Without latitude/longitude on wf the Sun
+  # box has no sun times, only the moon. The built-in template can add indoor/outdoor temperature (Home Assistant) and air
+  # quality boxes here.
   example-weather-around:
     grid: {cols: 24, rows: 12}
     boxes:
-      - {widget: suntimes, at: [0, 0, 12, 3], title: Sun, options: {source: wf}}
-      - {widget: trend, at: [12, 0, 12, 5], title: Pressure, options: {source: wf}}
-      - {widget: hz.quakes, at: [0, 3, 12, 6], title: Earthquakes nearby}
-      - {widget: hz.space, at: [12, 5, 12, 4], title: Space weather}
+      - {widget: sun_arc, at: [0, 0, 12, 4], title: Sun and moon, options: {source: wf, pixels: auto}}
+      - {widget: trend, at: [12, 0, 12, 4], title: Pressure, options: {source: wf}}
+      - {widget: hz.quakes, at: [0, 4, 12, 5], title: Earthquakes nearby}
+      - {widget: hz.space, at: [12, 4, 12, 5], title: Space weather}
       - {widget: wx.problems, at: [0, 9, 24, 3], title: Weather alerts}
 
   # The two pages below are weather scenes (#599, docs/weather.md): on a graphics display with a true-colour framebuffer the
@@ -89,4 +96,4 @@ dashboards:
   example-weather-pro:
     pages: [example-weather-pro]
   example-weather:
-    pages: [example-weather-now, example-weather-hours, example-weather-days, example-weather-around]
+    pages: [example-weather-now, example-weather-hours, example-weather-days, example-weather-charts, example-weather-around]

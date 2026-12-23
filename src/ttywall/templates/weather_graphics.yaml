@@ -1,0 +1,40 @@
+# Built-in template "Weather (graphics)" (#144): the full-screen weather pages (#599) as a dashboard. On graphics displays
+# each page is one picture; on text displays, the mirror and /view the boxes are the page. "@station|weather": the station
+# when one is chosen, else the weather source. The place name is never taken from a source (set graphics.title yourself).
+id: weather-graphics
+title: Weather (graphics)
+description: Full-screen weather pictures for graphics displays (text boxes elsewhere), from your station and/or a weather source.
+prefix: weatherwall
+roles:
+  weather: {label: Weather source (forecast), types: [weather], help: "A source of type weather."}
+  station: {label: Weather station source, types: [weatherflow], help: "Your own station on the local network. Needed for the page for forecasters (pro)."}
+pages:
+  dashboard:
+    grid: {cols: 48, rows: 27}
+    graphics: {scene: weather, style: dashboard, source: "@station|weather", forecast: "@weather"}
+    boxes:
+      - {widget: wind_compass, at: [0, 0, 16, 15], title: Wind, options: {source: "@station|weather"}}
+      - {widget: wind_sock, at: [16, 0, 12, 7], title: Windsock, options: {source: "@station|weather"}}
+      - {widget: anemometer, at: [16, 7, 12, 8], title: Anemometer, options: {source: "@station|weather"}}
+      - {widget: thermometer, at: [28, 0, 11, 15], title: Temperature, options: {source: "@station|weather"}}
+      - {widget: uv_meter, at: [39, 0, 9, 7], title: UV, options: {source: "@station|weather"}}
+      - {widget: "@station.station", at: [39, 7, 9, 8], title: Station}
+      - {widget: sun_arc, at: [39, 7, 9, 8], unless: [station], title: Sun and moon, options: {source: "@weather"}}
+      - {widget: barometer, at: [0, 15, 10, 12], title: Pressure, options: {source: "@station|weather"}}
+      - {widget: humidity, at: [10, 15, 9, 12], title: Humidity, options: {source: "@station|weather"}}
+      - {widget: rain_gauge, at: [19, 15, 9, 12], title: Rain, options: {source: "@station|weather"}}
+      - {widget: forecast, at: [28, 15, 20, 4], title: Next days, options: {source: "@weather", mode: daily}}
+      - {widget: "@station.history", at: [28, 19, 20, 8], title: Last hours}
+      - {widget: forecast, at: [28, 19, 20, 8], unless: [station], title: Next hours, options: {source: "@weather", mode: chart}}
+  pro:
+    needs: [station]
+    grid: {cols: 24, rows: 24}
+    graphics: {scene: weather, style: pro, source: "@station", forecast: "@weather"}
+    boxes:
+      - {widget: "@station.metar_line", at: [0, 0, 24, 2], title: "Observation (not a METAR)"}
+      - {widget: "@station.meteogram", at: [0, 2, 18, 10], title: Meteogram}
+      - {widget: "@station.station_plot", at: [18, 2, 6, 10], title: Station plot}
+      - {widget: "@station.obs_table", at: [0, 12, 14, 12], title: Observations}
+      - {widget: "@station.wind_limits", at: [14, 12, 10, 6], title: Wind limit}
+      - {widget: forecast, at: [14, 18, 10, 6], title: Next days, options: {source: "@weather", mode: daily}}
+dashboard: {every: 30}

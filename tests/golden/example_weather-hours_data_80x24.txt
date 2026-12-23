@@ -4,7 +4,7 @@
 │Partly … Overcast Light r… Rain     Light s… Clear s… Light s… Partly …       │
 │20C      21C      22C      23C      24C      25C      20C      21C            │
 │0% rain  5% rain  10% rain 15% rain 20% rain 25% rain 30% rain 35% rain       │
-│                                                                              │
+│0.0 mm   0.0 mm   0.0 mm   0.0 mm   0.3 mm   0.6 mm   0.9 mm   1.2 mm         │
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌─ Station, last hours ──────────────────── 1 warn ─┐┌─ Wind ───────── 1 warn ─┐
 │last 6 h                                           ││avg 1 min 19.8 km/h      │
@@ -29,7 +29,7 @@ bfffff7777fffff7777fffff7777fffff7777fffff7777fffff7777fffff7777fffff7777777777b
 bffffffff7ffffffff7ffffffff7ffff77777ffffffff7ffffffff7ffffffff7ffffffff7777777b
 baaf777777aaf777777aaf777777aaf777777aaf777777aaf777777aaf777777aaf777777777777b
 b888888877888888877888888887888888887888888887888888887888888887888888887777777b
-b777777777777777777777777777777777777777777777777777777777777777777777777777777b
+b888888777888888777888888777888888777888888777888888777888888777888888777777777b
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 b888888887777777777777777777777777777777777777777777bb8888888888fffffffff777777b
