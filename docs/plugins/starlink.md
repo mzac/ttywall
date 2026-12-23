@@ -1,5 +1,7 @@
 # Starlink plugin (`starlink`)
 
+![Starlink page](../images/starlink.webp)
+
 Shows the local status of a Starlink dish: link state, download and upload throughput, latency, packet loss, how much
 of the sky is obstructed, the dish's own alerts (thermal throttling, motors stuck, software update pending ...) and
 the outages ttywall has seen in the last 24 hours. The dish answers on your own network; no Starlink account and no
@@ -94,8 +96,6 @@ The `status` box takes `pixels` (`auto` or `off`).
 Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a full-screen dish page.
 Text displays stay as they are.
 
-![Starlink page](../images/starlink-page.png)
-
 In the web interface: **Pages > New Starlink page**. In YAML:
 
 ```yaml
@@ -120,7 +120,7 @@ A `starlink.status` box on a mixed page is drawn as a picture too (option `pixel
 leave out the dome and then the lower rows; a dish alert that is a problem then takes the place of the uptime. The
 border has the colour of the worst state.
 
-![Starlink box](../images/starlink-box.png)
+![Starlink box](../images/starlink-box.webp)
 
 ## Request rate
 

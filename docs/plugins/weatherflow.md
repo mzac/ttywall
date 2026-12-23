@@ -1,5 +1,7 @@
 # WeatherFlow Tempest plugin (`weatherflow`)
 
+![Weather page](../images/weather.webp)
+
 Shows a WeatherFlow Tempest weather station (or an older AIR + SKY pair) without any cloud account and without Home
 Assistant in between: the hub broadcasts every observation as JSON over UDP on the local network, and ttywall listens.
 Temperature, humidity, pressure and its 3-hour trend, wind (live every 3 seconds, plus gust and lull), rain today, UV,

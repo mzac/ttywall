@@ -1,5 +1,7 @@
 # Observatory plugin (`observatory`)
 
+![Observatory page](../images/observatory.webp)
+
 Shows the state of a telescope setup as its own software reports it: mount, guiding, camera, focuser, filter wheel,
 rotator, dome or roof, safety monitor, weather sensors and switches. Two adapters: **ASCOM Alpaca** (HTTP) and the
 **PHD2 event server** (guiding). **Watch only**: Alpaca is asked with `GET` and nothing else (in Alpaca every action
@@ -134,8 +136,6 @@ A page with `graphics: {scene: observatory}` is a full-screen picture for graphi
 and `/view` show the `status`, `guiding` and `equipment` boxes instead (when the page has no `boxes` of its own). It is
 **read only**: nothing on it, and no key, acts on any equipment.
 
-![Observatory page](../design/observatory-page.png)
-
 In the web interface: **Displays > Pages > New observatory page**. In YAML:
 
 ```yaml
@@ -167,9 +167,8 @@ stands; this is kept in memory only. The picture therefore shows the sky of roug
 and the clock already do. `stars: false` leaves the stars out; the path of the target still shows its shape.
 
 **Sequence and last frame.** Alpaca and PHD2 know neither, so those cards are not there and the others are larger. The
-page shows them when a source publishes `sequence.*` and `frame.*` facts (a later N.I.N.A. adapter):
-
-![Observatory page with sequence and frame numbers](../design/observatory-page-full.png)
+page shows them when a source publishes `sequence.*` and `frame.*` facts (a later N.I.N.A. adapter); the picture at
+the top of this page has both.
 
 ## A manual check with the simulator
 

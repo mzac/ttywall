@@ -1,5 +1,7 @@
 # Home Assistant plugin (`homeassistant`)
 
+![Weather page](../images/weather.webp)
+
 Shows what Home Assistant already knows on a ttywall screen, and turns problems in it into flashing boxes. One
 WebSocket connection, two roles, read-only.
 

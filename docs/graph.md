@@ -1,6 +1,6 @@
 # Graphs (the `graph` widget)
 
-![Internet page in graphics mode](images/internet-graph.png)
+![Internet page in graphics mode](images/internet-graph.webp)
 
 A source can publish **time series** (plugin API 1.8, [docs/plugins.md](plugins.md)); the core `graph` widget draws them.
 It is built for network traffic: the download above a centre axis, the upload below it with its own scale, the 5-minute

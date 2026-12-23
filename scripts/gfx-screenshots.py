@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""The README pictures of the graphics pages, rendered by the same scenes a display in graphics mode shows.
+"""The pictures of the graphics pages in the README, docs/gallery.md and the docs pages, rendered by the same
+scenes a display in graphics mode shows.
 
 Synthetic data only: the radar shows made-up traffic (tests/render/gfx/synth.py) around a public airport on the
 bundled vector map; the camera page shows four CC0 photos from Wikimedia Commons (docs/images/src, credits in
-docs/images/CREDITS.md), never a real camera; the studio clock shows a fixed moment; the internet graph is seeded random traffic.
+docs/images/CREDITS.md), never a real camera; the studio clock shows a fixed moment; the internet graph is seeded random traffic; the other pages and boxes
+show the synthetic data of their tests (tests/render/gfx); the screensavers are drawn by the display client's own
+code into a file that stands in for the framebuffer. Full pages are 1920x1080 WebP.
 
 The small pictures of "Add a source" (``src/ttywall/web/static/preview-<scene>.webp``) are made here too, from the
 same synthetic data: run it again when a graphics page changes.
@@ -13,6 +16,9 @@ same synthetic data: run it again when a graphics page changes.
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
+import importlib.util
+import io
 import math
 import random
 import sys
@@ -39,8 +45,19 @@ PHOTOS = [("camera-driveway.jpg", "Driveway"), ("camera-front-yard.jpg", "Front 
           ("camera-street.jpg", "Street"), ("camera-cul-de-sac.jpg", "Cul-de-sac")]
 
 
+def save(im: Image.Image, path: Path, quality: int = 88) -> None:
+    """A small WebP: lossless when that is small (flat page art often is), else lossy."""
+    im = im.convert("RGB")
+    buf = io.BytesIO()
+    im.save(buf, "WEBP", lossless=True, quality=100, method=6)
+    if buf.tell() > 120_000:
+        buf = io.BytesIO()
+        im.save(buf, "WEBP", quality=quality, method=6)
+    path.write_bytes(buf.getvalue())
+
+
 def radar(out: Path) -> None:
-    """radar.png: the default look (atc, square scope); radar-tracker.png and radar-phosphor.png: the other looks."""
+    """radar.webp: the default look (atc, square scope); radar-tracker.webp and radar-phosphor.webp: the other looks."""
     f = synth.facts(n=34, seed=11, range_nm=90, emergency=None)
     stride = len(f["tracks"]) // f["count"]
     trails = []
@@ -50,7 +67,7 @@ def radar(out: Path) -> None:
         for k in range(11, 0, -1):      # oldest first, as the source's trails are
             trails += [i, round(e - math.sin(rad) * step * k, 2), round(n - math.cos(rad) * step * k, 2)]
     f["trails"] = trails
-    for look, name in (("atc", "radar.png"), ("tracker", "radar-tracker.png"), ("phosphor", "radar-phosphor.png")):
+    for look, name in (("atc", "radar.webp"), ("tracker", "radar-tracker.webp"), ("phosphor", "radar-phosphor.webp")):
         sc = RadarScene(1920, 1080, range_km=170, map="vector", look=look)
         sc.set_home(AIRPORT)
         sc.update(f, T)
@@ -60,7 +77,7 @@ def radar(out: Path) -> None:
         if im.mode in ("L", "P"):             # the display applies the palette; here it is applied to the file
             im = im.convert("L").convert("P")
             im.putpalette(sc.palette())
-        im.convert("RGB").save(out / name, optimize=True)
+        save(im, out / name)
 
 
 def cameras(out: Path) -> None:
@@ -84,7 +101,7 @@ def cameras(out: Path) -> None:
     cs = CameraScene(1920, 1080, cameras=cams, layout="2x2", title="CAMERAS", tz="UTC", fit="fill")
     cs.set_alert(0, 0, False)
     cs.feed(states)
-    cs.render(T).convert("RGB").save(out / "cameras.jpg", quality=85, optimize=True)
+    save(cs.render(T), out / "cameras.webp", quality=60)   # photos with sensor noise
 
 
 def studio(out: Path) -> None:
@@ -97,11 +114,11 @@ def studio(out: Path) -> None:
                                 {"label": "ON AIR", "source": "ha", "fact": "on_air", "on": "on", "colour": "red"}]})
     sc = gfx.make_scene("clock", 1920, 1080, fmt="xrgb8888", **o)
     sc.set_lamps([True, False])
-    sc.render(T - 12 * 3600 + 37.4).convert("RGB").save(out / "studio-clock.png", optimize=True)   # 15:23 in Amsterdam
+    save(sc.render(T - 12 * 3600 + 37.4), out / "studio-clock.webp")   # 15:23 in Amsterdam
 
 
 def graph(out: Path) -> None:
-    """internet-graph.png: the ``graph`` widget as a pixel box over a whole 1080p screen, from synthetic WAN history
+    """internet-graph.webp: the ``graph`` widget as a pixel box over a whole 1080p screen, from synthetic WAN history
     (seeded random traffic: an evening swell, a few downloads and uploads, a latency bump, a little packet loss)."""
     from ttywall.core.state import SourceState, SourceStatus, SourceView
     from ttywall.plugins.base import PixelEnv
@@ -123,11 +140,11 @@ def graph(out: Path) -> None:
     ser = parse_wan_history({"wan_activity": {"total_activity": {"history": hist}}})
     view = SourceView("wan", (), {"wan/ip": "203.0.113.7"}, SourceStatus(state=SourceState.FRESH, last_ok=T), T, "UTC", {x.name: x for x in ser})
     img = GraphWidget({}).render_pixels(view, PixelEnv(timezone="UTC"), 1920, 1080, T)
-    img.save(out / "internet-graph.png", optimize=True)
+    save(img, out / "internet-graph.webp")
 
 
 def night_look(out: Path) -> None:
-    """night-red.png: the energy page as a display with ``night: red`` gets it (half size, synthetic data)."""
+    """night-red.webp: the energy page as a display with ``night: red`` gets it (half size, synthetic data)."""
     sys.path.insert(0, str(ROOT))
     from tests.render.gfx import energy_data
     from ttywall.render import gfx, night
@@ -136,10 +153,10 @@ def night_look(out: Path) -> None:
     sc.night = True
     sc.set_data(energy_data.view())
     im = night.image(sc.render(energy_data.NOW), night.Look("red"))
-    im.resize((960, 540), Image.LANCZOS).save(out / "night-red.png", optimize=True)
+    save(im, out / "night-red.webp")
 
 
-def _page_image(scene: str):
+def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
@@ -147,7 +164,7 @@ def _page_image(scene: str):
                                   tonight_data, transit_data, weather_data)
 
     if scene == "weather":
-        sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style="dashboard", title="Northfield", tz="UTC")
+        sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style=style, title="Northfield", tz="UTC")
         sc.set_data(weather_data.full(), None)
         return sc.render(weather_data.T)
     data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
@@ -164,6 +181,77 @@ def _page_image(scene: str):
     return sc.render(data.NOW)
 
 
+def pages(out: Path) -> None:
+    """<scene>.webp for the source pages (radar, cameras and the studio clock are made above), weather-pro.webp too."""
+    for scene in SCENE_INFO:
+        if scene not in ("radar", "cameras", "clock"):
+            save(_page_image(scene), out / f"{scene}.webp")
+    save(_page_image("weather", "pro"), out / "weather-pro.webp")
+
+
+def boxes(out: Path) -> None:
+    """<name>-box.webp: the pixel box of a source's widget, as a graphics display draws it on a text page."""
+    sys.path.insert(0, str(ROOT))
+    from tests.render.gfx import (energy_data, hfprop_data, satellites_data, starlink_data, tonight_data,
+                                  transit_data)
+    from ttywall.plugins.base import PixelEnv
+    from ttywall.plugins.energy import EnergyPlugin
+    from ttywall.plugins.hfprop import HfPropPlugin
+    from ttywall.plugins.satellites import SatellitesPlugin
+    from ttywall.plugins.sky import SkyPlugin
+    from ttywall.plugins.starlink import StarlinkPlugin
+    from ttywall.plugins.transit import TransitPlugin
+
+    for name, plugin, widget, data, size in (
+            ("transit", TransitPlugin, "board", transit_data, (960, 420)),
+            ("energy", EnergyPlugin, "flow", energy_data, (960, 540)),
+            ("starlink", StarlinkPlugin, "status", starlink_data, (960, 420)),
+            ("satellites", SatellitesPlugin, "sky", satellites_data, (640, 640)),
+            ("hfprop", HfPropPlugin, "bands", hfprop_data, (960, 420)),
+            ("tonight", SkyPlugin, "tonight", tonight_data, (960, 420))):
+        w, env = plugin.widgets[widget]({}), PixelEnv(timezone="UTC")
+        view = data.view()
+        if w.pixel_state(view, env, data.NOW) is None:
+            raise SystemExit(f"{name}: the box has no picture for this data")
+        save(w.render_pixels(view, env, *size, data.NOW), out / f"{name}-box.webp")
+
+
+SAVERS = ("starfield", "wireframe", "rain", "bounce", "clock", "snow")   # six of those the display draws itself
+PALETTE = ("000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a", "d3d7cf",
+           "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec")
+
+
+def savers(out: Path) -> None:
+    """screensavers-pixels.webp: six pixel screensavers, two across, drawn by the client's
+    ``LocalSaver`` into a plain file that stands in for /dev/fb0."""
+    loader = importlib.machinery.SourceFileLoader("ttywall_tty", str(ROOT / "client" / "ttywall-tty"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    tt = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = tt
+    loader.exec_module(tt)
+    sys.path.insert(0, str(ROOT))
+    from tests.client.gfxfake import make_fb
+
+    w, h, gap, shots = 960, 540, 6, []
+    with tempfile.TemporaryDirectory() as tmp:
+        for style in SAVERS:
+            fb, path = make_fb(tt, Path(tmp), w, h, "xrgb8888")
+            msg = {"style": style, "seed": 7, "speed": "normal", "fps": 30, "t": T, "tz": 0, "clock": "24h",
+                   "since": T - 3600, "crit": 0, "other": 0, "colours": list(PALETTE)}
+            now = [100.0]
+            saver = tt.LocalSaver(tt.SaverCanvas(fb, 0), tt.parse_saver(msg), clock=lambda: now[0])
+            for _ in range(160):
+                now[0] += 0.05
+                saver.frame()
+            data = path.read_bytes()
+            shots.append(Image.frombuffer("RGB", (w, h), data[:fb.stride * h], "raw", "BGRX", fb.stride, 1).copy())
+    cols, rows = 2, len(shots) // 2
+    sheet = Image.new("RGB", (cols * w + gap, rows * h + (rows - 1) * gap), (90, 90, 90))
+    for i, im in enumerate(shots):
+        sheet.paste(im, ((i % cols) * (w + gap), (i // cols) * (h + gap)))
+    save(sheet.resize((sheet.width // 2, sheet.height // 2), Image.LANCZOS), out / "screensavers-pixels.webp")
+
+
 def previews(out: Path) -> None:
     """preview-<scene>.webp: the small pictures of "Add a source" (core/pagescenes.py SCENE_INFO), bundled with the
     web interface. 480x270, at most about 30 kB."""
@@ -172,8 +260,8 @@ def previews(out: Path) -> None:
         radar(Path(tmp))
         cameras(Path(tmp))
         studio(Path(tmp))
-        made = {"radar": Image.open(Path(tmp) / "radar.png"), "cameras": Image.open(Path(tmp) / "cameras.jpg"),
-                "clock": Image.open(Path(tmp) / "studio-clock.png")}
+        made = {"radar": Image.open(Path(tmp) / "radar.webp"), "cameras": Image.open(Path(tmp) / "cameras.webp"),
+                "clock": Image.open(Path(tmp) / "studio-clock.webp")}
         for scene in SCENE_INFO:
             im = made[scene] if scene in made else _page_image(scene)
             small = im.convert("RGB").resize((480, 270), Image.LANCZOS)
@@ -200,7 +288,10 @@ def main() -> None:
     studio(out)
     graph(out)
     night_look(out)
-    print(f"wrote {out}/radar.png (+ radar-tracker.png, radar-phosphor.png), {out}/cameras.jpg and {out}/studio-clock.png and {out}/internet-graph.png and {out}/night-red.png")
+    pages(out)
+    boxes(out)
+    savers(out)
+    print(f"wrote the pictures to {out}")
 
 
 if __name__ == "__main__":

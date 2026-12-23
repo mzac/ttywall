@@ -1,5 +1,7 @@
 # HF propagation plugin (`hfprop`)
 
+![HF propagation page](../images/hfprop.webp)
+
 The classic shack panel: solar flux, sunspots, A and K index, X-ray class, solar wind, Bz and the calculated day and
 night conditions of the HF band groups (80m-40m, 30m-20m, 17m-15m, 12m-10m), from the public
 [HAMQSL solar feed](https://www.hamqsl.com/solar.html) (N0NBH). Credit goes to HAMQSL.com; the widgets carry it as a footer.
@@ -61,8 +63,6 @@ and night, the K index with the G scale, the X-ray class with the R scale, solar
 and Bz, geomagnetic field, noise, MUF and foF2, the VHF phenomena, and a world map with day, twilight (the grey line)
 and night. In the web interface: Pages > New HF propagation page.
 
-![HF propagation page](../design/hfprop-page.png)
-
 (The picture is the design mockup with synthetic data.)
 
 ```yaml
@@ -98,6 +98,10 @@ marked "Old feed". Text displays, the text mirror and `/view` show the `bands`, 
 Facts (for value widgets and rules): `sfi`, `ssn`, `a`, `k`, `k_night`, `xray` (class text), `xray_flux` (W/m2),
 `solarwind` (km/s), `bz` (nT), `muf`, `fof2` (MHz, only when reported), `protons`, `electrons`, `geomag` (text),
 `noise` (text), `updated` (text), `warn_kp`, `crit_kp`, `warn_xray`, `crit_xray` (only when set), and `band_<group>_<day|night>` such as `band_80m_40m_day` (0 poor, 1 fair, 2 good).
+
+The `bands` box as a picture:
+
+![Band conditions box](../images/hfprop-box.webp)
 
 ## Not built yet
 

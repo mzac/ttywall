@@ -1,5 +1,7 @@
 # Camera plugin (`camera`)
 
+![Camera page](../images/cameras.webp)
+
 Pictures from any camera that gives a **snapshot URL** (JPEG or PNG over HTTP or HTTPS) or an **RTSP stream** (read
 by `ffmpeg`). The pictures are shown on **camera pages** of displays in graphics mode (`graphics: {scene: cameras}`,
 see below). Read-only: only `GET` requests and RTSP reads, never PTZ, never a setting.

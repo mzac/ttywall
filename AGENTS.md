@@ -80,7 +80,9 @@ by a check where one is possible.
    `poll` (or `run` for a stream) and the widget.
 3. Write the fake server and tests first or beside it (in this repository: `tests/plugins/fakes/<name>.py`, `tests/plugins/test_<name>.py`, helpers in `tests/plugins/harness.py`; `docs/plugins.md` section 13): healthy, every problem condition (appears and clears),
    wrong credentials, unreachable, malformed answer, read-only, secret leak, golden frames.
-4. Write `docs/plugins/<name>.md`: what it shows, the least-privilege account to create at the source, the options
+4. A plugin with a full-screen page (`page_scenes`) also adds the page's picture (made by `scripts/gfx-screenshots.py`,
+   synthetic data only) at the top of its docs page and in `docs/gallery.md` (`tests/test_docs_pictures.py`).
+   Write `docs/plugins/<name>.md`: what it shows, the least-privilege account to create at the source, the options
    table (`scripts/plugin-check --write-docs` fills it), what counts as a problem, the request rate.
 5. Register it (built-in table in `plugins/base.py` and `[project.entry-points."ttywall.plugins"]` in
    `pyproject.toml`, or ship it as a package with that entry point).

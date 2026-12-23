@@ -1,5 +1,7 @@
 # UniFi Protect plugin (`protect`)
 
+![Camera page](../images/cameras.webp)
+
 Cameras, sensors, lights and the console of a UniFi Protect console through its **Integration API**: the list of
 cameras (with an offline problem each), sensor and light health, NVR facts, and snapshots (or, optionally, the RTSPS live stream through ffmpeg) for camera pages
 ([camera.md](camera.md#a-camera-page)). Read-only: the plugin has one request function that can only issue `GET`, and

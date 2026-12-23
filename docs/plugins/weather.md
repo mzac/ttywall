@@ -1,5 +1,7 @@
 # Weather plugin (`weather`)
 
+![Weather page](../images/weather.webp)
+
 Shows the weather at one place: current conditions, the next hours and the next days, from
 [Open-Meteo](https://open-meteo.com/) (public, **no account and no key**). It can also show the
 official weather alerts of the US National Weather Service, Environment Canada or MeteoAlarm (Europe), see

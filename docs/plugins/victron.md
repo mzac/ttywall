@@ -1,5 +1,7 @@
 # Victron GX plugin (`victron`)
 
+![Energy page](../images/energy.webp)
+
 Solar, battery, house and grid power of a Victron system, read from its GX device (Cerbo GX, Venus OS) over Modbus
 TCP. The facts are those of the [energy](energy.md) source (`pv_w`, `load_w`, `grid_w` with positive = import,
 `battery_w` with positive = charging, `battery_pct`, sparkline series), so the widgets `flow`, `today` and `power`

@@ -1,5 +1,7 @@
 # Sky forecast (`skycast`)
 
+![Tonight page](../images/tonight.webp)
+
 The sky an astronomer plans by, hour by hour for the coming nights: cloud in three layers, wind, humidity, the dew
 margin (temperature minus dew point), the jet stream and aerosols, and, if you turn a provider on, seeing and
 transparency. The general [`weather`](weather.md) source stays as it is; [`sky`](sky.md) says when it is dark and

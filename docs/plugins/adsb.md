@@ -1,5 +1,7 @@
 # ADS-B plugin (`adsb`)
 
+![ADS-B radar page](../images/radar.webp)
+
 Shows the aircraft your own ADS-B receiver hears: a table of nearby traffic, a few statistics, and (see
 [the radar widget](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds, reads
 the live [SBS-1 stream](#sbs-1-stream-port-30003) (`input: sbs`), or talks to a
@@ -348,9 +350,10 @@ look (the map layers differ in brightness, not in hue).
 Altitude bands (feet, the same in metric units): under 1 000 orange, 5 000 amber, 10 000 yellow, FL180 green, FL260
 green-teal, FL340 cyan, FL400 blue, above purple; aircraft on the ground or without an altitude are grey.
 
-![atc look](../images/radar.png)
-![tracker look](../images/radar-tracker.png)
-![phosphor look](../images/radar-phosphor.png)
+The `atc` look is the picture at the top of this page; the `tracker` and `phosphor` looks:
+
+![tracker look](../images/radar-tracker.webp)
+![phosphor look](../images/radar-phosphor.webp)
 
 More options of `graphics` for the radar:
 
