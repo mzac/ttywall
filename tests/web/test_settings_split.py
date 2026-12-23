@@ -8,7 +8,7 @@ import re
 from tests.web.test_m10 import put  # noqa: F401
 
 FULL = {"instance": "node1", "timezone": "Europe/Berlin", "time_format": "12h", "header_clock": "right",
-        "header_date": False, "header_spinner": True, "allow_plaintext_displays": True, "self_source": False,
+        "header_date": False, "header_spinner": True, "allow_plaintext_displays": True, "self_source": False, "mcp": True,
         "session_idle_days": 3, "session_absolute_days": 20,
         "proxy_signin": {"enabled": True, "user_header": "X-Auth-User"},
         "oidc": {"enabled": True, "issuer": "https://id.example.com", "client_id": "ttywall"}}
@@ -20,6 +20,7 @@ FORMS = {
     "connection": {"allow_plaintext_displays": None},
     "sign-in": {"session_idle_days": None, "session_absolute_days": 40, "proxy_signin": None, "oidc": None},
     "self": {"self_source": None},
+    "mcp": {"mcp": None},
 }
 
 
@@ -93,9 +94,9 @@ async def test_read_only_file_managed_and_roles(env):
     assert status == 409 and doc["error"]["code"] == "managed_by_file"
     assert stored(env) == {"instance": "from-file"} and names(env) == []
     page = await (await env.client.get("/settings")).text()
-    for form in ("general-form", "display-defaults-form", "connection-form", "signin-form", "metrics-form"):
+    for form in ("general-form", "display-defaults-form", "connection-form", "signin-form", "mcp-form", "metrics-form"):
         assert re.search(rf'<form id="{form}" data-locked="yes"', page), form
-    assert page.count("managed by the configuration file (its <code>general:</code>") == 5
+    assert page.count("managed by the configuration file (its <code>general:</code>") == 6
     sources = await (await env.client.get("/sources")).text()
     assert 'data-act="builtin-off"' not in sources and "managed by the configuration file" in sources
 

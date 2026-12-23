@@ -1756,7 +1756,7 @@ Until the first password change there is no menu besides theme and sign out.
 | Settings > Sign-in | Session lifetimes, reverse-proxy header sign-in, OpenID Connect. | admin |
 | Settings > MQTT | Broker (automatic in app mode, or host, port, TLS, user, password), discovery prefix, connection state. | admin |
 | Settings > Users and login | Local users and roles; password change; active sessions; login methods (local, OIDC, proxy header) and their settings. | admin (own password: anyone) |
-| Settings > API tokens | Create (shown once), scope, expiry, last used, revoke; the token for `/metrics`. | admin |
+| Settings > API tokens | Create (shown once), scope, expiry, last used, revoke; the MCP endpoint; the token for `/metrics`. | admin |
 | Settings > Viewer keys | SSH public keys for the optional pty viewer; enable/disable the viewer. | admin |
 | Settings > Backup | Backup now, download, schedule and retention, restore from upload; YAML export and import (with a dry-run diff). | admin |
 | Settings > History | Configuration revisions (who, when, what) with revert; audit log. | admin |

@@ -68,13 +68,13 @@ def test_enable_mcp(tmp_path):
                     page.fill("input[type=password]", PW)
                     page.keyboard.press("Enter")
                     page.wait_for_url(lambda u: not u.endswith("/login"))
-                    page.goto(base + "settings#general")
+                    page.goto(base + "settings#tokens")
                     box = page.locator("#g-mcp")
                     box.wait_for()
                     if name == "desktop":
                         assert status(base) == 404 and not box.is_checked()
                         box.check()
-                        page.click("#general-form button[type=submit]")
+                        page.click("#mcp-form button[type=submit]")
                         end = time.monotonic() + 8
                         while status(base) == 404 and time.monotonic() < end:
                             time.sleep(0.2)
