@@ -194,6 +194,15 @@ class StoreController:
             self.audit(self._by(by), "client_update", f"{display}: {result}")
         return result
 
+    def console_rotate(self, display: str, turns: int, *, by: str | None = None, audit: bool = True) -> str:
+        """Turn a display's console (0-3 quarter turns clockwise). Returns what happened
+        (``ViewerRegistry.command_console_rotate``). The web API audits itself (``audit=False``)."""
+        fn = getattr(self.viewers, "command_console_rotate", None)
+        result = fn(display, turns) if fn is not None else "not_connected"
+        if audit and self.audit is not None:
+            self.audit(self._by(by), "console_rotate", f"{display}: {turns * 90} {result}")
+        return result
+
     def identify(self, display: str) -> None:
         if self.viewers:
             self.viewers.command_identify(display)

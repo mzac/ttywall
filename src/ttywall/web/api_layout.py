@@ -684,7 +684,7 @@ def _screen_arg(ctx, body: dict[str, Any]):
             cols, rows, font = hello.get("cols"), hello.get("rows"), hello.get("font") or ""
         cell = tuple(gfx["cell"]) if gfx.get("cell") else None
         grid = (cols, rows) if cols and rows else None
-        # what its client can show: a rotated console has no pixel boxes, an old client no true-colour scenes
+        # what its client can show: an older client has no pixel boxes on a rotated console, or no true-colour scenes
         caps = {"layer": bool(gfx.get("layer")), "truecolour": bool(gfx.get("tc")) or len(gfx.get("enc", ())) > 1}
     (mw, mh), (xw, xh) = G.MIN_SIZE, G.MAX_SIZE
     if isinstance(w, bool) or isinstance(h, bool) or not isinstance(w, int) or not isinstance(h, int) \

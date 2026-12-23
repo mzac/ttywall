@@ -1505,6 +1505,13 @@ store (`core/backups.py`, `Store._effective`) turns such an item into a warn/cri
 - **API**: `POST /api/v1/displays/{id}/client-update` (admin): 200 `{ok, result: requested|not_allowed}`, 409
   `not_connected | no_client | up_to_date`. `GET /api/v1/displays`: `client_update` `{state, reason, version, sha256,
   method, time, text}` or null, and `update_allowed` (the client's hello lists `update`).
+- **Console rotation** (#543, wire 2.5 `C {"rotate"}`): `ViewerRegistry.command_console_rotate(display, turns)` ->
+  `requested | not_supported | not_connected`; `console_rotation_of(display)` -> 0-3 or None (cannot be turned from
+  here). `controller.console_rotate(display, turns, by, audit)`; API command `console_rotate` (409 `not_supported` /
+  `not_connected`), display document `console_rotate` + `console_rotate_supported`; MQTT select `console_rotate`
+  (`0`/`90`/`180`/`270`, state `not supported by this device` otherwise). Client: capability `rotate`, state file
+  `<state dir>/rotate`, marker `$RUNTIME_DIRECTORY/rotate-ready` written by the root step `--apply-rotate`.
+  Pixel boxes on a turned console: `GfxPump(layer=...)` takes upright boxes and turns them (`rotate_box`).
 - **MQTT**: per display button `update_client` and sensor `client_update` (`value_json.client_update`, `none` when
   nothing to say).
 - **Web**: badge link `#display=<id>&section=update`, section "Client update" of the display settings dialog, More menu.

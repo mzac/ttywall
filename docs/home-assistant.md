@@ -40,7 +40,8 @@ source reports "no packets received". See `docs/plugins/weatherflow.md`.
 A display usually has no keyboard. Every display gets these MQTT entities (Home Assistant discovery), so any button
 Home Assistant knows can drive it: `button` **Next page**, **Previous page**, **Next dashboard**, **Previous dashboard**
 (the two dashboard buttons exist when at least one dashboard is defined; they wrap around, and start from the first or
-last dashboard when the display has none yet), `select` Page and Dashboard, `button` Identify, and the global
+last dashboard when the display has none yet), `select` Page, Dashboard and Screen rotation (devices that support it,
+[display-device.md](display-device.md#mounting-the-screen-rotated)), `button` Identify, and the global
 **Acknowledge all**. Presses go through the same controller as the web interface, with origin `mqtt`.
 
 Example for one Zigbee button (the full file is `examples/ha-automations.yaml`): single press = next page, double

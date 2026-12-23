@@ -1210,6 +1210,7 @@ Per display device ("ttywall desk-1"):
 | Dashboard | `select` | Options = all dashboards. |
 | Page | `select` | Options = the pages of the display's current dashboard. |
 | Next page | `button` | For a single Zigbee button. |
+| Screen rotation | `select` | 0/90/180/270: turns the console of a device that supports it (the client restarts). |
 | Rotate pages | `switch` | Auto-rotation on/off. |
 | Schedules | `switch` | Off = ttywall's own schedules do nothing for this display (Home Assistant drives it alone). |
 | Identify | `button` | Shows the display's name full-screen for 5 s. |

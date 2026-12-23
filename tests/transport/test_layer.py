@@ -315,3 +315,17 @@ async def test_the_mirror_is_not_rendered_while_nobody_looks(rig, clock):
     clock.advance(20)                          # the interest ran out
     r.reg.render_pass()
     assert r.v.mirror_at == at
+
+
+async def test_pixel_boxes_on_a_turned_console(rig):
+    """#543: the text grid lies on the turned console; the boxes go out where they are in the framebuffer."""
+    r = rig()
+    r.go("box")
+    await r.pumps[0].tick()
+    upright = r.g()["boxes"][0]
+    t = rig()
+    t.sess.gfx.update(w=FBH, h=FBW, rotate=1)       # the same console, on a framebuffer lying on its side
+    t.go("box")
+    await t.pumps[0].tick()
+    x, y, w, h = upright
+    assert t.g()["boxes"] == [[FBH - y - h, x, h, w]] and (t.g()["w"], t.g()["h"]) == (FBH, FBW)

@@ -409,7 +409,8 @@ For a screen mounted in portrait, upside down or turned the other way, turn the 
 
 - The unit runs `ttywall-tty --apply-rotate` as root before the client starts (`ExecStartPre=-+...`; the service
   user cannot write sysfs) and it writes the value to `/sys/class/graphics/fbcon/rotate_all`. Nothing is written
-  while `rotate` is unset, and a console without fbcon rotation just stays as it is.
+  while `rotate` is unset and the server has not asked for a rotation, and a console without fbcon rotation just stays
+  as it is.
 - With `--rotate` the installer also adds `fbcon=rotate:N` to the kernel command line (Raspberry Pi `cmdline.txt`,
   the GRUB drop-in), so the first boot messages are turned too. `--rotate 0` removes it again. Uninstall restores
   the original command line. `--no-boot-config` leaves the command line alone (the unit still sets the rotation).
@@ -420,10 +421,24 @@ For a screen mounted in portrait, upside down or turned the other way, turn the 
   page shows it beside the console size ("135x120 · portrait (turned 90°)").
 - Graphics pages: the framebuffer itself is not turned by fbcon. The server draws the upright picture at the turned
   size (1080x1920 for a 1080p panel in portrait) and rotates it before encoding, so the differ and the encoders
-  work on the picture the framebuffer holds. Pictures inside text pages (pixel boxes) are not offered on a rotated
-  console; the page shows its text.
+  work on the picture the framebuffer holds. Pictures inside text pages (pixel boxes) work the same way: the server
+  draws them upright and turns their places into framebuffer coordinates. The browser view (`/view`) and the text
+  mirror show a turned display upright.
 - Alternative where it works: rotate at the display driver (Raspberry Pi KMS `video=HDMI-A-1:1080x1920M@60,rotate=90`
   or `panel_orientation`, a compositor setting). That turns text and graphics alike and needs no `rotate` here.
+
+**From the web interface or Home Assistant.** Displays > Control > Screen rotation (also the MQTT select "Screen
+rotation", `POST /api/v1/displays/{id}/command` with `console_rotate`, and the MCP tool `display_command`) turns a
+connected display without signing in to it. The server can only name one of the four values. The client stores it in
+`/var/lib/ttywall/rotate` and ends; systemd starts the unit again and the root step before the client turns the
+console (`rotate` in that file wins over `client.conf`; the root step reads nothing but the digit 0-3 and follows no
+link). The screen is back after a few seconds, and two turns are at least about 15 seconds apart. `--rotate N` on the
+installer removes the stored value again. The kernel command line (boot messages) is not changed by this.
+
+It needs the client run by its systemd unit, with the unit's `ExecStartPre ... --apply-rotate` step (in every unit
+since rotation exists) and this client version or newer (Update client, or `--upgrade`), on a console fbcon can rotate.
+Otherwise the display says **not supported by this device**. With the read-only root (overlay) the stored value is lost
+at the next reboot. Not run on real hardware.
 
 ## Graphics mode (optional)
 
@@ -464,7 +479,8 @@ interface (Pages > New camera page) and a camera can be shown on any page by com
 a page's `boxes`). The kernel console still draws the text and the client writes the pixels of the boxes into the
 framebuffer over it; the VT never leaves text mode. The client offers this (`layer`, with the console font's cell size)
 only when it has a true-colour framebuffer, the text grid fits inside it (`cols x cell width <= width`, same for the
-height: the margin is to the right and below), and the console is not rotated (`/sys/class/graphics/fbcon/rotate`).
+height: the margin is to the right and below; on a console turned by 90 or 270 degrees, with width and height
+swapped).
 It keeps a copy of the box pixels (4 to 8 MB) and puts them back after every text frame. Other displays, text-mode
 displays, the web mirror and `/view` show a text line in the box (`[camera Driveway] 12:03:04 640x360`). Nothing is sent
 while a box's picture does not change. Details: docs/wire.md 5.5. **What to check on the device** (not yet run on

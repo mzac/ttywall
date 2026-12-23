@@ -59,6 +59,20 @@ def rotate_picture(img: Any, quarter_turns: int) -> Any:
     return img if op is None else img.transpose(op)
 
 
+def rotate_box(box: "tuple[int, int, int, int]", quarter_turns: int, w: int, h: int) -> "tuple[int, int, int, int]":
+    """A box ``(x, y, w, h)`` of the upright picture as it lies in the framebuffer of size ``w`` x ``h`` of a
+    console turned by ``quarter_turns`` (the same mapping as ``rotate_picture``)."""
+    x, y, bw, bh = box
+    q = quarter_turns % 4
+    if q == 1:
+        return w - y - bh, x, bh, bw
+    if q == 2:
+        return w - x - bw, h - y - bh, bw, bh
+    if q == 3:
+        return y, h - x - bw, bh, bw
+    return x, y, bw, bh
+
+
 def parse_ack(payload: bytes) -> tuple[int, int]:
     if len(payload) != ACK.size:
         raise wire.WireError("bad A frame")
@@ -89,7 +103,9 @@ class GfxPump:
         self.capped = 0                      # ticks skipped because the bandwidth cap was spent
         self.base_fps = max(MIN_FPS, min(MAX_FPS, float(fps), float(caps["fps"])))
         self.fps = self.base_fps
-        self.layer = [tuple(b) for b in layer] if layer else None   # pixel boxes over the text console (#149)
+        # pixel boxes over the text console (#149): the caller's boxes are of the upright picture; G, the encoder and the
+        # client work with where they lie in the framebuffer (a turned console, #543)
+        self.layer = [rotate_box(tuple(b), self.rotate, *self.size) for b in layer] if layer else None
         self.cell = tuple(cell) if cell else None
         if self.layer is not None and (scale != 1 or self.cell is None or not caps.get("layer")):
             raise ValueError("the display cannot show a pixel layer")

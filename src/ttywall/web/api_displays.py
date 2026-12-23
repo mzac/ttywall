@@ -27,7 +27,7 @@ from ttywall.core.screensaver import ScreensaverConfig, styles as ss_styles
 from ttywall.web.api_write import guard_readonly
 from ttywall.web.context import CTX
 
-COMMANDS = ("screen", "identify", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "night", "brightness", "schedules",
+COMMANDS = ("screen", "identify", "console_rotate", "reconnect", "page", "next_page", "prev_page", "rotate", "dashboard", "theme", "night", "brightness", "schedules",
             "font_test", "mode", "camera", "camera_clear", "reset_radar_view", "bell_quiet_clear", "screensaver")
 
 
@@ -92,6 +92,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
                                       "bell_quiet_override": _quiet_override(ctx.store.display_state(row.id))},
                         "console_lock": _console_lock_doc(dict(row.hello), dict(row.status), False),
                         "console_rotate": _console_rotate(dict(row.hello)),
+                        "console_rotate_supported": False,
                         "fonts": {"current": "", "options": [], "pixels": None, "can_change": False},
                         "too_small_pages": [], "radar_views": [], **row.public(),
                         "client_update": None, "update_allowed": "update" in (row.hello.get("caps") or []),
@@ -183,7 +184,8 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
                           "rotating": bool(getattr(v, "rotating", False))
                           if v is not None else None},
             "fonts": fonts, "too_small_pages": small, "console_lock": _console_lock_doc(hello, status, v is not None),
-            "console_rotate": _console_rotate(hello)}
+            "console_rotate": _console_rotate(hello),
+            "console_rotate_supported": bool(v is not None and "rotate" in getattr(v, "caps", ()))}
 
 
 def _console_rotate(hello: dict) -> int:
@@ -485,6 +487,14 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         c.set_screen(row.id, body["on"])
     elif cmd == "identify":
         c.identify(row.id)
+    elif cmd == "console_rotate":
+        n = body.get("console_rotate")
+        if type(n) is not int or n not in (0, 1, 2, 3):
+            raise ApiError(400, "bad_request", 'send {"command": "console_rotate", "console_rotate": 0-3 (quarter turns clockwise)}')
+        result = c.console_rotate(row.id, n, audit=False)
+        if result != "requested":
+            raise ApiError(409, result, "not supported by this device" if result == "not_supported"
+                           else "the display is not connected")
     elif cmd == "reconnect":
         ctx.hub.send_control(row.id, {"reconnect": True})
     elif cmd == "page":

@@ -498,7 +498,8 @@ Full suite green after each step (`-m pytest -q -p no:warnings`).
   5 minute full repaint must be looked at on the Pi (checklist in `display-device.md`). Kernel messages printed
   on the console can cover a box until the next `D`.
 - fbdev emulation with a shadow buffer (some DRM drivers) is fine for mmap writes (the radar already uses it),
-  but a rotated console or a font the kernel reports wrongly disables the layer (`layer` not offered).
+  but a font the kernel reports wrongly disables the layer (`layer` not offered). A rotated console works since #543
+  (the server turns the boxes into framebuffer coordinates).
 - Sensor noise and H.264 keyframe "breathing" can defeat the tolerance: `tolerance` and `resolution` are the
   knobs; the bandwidth cap is the backstop (pictures arrive later, never queue).
 - A Protect API key probably has write rights (VERIFY 2); the plugin's `GET` allow-list is the guard.

@@ -322,6 +322,17 @@ def test_rotate_grub_and_validation(script, tmp_path):
     assert bad.returncode == 2 and "--rotate" in bad.stderr
 
 
+def test_rotate_option_replaces_a_rotation_asked_for_by_the_server(script, tmp_path):
+    r = make_root(tmp_path)
+    sh(script, r, *COMMON)
+    asked = r / "var/lib/ttywall/rotate"
+    asked.write_text("2")
+    sh(script, r, "--upgrade", "--no-pair", "--no-packages", "--yes")
+    assert asked.read_text() == "2"                               # an upgrade keeps it
+    sh(script, r, *COMMON, "--rotate", "1")
+    assert not asked.exists()
+
+
 def test_no_rotate_leaves_cmdline_and_conf_alone(script, tmp_path):
     r = make_root(tmp_path)
     sh(script, r, *COMMON)

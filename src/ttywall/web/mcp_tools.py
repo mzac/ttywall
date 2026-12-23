@@ -325,7 +325,7 @@ async def _unmute(c: Call) -> Any:
       "Command a display. command: screen (on), page (page), next_page, prev_page, rotate (on), dashboard "
       "(dashboard or null), theme (theme or null), night (night: off, red or null), brightness (brightness: 10-100 or "
       "null), camera (camera, seconds), camera_clear, identify, reconnect, mode, "
-      "schedules (on), screensaver.",
+      "schedules (on), screensaver, console_rotate (console_rotate: 0-3 quarter turns clockwise).",
       _schema({"display": STR, **_body("POST /displays/{id}/command"),
                "command": {"type": "string", "enum": list(api_displays.COMMANDS)},
                "dashboard": {"type": ["string", "null"]}, "theme": {"type": ["string", "null"]},

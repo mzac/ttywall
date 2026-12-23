@@ -518,3 +518,16 @@ def test_update_client_button_parses():
     cmd = parse_command(cfg, f"ttywall/display/{d}/update_client/set", "PRESS")
     assert cmd is not None and cmd.name == "update_client" and cmd.display == d
     assert parse_command(cfg, f"ttywall/display/{d}/update_client/set", "ON") is None
+
+
+def test_screen_rotation_select_parses_and_reports():
+    from ttywall.control.mqtt import parse_command
+
+    cfg = make_config()
+    d = next(iter(cfg.displays))
+    topic = f"ttywall/display/{d}/console_rotate/set"
+    for payload, turns in (("0", 0), ("90", 1), ("180", 2), ("270", 3)):
+        cmd = parse_command(cfg, topic, payload)
+        assert (cmd.name, cmd.display, cmd.value) == ("console_rotate", d, turns)
+    for payload in ("1", "45", "not supported by this device", ""):
+        assert parse_command(cfg, topic, payload) is None

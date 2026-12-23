@@ -50,7 +50,7 @@ def test_display_control(server, size):  # noqa: F811
             pg.wait_for_selector(".modal .ctl:not(.loading)")
             assert dlg.get_attribute("role") == "dialog" and f"{name}: control" in dlg.inner_text()
             assert "apply when it connects" in dlg.inner_text()
-            for label in ("Screen on", "Screen off", "Identify", "Next page", "Rotate on", "Show: camera"):
+            for label in ("Screen on", "Screen off", "Identify", "Turn: screen rotation", "Next page", "Rotate on", "Show: camera"):
                 assert btn(label).is_disabled(), label
             assert "the display is not connected" in dlg.inner_text()
             assert btn("Use: theme now").is_enabled() and btn("Use: screensaver now").is_enabled()
@@ -77,6 +77,9 @@ def test_display_control(server, size):  # noqa: F811
             pg.wait_for_selector(".modal .badge.ok", timeout=10000)
             pg.wait_for_function("() => ![...document.querySelectorAll('.modal button')].find(b => b.textContent === 'Identify').disabled")
             sent.clear()
+            # #543: this fake client offers no rotation
+            assert btn("Turn: screen rotation").is_disabled()
+            assert "not supported by this device" in dlg.inner_text()
             for label in ("Screen off", "Identify", "Next page", "Rotate on"):
                 btn(label).click()
                 done()
@@ -127,6 +130,40 @@ def test_display_control(server, size):  # noqa: F811
             # the old deep link to "Right now" opens the dialog
             pg.goto(base + f"displays#display={name}&section=now")
             pg.wait_for_selector(".modal .ctl")
+        finally:
+            stop.set()
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_turning_a_display_that_supports_it(server, size):  # noqa: F811
+    """#543: the select starts at how the console lies now, "Turn" sends quarter turns clockwise."""
+    base, tag = server["base"], f"{size['width']}"
+    name = f"turnwall{tag}"
+    stop = threading.Event()
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            _ctx, pg = _login(br, base, size)
+            pg.goto(base + "displays#add")
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            key = next(w for w in pg.inner_text("#new-key").split() if w.startswith("ttw_"))
+            fake_display(server["https"], key, stop, hello={"caps": ["rotate"], "rotate": 1})
+            sent = []
+            pg.on("request", lambda r: sent.append(r.post_data) if r.url.endswith("/command") else None)
+            pg.goto(base + "displays")
+            pg.click(f"#displays tr[data-id='{name}'] button[data-control]")
+            pg.wait_for_selector(".modal .ctl-now:has-text('turned 90')", timeout=10000)
+            sel = pg.locator(".modal [aria-label='screen rotation']")
+            go = pg.locator(".modal").get_by_role("button", name="Turn: screen rotation", exact=True)
+            assert sel.input_value() == "1" and sel.is_enabled() and go.is_enabled()
+            sel.select_option("3")
+            go.click()
+            pg.wait_for_selector(".ctl-ok:has-text('Screen rotation 270\u00b0: done')")
+            assert sent == ['{"command":"console_rotate","console_rotate":3}']
+            sel.scroll_into_view_if_needed()
+            shot(pg, f"display-control-turn-{tag}")
         finally:
             stop.set()
             br.close()

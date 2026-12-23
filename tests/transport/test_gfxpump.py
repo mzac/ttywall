@@ -346,12 +346,12 @@ def test_rotate_picture_maps_pixels_clockwise():
     assert rotate_picture(im, 0) is im and rotate_picture(im, 4) is im
 
 
-def test_clean_gfx_rotate_and_no_layer_when_rotated():
+def test_clean_gfx_rotate_keeps_the_layer():
     base = {"w": 64, "h": 48, "bpp": 16, "fmt": "rgb565", "enc": ["idx8z", "rgb565z"], "cell": [8, 16], "layer": 1}
     assert "rotate" not in _clean_gfx(dict(base))
     assert _clean_gfx(dict(base))["layer"] is True
     g = _clean_gfx({**base, "rotate": 1})
-    assert g["rotate"] == 1 and "layer" not in g
+    assert g["rotate"] == 1 and g["layer"] is True and g["cell"] == [8, 16]
     assert "rotate" not in _clean_gfx({**base, "rotate": 7}) and "rotate" not in _clean_gfx({**base, "rotate": True})
 
 
@@ -372,6 +372,39 @@ async def test_rotated_console_scene_is_upright_and_the_picture_is_the_framebuff
     assert await p.tick() is True                       # the differ works on the rotated picture
     _, flags, _, rects = rects_of(sess.frames[-1][1])
     assert flags == 1 and rects and all(x + w <= 64 and y + h <= 48 for x, y, w, h in rects)
+
+
+@pytest.mark.parametrize("rot", [0, 1, 2, 3])
+def test_a_layer_box_lands_where_the_turned_picture_has_it(rot):
+    from PIL import ImageDraw
+
+    from ttywall.transport.gfxpump import rotate_box, rotate_picture
+
+    w, h = (48, 64) if rot % 2 else (64, 48)        # the upright picture of a 64x48 framebuffer
+    box = (8, 16, 24, 16)
+    im = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(im).rectangle((box[0], box[1], box[0] + box[2] - 1, box[1] + box[3] - 1), fill=200)
+    x, y, bw, bh = rotate_box(box, rot, 64, 48)
+    assert rotate_picture(im, rot).getbbox() == (x, y, x + bw, y + bh)
+
+
+async def test_rotated_console_layer_boxes_are_laid_out_upright_and_sent_in_framebuffer_places():
+    sess = Session(w=64, h=48)
+    sess.gfx.update(rotate=1, layer=True, cell=[8, 16], enc=["idx8z", "rgb565z"])
+    seen = []
+
+    class Boxes(Scene):
+        truecolour = True
+
+        def render(self, t):
+            return Image.new("RGB", self.size, (200, 10, 10))
+
+    p = GfxPump(sess, lambda w, h, fmt: seen.append((w, h)) or Boxes(w, h, fmt), layer=[(8, 16, 24, 16)], cell=(8, 16))
+    assert seen == [(48, 64)] and p.layer == [(32, 8, 16, 24)]
+    await p.tick()
+    g = json.loads(sess.frames[0][1])
+    assert g["boxes"] == [[32, 8, 16, 24]] and (g["w"], g["h"]) == (64, 48) and g["cell"] == [8, 16]
+    assert rects_of(sess.frames[1][1])[3] == [(32, 8, 16, 24)]
 
 
 class MovingScene(Scene):

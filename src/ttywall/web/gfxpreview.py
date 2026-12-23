@@ -121,7 +121,7 @@ class _Registry(ViewerRegistry):
 @dataclasses.dataclass(frozen=True)
 class Screen:
     """The made-up display: framebuffer pixels, cell size, text grid, console font, and whether its client can show
-    pixel boxes over text (not on a rotated console) and true-colour scenes."""
+    pixel boxes over text and true-colour scenes."""
 
     w: int
     h: int
