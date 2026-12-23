@@ -29,7 +29,7 @@ DEFAULT_KBYTES = 32.0  # the most a saver may send to one display, kB/s (5 s ave
 MIN_KBYTES, MAX_KBYTES = 4.0, 128.0
 BLOCKERS = ("acked",)  # extra things that keep a saver away (blocked_by): acknowledged problems count too
 INTERRUPTS = ("problem", "message", "key")  # what ends a showing saver (interrupt_on); default all three
-MAX_PLAYLIST = 8
+MAX_PLAYLIST = 32
 
 
 @dataclass(frozen=True)

@@ -1003,6 +1003,7 @@ async def font_preview(request: web.Request) -> web.Response:
         "X-Cell": f"{cell[0]}x{cell[1]}", "X-Sample-Grid": f"{FP.SAMPLE_COLS}x{FP.SAMPLE_ROWS}"})
 
 
+SAVER_PREVIEW_SECONDS = 2.0  # at most, for all of them
 SAVER_PREVIEW_TICKS = 60  # ticks run before the picture is drawn, so streams and stars have spread over the area
 
 
@@ -1036,8 +1037,11 @@ async def screensaver_preview(request: web.Request) -> web.Response:
         density = savers.density_for(ss.settings(ctx.config_getter(), did, ctx.store.display_state(did)).max_kbytes, ss.DEFAULT_KBYTES)
     try:  # an external saver is code of the operator's: it may raise or be too slow
         saver = savers.make(style, cols, rows - 1, profile.glyphs, seed=7, density=density, label=str(body.get("display") or ""))
+        end = time.monotonic() + SAVER_PREVIEW_SECONDS
         for _ in range(SAVER_PREVIEW_TICKS):
             saver.step()
+            if time.monotonic() > end:  # this runs in the server's event loop
+                raise TimeoutError("too slow")
         grid = Grid(cols, rows)
         cfg = ctx.config_getter()
         from ttywall.render import widgets as W

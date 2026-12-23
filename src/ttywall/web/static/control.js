@@ -238,7 +238,7 @@
       var ss = eff.screensaver || { style: 'off' };
       setText(saver.now, 'Now: ' + (ss.style === 'off' ? 'off' : (SAVERS[ss.style] || ss.style) + ', '
         + (ss.showing ? 'showing' : 'not showing (' + (WHY_NOT[ss.reason] || ss.reason) + ')')) + by('screensaver'));
-      fill(saverSel, [['', '(as set: ' + (SAVERS[(d.screensaver || {}).style || 'off']) + ')']].concat((x.screensavers || []).map(function (s) { return [s, SAVERS[s] || s]; })), cmd.screensaver || '');
+      fill(saverSel, [['', '(as set: ' + (SAVERS[(d.screensaver || {}).style || 'off'] || d.screensaver.style) + ')']].concat((x.screensavers || []).map(function (s) { return [s, SAVERS[s] || s]; })), cmd.screensaver || '');
 
       var note = x.camera, cams = x.cameras || [];
       setText(cam.now, note ? 'Now: ' + note.name + (note.until ? ' until ' + note.until : ' until cleared') : 'Now: no camera shown by a command');

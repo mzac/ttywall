@@ -110,8 +110,13 @@ class _External(savers.Saver):
         return spent
 
     def start(self) -> None:
-        self.inner = self.cls()
-        self._timed(self.inner.start, SaverContext(self.cols, self.rows, self.glyphs, self.ascii, self.rng, self.density))
+        ctx = SaverContext(self.cols, self.rows, self.glyphs, self.ascii, self.rng, self.density)
+
+        def begin() -> None:
+            self.inner = self.cls()
+            self.inner.start(ctx)
+
+        self._timed(begin)
 
     def step(self) -> None:
         super().step()
@@ -124,12 +129,12 @@ class _External(savers.Saver):
         self._strikes = self._strikes + 1 if spent > (HEAVY_BUDGET if self.heavy else BUDGET) else 0
         if self._strikes >= STRIKES:
             raise SaverTooSlow(f"screensaver {self.name} took more than its time {STRIKES} frames in a row ({spent * 1000:.0f} ms)")
+        n = self.cols
+        if any(len(a) != n * self.rows for a in (own.cp, own.fg, own.bg, own.attrs)) or grid.cols < n:
+            raise ValueError(f"screensaver {self.name} changed the size of its canvas")
         ok = allowed_codepoints(self.glyphs)
         if not set(own.cp) <= ok:
             own.cp = array("I", [c if c in ok else ord("?") for c in own.cp])
-        n = self.cols
-        if len(own.cp) != n * self.rows or grid.cols < n:
-            raise ValueError(f"screensaver {self.name} changed the size of its canvas")
         for y in range(min(self.rows, grid.rows - top)):
             a, b = (top + y) * grid.cols, y * n
             grid.cp[a:a + n] = own.cp[b:b + n]

@@ -9,9 +9,23 @@
 
   // #89: a setting may name an external saver this server does not have (any more): keep it selectable, so that
   // saving something else does not drop it
+  function dropKept(root) { Array.prototype.forEach.call(root.querySelectorAll('[data-kept]'), function (e) { e.remove(); }); }
   function keepSaver(sel, v) {
+    dropKept(sel);
     sel.value = v;
-    if (sel.value !== v) { var o = document.createElement('option'); o.value = v; o.textContent = v + ' (not installed)'; sel.appendChild(o); sel.value = v; }
+    if (sel.value !== v) { var o = document.createElement('option'); o.value = v; o.textContent = v + ' (not installed)'; o.dataset.kept = '1'; sel.appendChild(o); sel.value = v; }
+  }
+  function keepPlaylist(before, list) {
+    var box = before.parentNode;
+    dropKept(box);
+    list.forEach(function (v) {
+      if (Array.prototype.some.call(box.querySelectorAll('.assign-ss-pl'), function (c) { return c.value === v; })) return;
+      var l = document.createElement('label'), c = document.createElement('input');
+      l.className = 'inline'; l.dataset.kept = '1';
+      c.type = 'checkbox'; c.className = 'assign-ss-pl'; c.value = v;
+      l.appendChild(c); l.appendChild(document.createTextNode(' ' + v + ' (not installed)'));
+      box.insertBefore(l, before);
+    });
   }
   function visible(s) {
     return String(s).replace(/[\u0000-\u0008\u000a-\u001f\u007f]/g, function (c) {
@@ -3324,14 +3338,15 @@
         $('assign-ss-heavy').checked = !!sv.allow_heavy;
         $('assign-ss-with').checked = !!sv.with_problems;
         $('assign-ss-acked').checked = !!(sv.blocked_by && sv.blocked_by.indexOf('acked') >= 0);
+        keepPlaylist($('assign-ss-heavy').parentNode, sv.playlist || []);
         Array.prototype.forEach.call(document.querySelectorAll('.assign-ss-pl'), function (c) { c.checked = !!(sv.playlist && sv.playlist.indexOf(c.value) >= 0); });
         $('assign-ss-preview').dataset.id = info.id;
         $('assign-ss-pic').hidden = true; $('assign-ss-pic').textContent = '';
         delete $('assign-ss-pstyle').dataset.touched;
-        if (sv.style && sv.style !== 'off' && sv.style !== 'random') $('assign-ss-pstyle').value = sv.style;
+        if (sv.style && sv.style !== 'off' && sv.style !== 'random') keepSaver($('assign-ss-pstyle'), sv.style);
         var ssn = (info.effective && info.effective.screensaver) || null;
         $('assign-ss-info').textContent = visible('0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.' +
-          (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', message: 'a message is showing', key: 'the keyboard is in use', other: 'the display is busy or its screen is off', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
+          (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', message: 'a message is showing', key: 'the keyboard is in use', other: 'the display is busy or its screen is off', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session', not_installed: 'this saver is not installed on the server' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
         var bp = info.bell_pattern || {}, bpDef = { count: 3, every: 60, max: 10 };
         ['count', 'every', 'max'].forEach(function (k) { $('assign-bp-' + k).value = bp[k] != null && bp[k] !== bpDef[k] ? bp[k] : ''; });
         var bq = info.bell_quiet || {};
@@ -3396,7 +3411,7 @@
     $('assign-ss-style').addEventListener('change', ssPixelNote);
     $('assign-ss-preview').addEventListener('click', function () {
       var id = this.dataset.id, pic = $('assign-ss-pic'), st = $('assign-ss-style').value, ps = $('assign-ss-pstyle');
-      if (st !== 'off' && st !== 'random' && !ps.dataset.touched) ps.value = st;  // follow the style until one is picked here
+      if (st !== 'off' && st !== 'random' && !ps.dataset.touched) keepSaver(ps, st);  // follow the style until one is picked here
       var body = { style: ps.value, theme: $('assign-theme').value || null, display: id };
       function draw(d) { pic.hidden = false; drawRuns(pic, d.lines, d.palette); }
       api('POST', 'screensaver/preview', body).then(draw, function () {  // a display that has not reported a size: a usual one

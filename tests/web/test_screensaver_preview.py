@@ -56,10 +56,13 @@ async def test_preview_of_a_display_is_thinned_by_its_byte_budget(wenv):  # noqa
     assert await stars() < full
 
 
-async def test_external_saver_preview_pages_and_a_failing_one(wenv):  # noqa: F811
+async def test_external_saver_preview_pages_and_a_failing_one(wenv, monkeypatch):  # noqa: F811
     """#89: a saver of the operator's is offered and previewed like a built-in one; one that raises answers 422."""
     from ttywall.plugin_api import Screensaver
+    import time
+
     from ttywall.render import extsaver
+    from ttywall.web import api_layout
     from ttywall.web.pages import make_env
 
     class Line(Screensaver):
@@ -74,12 +77,22 @@ async def test_external_saver_preview_pages_and_a_failing_one(wenv):  # noqa: F8
         def draw(self, canvas):
             raise RuntimeError("boom")
 
+    class Slow(Line):
+        name = "slow"
+
+        def step(self):
+            time.sleep(0.02)
+
+    monkeypatch.setattr(api_layout, "SAVER_PREVIEW_SECONDS", 0.05)
     extsaver.register(Line, "test")
     extsaver.register(Boom, "test")
     try:
         st, d = await call(wenv, "post", "screensaver/preview", {"style": "x-line", "cols": 60, "rows": 12})
         assert st == 200 and "external saver" in "".join(r[0] for line in d["lines"] for r in line)
         assert (await call(wenv, "post", "screensaver/preview", {"style": "x-boom", "cols": 60, "rows": 12}))[0] == 422
+        extsaver.register(Slow, "test")
+        assert (await call(wenv, "post", "screensaver/preview", {"style": "x-slow", "cols": 60, "rows": 12}))[0] == 422
+        extsaver.unregister("x-slow")
         assert (await call(wenv, "post", "screensaver/preview", {"style": "x-gone", "cols": 60, "rows": 12}))[0] == 422
         out = make_env().from_string("{% for s, t in external_savers() %}{{ s }}={{ t }};{% endfor %}").render()
         assert out == "x-boom=a &lt;line&gt;;x-line=a &lt;line&gt;;"

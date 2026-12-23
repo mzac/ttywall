@@ -116,6 +116,15 @@ def test_a_raising_or_exiting_saver_raises():
         make(Exit).step()
 
 
+def test_a_saver_that_resizes_its_canvas_raises():
+    class Short(Dots):
+        def draw(self, canvas):
+            del canvas.grid.fg[5:]
+
+    with pytest.raises(ValueError, match="size"):
+        draw(make(Short))
+
+
 def test_three_slow_frames_in_a_row_end_it(monkeypatch):
     now, cost = [0.0], [0.0]
 
