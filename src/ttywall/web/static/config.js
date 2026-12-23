@@ -531,7 +531,14 @@
       // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
       pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
     }
-    return el('label', { 'for': id }, [label + (required ? ' *' : ''), tip(s.description, label), input, pick]);
+    var note = null;
+    if (xt.notice) {  // something the user must read before choosing a value: shown in the form, not behind the tip
+      note = el('p', { 'class': 'dim need-tool', text: xt.notice.text });
+      var sync = function () { note.hidden = xt.notice.values.indexOf(input.value) < 0; };
+      input.addEventListener('change', sync);
+      sync();
+    }
+    return el('label', { 'for': id }, [label + (required ? ' *' : ''), tip(s.description, label), input, pick, note]);
   }
   function collect(root) {
     var out = {};

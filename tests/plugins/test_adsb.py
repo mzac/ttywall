@@ -75,7 +75,7 @@ def test_schema_is_valid_and_strict():
                 {"id": "a", "type": "adsb", "url": "http://x", "trail_points": 99}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(AdsbPlugin, bad)
-    assert AdsbPlugin.api == 1 and set(AdsbPlugin.secrets) == {"location", "password"} and AdsbPlugin.default_interval == 2.0
+    assert AdsbPlugin.api == 1 and set(AdsbPlugin.secrets) == {"location", "password", "token"} and AdsbPlugin.default_interval == 2.0
 
 
 def test_parse_location():

@@ -2119,7 +2119,10 @@ class ViewerRegistry:
         change for the facts; the counts every pass: they are cheap)."""
         view = self.store.view(src)
         fresh = view.status.state is SourceState.FRESH and view.status.last_ok is not None
-        fed = (fresh, view.status.last_ok)
+        at = view.facts.get("fetched_at")  # a source that polls slowly stays fresh in between
+        if not isinstance(at, (int, float)):
+            at = view.status.last_ok
+        fed = (fresh, at)
         probs = self.store.problems()
         crit = sum(1 for p in probs if p.severity.label == "crit" and not p.acked)
         warn = sum(1 for p in probs if p.severity.label == "warn" and not p.acked)
@@ -2148,7 +2151,7 @@ class ViewerRegistry:
                                gv.focus if gv.control else "")
             if feed_facts:
                 if fresh:
-                    scene.update(view.facts, float(view.status.last_ok or now))
+                    scene.update(view.facts, float(at or now))
                 else:
                     scene.set_no_data(view.status.last_ok or view.status.since or now)
 

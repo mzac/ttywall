@@ -2,12 +2,13 @@
 
 ![ADS-B radar page](../images/radar.webp)
 
-Shows the aircraft your own ADS-B receiver hears: a table of nearby traffic, a few statistics, and (see
+Shows the aircraft your own ADS-B receiver hears (or, if you have none, a [public feed](#public-feeds-opt-in) you opt in to): a table of nearby traffic, a few statistics, and (see
 [the radar widget](#the-radar-widget)) a radar scope. It polls the decoder's `aircraft.json` every 2 seconds, reads
 the live [SBS-1 stream](#sbs-1-stream-port-30003) (`input: sbs`), or talks to a
 [Flightradar24 receiver box](#flightradar24-receiver-box) (`input: fr24_receiver`, by default over the same stream).
 Read-only: only `GET` over HTTP, and the stream is only read (nothing is ever written to the socket). Nothing is ever
-sent to the decoder or to any third party.
+sent to the decoder. With your own receiver your position is never sent to any third party; the opt-in
+[public feeds](#public-feeds-opt-in) do send it, rounded.
 
 Aircraft are **facts**, not items: eighty aircraft changing every two seconds must not flood the problem list, the
 header's ok count or the Home Assistant sensors. The items are the receiver's health, the Flightradar24 feeder's
@@ -122,6 +123,54 @@ the IP addresses and the MAC address are never put into facts, items, logs, erro
 text. Without a position (no GPS fix and no `location` secret) the list shows no distances and the radar shows "set a
 location or use a receiver with GPS".
 
+## Public feeds (opt-in)
+
+For people without a receiver: `input: adsb_fi` or `input: adsb_lol`. Neither is ever the default.
+
+**Read this first: these feeds send your position to a third party.** Every request asks for "aircraft around this
+point". The point is your `location` secret rounded to `public_centre_rounding` degrees (default and minimum 0.1,
+about 11 km) with the radius enlarged by a fixed margin (the same for every home that rounds to that point), but it is still roughly where you live, together with your public IP
+address. If that is not acceptable, use a receiver.
+
+| `input` | Service | Terms (checked 2026-12, check them again yourself) | Request | Fastest rate here |
+|---|---|---|---|---|
+| `adsb_fi` | [adsb.fi](https://adsb.fi) | Personal, non-commercial use only; adsb.fi must be cited with a link to its home page; 1 request a second; refused requests count towards a temporary IP block ([open data terms](https://github.com/adsbfi/opendata)) | `GET https://opendata.adsb.fi/api/v3/lat/<lat>/lon/<lon>/dist/<nm>` | 10 s (default 30 s) |
+| `adsb_lol` | [adsb.lol](https://adsb.lol) | Data and API under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) (attribution); without a key 500 requests a day per IP address, over it `429` with `Retry-After` ([API page](https://www.adsb.lol/docs/open-data/api/)) | `GET https://api.adsb.lol/v2/point/<lat>/<lon>/<nm>` | without a key 3 minutes; with a key (`token` secret, sent as `x-api-key`) 10 s (default 30 s) |
+
+Settings: the `location` secret (required; no decoder or GPS position is used), `max_range` as the radius asked for
+(default 50 nm, at most 250 nm), and optionally `interval`. The limits are enforced in code whatever `interval` says,
+also across restarts of the source. Sources and other programs behind the same public IP address share a provider's
+allowance: use one adsb.lol source without a key. With an adsb.lol key, set an `interval` that fits the key's daily allowance (30 s
+is 2880 requests a day). On `429` the source fails with a clear status and waits as long as `Retry-After` asks (else
+longer each time, up to an hour); after a refused request (400, 401, 403, 404) it waits 15 minutes. Redirects are not followed, and
+the request URL never appears in a log, status or error.
+
+```yaml
+plugins:
+  - id: sky
+    type: adsb
+    input: adsb_fi
+    location_env: ADSB_LOCATION   # or set the secret in the web interface
+    max_range: 40
+```
+
+Attribution: the widgets and the graphics radar show `via adsb.fi` or `via adsb.lol (ODbL)`; data from
+[adsb.fi](https://adsb.fi) or [adsb.lol](https://adsb.lol).
+
+With these feeds positions are one poll apart (30 s by default, 3 minutes for adsb.lol without a key). The text views
+show the last answer; the graphics radar moves each aircraft along its track between answers, so treat it as an
+estimate. There is no receiver behind the source: no message rate, signal strength or feeder items.
+
+Not built, and why:
+
+| Service | Reason |
+|---|---|
+| airplanes.live | Its own guide, terms and plans pages could not be read (HTTP 403), so current terms and limits are not confirmed; its pricing appears to have changed |
+| OpenSky Network | Its API documentation says "research and non-commercial purposes" and its terms page could not be read; personal home use is not confirmed |
+| ADS-B Exchange | Paid (about 10 USD a month for 10 000 requests, one every 4 minutes); the community API path is not published on its own page |
+| Flightradar24 API | Paid, credits per returned flight |
+| Route and registration lookups (adsbdb, hexdb.io) | adsbdb: the route data "may not be copied, published, or incorporated into other databases" without permission. hexdb.io: free for personal projects that are not public-facing, and its definition of public-facing includes a published plugin. Neither clearly allows it. Types and registrations come from the feed and the local [database](#aircraft-types-and-registrations) |
+
 ## Aircraft types and registrations
 
 Neither the SBS-1 stream nor most FR24 receiver boxes carry an aircraft's type or registration. With `aircraft_db: auto`
@@ -178,6 +227,9 @@ the receiver away). Text from the feed (callsign, type, registration) is reduced
 remains and is inherent: anyone who can see the scope or its text mirror can estimate your location by comparing it
 with a public tracker. The mirror is behind the login; the scope is on a wall in your house.
 
+The one exception to "it never leaves ttywall" is a [public feed](#public-feeds-opt-in), which you choose yourself: the
+rounded position goes to that provider.
+
 Receiver altitude is not needed (ground distance only). Tests and documentation use a receiver at latitude 0,
 longitude 0 and made-up callsigns, hexes and registrations.
 
@@ -186,15 +238,16 @@ longitude 0 and made-up callsigns, hexes and registrations.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `input` | `aircraft_json` / `sbs` / `fr24_receiver` | `"aircraft_json"` | **Input.** aircraft_json: a dump1090/readsb decoder over HTTP. sbs: the SBS-1 stream (TCP port 30003) of any receiver, live, no login. fr24_receiver: a Flightradar24 receiver box: aircraft from its SBS stream on port 30003 (no login), and, with a username and password, its status and GPS position from port 80 |
-| `url` | string (uri) |  | **Receiver URL.** Required except for the sbs input. aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL already ends in .json). fr24_receiver: the box's web page without a port, e.g. http://192.0.2.10; aircraft are read live from the same host on the SBS stream port below (30003) |
+| `input` | `aircraft_json` / `sbs` / `fr24_receiver` / `adsb_fi` / `adsb_lol` | `"aircraft_json"` | **Input.** aircraft_json: a dump1090/readsb decoder over HTTP. sbs: the SBS-1 stream (TCP port 30003) of any receiver, live, no login. fr24_receiver: a Flightradar24 receiver box: aircraft from its SBS stream on port 30003 (no login), and, with a username and password, its status and GPS position from port 80. adsb_fi, adsb_lol: for people without a receiver, a public feed on the internet (https://adsb.fi, personal non-commercial use; https://adsb.lol, ODbL data). These send your position, rounded, to that third party |
+| `url` | string (uri) |  | **Receiver URL.** Required for the aircraft_json and fr24_receiver inputs. aircraft_json: base URL of readsb, dump1090-fa, tar1090 or PiAware, e.g. http://192.0.2.10/tar1090 (the plugin adds /data/aircraft.json unless the URL already ends in .json). fr24_receiver: the box's web page without a port, e.g. http://192.0.2.10; aircraft are read live from the same host on the SBS stream port below (30003) |
 | `host` | string |  | **Receiver host.** sbs input only: host name or address of the receiver, e.g. 192.0.2.10 (no http://, no port); the stream is read from the SBS port below (30003) |
 | `port` | integer | `30003` | **SBS port.** sbs input only: TCP port of the SBS-1 / BaseStation stream (usually 30003) |
 | `stream_port` | integer | `30003` | **SBS stream port (FR24 box).** fr24_receiver only: the box's SBS stream, read live from the host of the URL; no login needed. Default 30003. 0 = do not use the stream: poll flights.js over HTTP instead (needs username and password). With the stream on, the username and password are optional and only add the box's status and GPS position |
 | `username` | string |  | **Username.** For HTTP Digest authentication (Basic only over https) when the receiver asks for it (the FR24 box always does; optional when the SBS stream is used); the password is a write-only secret |
+| `public_centre_rounding` | number | `0.1` | **Round the position to.** Public feeds (adsb_fi, adsb_lol) only: your position goes to that third party, rounded to this many degrees (0.1 is about 11 km) with the radius enlarged to match |
 | `units` | `aviation` / `metric` | `"aviation"` | **Units.** aviation: feet, knots, nautical miles; metric: metres, km/h, km |
 | `fr24feed_url` | string (uri) |  | **Flightradar24 feeder URL.** Optional, e.g. http://192.0.2.10:8754: reads monitor.json for the feeder's health only |
-| `max_range` | number |  | **Ignore aircraft beyond.** Distance in nm (aviation) or km (metric); 0 keeps everything |
+| `max_range` | number |  | **Ignore aircraft beyond.** Distance in nm (aviation) or km (metric); 0 keeps everything. For a public feed it is the radius asked for (0 = 50 nm, at most 250 nm) |
 | `hide_ground` | boolean | `false` | **Ignore aircraft on the ground.** |
 | `trail_points` | integer | `6` | **Trail length.** Points kept per aircraft for the radar trails (0 = none) |
 | `trail_step` | number | `10` | **Trail point every.** (s) |
@@ -221,7 +274,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Receiver position as 'lat,lon' or a grid square (locator) of 6 or 8 characters, such as JJ00aa (wins over the decoder's receiver.json and the FR24 box's GPS; it never leaves ttywall: positions are converted to km from it on arrival) | `location_file: /path` or `location_env: VARIABLE` |
+| `location` | Receiver position as 'lat,lon' or a grid square (locator) of 6 or 8 characters, such as JJ00aa (wins over the decoder's receiver.json and the FR24 box's GPS; it is converted to km on arrival and not sent anywhere, except with the input adsb_fi or adsb_lol, where a rounded position is sent to that third party) | `location_file: /path` or `location_env: VARIABLE` |
+| `token` | adsb.lol API key (input adsb_lol only, optional: without one at most one request every 3 minutes) | `token_file: /path` or `token_env: VARIABLE` |
 | `password` | Password for HTTP Digest authentication, or Basic over https (FR24 receiver box, or a decoder behind a login) | `password_file: /path` or `password_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
@@ -583,3 +637,4 @@ docstring of `src/ttywall/plugins/_adsb.py`.
 One `GET` of `aircraft.json` per poll (default every 2 seconds; the interval is the radar's frame rate), plus
 `receiver.json` once (and again every 10 minutes only while the position is unknown), plus one `GET` of `monitor.json`
 per poll when `fr24feed_url` is set and one of `stats.json` with `use_stats`. The response is capped at 2 MiB.
+Public feeds: one `GET` per `interval`, never below the floors in [Public feeds](#public-feeds-opt-in).

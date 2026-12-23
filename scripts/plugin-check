@@ -45,7 +45,8 @@ FORM_X_KEYS = {"order": "field order in the form", "group": "form section the fi
                "choices": "name of a list the plugin offers through choices() (a Choose from the list button)",
                "string_fields": "arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar)",
                "row_secret": "arrays of rows: {prefix, first}: row i has its own write-only secret <prefix><first+i>, shown in the row and moved with it",
-               "fact_refs": "list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>)"}
+               "fact_refs": "list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>)",
+               "notice": "a choice: {values, text}: the text stands visibly under the field while one of the values is chosen"}
 ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 # built-ins may use these (yaml: a core dependency); one per line, sorted, so plugin PRs do not conflict
 BUILTIN_ONLY_IMPORTS = {
@@ -53,6 +54,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.core.skycalc",
     "ttywall.core.skycatalogue",
     "ttywall.plugins._adsb",
+    "ttywall.plugins._adsb_public",
     "ttywall.plugins._adsb_scope",
     "ttywall.plugins._aircraftdb",
     "ttywall.plugins._alpaca",
