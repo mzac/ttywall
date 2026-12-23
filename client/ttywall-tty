@@ -3101,7 +3101,8 @@ class WireframeSaver(_Composed):
             pts.append((int(cx + x * k), int(self.h / 2 + y * k), z))
             turned.append((x, y, z))
         out: list = []
-        if (self.turns // 3) % 2:       # filled: only the sides that face us, and their edges
+        filled = (self.turns // 3) % 2 == 1
+        if filled:      # filled: only the sides that face us, and their edges
             seen: set = set()
             fills = self.fills[self.n % len(self.fills)]
             for face in self.faces[self.n % 3]:
@@ -3115,7 +3116,7 @@ class WireframeSaver(_Composed):
         shades = self.shades[self.n % len(self.shades)]
         for i, j in sorted(edges, key=lambda e: -(pts[e[0]][2] + pts[e[1]][2])):
             p, q = pts[i], pts[j]
-            near = max(0, min(5, int((1 - (p[2] + q[2]) / 2) * 3)))
+            near = max(4 if filled else 0, min(5, int((1 - (p[2] + q[2]) / 2) * 3)))     # brighter than the faces
             _line(out, p[0], p[1], q[0], q[1], self.u if near > 2 else max(1, self.u - 1), shades[near])
         return out
 

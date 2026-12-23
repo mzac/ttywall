@@ -263,6 +263,8 @@ def saver_previews(out: Path) -> None:
     out.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         for theme in T_.BUILTIN.values():
+            if T_.for_saver(theme) is not theme:    # a light theme: the display draws in the default colours
+                continue
             remap = theme.remap()
             colours = [theme.palette[remap[i]].lstrip("#").lower() for i in range(16)]
             for style in tt.SAVER_STYLES:

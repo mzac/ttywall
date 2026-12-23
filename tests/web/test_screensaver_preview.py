@@ -165,6 +165,9 @@ async def test_preview_shows_the_picture_a_graphics_display_draws(wenv, monkeypa
     assert await pixel() is None                                        # a text display
     assert await pixel(mode="graphics") == {"src": "static/savers/fire-dark16.webp", "exact": True}
     assert await pixel(mode="graphics", theme="amber") == {"src": "static/savers/fire-amber.webp", "exact": True}
+    assert await pixel(mode="graphics", theme="light16") == {"src": "static/savers/fire-dark16.webp", "exact": True}
+    st, _ = await call(e, "post", "screensaver/preview", {"style": "fire", "cols": 60, "rows": 12, "mode": "pixels"})
+    assert st == 422
     custom = {"theme_doc": {"palette": list(BUILTIN["green"].palette)}}
     assert await pixel(mode="graphics", **custom) == {"src": "static/savers/fire-dark16.webp", "exact": False}
     st, d = await call(e, "post", "screensaver/preview", {"style": "plasma", "cols": 60, "rows": 12, "mode": "graphics"})
@@ -181,6 +184,6 @@ def test_the_saver_pictures_are_complete_and_drawn_from_this_code():
     from ttywall.core.screensaver import PIXEL_SAVERS
 
     folder = Path(__file__).resolve().parents[2] / "src" / "ttywall" / "web" / "static" / "savers"
-    want = {f"{s}-{t}.webp" for s in PIXEL_SAVERS for t in BUILTIN}
+    want = {f"{s}-{t}.webp" for s in PIXEL_SAVERS for t in BUILTIN if t != "light16"}
     assert {p.name for p in folder.glob("*.webp")} == want
     assert (folder / "source.sha256").read_text().strip() == saver_pictures_digest(themes)

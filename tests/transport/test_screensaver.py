@@ -613,6 +613,23 @@ def test_the_night_look_reaches_a_saver_the_client_draws(keys, clock):
     assert all(c[2:] == "0000" for c in colours) and colours[15] == "800000"
 
 
+def test_a_light_theme_gets_colours_that_show_on_black(keys, clock):
+    """#89: the client draws on black, where the black "bright text" of a light theme cannot be seen."""
+    from ttywall.render.themes import BUILTIN, DARK16_PALETTE
+
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock)
+    store.set_display_state("d1", theme="light16")
+    run(reg, clock, 70)
+    assert orders(ctl)[-1]["colours"] == list(DARK16_PALETTE)
+    store.set_display_state("d1", theme="light16", brightness=50)
+    run(reg, clock, 5)
+    dimmed = orders(ctl)[-1]["colours"][15]
+    assert dimmed != DARK16_PALETTE[15] and int(dimmed[:2], 16) > 0x60
+    store.set_display_state("d1", theme="green", brightness=100)
+    run(reg, clock, 5)
+    assert orders(ctl)[-1]["colours"][15] == BUILTIN["green"].palette[15]
+
+
 # ---- external savers (#89) ----------------------------------------------------------------------------------------
 
 

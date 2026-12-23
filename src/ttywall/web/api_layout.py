@@ -1097,6 +1097,8 @@ def _pixel_picture(ctx: Any, body: dict, style: str, theme: Any) -> dict | None:
 
     did = None if body.get("display") is None else str(body["display"])
     mode = body.get("mode")
+    if mode not in (None, "text", "graphics"):
+        raise ApiError(422, "invalid", "mode: text or graphics", field="mode")
     if did is not None:
         cfg, state = ctx.config_getter(), ctx.store.display_state(did)
         mode = mode or dashboards.effective_mode(cfg, state, did)
@@ -1106,7 +1108,8 @@ def _pixel_picture(ctx: Any, body: dict, style: str, theme: Any) -> dict | None:
         known = ctx.registry.client_savers(did) if hasattr(ctx.registry, "client_savers") else None
         if known is not None and style not in known:    # connected, with a client that cannot draw it
             return None
-    exact = body.get("theme_doc") is None and theme.builtin
+    theme = T.for_saver(theme)      # a light theme's colours cannot be seen on black
+    exact = theme is T.DEFAULT or (body.get("theme_doc") is None and theme.builtin)
     name = theme.id if exact else T.DEFAULT.id
     if did is not None and dashboards.effective_look(cfg, state, did).red:
         name, exact = "red", True

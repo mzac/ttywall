@@ -122,5 +122,5 @@ def saver_pictures_digest(themes: "Any", client: Path | None = None) -> str:
     text = ((client or client_dir()) / "ttywall-tty").read_text(encoding="utf-8")
     code = text.split("# ---------------------------------------------------------------- screensavers drawn here", 1)[1]
     code = code.split("# ---------------------------------------------------------------- the client\n", 1)[0]
-    colours = repr([(t.id, [t.palette[i] for i in t.remap()[:16]]) for t in themes.BUILTIN.values()])
+    colours = repr([(t.id, [t.palette[i] for i in t.remap()[:16]]) for t in themes.BUILTIN.values() if themes.for_saver(t) is t])
     return hashlib.sha256((code + colours).encode()).hexdigest()

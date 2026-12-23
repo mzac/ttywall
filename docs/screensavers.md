@@ -65,6 +65,7 @@ Some of them as text (aquarium, pipes, maze, life, polylines, ant, sort, boids):
   bottom every 10 minutes.
 - The text mirror shows the text version. The Preview button shows, for a display in graphics mode, a still picture of the
   pixel version in the colours of the display's theme (a theme of your own: the default colours).
+- The background is always black, so a display with a light theme gets the colours of the default theme.
 - A new style needs a client update; the Displays page shows when one is due.
 
 Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a display device), from

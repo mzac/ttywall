@@ -196,6 +196,17 @@ BUILTIN: dict[str, Theme] = {t.id: t for t in (
 DEFAULT = BUILTIN["dark16"]
 
 
+def for_saver(theme: Theme) -> Theme:
+    """The theme whose colours a saver drawn in pixels gets (#89). Those are always drawn on black, where the dark text
+    colours of a light theme cannot be seen: such a theme (background brighter than its bright text) gives way to the
+    default one."""
+    def luma(c: str) -> int:
+        return 299 * int(c[0:2], 16) + 587 * int(c[2:4], 16) + 114 * int(c[4:6], 16)
+
+    back, text = (theme.palette[theme.remap()[slot]].lstrip("#") for slot in (0, 15))
+    return DEFAULT if luma(back) > luma(text) else theme
+
+
 def for_look(theme: Theme, look: night.Look) -> Theme:
     """``theme`` as a display shows it with this night look and brightness (#799). Night red replaces the palette and
     roles with the ``red`` theme's (a light or custom palette would not stay readable, or dark); the line style and box

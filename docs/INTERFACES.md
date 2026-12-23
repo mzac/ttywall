@@ -1751,7 +1751,8 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   (`{src, exact}` or null): a still `web/static/savers/<style>-<built-in theme>.webp`, made by
   `scripts/gfx-screenshots.py --savers-only` with the client's code, so the server runs none of it. null for text mode, a
   text-only style, or a connected client that does not list the style (`ViewerRegistry.client_savers`); `exact: false` for
-  a custom theme (default colours). `savers/source.sha256` (`clientpack.saver_pictures_digest`: the client's saver code and
+  a custom theme (default colours). Savers drawn in pixels are on black: `themes.for_saver` replaces a light theme by the
+  default one, for the display (`_saver_tell`) and the preview. `savers/source.sha256` (`clientpack.saver_pictures_digest`: the client's saver code and
   the built-in palettes) makes a test fail when the pictures are stale.
 
 ## 26. Box appearance (#92)
