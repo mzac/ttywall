@@ -1924,6 +1924,9 @@ class SummaryWidget:
                 drop -= 1
         kw = max(len(a) for a, _, _, _ in lines)
         bx = kw + 4 + max((len(b) for a, b, _, _ in lines if a in meters), default=0)  # the meters line up
+        if canvas.w - bx < 10:  # too narrow for the column of meters: the nodes line keeps its own
+            meters = {"nodes": meters["nodes"]}
+            bx = kw + 4 + max(len(b) for a, b, _, _ in lines if a == "nodes")
         bw = min(20, canvas.w - bx)
         for y, (a, b, fg, _) in enumerate(lines[: canvas.h]):
             canvas.text_ellipsis(0, y, a, kw, C_DIM)

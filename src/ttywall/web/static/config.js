@@ -1737,7 +1737,7 @@
       if (r.label.trim()) d.label = r.label.trim();
       if (r.unit.trim()) d.unit = r.unit.trim();
       ['warn', 'crit'].forEach(function (k) {
-        if (r[k] === '') return;
+        if (!r[k].trim()) return;
         if (!isFinite(Number(r[k]))) throw new Error('KPI cell ' + (i + 1) + ': the ' + k + ' threshold is not a number');
         th[k] = Number(r[k]);
       });
@@ -1824,7 +1824,12 @@
       kpiRender(); $('dash-kpi-preview').textContent = ''; $('dash-kpi-preview').parentNode.hidden = true;
       api('GET', 'facts').then(function (d) {   // the built-in sources too
         var more = (d.sources || []).map(function (s) { return s.source; }).filter(function (s) { return kpiSources.indexOf(s) < 0; });
-        if (more.length) { kpiSources = kpiSources.concat(more); kpiRender(); }
+        kpiSources = kpiSources.concat(more);
+        // added to the open lists: drawing the rows again would take the focus from the field being typed in
+        $('dash-kpi-cells').querySelectorAll('[data-kpi=source]').forEach(function (s) {
+          var have = Array.prototype.map.call(s.options, function (o) { return o.value; });
+          more.forEach(function (n) { if (have.indexOf(n) < 0) s.appendChild(el('option', { value: n, text: n })); });
+        });
       }, function () {});
       kpiPreview();
       kpiTick = setInterval(function () { if (kpiRows.length && !document.hidden) kpiPreview(); }, 5000);  // the values are live
