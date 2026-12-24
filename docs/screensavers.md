@@ -147,7 +147,13 @@ Other ways to start one (a "command"; the saver then shows after 30 seconds with
   the display state topic), for automations.
 - MQTT: per display the numbers **Screensaver after (minutes)** and **Screensaver resume after (minutes)** and the switch
   **Screensaver blocked by acknowledged problems** override `after`, `resume_after` and `blocked_by: [acked]` now (kept like
-  other runtime state; the web form is not changed by them). `interrupt_on`, `playlist`, `every` and `allow_heavy` have no entities.
+  other runtime state; the web form is not changed by them).
+- MQTT, more options, registered but **disabled** in Home Assistant until you enable them on the display's device page:
+  the select **Screensaver ended by** (`interrupt_on`: `problem, message, key`, any smaller set, or `nothing`), the text
+  **Screensaver playlist** (saver names separated by commas, `all` for every saver, empty text = as set; a name this
+  server does not have is refused; Home Assistant holds at most 255 characters), the number **Screensaver change every
+  (minutes)** (`every`) and the switch **Screensaver heavy ones allowed** (`allow_heavy`). A new playlist counts from the
+  next saver that starts or the next change.
 - API: `POST /api/v1/displays/{id}/command` with `{"command": "screensaver", "screensaver": "rain"}` (`null` = as set).
 
 ## What ends it, what keeps it away
@@ -168,7 +174,10 @@ If a saver raises an error, the display shows the dashboard and the saver stays 
 ## The status line
 
 The time stays on screen (the owner's requirement for displays, docs/architecture.md 17.7): one row shows the clock and
-"all clear since HH:MM", or how many problems are open. It swaps between the top and the bottom row every 10 minutes and shifts sideways a little, so it
+"all clear since HH:MM", or how many problems are open. The time is when the last problem ended (resolved or
+acknowledged), not when the screen last became quiet: a key or a message does not move it. After a restart it counts from
+when every source has reported again, because what happened while the server was down is not known. While the time is not
+known, or is a day or more ago (the line has no date), it says only "all clear". It swaps between the top and the bottom row every 10 minutes and shifts sideways a little, so it
 does not burn in. It cannot be turned off.
 
 On a display in graphics mode the page's picture stops while a saver runs, text or pixels, and comes back when it ends.

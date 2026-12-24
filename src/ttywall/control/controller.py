@@ -294,11 +294,13 @@ class StoreController:
         None goes back to its setting."""
         self._override(display, "screensaver", style, by, at)
 
-    def set_screensaver_option(self, display: str, name: str, value: float | bool | None, *, by: str | None = None,
+    def set_screensaver_option(self, display: str, name: str, value: float | bool | str | None, *, by: str | None = None,
                                at: float | None = None) -> None:
-        """#556: ``after`` / ``resume_after`` (minutes) or ``blocked_acked`` for this display now; None goes back to
-        its setting."""
-        prop = {"after": "ss_after", "resume_after": "ss_resume_after", "blocked_acked": "ss_blocked_acked"}[name]
+        """#556: ``after`` / ``resume_after`` / ``every`` (minutes), ``blocked_acked``, ``allow_heavy``,
+        ``interrupt_on`` (a ``screensaver.INTERRUPT_CHOICES`` label) or ``playlist`` (``a,b`` or ``all``) for this
+        display now; None goes back to its setting."""
+        prop = {n: f"ss_{n}" for n in ("after", "resume_after", "blocked_acked", "every", "allow_heavy",
+                                       "interrupt_on", "playlist")}[name]
         self._override(display, prop, value, by, at)
 
     def set_flash(self, display: str, on: bool | None, *, by: str | None = None, at: float | None = None) -> None:

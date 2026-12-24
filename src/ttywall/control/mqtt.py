@@ -30,6 +30,8 @@ from ttywall.control.controller import Controller, StoreController, command_sour
 from ttywall.control.metrics import Metrics
 from ttywall.core.clientver import update_text
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
+from ttywall.core.screensaver import INTERRUPT_CHOICES as SS_INTERRUPTS, interrupt_label as ss_interrupt_label, \
+    parse_playlist as ss_parse_playlist, playlist_text as ss_playlist_text
 from ttywall.core.screensaver import styles as ss_styles, effective as ss_effective, settings as ss_settings
 from ttywall.core.dashboards import effective_bell, effective_look, effective_motion, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
@@ -361,6 +363,20 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
         add("switch", dev, dev_block, "ss_blocked_acked", "Screensaver blocked by acknowledged problems", both,
             command_topic=n.d_entity_set(d, "ss_blocked_acked"), state_topic=n.d_entity_state(d, "ss_blocked_acked"),
             payload_on="ON", payload_off="OFF", icon="mdi:monitor-off", entity_category="config")
+        # the finer screensaver options (#556): registered but disabled until someone turns them on in Home Assistant
+        add("select", dev, dev_block, "ss_interrupt_on", "Screensaver ended by", both,
+            command_topic=n.d_entity_set(d, "ss_interrupt_on"), state_topic=n.d_entity_state(d, "ss_interrupt_on"),
+            options=list(SS_INTERRUPTS), icon="mdi:monitor-off", entity_category="config", enabled_by_default=False)
+        add("text", dev, dev_block, "ss_playlist", "Screensaver playlist", both,
+            command_topic=n.d_entity_set(d, "ss_playlist"), state_topic=n.d_entity_state(d, "ss_playlist"),
+            min=0, max=255, icon="mdi:playlist-play", entity_category="config", enabled_by_default=False)
+        add("number", dev, dev_block, "ss_every", "Screensaver change every (minutes)", both,
+            command_topic=n.d_entity_set(d, "ss_every"), state_topic=n.d_entity_state(d, "ss_every"), min=0, max=1440,
+            step=1, mode="box", unit_of_measurement="min", icon="mdi:timer-sand", entity_category="config",
+            enabled_by_default=False)
+        add("switch", dev, dev_block, "ss_allow_heavy", "Screensaver heavy ones allowed", both,
+            command_topic=n.d_entity_set(d, "ss_allow_heavy"), state_topic=n.d_entity_state(d, "ss_allow_heavy"),
+            payload_on="ON", payload_off="OFF", icon="mdi:fire", entity_category="config", enabled_by_default=False)
         for part, label in (("from", "Bell quiet from"), ("to", "Bell quiet to")):
             add("text", dev, dev_block, f"bell_quiet_{part}", label, both, command_topic=n.d_entity_set(d, f"bell_quiet_{part}"),
                 state_topic=n.d_entity_state(d, f"bell_quiet_{part}"), min=0, max=5, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$|^$",
@@ -722,6 +738,10 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         out.append((n.d_entity_state(d, "ss_after"), f"{sset.after:g}", True))
         out.append((n.d_entity_state(d, "ss_resume_after"), f"{sset.resume_after:g}", True))
         out.append((n.d_entity_state(d, "ss_blocked_acked"), _onoff("acked" in sset.blocked_by), True))
+        out.append((n.d_entity_state(d, "ss_interrupt_on"), ss_interrupt_label(sset.interrupt_on), True))
+        out.append((n.d_entity_state(d, "ss_playlist"), ss_playlist_text(sset.playlist), True))
+        out.append((n.d_entity_state(d, "ss_every"), f"{sset.every:g}", True))
+        out.append((n.d_entity_state(d, "ss_allow_heavy"), _onoff(sset.allow_heavy), True))
         # each part on its own (override, else the setting), so a "from" set before any "to" shows what was set (#442)
         base = getattr(config.displays.get(d), "bell_quiet", None)
         for qi, part in ((0, "from"), (1, "to")):
@@ -789,7 +809,8 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if display not in config.displays:
             return None
         entity = parts[2]
-        valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "night", "brightness", "bell", "screensaver", "ss_after", "ss_resume_after", "ss_blocked_acked", "lock_vt", "motion", "camera", "message",
+        valid = {"screen", "page", "next_page", "prev_page", "next_dashboard", "prev_dashboard", "rotate", "identify", "dashboard", "theme", "schedules", "mode", "night", "brightness", "bell", "screensaver", "ss_after", "ss_resume_after", "ss_blocked_acked", "ss_interrupt_on", "ss_playlist", "ss_every",
+                 "ss_allow_heavy", "lock_vt", "motion", "camera", "message",
                  "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode",
                  "reset_radar_view", "update_client", "console_rotate"}
     elif len(parts) == 3 and parts[0] == "wall":
@@ -814,13 +835,21 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity not in valid:
         return None
     p = payload.strip()
-    if entity in ("ss_after", "ss_resume_after"):
+    if entity == "ss_interrupt_on":
+        return Command(entity, display, p) if p in SS_INTERRUPTS else None
+    if entity == "ss_playlist":
+        if not p:
+            return Command(entity, display, "")  # empty: back to the configured playlist
+        names = ss_parse_playlist(p)
+        return None if names is None else Command(entity, display, ss_playlist_text(names, 10_000))
+    if entity in ("ss_after", "ss_resume_after", "ss_every"):
         try:
             m = float(p)
         except ValueError:
             return None
         return Command(entity, display, m) if 0 <= m <= 1440 and m == m else None
-    if entity in ("screen", "rotate", "mute", "flashing", "schedules", "lock_vt", "motion", "ss_blocked_acked"):
+    if entity in ("screen", "rotate", "mute", "flashing", "schedules", "lock_vt", "motion", "ss_blocked_acked",
+                  "ss_allow_heavy"):
         b = _bool(p)
         return None if b is None else Command(entity, display, b)
     if entity == "message":
@@ -1163,8 +1192,11 @@ class MqttBridge:
             c.set_bell(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name.startswith("bell_quiet_"):
             c.set_bell_quiet(d, cmd.name[len("bell_quiet_"):], v or None)  # type: ignore[arg-type,attr-defined]
-        elif cmd.name in ("ss_after", "ss_resume_after", "ss_blocked_acked"):
+        elif cmd.name in ("ss_after", "ss_resume_after", "ss_blocked_acked", "ss_every", "ss_allow_heavy",
+                          "ss_interrupt_on"):
             c.set_screensaver_option(d, cmd.name[3:], v)  # type: ignore[arg-type,attr-defined]
+        elif cmd.name == "ss_playlist":
+            c.set_screensaver_option(d, cmd.name[3:], v or None)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "lock_vt":
             c.set_vt_lock(d, v)  # type: ignore[arg-type,attr-defined]
         elif cmd.name == "motion":
