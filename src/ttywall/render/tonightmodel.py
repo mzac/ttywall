@@ -571,3 +571,65 @@ def build(view: Any, t: float, *, companions: Mapping[str, Any] | None = None, n
                  min_alt=float(_num(facts.get("min_altitude")) if _num(facts.get("min_altitude")) is not None else 30),
                  head=head, big=big, line=line, sub=sub, moon=moon, series=tuple(series), rows=tuple(rows),
                  ticks=tuple(ticks), cond=cond, strip="   ".join(strip), alarms=tuple(alarms))
+
+
+# ---- the ``sky.planets`` box -----------------------------------------------------------------------------------------
+
+Spans = tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True)
+class Planet:
+    name: str
+    up: Spans                       # above the horizon
+    high: Spans                     # above the lowest useful altitude
+    best: float | None              # None: not up at its best
+    best_text: str
+    alt: int
+    rise_text: str
+    set_text: str
+    observable: bool                # dark and high enough at some time of the night
+
+
+def _spans_above(curve: tuple[int, int, tuple[float, ...]], limit: float, a: float, b: float) -> Spans:
+    """Where the curve is above ``limit`` within ``a`` .. ``b``, the crossings between two samples interpolated."""
+    t0, step, alt = curve
+    out: list[tuple[float, float]] = []
+    start = float(t0) if alt[0] > limit else None
+    for i, (x, y) in enumerate(zip(alt, alt[1:])):
+        if (x > limit) == (y > limit):
+            continue
+        t = float(round((t0 + (i + (limit - x) / (y - x)) * step) / 60) * 60)
+        if y > limit:
+            start = t
+        elif start is not None:
+            out.append((start, t))
+            start = None
+    if start is not None:
+        out.append((start, float(t0 + (len(alt) - 1) * step)))
+    return tuple((max(x, a), min(y, b)) for x, y in out if min(y, b) > max(x, a))
+
+
+def planet_rows(f: Mapping[str, Any], m: Model) -> tuple[Planet, ...]:
+    """The planets of the ``sky.planets`` box over the time axis of ``m``, in the order of its text version."""
+    clock = _Clock(zone(m.tz), m.twelve)
+    found = [p for p in f.get("planets") or () if isinstance(p, Mapping) and p.get("id")]
+    out = []
+    for p in sorted(found, key=lambda p: ((_num(p.get("hours")) or 0) <= 0, _num(p.get("best")) or 0)):
+        curve = _curve(p.get("curve"))
+        alt = int(_num(p.get("best_alt")) or 0)
+        best = _num(p.get("best")) if alt > 0 else None
+        out.append(Planet(clean(p.get("name") or p["id"], 24),
+                          _spans_above(curve, 0.0, m.t0, m.t1) if curve else (),
+                          _spans_above(curve, m.min_alt, m.t0, m.t1) if curve else (),
+                          best, "-" if best is None else clock(best), alt, clock(_num(p.get("rise"))),
+                          clock(_num(p.get("set"))), (_num(p.get("hours")) or 0) > 0))
+    return tuple(out)
+
+
+def jupiter_moons(f: Mapping[str, Any]) -> tuple[tuple[str, float, bool], ...]:
+    """(name, distance from Jupiter in its radii, west positive; behind it) when Jupiter is one of the planets."""
+    if not any(isinstance(p, Mapping) and p.get("id") == "Jupiter" for p in f.get("planets") or ()):
+        return ()
+    return tuple((clean(m.get("name"), 12), float(_num(m.get("x")) or 0.0), bool(m.get("hidden")))
+                 for m in f.get("jupiter_moons") or () if isinstance(m, Mapping))

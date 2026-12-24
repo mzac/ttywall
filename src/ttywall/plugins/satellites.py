@@ -27,7 +27,7 @@ from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, Column, LocationError,
                                      ProblemsWidget, Tile, draw_table, draw_tiles, fmt_age, notice, parse_position,
                                      read_capped, zone)
-from ttywall.plugins._satellites_pixels import PixelSky, pass_time
+from ttywall.plugins._satellites_pixels import PixelPasses, PixelSky, pass_time
 
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 MAX_BYTES = 12_000_000
@@ -433,20 +433,23 @@ def _compass(az: float) -> str:
     return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int(((az % 360) + 22.5) // 45) % 8]
 
 
-class PassesWidget:
+class PassesWidget(PixelPasses):
     """The next passes, soonest first: satellite, rise time (local), countdown, peak elevation, duration, where it rises,
-    and ``VIS`` for a visible pass (dark sky, sunlit satellite). A pass in progress is highlighted. Options: ``max``
-    (rows), ``visible_only``."""
+    and ``VIS`` for a visible pass (dark sky, sunlit satellite). A pass in progress is highlighted. On a graphics display
+    it is a picture (``plugins/_satellites_pixels.py``). Options: ``max`` (passes), ``visible_only``, ``pixels``."""
 
     size_hints = SizeHints((32, 4), (80, 20), None, "both")
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1, "maximum": 50, "title": "Most rows"},
-        "visible_only": {"type": "boolean", "default": False, "title": "Only visible passes"}}}
+        "visible_only": {"type": "boolean", "default": False, "title": "Only visible passes"},
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.max = int(o["max"]) if o.get("max") else None
         self.visible_only = bool(o.get("visible_only"))
+        self.init_pixels(o)
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         f = view.facts
