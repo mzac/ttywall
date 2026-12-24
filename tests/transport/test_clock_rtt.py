@@ -96,12 +96,13 @@ def _tracking_reply(req, leap=0, ref=1000.0, correction=0.0015):
     return [head + data]
 
 
-@pytest.mark.parametrize("correction", [0.0015, -0.25, 0.0])
+@pytest.mark.parametrize("correction", [0.0015, -0.25, 0.0, -1e-7])
 def test_client_chrony_tracking(correction):
     c = _client()
     addr = _serve(lambda r: _tracking_reply(r, correction=correction))
     got = c.chrony_tracking(addr, now=1060.0)
     assert got["synced_ago"] == 60 and got["offset_ms"] == pytest.approx(correction * 1000, abs=0.001)
+    assert correction != -1e-7 or str(got["offset_ms"]) == "0.0"
 
 
 def test_client_chrony_unsynchronised_or_absent():

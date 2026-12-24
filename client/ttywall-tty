@@ -1452,7 +1452,7 @@ def chrony_tracking(addr: tuple[str, int] = ("127.0.0.1", 323), timeout: float =
         exp -= 128 if exp >= 64 else 0
         coef -= 1 << 25 if coef >= 1 << 24 else 0
         t = time.time() if now is None else now
-        return {"offset_ms": round(coef * 2.0 ** (exp - 25) * 1000, 3), "synced_ago": max(int(t - ref), 0)}
+        return {"offset_ms": round(coef * 2.0 ** (exp - 25) * 1000, 3) + 0.0, "synced_ago": max(int(t - ref), 0)}
 
     return _ask_udp(addr, req, timeout, done)
 
@@ -1490,7 +1490,7 @@ def ntpd_variables(addr: tuple[str, int] = ("127.0.0.1", 123), timeout: float = 
         t = time.time() if now is None else now
         out: dict[str, Any] = {"synced_ago": max(int(t - (sec - 2208988800)), 0)}
         if "offset" in v:
-            out["offset_ms"] = round(float(v["offset"]), 3)
+            out["offset_ms"] = round(float(v["offset"]), 3) + 0.0  # never "-0.0"
         return out
 
     return _ask_udp(addr, struct.pack(">BBHHHHH", 0x16, 2, seq, 0, 0, 0, 0), timeout, done)
