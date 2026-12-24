@@ -1520,7 +1520,8 @@ class ViewerRegistry:
 
     def end_saver(self, v: Viewer) -> bool:
         """A key ends a saver (and is not passed on); with ``interrupt_on`` lacking ``key`` it is swallowed and the
-        saver stays. The quiet time starts again. True when one was showing."""
+        saver stays. A saver started by a command is over for good (#902); one of a setting or a schedule may come
+        back after the quiet time, which starts again. True when one was showing."""
         if v.saver is None:
             v.ss_since = self.clock()
             return False
@@ -1528,6 +1529,7 @@ class ViewerRegistry:
             return True
         v.ss_since = self.clock()
         self._saver_end(v)
+        self.command_by_keyboard(lambda c: c.end_screensaver(v.display_id, by=self.keyboard.origin(v)))
         return True
 
     def _screensaver(self, v: Viewer, now: float, msgs: tuple, dstate: dict, theme: themes.Theme) -> bool:

@@ -759,3 +759,164 @@ def test_a_client_from_before_orb_gets_its_text_version(keys, clock):
     n = len(out)
     run(reg, clock, 20)
     assert len(out) > n
+
+
+# ---- a key ends a saver that a command started (#902) -------------------------------------------------------------
+
+
+def press(reg, v, how="any"):
+    """A key as the display sends it (``K "any"``, wire 4.3a) or as the server's saver code takes it."""
+    v.caps = frozenset({"keys"})
+    assert reg.keyboard.on_key(v, how) == "accepted"
+
+
+def commanded(keys, clock, style="off", after=1.0, **kw):
+    from ttywall.control.controller import StoreController
+
+    store, reg, v, out = setup(keys, clock, style=style, after=after, **kw)
+    c = StoreController(store, reg)
+    c.set_screensaver("d1", "starfield", by="MQTT command")
+    run(reg, clock, 35)
+    assert v.saver is not None and v.saver.name == "starfield"
+    return store, c, reg, v
+
+
+def test_key_takes_back_a_commanded_saver(keys, clock):
+    store, c, reg, v = commanded(keys, clock)
+    version = store.version
+    press(reg, v)
+    assert v.saver is None
+    assert "screensaver" not in store.display_state("d1")  # what the web interface and MQTT report
+    assert ss.effective(reg.config, store.display_state("d1"), "d1") == ("off", False)
+    assert store.display_prov("d1")["screensaver"]["by"].startswith("keyboard at ")
+    assert store.version > version
+    run(reg, clock, 600, 10)
+    assert v.saver is None
+
+
+def test_key_returns_to_the_displays_own_saver_setting(keys, clock):
+    store, c, reg, v = commanded(keys, clock, style="rain", after=2.0)
+    press(reg, v)
+    run(reg, clock, 100)
+    assert v.saver is None
+    run(reg, clock, 30)
+    assert v.saver is not None and v.saver.name == "rain"
+    press(reg, v)  # the setting's own saver: hidden, and back after its time
+    run(reg, clock, 130)
+    assert v.saver is not None and v.saver.name == "rain"
+
+
+def test_taken_back_command_stays_so_after_a_restart(keys, clock, tmp_path):
+    store, c, reg, v = commanded(keys, clock)
+    store.path = tmp_path / "state.json"
+    press(reg, v)
+    store.save()
+    again = Store(path=store.path, clock=clock)
+    assert "screensaver" not in again.display_state("d1")
+    assert again.display_prov("d1")["screensaver"]["by"].startswith("keyboard at ")
+
+
+def test_key_before_the_saver_shows_keeps_the_command(keys, clock):
+    from ttywall.control.controller import StoreController
+
+    store, reg, v, out = setup(keys, clock, style="off")
+    StoreController(store, reg).set_screensaver("d1", "starfield", by="test")
+    run(reg, clock, 10)
+    v.caps = frozenset({"keys"})
+    assert reg.keyboard.on_key(v, "any") == "ignored"
+    assert reg.end_saver(v) is False
+    assert store.display_state("d1")["screensaver"] == "starfield"
+    run(reg, clock, 40)
+    assert v.saver is not None
+
+
+def test_key_not_in_interrupt_on_keeps_the_command(keys, clock):
+    store, c, reg, v = commanded(keys, clock, interrupt_on=("problem",))
+    press(reg, v)
+    assert v.saver is not None and store.display_state("d1")["screensaver"] == "starfield"
+
+
+def test_key_does_not_touch_an_off_command(keys, clock):
+    store, reg, v, out = setup(keys, clock)
+    from ttywall.control.controller import StoreController
+
+    run(reg, clock, 70)
+    StoreController(store, reg).set_screensaver("d1", "off", by="test")
+    press(reg, v)  # before the render pass that would end the saver
+    assert store.display_state("d1")["screensaver"] == "off"
+
+
+def scheduled(keys, clock, start_in=0):
+    """A display with one saver schedule, run by the real engine; ``clock`` starts just after its first boundary."""
+    from datetime import datetime, timezone
+
+    from ttywall.control.controller import StoreController
+    from ttywall.core.schedules import ScheduleEngine, parse_schedule
+
+    clock.t = datetime(2026, 3, 10, 23, 0, 5, tzinfo=timezone.utc).timestamp()
+    store, reg, v, out = setup(keys, clock, style="off")
+    night = parse_schedule("night", {"start": "23:00", "end": "23:30", "set": {"screensaver": "starfield"}})
+    late = parse_schedule("late", {"start": "23:10", "end": "23:20", "set": {"screensaver": "rain"}})
+    cfg = dataclasses.replace(reg.config, schedules=(night, late), timezone="UTC")
+    c = StoreController(store, reg)
+    return store, c, reg, v, ScheduleEngine(store, c, lambda: cfg, clock)
+
+
+def test_key_only_hides_a_scheduled_saver_and_a_later_boundary_still_acts(keys, clock):
+    store, c, reg, v, engine = scheduled(keys, clock)
+    engine.evaluate()
+    run(reg, clock, 35)
+    assert v.saver is not None and v.saver.name == "starfield"
+    press(reg, v)
+    assert v.saver is None and store.display_state("d1")["screensaver"] == "starfield"
+    assert store.display_prov("d1")["screensaver"]["by"] == "schedule night"
+    run(reg, clock, 40)
+    assert v.saver is not None  # its period goes on
+    press(reg, v)
+    clock.advance(600)
+    engine.evaluate()
+    run(reg, clock, 35)
+    assert v.saver is not None and v.saver.name == "rain"
+
+
+def test_after_a_key_took_back_a_command_the_next_boundary_acts(keys, clock):
+    store, c, reg, v, engine = scheduled(keys, clock)
+    engine.evaluate()
+    c.set_screensaver("d1", "plasma", by="web (admin)")
+    run(reg, clock, 35)
+    assert v.saver is not None and v.saver.name == "plasma"
+    press(reg, v)
+    assert engine.evaluate() == [] and "screensaver" not in store.display_state("d1")
+    clock.advance(600)
+    engine.evaluate()
+    run(reg, clock, 35)
+    assert v.saver is not None and v.saver.name == "rain"
+
+
+def test_key_after_a_reattach_ends_it_for_the_display(keys, clock):
+    store, c, reg, v = commanded(keys, clock)
+    out: list = []
+    second = Viewer("d1", 60, 12, LINUX, "", out.append)
+    reg.add(second)  # one viewer per display id: the newer takes over
+    run(reg, clock, 35)
+    assert second.saver is not None
+    press(reg, second)
+    third = Viewer("d1", 60, 12, LINUX, "", out.append)
+    reg.add(third)
+    run(reg, clock, 120)
+    assert third.saver is None and "screensaver" not in store.display_state("d1")
+
+
+def test_key_takes_back_a_commanded_saver_drawn_by_the_client(keys, clock):
+    from ttywall.control.controller import StoreController
+
+    store, reg, v, out = setup(keys, clock, style="off")
+    sent: list = []
+    v.send_control, v.pixel_savers, v.gfx = sent.append, frozenset({"starfield"}), object()
+    reg._draws_pixels = lambda viewer, name: name in viewer.pixel_savers
+    StoreController(store, reg).set_screensaver("d1", "starfield", by="test")
+    run(reg, clock, 35)
+    assert v.saver is not None and v.saver_pixels is not None
+    press(reg, v)
+    assert v.saver is None and {"saver": None} in sent
+    assert "screensaver" not in store.display_state("d1")
