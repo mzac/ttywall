@@ -96,6 +96,7 @@ A graphics display draws these widgets as pictures inside an ordinary page; a te
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/altitude-box.webp"><img src="images/altitude-box.webp" width="300" alt="Target altitude"></a><br><sub><a href="plugins/sky.md">Target altitude</a></sub></td>
+<td align="center" valign="top"><a href="images/space-box.webp"><img src="images/space-box.webp" width="300" alt="Space weather"></a><br><sub><a href="plugins/hazards.md">Space weather</a></sub></td>
 </tr>
 </table>
 

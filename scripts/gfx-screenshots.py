@@ -193,10 +193,11 @@ def pages(out: Path) -> None:
 def boxes(out: Path) -> None:
     """<name>-box.webp: the pixel box of a source's widget, as a graphics display draws it on a text page."""
     sys.path.insert(0, str(ROOT))
-    from tests.render.gfx import (energy_data, hfprop_data, satellites_data, starlink_data, tonight_data,
+    from tests.render.gfx import (energy_data, hfprop_data, satellites_data, space_data, starlink_data, tonight_data,
                                   transit_data)
     from ttywall.plugins.base import PixelEnv
     from ttywall.plugins.energy import EnergyPlugin
+    from ttywall.plugins.hazards import HazardsPlugin
     from ttywall.plugins.hfprop import HfPropPlugin
     from ttywall.plugins.satellites import SatellitesPlugin
     from ttywall.plugins.sky import SkyPlugin
@@ -210,7 +211,8 @@ def boxes(out: Path) -> None:
             ("satellites", SatellitesPlugin, "sky", satellites_data, (640, 640)),
             ("hfprop", HfPropPlugin, "bands", hfprop_data, (960, 420)),
             ("tonight", SkyPlugin, "tonight", tonight_data, (960, 420)),
-            ("altitude", SkyPlugin, "altitude", tonight_data, (1260, 360))):
+            ("altitude", SkyPlugin, "altitude", tonight_data, (1260, 360)),
+            ("space", HazardsPlugin, "space", space_data, (960, 340))):
         w, env = plugin.widgets[widget]({}), PixelEnv(timezone="UTC")
         view = data.view()
         if w.pixel_state(view, env, data.NOW) is None:
