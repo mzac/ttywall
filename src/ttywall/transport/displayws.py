@@ -685,6 +685,9 @@ def _clean_net(n: Any) -> dict[str, Any] | None:
     ago = n.get("clock_synced_ago")
     if isinstance(ago, (int, float)) and not isinstance(ago, bool) and 0 <= ago <= 1e9:
         out["clock_synced_ago"] = int(ago)
+    off = n.get("clock_offset_ms")  # the time service's own estimate, positive: the display is behind (#543)
+    if isinstance(off, (int, float)) and not isinstance(off, bool) and -1e9 <= off <= 1e9:
+        out["clock_offset_ms"] = round(float(off), 3)
     link = n.get("link")
     if isinstance(link, str):
         link = "".join(ch for ch in link if ch.isprintable())[:80].strip()

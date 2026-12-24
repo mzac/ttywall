@@ -127,7 +127,8 @@ def test_display_state(world):
     assert {k: v for k, v in d.items() if not k.startswith("health_")} == {
         "connected": "ON", "size": "240x67", "temperature": 51.5, "undervoltage": "ON",
         "keyboard_active": "OFF", "screensaver_showing": "OFF", "update_available": "OFF", "client_update": "none", "clock_skew": None,
-        "rtt_ms": None, "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None, "clock_source": None}
+        "rtt_ms": None, "net_clock": None, "net_gateway": None, "net_dns": None, "net_link": None, "clock_source": None,
+        "clock_offset_ms": None, "clock_synced_ago": None}
     assert d["health_cpu_pct"] is None and d["health_wifi_dbm"] is None  # not reported: unknown in Home Assistant
     assert m["ttywall/display/desk-1/screen/state"] == ("OFF", True)
     assert m["ttywall/display/desk-1/page/state"] == ("net", True)
@@ -496,6 +497,8 @@ def test_rtt_and_time_service_entities(world):  # #427
     by = {json.loads(p)["unique_id"]: json.loads(p) for _, p, _ in discovery_messages(cfg)}
     assert by["ttywall_desk-1_rtt"]["unit_of_measurement"] == "ms"
     assert by["ttywall_desk-1_clock_source"]["value_template"] == "{{ value_json.clock_source }}"
+    assert by["ttywall_desk-1_clock_offset"]["unit_of_measurement"] == "ms"
+    assert by["ttywall_desk-1_clock_synced_ago"]["unit_of_measurement"] == "s"
 
 
 def test_screensaver_showing_entity(world):  # #537

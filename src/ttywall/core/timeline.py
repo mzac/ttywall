@@ -114,6 +114,13 @@ class Timeline:
                 out.append((max(a, start), min(b, end), lv))
         return out
 
+    def spans(self, sid: str, start: float, end: float) -> list[tuple[float, float | None, int]]:
+        """``segments`` for a listing: not clipped, an open incident has ``None`` as its end."""
+        s = self._src.get(sid)
+        if s is None:
+            return []
+        return [(a, b, lv) for a, b, lv in s.segs if a < end and (b is None or b > start)]
+
     def uptime(self, sid: str, window: float, now: float, strict: bool = False) -> float | None:
         """Percent of the window (or of the time since first seen) the source was up; ``None`` without history."""
         s = self._src.get(sid)

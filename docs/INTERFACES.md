@@ -308,7 +308,7 @@ def viewer_modes(db) -> dict[str, str]   # name -> keyboard mode (off|navigate|o
   read by the `displays` plugin (`clock_warn`/`clock_crit`) and shown on the Displays page.
   #391: `S` may echo the last heartbeat (`hb {t, held}`); `displayws._round_trip` gives the round trip, half of it is taken off the receipt time;
   `clock_skew` is the offset of the shortest round trip among the session's last `CLOCK_SAMPLES` (8, at most `CLOCK_SAMPLE_AGE` 300 s old) samples, `rtt_ms` is stored in `last_status` (gauge `ttywall_display_rtt_seconds{display}`, MQTT sensors `rtt` in ms and `clock_source`, #427); no echo (older client) = the old behaviour. `net` may also carry
-  `clock_source` / `clock_synced_ago` (client `clock_source()`), shown on the Displays page.
+  `clock_source` / `clock_synced_ago` / `clock_offset_ms` (client `time_service()`, #543; positive offset = the display is behind), shown on the Displays page, MQTT sensors `clock_offset` (ms) and `clock_synced_ago` (s), gauges `ttywall_display_clock_offset_seconds` and `ttywall_display_clock_sync_age_seconds`.
 - Health: `S` frames may carry `cpu_pct`, `load1`, `cores`, `mem_pct`, `disk_pct`, `host_uptime` (with `temp_c`, `throttled`);
   `displayws._clean_status` keeps only in-range numbers; `record_seen` stores them in `displays.last_status` and
   `DisplayRow.public()` exposes `health`. The `displays` plugin reads them through `plugins.displays.set_provider`
@@ -1458,6 +1458,17 @@ The box `sla` (`draw_sla`, `_draw_sla_box`, `SLA_OPTIONS_SCHEMA`: `sources`, `wi
 `size`) draws one `KpiTile` per source (`plugins/_common.draw_tile_grid`) with `Timeline.uptime` of the window, green
 at or above the target (default 99.9) and red below; one line per source when tiles do not fit. `Store.object_timeline` (a second `Timeline`, keys `source` + `\x1f` + item key, 300 objects of 30 segments, saved as `object_timeline` in the runtime state) records an object from its first problem on (keys longer than `MAX_OBJECT_KEY` are not tracked) and forgets it once it is ok or gone and its history aged out (31 days); both histories are written on transitions only, an ok source or object that stays ok causes no save; `objects: true` draws a row per object with a problem in the window (label = item title, `SRC/title` with several sources). `Store.annotations` (`core/timeline.py` `Annotations`, `[ts, kind, source]`, kinds `ack`/`mute`/`unmute`/`sched`, 200 entries, 31 days, saved as `annotations` in the runtime state) is fed by `ack`/`ack_many`/`ack_all`, `mute`/`unmute` (the end is recorded at mute time and moved to now on an early unmute) and `Scheduler._apply` via `Store.annotate`; option `annotations: true` draws them as a row of letters under the header. Tests:
 `tests/render/test_timeline_widget.py`, goldens `tests/golden/timeline_*.txt`.
+
+Added in #543. Options `columns` (`24h`/`7d`/`30d`, up to three further uptime columns, named in the header, dropped
+from the right in a narrow box) and `pixels` (`auto`|`off`). On a graphics display that shows pixel boxes the bar area
+alone is a `PixelMark` (`render/timelinebars.py` `TimelineBars`; labels, percentages and marks stay text, the mirror
+and `/view` keep the text bars); level by colour (`PixelEnv.role` `state_ok`/`state_warn`/`state_crit`/`state_unknown`,
+set from the theme) and by height (crit full, unknown three quarters and hatched, warn half). Web: `GET
+/api/v1/incidents?hours=1..744&source=&limit=1..2000` (read role; `web/api_incidents.py`) answers `{from, to, hours,
+sources: [{source, first, uptime, uptime_24h, uptime_7d, uptime_30d, segments: [{from, to|null, level}]}], incidents:
+[{source, key, title, level, from, to|null}] (object history, newest first, `limit`), incidents_total, annotations}`;
+level is `warn`, `crit` or `unknown`; only configured sources. The page `/incidents` (linked from Problems) draws the
+same data.
 
 ### 16.z4 Core `backups` widget (issue #49)
 

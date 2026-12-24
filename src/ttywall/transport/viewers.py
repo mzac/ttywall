@@ -243,6 +243,10 @@ class ViewerRegistry:
                                "The display's clock minus the server's, seconds, as of its last status frame (#278)", ["display"])
         self._m_rtt = m.gauge("ttywall_display_rtt_seconds",
                               "Heartbeat round trip to the display, seconds, as of its last status frame (#427)", ["display"])
+        self._m_offset = m.gauge("ttywall_display_clock_offset_seconds",
+                                 "Offset the display's time service estimates (positive: the display is behind)", ["display"])
+        self._m_sync_age = m.gauge("ttywall_display_clock_sync_age_seconds",
+                                   "Age of the last sync of the display's time service, as of its last check", ["display"])
         self._m_health = {k: m.gauge(name, h, ["display"]) for k, (name, h) in HEALTH_GAUGES.items()}
         self._m_health.update({k: m.gauge(name, h, ["display"]) for k, (name, h) in HEALTH_BYTES.items()})
         self._m_health["disk_ratio"] = m.gauge(*DISK_RATIO, ["display"])
@@ -326,6 +330,8 @@ class ViewerRegistry:
                 self._m_outdated.remove(display=v.display_id)
                 self._m_skew.remove(display=v.display_id)
                 self._m_rtt.remove(display=v.display_id)
+                self._m_offset.remove(display=v.display_id)
+                self._m_sync_age.remove(display=v.display_id)
                 for g in self._m_health.values():
                     g.remove(display=v.display_id)
                 for mm in (self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes, self._m_gfx_render,
@@ -465,7 +471,8 @@ class ViewerRegistry:
         v = self._viewers.get(display_id)
         if v is not None:
             self.remove(v)
-        for mm in (self._m_conn, self._m_outdated, self._m_skew, self._m_rtt, self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
+        for mm in (self._m_conn, self._m_outdated, self._m_skew, self._m_rtt, self._m_offset, self._m_sync_age,
+                   self._m_gfx_frames, self._m_gfx_skipped, self._m_gfx_bytes,
                    self._m_gfx_render, self._m_gfx_on, self._m_gfx_motion, self._m_gfx_fps, self._m_bytes, self._m_full, self._m_screen,
                    self.keyboard._m_keys, *self._m_health.values()):
             mm.remove_matching(display=display_id)
@@ -495,6 +502,8 @@ class ViewerRegistry:
             self._m_outdated.remove(display=v.display_id)
             self._m_skew.remove(display=v.display_id)
             self._m_rtt.remove(display=v.display_id)
+            self._m_offset.remove(display=v.display_id)
+            self._m_sync_age.remove(display=v.display_id)
             for g in self._m_health.values():
                 g.remove(display=v.display_id)
             if v.display_id.startswith("viewer:"):
@@ -561,6 +570,12 @@ class ViewerRegistry:
         rtt = status.get("rtt_ms")
         if isinstance(rtt, (int, float)) and not isinstance(rtt, bool) and 0 <= rtt <= 60000:
             self._m_rtt.set(rtt / 1000.0, display=v.display_id)
+        net = status.get("net") if isinstance(status.get("net"), dict) else {}
+        for key, g, scale in (("clock_offset_ms", self._m_offset, 0.001), ("clock_synced_ago", self._m_sync_age, 1)):
+            if isinstance(net.get(key), (int, float)):
+                g.set(net[key] * scale, display=v.display_id)
+            elif "net" in status:
+                g.remove(display=v.display_id)
         extra = status.get("health") if isinstance(status.get("health"), dict) else {}
         for k, g in self._m_health.items():  # the device's own health (#16); a value not reported (any more) is removed
             if k in HEALTH_BYTES:
@@ -2466,7 +2481,8 @@ class ViewerRegistry:
             def rgb(i: int) -> tuple[int, int, int]:
                 hx = theme.palette[remap[i]].lstrip("#")
                 return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
-            kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6), "colours": theme.pixel_colours()}
+            state = (("state_crit", rgb(9)), ("state_warn", rgb(11)), ("state_ok", rgb(2)), ("state_unknown", rgb(7)))
+            kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6), "colours": theme.pixel_colours() + state}
         return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, **kw)
 
     @staticmethod

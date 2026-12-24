@@ -16,13 +16,16 @@ window, instead of one per source; the label is the item's title, prefixed with 
 object is tracked from its first problem on), ``annotations`` (a row of marks under the header for ttywall's own acks ``A`` (of the listed sources), a mute
 ``M`` and its end ``m``, and applied schedule boundaries ``S``; one mark per cell, the first of ack, mute, schedule wins;
 shown only with the header and room for two rows below it), ``target`` (percent: the uptime is
-green at or above it, red below; without it green from 99.9, amber from 99, else red).
+green at or above it, red below; without it green from 99.9, amber from 99, else red), ``columns`` (more uptime
+percentages over ``24h``, ``7d`` or ``30d``, labelled in the header; dropped from the right in a narrow box),
+``pixels`` (``auto`` | ``off``: on a graphics display that shows pixel boxes the bars alone are a picture,
+``render/timelinebars.py``; labels, percentages and marks stay text).
 Rows that do not fit are replaced by ``+N more``. Needs 3 rows for the header; with 1 or 2 only the rows.
 """
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, NamedTuple
 
 from ttywall.core import timeline as TL
 from ttywall.core.state import Store
@@ -40,6 +43,9 @@ OPTIONS_SCHEMA: dict[str, Any] = {
         "strict": {"type": "boolean"},
         "hide_ok": {"type": "boolean"},
         "uptime": {"type": "boolean"},
+        "columns": {"type": "array", "maxItems": 3, "items": {"type": "string", "enum": ["24h", "7d", "30d"]},
+                    "description": "more uptime columns right of the bars, one per line: 24h, 7d, 30d"},
+        "pixels": {"enum": ["auto", "off"], "description": "auto: the bars are drawn in pixels on graphics displays"},
         "objects": {"type": "boolean", "description": "one row per object (an item that had a problem) instead of per source"},
         "annotations": {"type": "boolean", "description": "a row of marks for acks (A), mutes (M start, m end) and schedule boundaries (S)"},
         "target": {"type": "number", "minimum": 0, "maximum": 100},
@@ -158,9 +164,28 @@ def _notes(canvas: Canvas, store: Store, y: int, x0: int, w: int, start: float, 
         canvas.put(x0 + x, y, ch, fg, W.C_BLACK, True)
 
 
-def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> None:
+def _columns(options: Mapping[str, Any]) -> list[tuple[str, float]]:
+    raw = options.get("columns")
+    names = [c for c in raw if isinstance(c, str) and c in SLA_WINDOWS] if isinstance(raw, list) else []
+    return [(c, SLA_WINDOWS[c]) for c in dict.fromkeys(names)][:3]
+
+
+class Bars(NamedTuple):
+    """The bar area of a drawn timeline, in cells of its canvas, and what each row of it shows."""
+
+    x: int
+    y: int
+    w: int
+    timeline: Any
+    keys: tuple[str, ...]
+    window: float
+
+
+def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any], pixel_bars: int = 0) -> "Bars | None":
+    """Draw the widget. With ``pixel_bars`` (the narrowest bar area, in cells, worth a picture) the bar cells are
+    left blank and returned as ``Bars`` for the caller to draw in pixels."""
     if canvas.w <= 0 or canvas.h <= 0:
-        return
+        return None
     now = store.clock()
     hours = _hours(options)
     window = hours * 3600.0
@@ -179,28 +204,33 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
     if not rows:
         canvas.text_ellipsis(0, 0, "timeline: no history yet" if not options.get("hide_ok") and options.get("objects") is not True
                              else "no incidents", canvas.w, W.C_DIM)
-        return
+        return None
     g = canvas.glyphs
     half = bool(g.half_blocks)
     labels = [sanitize(lb) for _, lb in rows]
-    up_w = 6 if show_up else 0
+    extra = _columns(options)
     lab_w = min(max([len(x) for x in labels] + ([5] if options.get("annotations") is True else [])), max(4, canvas.w // 3), 14)
     bar_x = lab_w + 1
-    bar_w = canvas.w - bar_x - (up_w + 1 if show_up else 0)
-    if bar_w < 8:  # very narrow: drop the percentage, then shrink the label
-        show_up, up_w = False, 0
-        bar_w = canvas.w - bar_x
+    # the percentage columns, right of the bars: the window's own first, then ``columns``; 7 cells each
+    pct = [(f"{int(hours)}h" if hours < 48 else f"{int(hours // 24)}d", window)] if show_up else []
+    pct += [c for c in extra if not (show_up and c[1] == window)]  # the window's own is there already
+    while pct and canvas.w - bar_x - 7 * len(pct) < (8 if len(pct) == 1 else 16):
+        pct.pop()
+    bar_w = canvas.w - bar_x - 7 * len(pct)
     if bar_w < 8:
         lab_w = max(2, canvas.w - 9)
         bar_x = lab_w + 1
         bar_w = canvas.w - bar_x
     if bar_w < 1:
         canvas.text_ellipsis(0, 0, "timeline: too small", canvas.w, W.C_DIM)
-        return
+        return None
     header = canvas.h >= 3
     y0 = 1 if header else 0
     if header:
         _ticks(canvas, 0, bar_x, bar_w, hours)
+        if extra:  # name the columns once there is more than the window's own
+            for i, (name, _) in enumerate(pct):
+                canvas.text(canvas.w - 7 * (len(pct) - 1 - i) - len(name), 0, name, W.C_GREY)
     room = canvas.h - y0
     if options.get("annotations") is True and header and room >= 3:
         _notes(canvas, store, y0, bar_x, bar_w, now - window, now, {k.split(TL.OBJ_SEP)[0] for k, _ in rows})
@@ -211,12 +241,15 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
     shown = rows[:room] if n <= room else rows[: max(0, room - 1)]
     start = now - window
     step = window / bar_w
+    pixels = bool(pixel_bars) and bar_w >= pixel_bars and bool(shown)
     for i, (sid, _) in enumerate(rows[: len(shown)]):
         y = y0 + i
         canvas.text_ellipsis(0, y, labels[i], lab_w, W.C_GREY, bold=True)
         first = tl.first_seen(sid)
         segs = tl.segments(sid, start, now)
-        if half:  # two slices per cell
+        if pixels:
+            pass  # the cells stay blank: the picture is drawn over them
+        elif half:  # two slices per cell
             hl = TL.bucket_levels(segs, start, step / 2, 2 * bar_w)
             for x in range(bar_w):
                 seen = [first is not None and start + (2 * x + k + 1) * step / 2 > first for k in (0, 1)]
@@ -239,13 +272,16 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any]) -> N
                     continue  # before the source was first seen: blank
                 ch, fg, bold = _cell_style(lv, g)
                 canvas.put(bar_x + x, y, ch, fg, W.C_BLACK, bold)
-        if show_up:
-            v = tl.uptime(sid, window, now, strict)
+        for c, (_, w) in enumerate(pct):
+            v = tl.uptime(sid, w, now, strict)
             fg = _up_colour(v, target)
             txt = _fmt(v)
-            canvas.text(canvas.w - len(txt), y, txt, fg, bold=fg in (W.C_RED, W.C_AMBER))
+            canvas.text(canvas.w - 7 * (len(pct) - 1 - c) - len(txt), y, txt, fg, bold=fg in (W.C_RED, W.C_AMBER))
     if len(shown) < n:
         canvas.text_ellipsis(0, y0 + room - 1, f"+{n - len(shown)} more", canvas.w, W.C_DIM)
+    if not pixels:
+        return None
+    return Bars(bar_x, y0, bar_w, tl, tuple(sid for sid, _ in shown), window)
 
 
 def _sla_fmt(v: float) -> str:

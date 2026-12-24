@@ -29,7 +29,7 @@ from ttywall.web.api_displays import _server_urls, display_docs
 from ttywall.web.api_layout import object_docs, theme_docs, widget_docs
 from ttywall.web.api_status import state_doc
 from ttywall.web.help import help_for
-from ttywall.web.auth import PRINCIPAL, public_open, require
+from ttywall.web.auth import ApiError, PRINCIPAL, public_open, require
 from ttywall.web.context import CTX, JINJA, redact, visible
 from ttywall.web.oidc import MESSAGES as OIDC_MESSAGES
 
@@ -73,6 +73,8 @@ SCRIPT_COUNTS = {"overrides": "ov-count", "rules": "rule-count"}
 def nav_entry(page: str) -> str | None:
     """The top-bar entry a page belongs to. The "displays" page holds Displays and Pages: app.js moves the mark
     by the URL hash."""
+    if page == "incidents":   # the incident history (#543): reached from Problems
+        return "Problems"
     if page == "syslog":      # the log of one source (#138): under Sources, without a menu of its own
         return "Sources"
     for entry, items in SIDE_MENUS.items():
@@ -357,6 +359,29 @@ async def help_page(request: web.Request) -> web.Response:
 @require("read")
 async def problems_page(request: web.Request) -> web.Response:
     return render(request, "problems.html", title="Problems", page="problems", state=state_doc(request.app[CTX]))
+
+
+@require("read")
+async def incidents_page(request: web.Request) -> web.Response:
+    """The incident history (#543): a bar and the uptime per source, then the incidents of single objects."""
+    from ttywall.web.api_incidents import history
+
+    ctx = request.app[CTX]
+    q = {k: request.query[k] for k in ("hours", "source") if k in request.query}
+    try:
+        data = history(ctx, q)
+    except ApiError:  # a stale link (a removed source) or a typed address: the default view
+        q, data = {}, history(ctx, {})
+    span = data["to"] - data["from"]
+    for s in data["sources"]:
+        since = max(s["first"], data["from"])
+        s["seen_x"] = round((since - data["from"]) / span * 1000, 1)
+        for g in s["segments"]:
+            a = max(g["from"], data["from"])
+            g["x"] = round(min((a - data["from"]) / span * 1000, 997), 1)
+            g["w"] = round(max(((g["to"] or data["to"]) - a) / span * 1000, 3), 1)
+    return render(request, "incidents.html", title="Incident history", page="incidents", data=data,
+                  source=q.get("source", ""), sources=ctx.store.source_ids())
 
 
 @require("read")
@@ -777,6 +802,7 @@ def add_routes(app: web.Application) -> None:
     g("/login", login_page)
     g("/password", password_page)
     g("/problems", problems_page)
+    g("/incidents", incidents_page)
     g("/sources", sources_page)
     g("/syslog", syslog_page)
     g("/displays", displays_page)

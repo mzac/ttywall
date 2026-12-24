@@ -1220,6 +1220,7 @@ Per display device ("ttywall desk-1"):
 | Under-voltage | `binary_sensor` (diagnostic), device class `problem` | Raspberry Pi only (`get_throttled`). |
 | Clock / Gateway / DNS check | `binary_sensor` x3 (diagnostic), device class `problem`, unique ids `net_clock`, `net_gateway`, `net_dns` | The client's network checks (#310, #364): on = the check failed; unknown while the display is offline or did not report it. |
 | Clock skew | `sensor` (diagnostic, seconds), unique id `clock_skew` | The device's clock minus the server's (#278, #376), so Home Assistant can automate on it; unknown while offline. |
+| Time offset / Time since last sync | `sensor` x2 (diagnostic), unique ids `clock_offset` (ms) and `clock_synced_ago` (s) | The display's chrony or ntpd estimate (positive: the display is behind) and the age of the last sync (#543, also Prometheus); unknown while offline or not reported. |
 | Round trip / Time service | `sensor` x2 (diagnostic), unique ids `rtt` (ms) and `clock_source` | The heartbeat round trip (#427, also `ttywall_display_rtt_seconds{display}`) and the time service the client names (`chrony`, `systemd-timesyncd`, ...); unknown while offline. |
 | Network link | `sensor` (diagnostic), unique id `net_link` | The link text the client reports ("eth0 up, ethernet 1000 Mb/s"); unknown while offline. |
 | Keyboard active | `binary_sensor`, device class `occupancy` | Built (M14, 17.8): on from a key press on the display's keyboard until it has been idle. A presence hint for automations (D13); the keyboard mode itself has no entity. |

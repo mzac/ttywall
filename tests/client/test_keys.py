@@ -842,9 +842,12 @@ async def test_status_reports_network_checks_when_probes_are_on(tt, tmp_path, mo
     """#310: S carries net {clock, gateway, dns, link} from a thread, refreshed rarely; None checks are left out."""
     monkeypatch.setattr(tt, "net_checks", lambda host: {"clock": True, "gateway": None, "dns": False})
     monkeypatch.setattr(tt, "link_state", lambda *a: "eth0 up, ethernet 1000 Mb/s")
+    # not the machine's own: a real chronyd may run where the tests do (#543)
+    monkeypatch.setattr(tt, "time_service", lambda: {"source": "chrony", "synced_ago": 8, "offset_ms": -0.4})
     c, _ = mk_client(tt, tmp_path)
     c._probes = True
     assert "net" not in c.status()  # first call starts the check
     await c._net_report_fut
-    assert c.status()["net"] == {"clock": True, "dns": False, "link": "eth0 up, ethernet 1000 Mb/s"}
+    assert c.status()["net"] == {"clock": True, "dns": False, "link": "eth0 up, ethernet 1000 Mb/s",
+                                 "clock_source": "chrony", "clock_synced_ago": 8, "clock_offset_ms": -0.4}
     assert c._net_report_fut is None  # the next check waits NET_REPORT_EVERY

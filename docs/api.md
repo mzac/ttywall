@@ -191,6 +191,14 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /hooks/{id}/{secret}` returns 200: `ok`, `matched`
 
+## incidents
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/incidents` | read | Incident history per source and per object (query: hours 1-744, source, limit) |
+
+`GET /incidents` returns 200: `from`, `to`, `hours`, `sources`, `incidents`, `incidents_total`, `annotations`
+
 ## messages
 
 | Method | Path | Role | Summary |

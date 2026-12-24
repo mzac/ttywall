@@ -447,6 +447,12 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             state_class="measurement", entity_category="diagnostic", icon="mdi:timer-sand")
         add("sensor", dev, dev_block, "clock_source", "Time service", both, state_topic=n.d_state(d),
             value_template="{{ value_json.clock_source }}", entity_category="diagnostic", icon="mdi:clock-check-outline")
+        add("sensor", dev, dev_block, "clock_offset", "Time offset", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.clock_offset_ms }}", device_class="duration", unit_of_measurement="ms",
+            state_class="measurement", entity_category="diagnostic", icon="mdi:clock-fast")
+        add("sensor", dev, dev_block, "clock_synced_ago", "Time since last sync", both, state_topic=n.d_state(d),
+            value_template="{{ value_json.clock_synced_ago }}", device_class="duration", unit_of_measurement="s",
+            state_class="measurement", entity_category="diagnostic", icon="mdi:clock-check")
         add("sensor", dev, dev_block, "net_link", "Network link", both, state_topic=n.d_state(d),
             value_template="{{ value_json.net_link }}", entity_category="diagnostic", icon="mdi:ethernet")
         for key, label, unit, icon in HEALTH_SENSORS:
@@ -574,6 +580,9 @@ def _net_checks(status: Mapping[str, Any]) -> dict[str, Any]:
     out["net_link"] = link if isinstance(link, str) and link else None
     src = net.get("clock_source")
     out["clock_source"] = src if isinstance(src, str) and src else None
+    for k in ("clock_offset_ms", "clock_synced_ago"):
+        v = net.get(k)
+        out[k] = v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     return out
 
 

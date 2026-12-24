@@ -707,7 +707,11 @@ blocks (xterm, the patched console font) a cell holds two slices, so an incident
 `▐` or `▌`) and the **uptime** of the window at the right. Options (`render/timelinewidget.py`): `sources` (order and labels, as for `strip`;
 default every source with history), `hours` (1 to 168, default 24), `strict` (a warning counts as down; by default only crit
 and stale do), `hide_ok` (only sources with an incident in the window), `objects` (one row per object that had a problem, instead of per source), `annotations` (a row of marks under the header: `A` for ttywall's own acknowledgements of the listed sources, `M` and `m` for a mute and its end, `S` for an applied schedule boundary; shown only with the header and room for two rows below it; the marks are kept in the runtime state, at most 200 and 31 days, no problem text), `uptime` (false hides the percentage), `target` (percent: the uptime is green at or above it, red below; without it
-green from 99.9 %, amber from 99 %, red below). The history is
+green from 99.9 %, amber from 99 %, red below), `columns` (further uptime columns over `24h`, `7d` or `30d`, one per line,
+named in the header; a narrow box drops them from the right), `pixels` (`auto`, the default, or `off`: on a graphics
+display the bars are drawn in pixels, one column per pixel so a short incident keeps its place; crit fills the row,
+unknown is three quarters and hatched, a warning half; the text mirror and `/view` keep the text bars). The same
+history is on the web page **Incident history** (linked from Problems) and at `GET /api/v1/incidents`. The history is
 kept by ttywall itself (start and end of each incident per source, at most 100 per source and 31 days, saved with the runtime
 state, no problem text) and survives a restart; a source starts with no history, the bar is blank before it was first seen.
 Every source also gets the facts `uptime_24h`, `uptime_7d` and `uptime_30d` (percent) for `value` and `template` boxes, such
