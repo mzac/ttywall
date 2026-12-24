@@ -501,7 +501,7 @@ def test_the_heavy_savers_are_drawn_by_the_client_too(keys, clock, style):
 
 def test_a_client_of_the_first_seven_styles_keeps_the_text_version_of_the_others(keys, clock):
     seven = frozenset(("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow"))
-    for style, pixels in (("life", False), ("fire", False), ("plasma", False), ("snow", True)):
+    for style, pixels in (("life", False), ("fire", False), ("plasma", False), ("scribe", False), ("snow", True)):
         store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style=style)
         v.pixel_savers = seven
         run(reg, clock, 70)
@@ -737,3 +737,14 @@ def test_key_override_of_interrupt_on(keys, clock):  # #556
     store.set_display_state("d1", ss_interrupt_on="problem")
     reg.render_pass()
     assert reg.end_saver(v) and v.saver is not None
+
+
+def test_a_client_from_before_scribe_gets_its_text_version(keys, clock):
+    """#889: every style but the new one in the client's list: the server draws scribe as text for that display."""
+    older = frozenset(ss.PIXEL_SAVERS) - {"scribe"}
+    store, cfg, reg, v, out, ctl = pixel_setup(keys, clock, style="scribe", pixel=older)
+    run(reg, clock, 70)
+    assert v.saver is not None and v.saver.name == "scribe" and v.saver_pixels is None and not orders(ctl)
+    n = len(out)
+    run(reg, clock, 20)
+    assert len(out) > n

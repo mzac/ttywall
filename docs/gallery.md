@@ -74,6 +74,7 @@ The graphics pages, then the text dashboards every display can show.
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/screensavers-text.png"><img src="images/screensavers-text.png" width="300" alt="Screensavers drawn as text"></a><br><sub><a href="screensavers.md">Screensavers drawn as text</a></sub></td>
+<td align="center" valign="top"><a href="images/screensaver-scribe.webp"><img src="images/screensaver-scribe.webp" width="300" alt="The scribe screensaver"></a><br><sub><a href="screensavers.md#scribe">scribe: a network learns to write</a></sub></td>
 </tr>
 </table>
 

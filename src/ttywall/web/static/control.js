@@ -12,7 +12,7 @@
   var SAVERS = { off: 'off', rain: 'digital rain', starfield: 'starfield', wireframe: 'wireframe solids', flyby: 'flying hardware',
     bounce: 'bouncing logo', life: 'game of life', pipes: 'pipes', fire: 'fire (heavy)', plasma: 'plasma (heavy)', maze: 'maze',
     aquarium: 'aquarium', clock: 'big clock', fireworks: 'fireworks', snow: 'snow', boids: 'boids (flock)',
-    polylines: 'bouncing polylines', ant: 'ant (Langton)', sort: 'sorting bars', random: 'random' };
+    polylines: 'bouncing polylines', ant: 'ant (Langton)', sort: 'sorting bars', scribe: 'scribe', random: 'random' };
   var WHY_NOT = { problem: 'something needs attention', message: 'a message is showing', key: 'the keyboard is in use',
     other: 'the display is busy or its screen is off', waiting: 'waiting for the quiet time', not_connected: 'not connected',
     failed: 'it failed on this session', not_installed: 'this saver is not installed on the server' };

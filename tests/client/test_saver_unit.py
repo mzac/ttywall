@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 from pathlib import Path
 
@@ -14,7 +15,7 @@ GOLDEN = Path(__file__).resolve().parents[1] / "golden" / "client_savers"
 PALETTE = ["000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a", "d3d7cf",
            "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec"]
 STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
-          "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma")
+          "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe")
 T0 = 1766400000.0      # 2025-12-22 10:40:00 UTC
 W, H = 192, 108
 
@@ -503,3 +504,83 @@ def test_a_steep_line_at_the_edge_is_cut_not_left_out(tt, tmp_path, rotate):
         for a, e, run in out:
             assert 0 <= a < e <= len(fb.mm) and len(run) == e - a
             assert a // fb.stride == (e - 1) // fb.stride
+
+
+# -- scribe (#889): a network that learns while it runs
+def scribe(tt, tmp_path, w=W, h=H, **kw):
+    saver, fb, path, now = run(tt, tmp_path, "scribe", frames=1, w=w, h=h, **kw)
+
+    def step(dt=0.1):
+        now[0] += dt
+        saver.frame()
+    return saver.saver, step
+
+
+def test_scribe_error_falls_during_a_lesson(tt, tmp_path):
+    s, step = scribe(tt, tmp_path)
+    errors: list = []
+    while s.lessons == 1 and s.phase in ("teach", "write"):
+        step()
+        if s.phase == "write" and s.tries == len(errors) + 1:
+            errors.append(s.err)
+    assert s.tries >= s.MIN_TRIES
+    assert errors[-1] < errors[0] / 4 and s.err < 0.04 ** 2
+
+
+def test_scribe_ground_is_black_after_a_lesson(tt, tmp_path):
+    s, step = scribe(tt, tmp_path, w=480, h=270)
+    seen = set()
+    while s.lessons == 1:
+        step()
+        seen.add(s.phase)
+    assert {"teach", "write", "flare", "rest", "snap", "fly"} <= seen
+    # the next lesson has only just begun: nothing of the light, the sparks or the flight is left
+    assert not any(s.ink) and not s.sparks and not s.over and s.flight is None
+    fb, left, right = s.cv.fb, s.fx, s.fx + s.fw      # the ground: between the known characters at the edges
+    rows = [fb.mm[y * fb.stride + left * fb.Bpp:y * fb.stride + right * fb.Bpp] for y in range(s.top, s.top + s.h)]
+    assert s.bs and s.memory and not any(map(any, rows))
+
+
+def test_scribe_keeps_going_for_half_an_hour(tt, tmp_path):
+    s, step = scribe(tt, tmp_path, w=129, h=97, speed="fast")
+    phases, dreams = set(), 0
+    for _ in range(1800):       # 0.5 s frames at double speed: 30 minutes of the saver's time
+        before = s.phase
+        step(0.5)
+        phases.add(s.phase)
+        dreams += s.dream and before != s.phase == "flare"
+    assert s.lessons >= 20 and dreams >= 5 and {"line", "shine", "flare"} <= phases
+    assert s.KNOWN - 1 <= len(s._live()) <= s.KNOWN and len(s.memory) <= s.KNOWN + 2
+    assert all(math.isfinite(v) and abs(v) < 50 for row in s.net.w1 for v in row)
+
+
+def test_scribe_same_seed_same_picture(tt, tmp_path):
+    shots = []
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        *_, path, _ = run(tt, tmp_path / name, "scribe", frames=120, w=320, h=200)
+        shots.append(path.read_bytes())
+    assert shots[0] == shots[1]
+
+
+@pytest.mark.parametrize("kind,rotate", [("rgb565", 1), ("xrgb8888", 0)])
+def test_scribe_every_phase_redraws_the_same(tt, tmp_path, kind, rotate):
+    """What is on the screen at any moment, the flight and the sparks included, is what a cleared screen would get."""
+    saver, fb, path, now = run(tt, tmp_path, "scribe", frames=1, w=480, h=270, kind=kind, rotate=rotate)
+    s, seen = saver.saver, set()
+    while s.lessons < 3 and len(seen) < 6:
+        now[0] += 0.1
+        saver.frame()
+        if s.phase in seen or s.since < 0.2 and s.phase != "snap":
+            continue
+        seen.add(s.phase)
+        for _ in range(100):
+            if not s.jobs:
+                break
+            saver.frame()
+        saver.frame()
+        incremental = path.read_bytes()
+        saver.invalidate()
+        saver.frame()
+        assert path.read_bytes() == incremental, s.phase
+    assert {"flare", "fly"} <= seen

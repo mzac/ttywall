@@ -1778,6 +1778,11 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   (flyby, boids, aquarium), lines by `_Lines` (polylines, wireframe). What takes long to make is a generator that yields
   its cost; `_Prep` (one per saver) runs `BUDGET` units of them once a frame and keeps the results up to a byte limit
   (the larger of 8 MB and two screens; 16 MB for `starfield`). A thing that is not ready yet is not drawn.
+- `scribe` (#889): the saver trains a small network while it runs. Client: `ScribeSaver` keeps light as one number of
+  0..126 a pixel (a row of a dab is compared with the buffer as one large integer), the teacher's trace in a second
+  buffer, sparks and the pen as an overlay applied when a row is shown, and flies a finished character as runs of equal
+  brightness scaled to any size. Server (text version): `savers.Scribe` with its own copy of the network in
+  `render/scribenet.py` (the client is one file). A client that does not list the style gets the text version.
 - Pixel preview (#89): `POST /api/v1/screensaver/preview` (optional `mode`, else the display's) adds `pixel`
   (`{src, exact}` or null): a still `web/static/savers/<style>-<built-in theme>.webp`, made by
   `scripts/gfx-screenshots.py --savers-only` with the client's code, so the server runs none of it. null for text mode, a

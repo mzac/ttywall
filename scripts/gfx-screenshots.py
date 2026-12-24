@@ -247,6 +247,11 @@ def _saver_shot(tt, make_fb, tmp: str, style: str, colours: list, w: int, h: int
     for _ in range(400 if style in ("pipes", "maze", "ant") else 160):
         now[0] += 0.05
         saver.frame()
+    if style == "scribe":       # later: it knows a few characters and is well into the next one
+        s = saver.saver
+        while not (len(s.memory) >= 6 and s.phase == "write" and s.tries >= 2 and s.since > 2.5):
+            now[0] += 0.05
+            saver.frame()
     data = path.read_bytes()
     fb.close()
     return Image.frombuffer("RGB", (w, h), data[:fb.stride * h], "raw", "BGRX", fb.stride, 1).copy()
@@ -279,6 +284,9 @@ def savers(out: Path) -> None:
     tt, make_fb = _client()
     for name, styles in (("screensavers-pixels.webp", SAVERS), ("screensavers-pixels-2.webp", SAVERS_2)):
         _saver_sheet(tt, make_fb, styles, out / name)
+    with tempfile.TemporaryDirectory() as tmp:
+        shot = _saver_shot(tt, make_fb, tmp, "scribe", list(PALETTE), 1920, 1080)
+    save(shot.resize((960, 540), Image.LANCZOS), out / "screensaver-scribe.webp")
 
 
 def _saver_sheet(tt, make_fb, styles: tuple, path_out: Path) -> None:
