@@ -93,8 +93,11 @@ class QuakesScene(P.PageScene):
         for q in sorted(m.quakes, key=lambda q: (q.level in ("warn", "crit"), q.mag)):    # strongest on top
             px, py = wm.xy(q.lat, q.lon)
             r = radius(q.mag)
-            if not (x + r <= px <= x + w - r and y + r <= py <= y + h - r):
+            if not (x <= px <= x + w and y <= py <= y + h):     # the world views end at 80 N and 66 S
                 continue
+            # a mark at the edge is moved in by at most its size (a warning triangle is 1.1 r), never left out
+            pad = 1.1 * r + 2
+            px, py = min(max(px, x + pad), x + w - pad), min(max(py, y + pad), y + h - pad)
             mark(c, px, py, r, q.level, min(1.0, max(0.0, (now - q.at) / old)))
             shown.append((q, px, py, r))
         used: list[tuple[float, float, float, float]] = []
@@ -127,5 +130,5 @@ class QuakesScene(P.PageScene):
             c.text(x + 150, y, _age(now - q.at), 17, wx.LABEL, anchor="rs")
             c.text(x + 166, y, P.fit(c, q.place or "–", 18, cw - 190), 18, wx.SOFT)
         if len(m.quakes) > len(shown):
-            c.caps(1868, LIST_Y + 32, f"+{len(m.quakes) - len(shown)} more on the map", 13, wx.DIM, anchor="r",
+            c.caps(1868, LIST_Y + 32, f"+{len(m.quakes) - len(shown)} more", 13, wx.DIM, anchor="r",
                    bold=False)

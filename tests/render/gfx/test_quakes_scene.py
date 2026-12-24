@@ -68,3 +68,28 @@ def test_span_360_is_the_old_map():
     assert a.xy(0, 0) == (180, 90) and a.lat_lon(180, 90) == (0, 0)
     b = WorldMap(C(), 0, 0, 100, 50, lon0=180, lat_top=50, lat_bot=0, span=100)
     assert b.xy(25, 180) == (50, 25) and b.xy(25, -170) == (60, 25)
+
+
+def test_a_quake_at_the_edge_of_the_map_is_drawn(monkeypatch):
+    from ttywall.render.gfx import quakes as Q
+    top, _bot, lon0, _span = QO.bounds("europe")
+    drawn = []
+    monkeypatch.setattr(Q, "mark", lambda c, x, y, r, level, fade: drawn.append((x, y, r)))
+    edge = [{"id": "e", "properties": {"mag": 7.0, "type": "earthquake", "time": int((NOW - 600) * 1000), "place": "Example"},
+             "geometry": {"coordinates": [lon0, top - 0.1, 10.0]}}]
+    _picture(view(edge), "europe")
+    x, y, w, h = Q.MAP
+    on_map = [(px, py, r) for px, py, r in drawn if py < Q.LIST_Y]
+    assert len(on_map) == 1
+    px, py, r = on_map[0]
+    assert y + r <= py <= y + h - r and x + r <= px <= x + w - r
+
+
+def test_the_web_form_offers_every_region():
+    import re
+    from pathlib import Path
+
+    import ttywall.web
+    js = (Path(ttywall.web.__file__).parent / "static" / "boardpage.js").read_text()
+    line = next(ln for ln in js.splitlines() if ln.strip().startswith("quakes:"))
+    assert re.findall(r"\['([a-z-]+)', '", line.split("select:")[1])[1:] == list(QO.REGIONS)
