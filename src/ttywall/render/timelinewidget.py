@@ -212,7 +212,8 @@ def draw_timeline(canvas: Canvas, store: Store, options: Mapping[str, Any], pixe
     lab_w = min(max([len(x) for x in labels] + ([5] if options.get("annotations") is True else [])), max(4, canvas.w // 3), 14)
     bar_x = lab_w + 1
     # the percentage columns, right of the bars: the window's own first, then ``columns``; 7 cells each
-    pct = ([(f"{int(hours)}h" if hours < 48 else f"{int(hours // 24)}d", window)] if show_up else []) + extra
+    pct = [(f"{int(hours)}h" if hours < 48 else f"{int(hours // 24)}d", window)] if show_up else []
+    pct += [c for c in extra if not (show_up and c[1] == window)]  # the window's own is there already
     while pct and canvas.w - bar_x - 7 * len(pct) < (8 if len(pct) == 1 else 16):
         pct.pop()
     bar_w = canvas.w - bar_x - 7 * len(pct)

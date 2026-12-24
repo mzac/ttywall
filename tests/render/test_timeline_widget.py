@@ -400,6 +400,8 @@ def test_more_uptime_columns_with_names_and_narrow_boxes():
     assert lines[1].count("%") == 2 and "24h" not in lines[0].replace("-24h", "")
     _, lines = draw(s, {"columns": ["7d", "30d"]}, 30, 5)
     assert lines[1].count("%") == 1                       # no room: the extra columns go first
+    _, lines = draw(s, {"columns": ["24h", "7d"]}, 70, 5)
+    assert lines[1].count("%") == 2                       # the window's own column is not repeated
     for w, h in [(1, 1), (8, 2), (20, 3), (30, 4)]:
         draw(s, {"columns": ["24h", "7d", "30d"]}, w, h)
 

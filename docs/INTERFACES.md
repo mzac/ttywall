@@ -1470,7 +1470,6 @@ sources: [{source, first, uptime, uptime_24h, uptime_7d, uptime_30d, segments: [
 level is `warn`, `crit` or `unknown`; only configured sources. The page `/incidents` (linked from Problems) draws the
 same data.
 
-
 ### 16.z4 Core `backups` widget (issue #49)
 
 `render/backupswidget.py` draws the core box `backups` (`render/layout.py` `_draw_backups_box`). Convention for sources
