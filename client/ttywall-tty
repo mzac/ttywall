@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import mmap
+import operator
 import os
 import pwd
 import random
@@ -2861,7 +2862,7 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
 # framebuffer. Drawing is filled rectangles and prepared bitmaps written into the mapping (shapes over each other are put
 # together behind the screen first): what moved is erased, nothing else is touched. Time, not frames, drives the movement.
 SAVER_STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
-                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma")
+                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe")
 SAVER_SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 SAVER_MAX_FPS = 60
 SAVER_MAX_OPEN = 100000
@@ -5763,11 +5764,1114 @@ class PlasmaSaver(_ScaledSaver):
                 .to_bytes(lw, "little") for y in range(lh)]
 
 
+# ---------------------------------------------------------------- scribe: a small network learns to write (#889)
+# A teacher's hand traces a character of a script that does not exist. A pupil, a network of a few hundred numbers
+# that is trained here while it runs (plain backpropagation, one sample at a time), writes it in light, again and
+# again, and keeps what it has learned. Light is kept in a buffer as one number of 0..126 per pixel: the brighter of
+# a new dab and what is there stays, and everything fades. All tables are made in ``start``.
+_SCRIBE_N = 96          # samples of a character the pupil is shown
+_SCRIBE_WAVES = 12      # sin and cos of 1..12 half turns along the writing: the input of the network
+_SCRIBE_HIDDEN = 28
+_SCRIBE_NIB = 0.698     # the angle of the broad nib (radians): strokes across it are thick, along it thin
+_SCRIBE_HOT = 126       # the brightest light (7 bits, so that a row is compared as one large number)
+_SCRIBE_BANDS = (4, 14, 28, 42, 58, 78, 102, 127)    # the steps of light of a character that flies
+
+
+def _scribe_features(t: float) -> list:
+    out = []
+    for k in range(1, _SCRIBE_WAVES + 1):
+        a = math.pi * k * t
+        out += (math.sin(a), math.cos(a))
+    out.append(1.0)
+    return out
+
+
+class _ScribeNet:
+    """A shared hidden layer (what a stroke can be) and one small output layer per character (how it is made of
+    that). Both are trained by backpropagation, the shared one more slowly because every character depends on it."""
+
+    def __init__(self, rng: random.Random) -> None:
+        g = rng.gauss
+        self.w1 = [[g(0, 1.1 / math.sqrt(1 + k // 2)) for k in range(2 * _SCRIBE_WAVES)] + [g(0, 0.5)]
+                   for _ in range(_SCRIBE_HIDDEN)]
+
+    @staticmethod
+    def head(rng: random.Random) -> list:
+        """A new output layer: everything in the middle, the pen half down."""
+        return [[rng.gauss(0, 0.03) for _ in range(_SCRIBE_HIDDEN)] + [b] for b in (0.0, 0.0, 0.3)]
+
+    def hidden(self, feat: list) -> list:
+        tanh = math.tanh
+        h = [tanh(sum(map(operator.mul, w, feat))) for w in self.w1]
+        h.append(1.0)
+        return h
+
+    def out(self, feat: list, head: list) -> tuple:
+        h, mul = self.hidden(feat), operator.mul
+        return sum(map(mul, head[0], h)), sum(map(mul, head[1], h)), sum(map(mul, head[2], h))
+
+    def learn(self, feat: list, head: list, want: tuple, rate: float, deep: float) -> float:
+        """One step on one sample; ``head`` is corrected in place. Returns how far off the pen was (squared)."""
+        mul = operator.mul
+        h = self.hidden(feat)
+        a, b, c = head
+        d0 = sum(map(mul, a, h)) - want[0]
+        d1 = sum(map(mul, b, h)) - want[1]
+        d2 = sum(map(mul, c, h)) - want[2]
+        err = d0 * d0 + d1 * d1 + d2 * d2
+        if deep:
+            k = deep if err < 0.25 else deep * 0.5 / math.sqrt(err)     # a wild sample does not throw the layer over
+            for w, hj, aj, bj, cj in zip(self.w1, h, a, b, c):
+                s = k * (1.0 - hj * hj) * (d0 * aj + d1 * bj + d2 * cj)
+                if s > 1e-6 or s < -1e-6:
+                    w[:] = [wi - s * xi for wi, xi in zip(w, feat)]
+        k = rate / sum(map(mul, h, h))      # the step is measured against how much the layer says here
+        for i, d in enumerate((d0, d1, d2)):
+            s = k * d
+            head[i] = [w - s * hj for w, hj in zip(head[i], h)]
+        return d0 * d0 + d1 * d1
+
+
+def _scribe_curve(pts: list) -> list:
+    for _ in range(3):
+        out = [pts[0]]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            out += [(0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by), (0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by)]
+        pts = out + [pts[-1]]
+    return pts
+
+
+def _scribe_strokes(rng: random.Random) -> list:
+    """Two or three strokes on a loose 3 x 3 grid: a long one, a shorter one, sometimes a tick."""
+    r = rng.random
+    grid = [(-0.8 + 0.8 * i + (r() - 0.5) * 0.3, -0.82 + 0.82 * j + (r() - 0.5) * 0.3)
+            for j in range(3) for i in range(3)]
+
+    def walk(n: int, start: int, used: list) -> list:
+        at, out = start, [start]
+        while len(out) < n:
+            choice = [k for k in range(9) if k not in out and k not in used[-1:]
+                      and abs(k % 3 - at % 3) + abs(k // 3 - at // 3) <= 3]
+            far = [k for k in choice if abs(k % 3 - at % 3) + abs(k // 3 - at // 3) >= 2]
+            at = rng.choice(far if far and r() < 0.6 else choice)
+            out.append(at)
+        return out
+    first = walk(rng.choice((3, 4, 4, 5)), rng.choice((0, 1, 2, 3, 6)), [])
+    left = [k for k in range(9) if k not in first] or list(range(9))
+    second = walk(rng.choice((2, 3, 3)), rng.choice(left), first)
+    out = [[grid[k] for k in first], [grid[k] for k in second]]
+    if r() < 0.45:      # a tick: a short stroke beside what is there
+        x, y = grid[rng.choice([k for k in range(9) if k not in second[-1:]])]
+        a = r() * 6.2832
+        dx, dy = 0.13 * math.cos(a), 0.13 * math.sin(a)
+        out.append([(x + dx, y + dy), (x - dx, y - dy)])
+    bent = []
+    for pts in out:
+        if len(pts) == 2:       # two points: an arc, not a ruler line
+            (ax, ay), (bx, by) = pts
+            k = (r() - 0.5) * 0.7
+            pts = [pts[0], ((ax + bx) / 2 - (by - ay) * k, (ay + by) / 2 + (bx - ax) * k), pts[1]]
+        bent.append(_scribe_curve(pts))
+    return bent
+
+
+def _scribe_glyph(rng: random.Random) -> list:
+    """A new character: 96 samples (x, y, pressure) of -1..1, evenly along the writing; negative pressure is a
+    lifted pen."""
+    parts: list = []      # (points, inked)
+    prev = None
+    for pts in _scribe_strokes(rng):
+        if prev is not None:
+            (ax, ay), (bx, by) = prev, pts[0]
+            parts.append(([(ax + (bx - ax) * i / 6, ay + (by - ay) * i / 6) for i in range(7)], False))
+        parts.append((pts, True))
+        prev = pts[-1]
+    lens = [sum(math.hypot(bx - ax, by - ay) for (ax, ay), (bx, by) in zip(p, p[1:])) for p, _ in parts]
+    weight = [n if ink else max(0.25, n * 0.45) for n, (_, ink) in zip(lens, parts)]
+    total = sum(weight)
+    out = []
+    for i in range(_SCRIBE_N):
+        at = (i + 0.5) / _SCRIBE_N * total
+        for (pts, ink), n, wt in zip(parts, lens, weight):
+            if at <= wt:
+                break
+            at -= wt
+        s = min(1.0, at / wt)
+        d = s * n
+        x, y = pts[-1]
+        ang = 0.0
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            seg = math.hypot(bx - ax, by - ay)
+            if d <= seg and seg > 0:
+                x, y = ax + (bx - ax) * d / seg, ay + (by - ay) * d / seg
+                ang = math.atan2(by - ay, bx - ax)
+                break
+            d -= seg
+        if ink:
+            taper = max(0.0, min(1.0, s / 0.1, (1 - s) / 0.1)) ** 0.6
+            p = max(0.2, taper) * (0.38 + 0.62 * abs(math.sin(ang - _SCRIBE_NIB)))
+        else:
+            p = -0.18
+        out.append((x, y, p))
+    # every character fills its square, whatever the grid gave
+    xs, ys = [q[0] for q in out if q[2] > 0], [q[1] for q in out if q[2] > 0]
+    mx, my = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    k = 0.9 / max(0.3, (max(xs) - min(xs)) / 2, (max(ys) - min(ys)) / 2)
+    ps = [q[2] for q in out]
+    last = _SCRIBE_N - 1
+    return [((x - mx) * k, (y - my) * k, (ps[max(0, i - 1)] + 2 * ps[i] + ps[min(last, i + 1)]) / 4)
+            for i, (x, y, _) in enumerate(out)]      # the pressure follows the hand, it does not jump
+
+
+def _scribe_row(dy: int, first: int, row: bytes) -> tuple:
+    """One row of a dab: (rows down, first column, width, the bytes as a number, the high bit of every byte)."""
+    n = len(row)
+    return dy, first, n, int.from_bytes(row, "little"), int.from_bytes(b"\x80" * n, "little")
+
+
+def _scribe_put(buf: bytearray, bw: int, bh: int, x: float, y: float, dab: tuple) -> int:
+    """The dab into a buffer of ``bw`` x ``bh``: the brighter of it and what is there, a whole row at once. Returns
+    the rows it took (0: it does not fit)."""
+    R, rows = dab
+    xi, yi = int(x + 0.25), int(y + 0.25)
+    if xi - R < 0 or yi - R < 0 or xi + R >= bw or yi + R >= bh:
+        return 0
+    num = int.from_bytes
+    for dy, a, n, v, high in rows:
+        o = (yi + dy) * bw + xi + a
+        old = num(buf[o:o + n], "little")
+        ge = ((old | high) - v) & high        # per byte: the high bit stays where the old light is not less
+        buf[o:o + n] = (v ^ ((old ^ v) & (ge - (ge >> 7)))).to_bytes(n, "little")
+    return len(rows)
+
+
+class ScribeSaver(PixelSaver):
+    """A small network learns to write (docs/screensavers.md "scribe")."""
+
+    LEARN_HZ = 200      # training steps a second (of the saver's time)
+    RATE = 0.5          # step of an output layer (relative, see _ScribeNet.learn)
+    SLOW = 0.2          # of that in the first attempt, twice that in the second, ...
+    DEEP = 0.12         # step of the shared layer
+    REHEARSE = 0.25     # share of the steps spent on characters learned before
+    INERTIA = 0.07      # seconds the pen lags behind what the network says
+    ATTEMPT = 3.0       # seconds to write a character once
+    PAUSE = 0.4
+    TEACH = 1.5         # seconds the teacher takes
+    MIN_TRIES, MAX_TRIES = 5, 12
+    GOOD = 0.026        # error of the inked part (of half a character) at which it has it
+    INK = 0.7           # so often a sample with the pen lifted is drawn again: the strokes matter more
+    PEN_UP = 0.13       # below this pressure the pen does not touch
+    BODY, PALE, HALO = 75, 48, 37       # light at a stroke's edge, where it starts to turn white, around a stroke
+    FADE_HZ = 6.0       # how often a row of light gets dimmer; every fourth row takes its turn
+    FADE = 0.963
+    KNOWN = 9           # characters it keeps
+    TURN = 300.0        # seconds for the known characters to go round
+    DREAM_EVERY = 3     # lessons between two dreams
+    LINE_EVERY = 4      # new characters between two lines of everything it knows
+    LINE_MIN = 5
+    LINE_T = 1.25       # seconds per character of the line
+    FLARE_T = 1.15       # seconds of the bright pass
+    FLY = 1.3           # seconds a new character takes to its place
+    MAX_GLYPH = 460     # half a character in pixels at most (a 4K screen would cost four times as much)
+    MAX_SPARKS = 30
+    JOB_ROWS = 90       # preparation per frame, in rows of dabs; more while nothing is written
+
+    def start(self) -> None:
+        cv, u, w, h = self.cv, self.u, self.w, self.h
+        m = min(w, h)
+        self.net = _ScribeNet(self.rng)
+        self.feats = [_scribe_features((i + 0.5) / _SCRIBE_N) for i in range(_SCRIBE_N)]
+        self.memory: list = []          # what it knows: dicts
+        self.lessons = 0
+        self.added = 0                  # new characters since the last line
+        self.t = 0.0
+        self.jobs: list = []
+        self.sparks: list = []
+        self.spark_acc = 0.0
+        # the known characters go up the left edge and down the right one; the light is written between them
+        self.bs = bs = max(40, min(m // 6, w // 9)) & ~1 if m >= 200 else 0
+        cx, cy = w / 2, h / 2
+        ex = max(6.0, w / 2 - (bs + 4 * u + 3 if bs else 1))
+        ey = max(6.0, h / 2 - 1)
+        self.cx, self.cy, self.ex, self.ey = cx, cy, ex, ey
+        gh = min((min(ex, ey) - 4) / 1.16, self.MAX_GLYPH)
+        self.rmax = max(2.0, gh / 17.5)                                 # the broadest stroke, as a radius
+        self.gh0 = max(3.0, min(gh, (min(ex, ey) - self.rmax * 2 - 8) / 1.02))
+        # the buffers lie as the framebuffer does (a round dab looks the same however the screen is turned); their
+        # height is what writing needs, which bounds them on a very large screen
+        tall = min(ey, self.gh0 * 1.25 + self.rmax * 4 + 16)
+        x0, y0 = int(cx - ex), int(cy - tall)
+        fx, fy, fw, fh = cv._turn(x0, self.top + y0, int(2 * ex), int(2 * tall))
+        self.tall = tall
+        fx, fy = max(0, fx), max(0, fy)
+        fw, fh = max(1, min(fw, cv.fb.w - fx)), max(1, min(fh, cv.fb.h - fy))
+        self.fx, self.fy, self.fw, self.fh = fx, fy, fw, fh
+        ax, ay, aw, ah = cv._turn(0, self.top, w, h)        # the whole area, for the flight
+        self.area = (max(0, ax), max(0, ay), min(cv.fb.w, ax + aw), min(cv.fb.h, ay + ah))
+        self.ink = bytearray(fw * fh)
+        self.ghost = bytearray(fw * fh)
+        self.lo, self.hi = [fw] * fh, [0] * fh          # per row: where there is light
+        self.glo, self.ghi = [fw] * fh, [0] * fh        # and where the trace is
+        self.boxes: list = []                           # what was drawn into the buffers in this frame
+        self.gboxes: list = []
+        self.over: dict = {}                            # row -> what lies over the light (pen, sparks)
+        self.dabs: dict = {}
+        self.masks: dict = {}           # width -> bit patterns of a row of that many bytes
+        self.fade_at, self.fade_k = 0.0, 0
+        self.fade_tab = bytes(int(v * self.FADE) for v in range(256))
+        self.fade_fast = bytes(int(v * 0.8) for v in range(256))
+        self.fade_slow = bytes(int(v * 0.994 + 0.3) if v > 20 else max(0, v - 1) for v in range(256))
+        self.ghost_down, self.ghost_k = 0, 0.0
+        self.fresh = True
+        self.fast = False
+        self.after_line = False
+        self.kind: "int | None" = None
+        self.pal: dict = {}
+        self.tables: dict = {}
+        self.pen: "tuple | None" = None
+        self.new: "dict | None" = None
+        self.snap: Any = None
+        self.flight: "dict | None" = None
+        top = self.rmax * 1.5
+        self.warm = [("halo", float(r), self.HALO) for r in range(8, int(top) + 3)] \
+            + [("body", float(r), _SCRIBE_HOT) for r in range(8, int(self.rmax * 1.35) + 2)]
+        self.next_refresh = 6.0
+        self.refresh_i = 0
+        self._lesson()
+
+    # -- colours
+    def _light(self, kind: int) -> Any:
+        """Light 0..126 -> (r, g, b): dark, the colour at BODY, white at the top."""
+        def bright(c: tuple, lift: float = 0.0) -> tuple:     # as bright as it goes, a little towards the white
+            k = 255 / max(1, max(c))
+            return _mix(tuple(min(255, int(v * k)) for v in c), self.rgb(15), lift)
+        ink = (bright(self.rgb(14), 0.04), bright(_mix(self.rgb(11), self.rgb(15), 0.12)),
+               bright(_mix(self.rgb(13), self.rgb(12), 0.45), 0.10))[kind]
+        white, pale, hot = self.rgb(15), self.PALE, _SCRIBE_HOT
+
+        def light(v: int) -> tuple:
+            if v <= pale:
+                return tuple(int(x * (v / pale) ** 1.3) for x in ink)
+            return _mix(ink, white, min(1.0, ((v - pale) / (hot - pale)) ** 1.5 * 0.97))
+        return light
+
+    def _palette(self, kind: int) -> None:
+        """Tables of 256: below 128 the light, above it the teacher's trace (its two low bits) with the light."""
+        if kind == self.kind:
+            return
+        self.kind = kind
+        got = self.pal.get(kind)
+        if got is None:
+            light, colour, B = self._light(kind), self.cv.colour, self.cv.fb.Bpp
+            trace = _mix(self.rgb(12), self.rgb(15), 0.25)
+            steps = (0.0, 0.13, 0.27, 0.48)
+            pix = [colour(light(min(i, _SCRIBE_HOT))) for i in range(128)]
+            pix += [colour(tuple(max(a, int(b * steps[i & 3])) for a, b in zip(light(i & 124), trace)))
+                    for i in range(128)]
+            got = self.pal[kind] = [bytes(p[k] for p in pix) for k in range(B)]
+        self.plain = got
+
+    def _table(self, kind: int, lq: int, fq: int) -> list:
+        """For the small characters: light -> pixel bytes at brightness lq/16, fq/12 of the way to white."""
+        key = (kind, lq, fq)
+        got = self.tables.get(key)
+        if got is None:
+            light, colour, white = self._light(kind), self.cv.colour, self.rgb(15)
+            k, f = lq / 16, fq / 12
+            pix = [colour(tuple(int((c + (wh - c) * f * min(1.0, i / 45)) * k)
+                                for c, wh in zip(light(int(min(i, _SCRIBE_HOT) * 0.8)), white))) for i in range(256)]
+            got = self.tables[key] = [bytes(p[j] for p in pix) for j in range(self.cv.fb.Bpp)]
+        return got
+
+    # -- dabs of light
+    def _dab(self, kind: str, r: float, level: int = _SCRIBE_HOT, x: float = 0.0, y: float = 0.0) -> tuple:
+        """A small round picture of light, made once: (reach, rows). ``body``: a stroke's cross-section, bright core
+        to coloured edge. ``halo``: the light around it. ``soft``: a point. ``trace``: the teacher's, in 0..3.
+        Small ones are made for four places within a pixel."""
+        rq = max(2, int(r * 2 + 0.5))
+        if rq >= 16:        # large ones: whole pixels, one place
+            rq = (rq + 1) & ~1
+        px, py = (int(x * 2 + 0.5) & 1, int(y * 2 + 0.5) & 1) if rq < 16 else (0, 0)
+        key = (kind, rq, level, px, py)
+        got = self.dabs.get(key)
+        if got is not None:
+            return got
+        r = rq / 2
+        hot, body = _SCRIBE_HOT, self.BODY
+        if kind == "body":
+            R = int(r + 3.5)
+            k = level / hot
+
+            def f(d: float) -> float:
+                if d <= 0.3 * r:
+                    return hot * k
+                if d <= r:
+                    return (body + (hot - body) * (1 - ((d - 0.3 * r) / (0.7 * r)) ** 1.6)) * k
+                return body * k * max(0.0, 1 - (d - r) / 2.6) ** 1.5
+        elif kind == "halo":
+            R = int(r + max(5.0, r * 0.95)) + 1
+            reach = R - r
+
+            def f(d: float) -> float:
+                return level if d <= r else level * ((R - d) / reach) ** 2 if d < R else 0
+        elif kind == "soft":
+            R = int(r) + 1
+
+            def f(d: float) -> float:
+                return level * (1 - d / r) ** 2 if d < r else 0
+        else:
+            R = int(r + 2)
+
+            def f(d: float) -> float:
+                return 3.4 if d < 0.4 * r else 2.4 if d < 0.75 * r else 1.4 if d < r + 0.6 else 0
+        prof = [int(f(i / 4)) for i in range(8 * (R + 2))]
+        sqrt = math.sqrt
+        rows = []
+        if px or py:
+            ox, oy = px / 2, py / 2
+            for dy in range(-R, R + 2):
+                row = bytes(prof[int(sqrt((dx - ox) ** 2 + (dy - oy) ** 2) * 4)] for dx in range(-R, R + 2))
+                core = row.strip(b"\0")
+                if core:
+                    rows.append(_scribe_row(dy, len(row) - len(row.lstrip(b"\0")) - R, core))
+        else:       # the same in all four quarters
+            quarter = []
+            for dy in range(R + 1):
+                half = bytes(prof[int(sqrt(dx * dx + dy * dy) * 4)] for dx in range(R + 1)).rstrip(b"\0")
+                if half:
+                    quarter.append(_scribe_row(dy, 1 - len(half), half[:0:-1] + half))
+            rows = [(-row[0],) + row[1:] for row in quarter[:0:-1]] + quarter
+        got = self.dabs[key] = (R + 1, rows)
+        return got
+
+    def _mark(self, x: float, y: float, dab: tuple, ghost: bool = False) -> None:
+        """Onto the ground, and remembered as a box to bring to the screen."""
+        if not _scribe_put(self.ghost if ghost else self.ink, self.fw, self.fh, x, y, dab):
+            return
+        R = dab[0]
+        xi, yi = int(x + 0.25), int(y + 0.25)
+        boxes = self.gboxes if ghost else self.boxes
+        if boxes:
+            b = boxes[-1]
+            if xi - R < b[2] + 24 and xi + R > b[0] - 24 and yi - R < b[3] + 24 and yi + R > b[1] - 24:
+                b[0], b[1], b[2], b[3] = min(b[0], xi - R), min(b[1], yi - R), max(b[2], xi + R + 1), max(b[3], yi + R + 1)
+                return
+        boxes.append([xi - R, yi - R, xi + R + 1, yi + R + 1])
+
+    def _show(self, y: int, a: int, b: int) -> None:
+        """Row ``y`` of the buffers from ``a`` to ``b`` onto the screen, with the trace and what lies over it."""
+        o = y * self.fw
+        seg = self.ink[o + a:o + b]
+        num = int.from_bytes
+        for x, n, v, high in self.over.get(y, ()):
+            lo, up = max(x, a), min(x + n, b)
+            if up <= lo:
+                continue
+            m = up - lo
+            if m != n:
+                cut = (1 << 8 * m) - 1
+                v, high = (v >> 8 * (lo - x)) & cut, high & cut
+            old = num(seg[lo - a:up - a], "little")
+            ge = ((old | high) - v) & high
+            seg[lo - a:up - a] = (v ^ ((old ^ v) & (ge - (ge >> 7)))).to_bytes(m, "little")
+        if self.ghi[y] > a and self.glo[y] < b:
+            n = b - a
+            got = self.masks.get(n)
+            if got is None:
+                got = self.masks[n] = tuple(num(bytes((v,)) * n, "little") for v in (0x80, 0x7F, 0x7C))
+            high, low, coarse = got
+            trace = num(self.ghost[o + a:o + b], "little")
+            there = (trace + low) & high     # per byte: is there a trace
+            if there:
+                light = num(seg, "little")
+                both = (light & coarse) | trace | high
+                seg = (light ^ ((light ^ both) & ((there - (there >> 7)) | there))).to_bytes(n, "little")
+        fb = self.cv.fb
+        B = fb.Bpp
+        px = bytearray((b - a) * B)
+        for k in range(B):
+            px[k::B] = seg.translate(self.plain[k])
+        base = self.cv.origin + (self.fy + y) * fb.stride + (self.fx + a) * B
+        fb.mm[base:base + len(px)] = px
+
+    def _flush(self) -> None:
+        show = self._show
+        for boxes, lo, hi in ((self.gboxes, self.glo, self.ghi), (self.boxes, self.lo, self.hi)):
+            for x0, y0, x1, y1 in boxes:
+                for y in range(y0, y1):
+                    if x0 < lo[y]:
+                        lo[y] = x0
+                    if x1 > hi[y]:
+                        hi[y] = x1
+        for boxes in (self.gboxes, self.boxes):
+            for x0, y0, x1, y1 in boxes:
+                for y in range(y0, y1):
+                    show(y, x0, x1)
+        self.boxes, self.gboxes = [], []
+
+    def _fade(self, k: int, table: bytes) -> None:
+        ink, fw, lo, hi, show = self.ink, self.fw, self.lo, self.hi, self._show
+        for y in range(k, self.fh, 4):
+            a, b = lo[y], hi[y]
+            if b <= a:
+                continue
+            o = y * fw
+            seg = ink[o + a:o + b].translate(table)
+            ink[o + a:o + b] = seg
+            show(y, a, b)
+            st = seg.lstrip(b"\0")
+            if st:
+                lo[y], hi[y] = b - len(st), a + len(seg.rstrip(b"\0"))
+            else:
+                lo[y], hi[y] = fw, 0
+
+    def _ghost_fade(self, k: int) -> None:
+        g, fw, lo, hi = self.ghost, self.fw, self.glo, self.ghi
+        down = bytes(max(0, i - 1) for i in range(256))
+        for y in range(k, self.fh, 4):
+            a, b = lo[y], hi[y]
+            if b <= a:
+                continue
+            o = y * fw
+            seg = g[o + a:o + b].translate(down)
+            g[o + a:o + b] = seg
+            self._show(y, a, b)
+            if not seg.strip(b"\0"):
+                lo[y], hi[y] = fw, 0
+
+    # -- what lies over the light: the pen and the sparks
+    def _lay(self, over: dict, x: float, y: float, dab: tuple) -> None:
+        R, rows = dab
+        xi, yi = int(x + 0.25), int(y + 0.25)
+        if xi - R < 0 or yi - R < 0 or xi + R >= self.fw or yi + R >= self.fh:
+            return
+        for dy, a, n, v, high in rows:
+            over.setdefault(yi + dy, []).append((xi + a, n, v, high))
+
+    def _star(self) -> tuple:
+        """The pen itself: a small star."""
+        got = self.dabs.get("star")
+        if got is None:
+            R = int(self.rmax * 0.75 + 5)
+            rows = []
+            for dy in range(-R, R + 1):
+                row = bytes(min(_SCRIBE_HOT, int(_SCRIBE_HOT * max(0.0, 1.25 - math.hypot(dx, dy) / (R * 0.42))
+                                                 + 118 * max(0.0, 1 - (abs(dx) + abs(dy)) / R)
+                                                 * (min(abs(dx), abs(dy)) < 1 + R / 14)))
+                            for dx in range(-R, R + 1))
+                core = row.strip(b"\0")
+                if core:
+                    rows.append(_scribe_row(dy, len(row) - len(row.lstrip(b"\0")) - R, core))
+            got = self.dabs["star"] = (R, rows)
+        return got
+
+    def _streak(self, way: int, long: int, level: int) -> tuple:
+        """A spark: a short streak, bright and thick at its head, fading to nothing towards its tail; ``way`` of 32
+        directions of flight, three lengths, three brightnesses. The head is the dab's middle."""
+        key = ("streak", way, long, level)
+        got = self.dabs.get(key)
+        if got is None:
+            a = way * 6.2832 / 32
+            bx, by = -math.cos(a), -math.sin(a)       # towards the tail
+            length = (14.0, 22.0, 30.0)[long] * max(1.0, self.u * 0.6)
+            head = max(1.5, self.u * 0.9)
+            top = (60, 98, _SCRIBE_HOT)[level]
+            R = int(length + head + 2)
+            pad = int(head + 2)
+            x0, x1 = sorted((0, int(bx * length)))      # only the box around the streak is worked out
+            y0, y1 = sorted((0, int(by * length)))
+            rows = []
+            for dy in range(y0 - pad, y1 + pad + 1):
+                row = bytearray(2 * R + 1)
+                for dx in range(x0 - pad, x1 + pad + 1):
+                    t = min(length, max(0.0, dx * bx + dy * by))
+                    k = 1 - t / length
+                    d = math.hypot(dx - bx * t, dy - by * t)
+                    v = top * k * min(1.0, max(0.0, (head * (0.35 + 0.65 * k) + 0.8 - d) / 1.2))
+                    if v >= 4:
+                        row[dx + R] = int(v)
+                core = bytes(row).strip(b"\0")
+                if core:
+                    rows.append(_scribe_row(dy, len(row) - len(row.lstrip(b"\0")) - R, core))
+            got = self.dabs[key] = (R, rows)
+        return got
+
+    def _overlay(self) -> dict:
+        over: dict = {}
+        pen = self.pen
+        if pen is not None and pen[2] > 0 and self.phase in ("write", "line"):
+            self._lay(over, pen[0], pen[1], self._star())
+        for x, y, vx, vy, life, whole in self.sparks:
+            speed = math.hypot(vx, vy)
+            way = int(math.atan2(vy, vx) * 32 / 6.2832 + 0.5) % 32
+            left = life / whole
+            self._lay(over, x, y, self._streak(way, min(2, int(speed / (130 * self.u))),
+                                               2 if left > 0.55 else 1 if left > 0.25 else 0))
+        return over
+
+    def _burst(self, n: int, speed: float, off: float) -> None:
+        if self.pen is None:
+            return
+        r = self.rng.random
+        for _ in range(min(n, self.MAX_SPARKS - len(self.sparks))):
+            a, v = r() * 6.2832, (0.5 + r()) * speed
+            life = 0.35 + r() * 0.45
+            c, s = math.cos(a), math.sin(a)
+            self.sparks.append([self.pen[0] + c * off, self.pen[1] + s * off, c * v, s * v, life, life])
+
+    def _fly_sparks(self, dt: float) -> None:
+        keep = []
+        drag = 1 - min(1.0, 1.4 * dt)
+        for s in self.sparks:
+            s[4] -= dt
+            s[0] += s[2] * dt
+            s[1] += s[3] * dt
+            s[2] *= drag
+            s[3] *= drag
+            if s[4] > 0 and 0 < s[0] < self.fw and 0 < s[1] < self.fh:
+                keep.append(s)
+        self.sparks = keep
+
+    # -- where things are
+    def _at(self, x: float, y: float) -> tuple:
+        """A point of the character (-1..1) in the buffers."""
+        px, py = self.cv.point(self.gx + x * self.gh, self.top + self.gy + y * self.gh)
+        return px - self.fx, py - self.fy
+
+    def _place(self) -> None:
+        """Somewhere else every time: nothing stays where it was."""
+        r = self.rng.random
+        self.gh, self.rm = self.gh0, self.rmax
+        reach = self.gh * 1.02 + self.rmax * 2 + 8
+        self.gx = self.cx + (r() - 0.5) * 2 * max(0.0, self.ex - reach) * 0.55
+        self.gy = self.cy + (r() - 0.5) * 2 * max(0.0, self.tall - reach)
+
+    def _home(self, m: dict) -> tuple:
+        """Where a known character is now (upright, its top left corner) and how much of it shows: up the left edge,
+        down the right one, fading at the ends."""
+        s = (m["off"] + self.t / self.TURN) % 1.0
+        bs, span = self.bs, self.h - self.bs
+        if s < 0.5:
+            v = s * 2
+            x, y = 2 * self.u, span * (1 - v)
+        else:
+            v = s * 2 - 1
+            x, y = self.w - bs - 2 * self.u, span * v
+        return int(x), int(self.top + y), min(1.0, v / 0.09, (1 - v) / 0.09)
+
+    # -- the story
+    def _begin(self, kind: int, phase: str) -> None:
+        self._palette(kind)
+        self.phase = phase
+        self.tries = 0
+        self.since = 0.0
+        self.pen = None
+        self.fast = False
+        self.learn_acc = 0.0
+        live = self._live()
+        if len(live) >= self.KNOWN:         # the oldest goes: there is only so much room
+            live[0]["dying"] = self.t
+
+    def _live(self) -> list:
+        return [m for m in self.memory if m["dying"] is None]
+
+    def _lesson(self) -> None:
+        self._place()
+        self.lessons += 1
+        self.target: list = _scribe_glyph(self.rng)
+        self.head = _ScribeNet.head(self.rng)
+        if self.memory:     # it starts from something it knows, and has to change its mind
+            self.head = [[0.6 * v for v in row] for row in self.rng.choice(self.memory)["head"]]
+        self.err = 0.2
+        self.teach_i = 0
+        self.dream = False
+        self._begin(0, "teach")
+
+    def _dream(self) -> None:
+        self._place()
+        a, b = self.rng.sample(self.memory, 2)
+        # across like one, up and down like the other, pressed like the first
+        self.head = [list(a["head"][0]), list(b["head"][1]), list(a["head"][2])]
+        self.target = [None] * _SCRIBE_N
+        self.dream_i = 0
+        self.dream = True
+        self._begin(2, "write")
+
+    def _line(self) -> None:
+        """Everything it knows, in one line across the ground, from what the network answers now."""
+        live = self._live()
+        n = len(live)
+        cell = min(2 * self.ex / n, self.tall * 1.1)
+        half = cell * 0.43
+        left = self.cx - cell * n / 2
+        wave = self.rng.random() * 6.28
+        room = max(0.0, self.tall - half * 1.5)
+        self.script = [(m["head"], left + cell * (i + 0.5),
+                        self.cy + math.sin(wave + i * 0.9) * min(half * 0.3, room), half) for i, m in enumerate(live)]
+        self.si = 0
+        self.added = 0
+        self.dream = False
+        self._begin(1, "line")
+        self._script(0)
+
+    def _script(self, i: int) -> None:
+        self.head, self.gx, self.gy, self.gh = self.script[i]
+        self.rm = max(1.6, self.rmax * self.gh / self.gh0 * 1.15)
+        self.pen = None
+
+    def _next(self) -> None:
+        live = self._live()
+        if self.added >= self.LINE_EVERY and len(live) >= self.LINE_MIN:
+            self._line()
+        elif self.lessons % (self.DREAM_EVERY + 1) == self.DREAM_EVERY and len(live) >= 2:
+            self.lessons += 1
+            self._dream()
+        else:
+            self._lesson()
+
+    def _learn(self, dt: float) -> None:
+        self.learn_acc = min(48.0, self.learn_acc + dt * self.LEARN_HZ)
+        rng, net, mem, feats = self.rng, self.net, self.memory, self.feats
+        live = self.phase == "write" and not self.dream
+        soft = None
+        while self.learn_acc >= 1:
+            self.learn_acc -= 1
+            i = rng.randrange(_SCRIBE_N)
+            if live and (not mem or rng.random() >= self.REHEARSE):
+                want = self.target[i]
+                if want[2] <= self.PEN_UP and rng.random() < self.INK:
+                    i = rng.randrange(_SCRIBE_N)
+                    want = self.target[i]
+                rate = self.RATE * min(1.0, self.SLOW + self.SLOW * self.tries)      # carefully at first
+                e = net.learn(feats[i], self.head, want, rate, self.DEEP)
+                if want[2] > self.PEN_UP:
+                    self.err += (e - self.err) * 0.02
+                    if self.learn_acc < 3:        # a glint on the trace where it is looking
+                        x, y = self._at(want[0], want[1])
+                        soft = soft or self._dab("soft", max(2.5, self.rmax * 0.3), 85)
+                        self._mark(x, y, soft)
+            elif mem:
+                m = rng.choice(mem)
+                if m["target"][i] is not None:
+                    net.learn(feats[i], m["head"], m["target"][i], self.RATE * 0.5, self.DEEP)
+
+    def _write(self, t0: float, t1: float, seconds: float, extra: float = 0.0, halo: int = 0) -> None:
+        """The pen from ``t0`` to ``t1`` along what the network says now."""
+        head, out, rm = self.head, self.net.out, self.rm
+        halo = halo or self.HALO
+        steps = max(1, min(40, int((t1 - t0) * 60 + 0.99)))
+        ease = 1 - math.exp(-(t1 - t0) * seconds / steps / self.INERTIA)
+        for s in range(1, steps + 1):
+            x, y, p = out(_scribe_features(t0 + (t1 - t0) * s / steps), head)
+            x, y = max(-1.0, min(1.0, x)), max(-1.0, min(1.0, y))
+            pen = self.pen
+            if pen is not None:        # the hand has a little weight: it does not follow every twitch
+                x, y, p = pen[3] + (x - pen[3]) * ease, pen[4] + (y - pen[4]) * ease, pen[5] + (p - pen[5]) * ease
+            fx, fy = self._at(x, y)
+            r = rm * min(1.15, p) + extra if p > self.PEN_UP else 0.0
+            gone = 0.0 if pen is None else pen[6]
+            self.pen = (fx, fy, r, x, y, p, gone)
+            if pen is None or (r <= 0 and pen[2] <= 0):
+                continue
+            ax, ay, ar = pen[0], pen[1], pen[2]
+            dist = math.hypot(fx - ax, fy - ay)
+            n = max(1, int(dist / max(1.0, 0.33 * max(r, ar)) + 0.5))
+            for k in range(1, n + 1):
+                q = k / n
+                rr = ar + (r - ar) * q
+                if rr >= 0.6:
+                    px, py = ax + (fx - ax) * q, ay + (fy - ay) * q
+                    self._mark(px, py, self._dab("body", rr, _SCRIBE_HOT, px, py))
+            # the halo, every half radius or so: farther apart its discs show as a scalloped edge
+            step = max(2.0, 0.55 * max(r, ar))
+            at = max(0.0, step - gone)
+            while at <= dist:
+                q = at / dist if dist else 1.0
+                rr = ar + (r - ar) * q
+                if rr >= 0.6:
+                    self._mark(ax + (fx - ax) * q, ay + (fy - ay) * q, self._dab("halo", max(2.0, rr), halo))
+                gone = -at
+                at += step
+            self.pen = (fx, fy, r, x, y, p, gone + dist)
+
+    def _teach(self, upto: int) -> None:
+        """The teacher's hand: the trace, up to sample ``upto``."""
+        tg, rm, up = self.target, self.rmax * 0.8, self.PEN_UP
+        while self.teach_i < upto:
+            i = self.teach_i
+            self.teach_i += 1
+            x, y, p = tg[i]
+            if p <= up:
+                continue
+            fx, fy = self._at(x, y)
+            r = rm * p
+            if i and tg[i - 1][2] > up:
+                ax, ay = self._at(tg[i - 1][0], tg[i - 1][1])
+                ar = rm * tg[i - 1][2]
+            else:
+                ax, ay, ar = fx, fy, r
+            n = max(1, int(math.hypot(fx - ax, fy - ay) / max(1.0, 0.4 * max(r, ar))))
+            for k in range(1, n + 1):
+                q = k / n
+                self._mark(ax + (fx - ax) * q, ay + (fy - ay) * q,
+                           self._dab("trace", max(1.5, ar + (r - ar) * q)), True)
+
+    def _pass(self, dt: float, seconds: float, extra: float, sparks: float, speed: float) -> None:
+        """The bright pass along what is written, throwing sparks."""
+        t0, t1 = min(1.0, (self.since - dt) / seconds), min(1.0, self.since / seconds)
+        if t1 > t0:
+            self._write(max(0.0, t0), t1, seconds * 4, extra, 59)
+            if self.pen is not None and self.pen[2] > 0:
+                self.spark_acc += dt * sparks
+                n = int(self.spark_acc)
+                self.spark_acc -= n
+                self._burst(n, speed, self.pen[2])
+
+    def _remember(self) -> None:
+        m = {"head": self.head, "target": self.target, "off": self._slot(), "born": None, "rows": None,
+             "sprite": Sprite(), "kind": 2 if self.dream else 1, "dying": None, "key": None, "mix": [],
+             "block": None, "flying": bool(self.bs), "from": (self.gx, self.gy), "gh": self.gh}
+        self.memory.append(m)
+        self.added += 1
+        if self.bs:
+            self.jobs.append((m, self._small(m["head"], self.bs)))
+        self.new = m
+
+    def _story(self, dt: float) -> None:
+        self.since += dt
+        ph = self.phase
+        if ph == "teach":
+            self._teach(min(_SCRIBE_N, int(self.since / self.TEACH * _SCRIBE_N) + 1))
+            if self.since >= self.TEACH + 0.3:
+                self.phase, self.since = "write", 0.0
+        elif ph == "write":
+            a = self.ATTEMPT * (1.3 if self.dream else 1.0)
+            t0, t1 = min(1.0, (self.since - dt) / a), min(1.0, self.since / a)
+            if t1 > t0:
+                self._write(max(0.0, t0), t1, a)
+            if self.dream:      # it keeps what it dreamt: these become what it rehearses
+                while self.dream_i < _SCRIBE_N and (self.dream_i + 0.5) / _SCRIBE_N <= t1:
+                    self.target[self.dream_i] = self.net.out(self.feats[self.dream_i], self.head)
+                    self.dream_i += 1
+            if self.since >= a + self.PAUSE:
+                self.tries += 1
+                self.pen = None
+                self.since = 0.0
+                good = math.sqrt(self.err) < self.GOOD
+                if self.dream or (good and self.tries >= self.MIN_TRIES) or self.tries >= self.MAX_TRIES:
+                    self.phase = "flare"
+        elif ph == "flare":
+            self._pass(dt, self.FLARE_T, self.rmax * 0.16, 45.0, 160.0 * self.u)
+            if self.since >= self.FLARE_T:
+                self._remember()
+                self.pen = None
+                self.phase, self.since, self.after_line = "rest", 0.0, False
+                self.ghost_down, self.ghost_k = 12, 0.0
+        elif ph == "line":
+            t0, t1 = min(1.0, (self.since - dt) / self.LINE_T), min(1.0, self.since / self.LINE_T)
+            if t1 > t0:
+                self._write(max(0.0, t0), t1, self.LINE_T)
+            if self.since >= self.LINE_T + 0.1:
+                self.since = 0.0
+                self.si += 1
+                if self.si >= len(self.script):
+                    self.si = 0
+                    self.phase = "shine"
+                self._script(self.si)
+        elif ph == "shine":     # the bright pass along the whole line
+            self._pass(dt, 0.3, self.rm * 0.2, 30.0, 110.0 * self.u)
+            if self.since >= 0.3:
+                self.since = 0.0
+                self.si += 1
+                if self.si >= len(self.script):
+                    self.pen = None
+                    self.phase, self.after_line = "rest", True
+                else:
+                    self._script(self.si)
+        elif ph == "rest":      # it glows; then the new character leaves, or the ground goes dark
+            flies = not self.after_line and self.bs
+            hold = 3.2 if self.after_line else 1.3
+            if self.since <= hold or self.sparks or self.ghost_down:
+                return
+            if flies:
+                if self.new["rows"] is not None:     # its small picture is ready
+                    self.snap = self._outline()
+                    self.phase, self.since = "snap", 0.0
+                return
+            self.fast = True
+            if max(self.hi) == 0 and max(self.ghi) == 0:
+                self._next()
+        elif ph == "snap":      # what is on the screen is read into runs, a part per frame; the light holds still
+            for _ in range(4):
+                try:
+                    next(self.snap)
+                except StopIteration as done:
+                    self._launch(done.value)
+                    break
+        elif ph == "fly":
+            if self.since >= self.FLY:
+                self._land()
+
+    def _slot(self) -> float:
+        """A free place among the known characters, the one that is best in view now."""
+        used = [m["off"] for m in self._live()]
+        best, at = 0.0, -1.0
+        for k in range(self.KNOWN):
+            off = k / self.KNOWN
+            if any(abs((off - o + 0.5) % 1.0 - 0.5) < 0.5 / self.KNOWN for o in used):
+                continue
+            s = (off + self.t / self.TURN) % 1.0
+            v = s * 2 if s < 0.5 else s * 2 - 1
+            score = 1 - abs(v - 0.45)
+            if score > at:
+                best, at = off, score
+        return best
+
+    # -- the flight: the character as it stands on the screen, shrunk to any size, run by run
+    def _outline(self) -> Any:
+        """Generator: the light on the screen as runs of equal brightness, {buffer row: [(x0, x1, step)]}."""
+        step = bytes(sum(v >= b for b in _SCRIBE_BANDS[:-1]) for v in range(256))
+        same = re.compile(rb"([^\0])\1*")
+        runs: dict = {}
+        for y in range(self.fh):
+            a, b = self.lo[y], self.hi[y]
+            if b > a:
+                row = self.ink[y * self.fw + a:y * self.fw + b].translate(step)
+                got = [(a + m.start(), a + m.end(), row[m.start()]) for m in same.finditer(row)]
+                if got:
+                    runs[y] = got
+            if y % 80 == 79:
+                yield
+        return runs
+
+    def _launch(self, runs: dict) -> None:
+        self.ink[:] = bytes(len(self.ink))
+        self.lo, self.hi = [self.fw] * self.fh, [0] * self.fh
+        self.phase, self.since = "fly", 0.0
+        if not runs:
+            self._land()
+            return
+        m = self.new
+        now, then = self._light(self.kind), self._light(m["kind"])     # its colour changes on the way
+        steps = [(lo + min(hi, _SCRIBE_HOT)) // 2 for lo, hi in zip(_SCRIBE_BANDS, _SCRIBE_BANDS[1:])]
+        span = max(x1 for row in runs.values() for _, x1, _ in row)
+        cx, cy = self.cv.point(m["from"][0], self.top + m["from"][1])
+        self.flight = {"runs": runs, "inks": [(now(v), then(v)) for v in steps], "src": (cx, cy), "box": None,
+                       "bbox": (self.fx + min(r[0][0] for r in runs.values()), self.fy + min(runs),
+                                self.fx + span, self.fy + max(runs) + 1)}
+
+    def _draw_flight(self) -> None:
+        f, m, cv = self.flight, self.new, self.cv
+        if f is None:
+            return
+        p = min(1.0, self.since / self.FLY)
+        e = p * p * (3 - 2 * p)
+        k = math.exp(math.log(max(0.02, self.bs * 0.39 / m["gh"])) * e)      # the same ratio every moment
+        hx, hy, _ = self._home(m)
+        ux, uy = m["from"][0], self.top + m["from"][1]
+        tx, ty = hx + self.bs / 2, hy + self.bs / 2
+        cx, cy = cv.point(ux + (tx - ux) * e, uy + (ty - uy) * e - math.sin(p * 3.1416) * self.h * 0.06)
+        sx, sy = f["src"]
+        bx0, by0, bx1, by1 = f["bbox"]
+        ax0, ay0, ax1, ay1 = self.area
+        x0, x1 = max(ax0, int(cx + (bx0 - sx) * k)), min(ax1, int(cx + (bx1 - sx) * k) + 2)
+        y0, y1 = max(ay0, int(cy + (by0 - sy) * k)), min(ay1, int(cy + (by1 - sy) * k) + 1)
+        box = (x0, y0, max(x0, x1), max(y0, y1))
+        old = f["box"] or box
+        f["box"] = box
+        left, top = min(box[0], old[0]), min(box[1], old[1])
+        right, bottom = max(box[2], old[2]), max(box[3], old[3])
+        fb = cv.fb
+        B, mm, stride = fb.Bpp, fb.mm, fb.stride
+        wide = right - left
+        if wide <= 0:
+            return
+        runs, fx, fy = f["runs"], self.fx, self.fy
+        pats = [b""] + [cv.colour(_mix(a, b, e)) * wide for a, b in f["inks"]]
+        fat = 1 + (bottom - top > 500) + (bottom - top > 1000)     # a large one in motion: rows together
+        for j in range(top, bottom, fat):
+            line = bytearray(wide * B)
+            row = runs.get(int(sy + (j + fat / 2 - cy) / k) - fy) if y0 <= j < y1 else None
+            if row:
+                off = cx + (fx - sx) * k - left
+                for a, b, step in row:
+                    a2 = max(x0 - left, int(off + a * k))
+                    b2 = min(x1 - left, max(a2 + 1, int(off + b * k + 0.5)))
+                    if b2 > a2:
+                        line[a2 * B:b2 * B] = pats[step][:(b2 - a2) * B]
+            base = cv.origin + j * stride + left * B
+            for i in range(min(fat, bottom - j)):
+                mm[base + i * stride:base + i * stride + len(line)] = line
+        self._repair()
+
+    def _repair(self) -> None:
+        """Draw the known characters again where the flight went over them."""
+        for m in self.memory:
+            if m["block"] is not None and not m["flying"] and m["sprite"].rect is not None:
+                self.cv.put(m["block"], *m["sprite"].rect[:2])
+
+    def _land(self) -> None:
+        f = self.flight
+        m = self.new
+        if f is not None and f["box"] is not None:
+            x0, y0, x1, y1 = f["box"]
+            fb = self.cv.fb
+            blank = bytes((x1 - x0) * fb.Bpp)
+            for j in range(y0, y1):
+                base = self.cv.origin + j * fb.stride + x0 * fb.Bpp
+                fb.mm[base:base + len(blank)] = blank
+            self._repair()
+        self.flight = None
+        m["flying"], m["born"], m["key"] = False, self.t, None
+        self._next()
+
+    # -- the characters it knows
+    def _small(self, head: list, size: int) -> Any:
+        """Generator: a character as the network writes it now, ``size`` pixels square, in the same light."""
+        buf = bytearray(size * size)
+        half = size * 0.39
+        rm = max(1.3, half * self.rmax / self.gh0 * 1.2)
+        prev = None
+        for i in range(_SCRIBE_N):
+            x, y, p = self.net.out(self.feats[i], head)
+            cur = (size / 2 + max(-1.0, min(1.0, x)) * half, size / 2 + max(-1.0, min(1.0, y)) * half,
+                   rm * min(1.15, p) if p > self.PEN_UP else 0.0)
+            used = 4
+            if prev is not None and (cur[2] > 0 or prev[2] > 0):
+                (ax, ay, ar), (bx, by, br) = prev, cur
+                n = max(1, int(math.hypot(bx - ax, by - ay) / max(1.0, 0.33 * max(ar, br)) + 0.5))
+                for k in range(1, n + 1):
+                    q = k / n
+                    rr = ar + (br - ar) * q
+                    if rr >= 0.6:
+                        px, py = ax + (bx - ax) * q, ay + (by - ay) * q
+                        used += _scribe_put(buf, size, size, px, py, self._dab("body", rr, _SCRIBE_HOT, px, py))
+                        if k % 2 == 0 or k == n:
+                            used += _scribe_put(buf, size, size, px, py, self._dab("halo", max(2.0, rr), self.HALO))
+            prev = cur
+            yield used
+        return [bytes(buf[i:i + size]) for i in range(0, size * size, size)]
+
+    def _jobs(self) -> None:
+        left = self.JOB_ROWS * (2 if self.phase in ("rest", "fly") else 1)
+        while self.jobs and left > 0:
+            m, job = self.jobs[0]
+            try:
+                left -= next(job)
+            except StopIteration as done:
+                self.jobs.pop(0)
+                rows = done.value
+                if m["rows"] is None:
+                    m["rows"] = rows
+                else:       # what it remembers has changed a little: go over to it in four steps
+                    size = len(rows)
+                    n = size * size
+                    num = int.from_bytes
+                    a, b = num(b"".join(m["rows"]), "little"), num(b"".join(rows), "little")
+                    mask = num(b"\x7f" * n, "little")
+                    mid = ((a >> 1) & mask) + ((b >> 1) & mask)
+                    steps = [v.to_bytes(n, "little") for v in (((a >> 1) & mask) + ((mid >> 1) & mask), mid,
+                                                              ((mid >> 1) & mask) + ((b >> 1) & mask), b)]
+                    m["mix"] = [(self.t + 0.15 * k, [v[i:i + size] for i in range(0, n, size)])
+                                for k, v in enumerate(steps)]
+
+    def _known(self) -> None:
+        t, cv = self.t, self.cv
+        for m in self.memory[:2]:       # forgotten
+            if m["dying"] is not None and t - m["dying"] > 4.0:
+                if m["sprite"].rect is not None:
+                    cv.fill(*m["sprite"].rect, cv.black)
+                self.memory.remove(m)
+        if not self.bs:
+            return
+        if t >= self.next_refresh and not self.jobs and self.memory and self.phase in ("teach", "write"):
+            self.next_refresh = t + 4.0      # what does it remember of this one now?
+            self.refresh_i += 1
+            m = self.memory[self.refresh_i % len(self.memory)]
+            if m["rows"] is not None and m["dying"] is None and not m["flying"] and not m["mix"]:
+                self.jobs.append((m, self._small(m["head"], self.bs)))
+        for m in self.memory:
+            if m["rows"] is None or m["flying"]:
+                continue
+            if m["mix"] and t >= m["mix"][0][0]:
+                m["rows"], m["key"] = m["mix"].pop(0)[1], None
+            x, y, show = self._home(m)
+            level = (0.62 + 0.38 * max(0.0, 1 - (t - m["born"]) / 90)) * show     # the newest are brightest
+            flash = max(0.0, 1 - (t - m["born"]) / 2.5)
+            if m["dying"] is not None:
+                level *= max(0.0, 1 - (t - m["dying"]) / 4.0)
+            key = (int(level * 16 + 0.5), int(flash * 4))
+            if key != m["key"]:
+                m["block"], m["key"] = self.kit.block(m["rows"], self._table(m["kind"], *key)), key
+                m["sprite"].show(cv, m["block"], x, y)
+            elif m["sprite"].rect is None or m["sprite"].rect[:2] != (x, y):
+                m["sprite"].show(cv, m["block"], x, y)
+
+    # -- a frame
+    def invalidate(self) -> None:
+        self.fresh = True
+
+    def draw(self, dt: float) -> None:
+        self.t += dt
+        fresh, self.fresh = self.fresh, False
+        if fresh:           # the screen was cleared: everything of ours again
+            for y in range(self.fh):
+                a, b = min(self.lo[y], self.glo[y]), max(self.hi[y], self.ghi[y])
+                if b > a:
+                    self._show(y, a, b)
+            for m in self.memory:
+                m["sprite"].rect, m["key"] = None, None
+            if self.flight is not None:
+                self.flight["box"] = None
+        self._jobs()
+        if self.warm:
+            self._dab(*self.warm.pop())
+        if dt:
+            self._learn(dt)
+            self._story(dt)
+            if self.sparks:
+                self._fly_sparks(dt)
+        old, self.over = self.over, self._overlay()
+        if dt and self.phase not in ("snap", "fly"):
+            self.fade_at += dt * self.FADE_HZ * 4 * (1.7 if self.fast else 1)
+            n = 0
+            while self.fade_at >= 1 and n < 4:
+                self.fade_at -= 1
+                n += 1
+                self.fade_k = (self.fade_k + 1) % 4
+                self._fade((0, 2, 1, 3)[self.fade_k], self.fade_fast if self.fast else self.fade_slow
+                           if self.phase in ("line", "shine") or (self.phase == "rest" and self.after_line)
+                           else self.fade_tab)
+            self.fade_at = min(self.fade_at, 4.0)
+        if dt and self.ghost_down:
+            self.ghost_k += dt * 20
+            while self.ghost_k >= 1 and self.ghost_down:
+                self.ghost_k -= 1
+                self.ghost_down -= 1
+                self._ghost_fade(self.ghost_down % 4)
+        if self.boxes or self.gboxes:
+            self._flush()
+        # where something lies over the light now, or lay a moment ago, is shown once from the buffers
+        for y in old.keys() | self.over.keys():
+            spans = sorted((x, x + n) for x, n, _, _ in old.get(y, []) + self.over.get(y, []))
+            a, b = spans[0]
+            for x, e in spans[1:]:
+                if x > b:
+                    self._show(y, a, b)
+                    a, b = x, e
+                elif e > b:
+                    b = e
+            self._show(y, a, b)
+        self._known()
+        if self.phase == "fly":
+            self._draw_flight()
+
+
 _SAVERS: dict[str, type] = {"starfield": StarfieldSaver, "wireframe": WireframeSaver, "rain": RainSaver,
                             "bounce": BounceSaver, "clock": ClockSaver, "fireworks": FireworksSaver, "snow": SnowSaver,
                             "life": LifeSaver, "pipes": PipesSaver, "maze": MazeSaver, "aquarium": AquariumSaver,
                             "flyby": FlybySaver, "boids": BoidsSaver, "polylines": PolylinesSaver, "ant": AntSaver,
-                            "sort": SortSaver, "fire": FireSaver, "plasma": PlasmaSaver}
+                            "sort": SortSaver, "fire": FireSaver, "plasma": PlasmaSaver, "scribe": ScribeSaver}
 
 
 class LocalSaver:

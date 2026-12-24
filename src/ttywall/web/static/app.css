@@ -137,7 +137,7 @@ legend { color:var(--cyan); }
 .checks input { display:inline-block; width:auto; margin:0; }
 #assign-ss { min-width:0; }  /* a wide preview scrolls inside, it does not widen the dialog */
 .ss-prev { display:flex; gap:.5rem; align-items:center; margin-top:.4rem; }
-.ss-prev select { width:auto; margin:0; }
+.ss-prev select { width:auto; min-width:0; max-width:100%; margin:0; }
 pre.mirror.ss-pic { font-size:6px; line-height:1.2; margin-top:.5rem; max-width:100%; }
 img.ss-img { display:block; max-width:100%; height:auto; margin-top:.5rem; border:1px solid var(--line); }
 img.ss-img[hidden] { display:none; }

@@ -29,6 +29,7 @@ differ, and the display client draws it like a page. On a display in [graphics m
 | `polylines` | Closed lines whose corners bounce off the edges, each leaving a short trail of its earlier shapes (two lines on a large screen). `- \| / \\` by slope, or half-block pixels. |
 | `ant` | Langton's ant, one to three of them on a torus, each in its own colour: the chaos they paint turns into a "highway". A new start after a while, or when a third of the screen is painted. Half-block profiles have twice as many rows. Light. |
 | `sort` | A shuffled bar chart is put in order by quick sort, heap sort, shell sort and bubble sort in turn (the name is in the top left); the bars being moved are bright, a sorted chart turns green, then it is shuffled again. |
+| `scribe` | A small neural network learns to write while you watch: a teacher traces a character of a script that does not exist, the network writes it again and again, older attempts dim, and after a few new characters it writes everything it knows in a line ([what is computed](#scribe)). |
 | `random` | One of the above, picked each time a saver starts (not the heavy ones unless `allow_heavy`). |
 
 All use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
@@ -40,7 +41,7 @@ All use only the 16 console colours, so the theme of the display (green, amber, 
 On a display whose mode is `graphics`, with a client that can do it, these styles are animated **on the display**, on
 its framebuffer: `rain` (fading tails), `starfield` (stars with streaks), `wireframe` (icosahedron, cube and
 octahedron with depth shading), `bounce`, `clock`, `fireworks`, `snow` (with a drift that piles up), `life`, `pipes`
-(shaded tubes), `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant`, `sort`, `fire` and `plasma`. Savers of your
+(shaded tubes), `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant`, `sort`, `fire`, `plasma` and `scribe`. Savers of your
 own, every display in text mode and every client that does not list the style show the text saver: a client from before
 a style was added keeps the text version of that one until it is updated.
 
@@ -99,6 +100,7 @@ Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a disp
 | `sort` | 0.1 ms | 0.2 ms | 0.2 % |
 | `fire` | 0.1 ms | 0.3 ms | 0.4 % |
 | `plasma` | 0.3 ms | 0.5 ms | 0.7 % |
+| `scribe` | 1.2 ms | 2.8 ms | 3.5 % |
 
 The slowest single frames are the ones that make a new picture (a new kind of thing to prepare, a new `life` start):
 about 10 ms here. A Raspberry Pi is several times slower (an early test on a Pi 4 needed 10-15 ms for starfield and
@@ -106,6 +108,35 @@ wireframe with the blocky drawing). The smooth drawings cost no more per frame t
 PC, and for the styles with large moving shapes about half; `maze` alone does a little more (0.01 -> 0.03 ms). `fire`
 and `plasma` rewrite most of the screen, so on a display device the memory of the framebuffer, not the calculation, is
 likely to set their cost. Not yet measured with this code on real hardware.
+
+## scribe
+
+![scribe: the network writes a character over the teacher's trace; the ones it knows stand at the sides](images/screensaver-scribe.webp)
+
+A teacher's hand traces a character of a script that does not exist. A pupil, a small neural network, writes it in
+light over the trace. The first attempt is wrong, because it starts from a character the network already knows. It
+tries five to twelve times, and the light fades like a long exposure, so the last attempts lie over each other. When it
+has it, a bright pass runs along the character, sparks fly, and the character shrinks and flies to the ones it knows,
+which travel up the left edge of the screen and down the right one. After every three lessons it makes a character up
+(violet): no teacher, two known ones mixed. After every four new characters it writes all it knows in one line (gold).
+
+What is computed, on the display itself, while it runs (nothing is recorded or trained beforehand):
+
+- The network: the place along the writing (24 sines and cosines) goes into one layer of 28 units, and each character
+  has a small output layer of its own that gives x, y and pen pressure: about 700 shared weights and 87 per character.
+- Learning: ordinary gradient descent with backpropagation, one sample at a time, about 200 samples a second. A quarter
+  of them repeat characters it already knows, so it does not forget them.
+- The pen is where the network says at that moment, with a little inertia. It has got a character when the pen's mean
+  error is under about 1/40 of the half height of the character.
+- The small characters at the edges and the line are written again from what the network answers then, so they can
+  drift a little.
+- The teacher's characters are random strokes from a seeded generator, not from any alphabet; one may look like a
+  letter by chance.
+
+On text displays (and on a client from before this style) a simpler version runs on the server with the same kind of
+network: the teacher's dots, the pen's light in four steps and the line; no flight and no characters at the edges. On a
+screen smaller than 200 pixels in its short side the known characters are not shown at the edges. On a slow device
+that draws few frames a second it learns more slowly. Not yet run on real hardware.
 
 ## Settings
 
@@ -115,7 +146,7 @@ Per display, in the display's settings (section Screensaver), in the YAML file, 
 displays:
   desk-1:
     screensaver:
-      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | polylines | ant | sort | x-<name> | random
+      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | polylines | ant | sort | scribe | x-<name> | random
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128

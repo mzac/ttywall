@@ -245,7 +245,7 @@ def test_maze_is_solved_then_restarts():
 KBPS_CEILING = {"rain": 29, "starfield": 35, "wireframe": 24, "flyby": 4, "bounce": 1, "life": 43, "pipes": 1.5,
                 "fire": 44, "plasma": 40, "maze": 1.5, "aquarium": 4.5, "clock": 0.6,
                 "fireworks": 5, "snow": 7.5, "boids": 4,
-                "polylines": 31, "ant": 1, "sort": 11}
+                "polylines": 31, "ant": 1, "sort": 11, "scribe": 1.8}
 
 
 def _kbps(name, glyphs, fps=5):
@@ -331,3 +331,17 @@ def test_sort_sorts_and_shuffles_again(algorithm):
     for _ in range(s.HOLD + 1):
         s.step()
     assert s.values != sorted(s.values) and s.algorithm == (algorithm + 1) % 4
+
+
+def test_scribe_learns_dreams_and_writes_its_line():
+    s = savers.make("scribe", 60, 20, LINUX_GLYPHS, seed=1)
+    errors, dreams, lines = [], 0, 0
+    for _ in range(3000):
+        lesson, tries, line = s.lessons, s.tries, s.line
+        s.step()
+        if s.lessons == 1 and s.tries != tries:
+            errors.append(s.err)
+        dreams += s.lessons != lesson and s.dream
+        lines += s.line > line
+    assert len(errors) >= 3 and errors[-1] < errors[0] / 3
+    assert dreams >= 2 and lines >= 1 and len(s.known) == s.KNOWN

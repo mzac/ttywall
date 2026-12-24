@@ -17,6 +17,7 @@ import math
 import random
 from typing import Callable
 
+from ttywall.render import scribenet
 from ttywall.render.bignum import big_number, big_size, fit_best
 from ttywall.render.cells import Canvas, Grid
 from ttywall.render.term import ASCII_GLYPHS, GlyphSet
@@ -1173,10 +1174,157 @@ class Sort(Saver):
         grid.set_run(0, top, _SORTS[self.algorithm][0][: self.cols], DIM, 0, False)
 
 
+class Scribe(Saver):
+    """A small network learns to write (#889): the text version of the client's ``scribe``. A teacher shows a character
+    of a script that does not exist; the network, trained while it runs, writes it again and again (the older
+    attempts dim) until it has it. Now and then it makes one up from two it knows (magenta), and after every few new
+    characters it writes all it knows in one line. A dot is half a cell on half-block profiles, else a cell."""
+
+    name = "scribe"
+    fills = False
+    TEACH = 8  # ticks the teacher takes
+    ATTEMPT = 30  # ticks to write a character once
+    LEARN = 16  # training steps a tick
+    MIN_TRIES, MAX_TRIES, GOOD = 5, 12, 0.04
+    KNOWN = 9
+    DREAM_EVERY, LINE_EVERY, LINE_MIN = 3, 4, 5
+    LINE_TICKS = 40
+    AGES = ((8, 0), (40, 1), (75, 2), (100, 3))  # ticks since the pen was there -> how bright, newest first
+
+    def start(self) -> None:
+        self.net = scribenet.Net(self.rng)
+        self.feats = [scribenet.features((i + 0.5) / scribenet.N) for i in range(scribenet.N)]
+        self.half = self.glyphs.half_blocks and not self.ascii
+        self.known: list = []  # (output layer, samples), oldest first
+        self.lessons = self.added = self.line = 0
+        self.script: set = set()
+        self.lesson()
+
+    def lesson(self) -> None:
+        self.lessons += 1
+        self.dream = bool(self.lessons % (self.DREAM_EVERY + 1) == 0 and len(self.known) >= 2)
+        if self.dream:  # across like one, up and down like the other; it keeps what it writes
+            a, b = self.rng.sample(self.known, 2)
+            self.head = [list(a[0][0]), list(b[0][1]), list(a[0][2])]
+            self.target: list = [None] * scribenet.N
+        else:
+            self.target = scribenet.glyph(self.rng)
+            self.head = scribenet.Net.head(self.rng)
+            if self.known:  # it starts from something it knows, and has to change its mind
+                self.head = [[0.6 * v for v in row] for row in self.rng.choice(self.known)[0]]
+        self.err, self.tries = 0.2, 0
+        self.at = 0 if self.dream else -self.TEACH
+        self.lit: dict[tuple[int, int], int] = {}  # dot -> tick the pen was there
+        # the character's square; a dot is about as high as wide (two of them a row)
+        self.size = max(2.0, min(self.rows - 1, (self.cols - 2) // 2) * 0.9)
+        self.ox = self.cols / 2 + (self.rng.random() - 0.5) * max(0.0, self.cols - 2 * self.size - 4)
+        self.ghost: list = []  # the teacher's dots, in the order of writing
+        for (ax, ay, ap), (bx, by, bp) in zip(*((self.target, self.target[1:]) if not self.dream else ([], []))):
+            if ap > 0.13 and bp > 0.13:
+                self.ghost.append(self.dots(ax, ay, bx, by, self.ox, self.rows, self.size))
+
+    def dots(self, ax: float, ay: float, bx: float, by: float, ox: float, oy: float, size: float) -> list:
+        clamp = lambda v: max(-1.1, min(1.1, v))  # noqa: E731
+        x0, y0 = int(ox + clamp(ax) * size), int(oy + clamp(ay) * size)
+        x1, y1 = int(ox + clamp(bx) * size), int(oy + clamp(by) * size)
+        n = max(abs(x1 - x0), abs(y1 - y0), 1)
+        return [(x0 + (x1 - x0) * i // n, y0 + (y1 - y0) * i // n) for i in range(n + 1)]
+
+    def write_line(self) -> None:
+        """All it knows side by side, from what the network answers now."""
+        n = len(self.known)
+        cell = self.cols / n
+        size = max(1.0, min(cell * 0.45, self.rows * 0.8))
+        self.script = set()
+        for i, (head, _) in enumerate(self.known):
+            pts = [self.net.out(f, head) for f in self.feats]
+            for (ax, ay, ap), (bx, by, bp) in zip(pts, pts[1:]):
+                if ap > 0.13 and bp > 0.13:
+                    self.script.update(self.dots(ax, ay, bx, by, cell * (i + 0.5), self.rows, size))
+        self.line, self.added = self.LINE_TICKS, 0
+
+    def learn(self) -> None:
+        for _ in range(self.LEARN):
+            i = self.rng.randrange(scribenet.N)
+            if self.known and (self.dream or self.rng.random() < 0.25):
+                head, target = self.rng.choice(self.known)
+                self.net.learn(self.feats[i], head, target[i], 0.15, 0.06)
+            elif not self.dream:
+                rate = 0.3 * min(1.0, 0.2 + 0.2 * self.tries)
+                e = self.net.learn(self.feats[i], self.head, self.target[i], rate, 0.06)
+                self.err += (e - self.err) * 0.02
+
+    def step(self) -> None:
+        super().step()
+        if self.line:
+            self.line -= 1
+            if not self.line:
+                self.lesson()
+            return
+        self.at += 1
+        if self.at < 0:
+            return
+        self.learn()
+        if self.at >= self.ATTEMPT + 3:
+            self.at, self.tries = 0, self.tries + 1
+            good = math.sqrt(self.err) < self.GOOD and self.tries >= self.MIN_TRIES
+            if self.dream or good or self.tries >= self.MAX_TRIES:
+                if self.dream:
+                    self.target = [self.net.out(f, self.head) for f in self.feats]
+                self.known = (self.known + [(self.head, self.target)])[-self.KNOWN :]
+                self.added += 1
+                if self.added >= self.LINE_EVERY and len(self.known) >= self.LINE_MIN:
+                    self.write_line()
+                else:
+                    self.lesson()
+            return
+        if self.at >= self.ATTEMPT:
+            return
+        pts = [self.net.out(scribenet.features((self.at + k / 4) / self.ATTEMPT), self.head) for k in range(5)]
+        for (ax, ay, ap), (bx, by, bp) in zip(pts, pts[1:]):
+            if ap > 0.13 and bp > 0.13:
+                for dot in self.dots(ax, ay, bx, by, self.ox, self.rows, self.size):
+                    self.lit[dot] = self.tick
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        # (fg, bold) from the newest light to the oldest, then the teacher's trace
+        light = ((7, True), (5, True) if self.dream else (6, True), (5, False) if self.dream else (6, False), (DIM, False))
+        dots: dict[tuple[int, int], int] = {}  # dot -> index into ``inks``; lower is stronger
+        inks = light + ((DIM, False), (3, True))
+        if self.line:
+            dots = dict.fromkeys(self.script, 5)
+        else:
+            shown = len(self.ghost) if self.at >= 0 else len(self.ghost) * (self.at + self.TEACH + 1) // self.TEACH
+            for part in self.ghost[: max(0, shown)]:
+                dots.update(dict.fromkeys(part, 4))
+            for dot, when in self.lit.items():
+                age = self.tick - when
+                for limit, ink in self.AGES:
+                    if age < limit:
+                        dots[dot] = ink
+                        break
+        cells: dict[tuple[int, int], list] = {}
+        for (x, y), ink in dots.items():
+            if 0 <= x < self.cols and 0 <= y < self.rows * 2:
+                cells.setdefault((x, y // 2), [None, None])[y % 2] = ink
+        for (x, y), (up, low) in cells.items():
+            ink = min(v for v in (up, low) if v is not None)
+            colour, bold = inks[ink]
+            if ink == 4:
+                ch = "." if self.ascii else "\u00b7"
+            elif self.half:
+                ch = "\u2588" if up is not None and low is not None else "\u2580" if up is not None else "\u2584"
+            elif self.ascii:
+                ch = "#" if ink in (0, 1, 5) else "+" if ink == 2 else ":"
+            else:
+                ch = "\u2588" if ink in (0, 1, 5) else "\u2592" if ink == 2 else "\u2591"
+            grid.set(x, top + y, ch, colour, 0, bold)
+
+
 REGISTRY: dict[str, Callable[..., Saver]] = {
     "rain": Rain, "starfield": Starfield, "wireframe": Wireframe, "flyby": Flyby, "bounce": Bounce,
     "life": Life, "pipes": Pipes, "fire": Fire, "plasma": Plasma, "maze": Maze, "aquarium": Aquarium, "clock": Clock,
-    "fireworks": Fireworks, "snow": Snow, "boids": Boids, "polylines": Polylines, "ant": Ant, "sort": Sort,
+    "fireworks": Fireworks, "snow": Snow, "boids": Boids, "polylines": Polylines, "ant": Ant, "sort": Sort, "scribe": Scribe,
 }
 
 # external savers (render/extsaver.py): style name ``x-<name>`` -> factory with the arguments of ``Saver``
