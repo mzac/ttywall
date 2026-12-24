@@ -193,6 +193,24 @@ def _cell_colour(q: float) -> tuple:
     return wx.mix(CELL_BAD, CELL_GOOD, q)
 
 
+def cond_cell(c: wx.C, cell: M.Cell, x: float, y: float, w: float, h: float, size: float = 17,
+              small: float = 13, floor: float | None = None) -> None:
+    """One hour of one condition: brighter = better, amber past the limit, an outline and "?" when unknown. The text
+    is left out when it does not fit even at ``small``; with ``floor`` it first shrinks to that size."""
+    fill, edge, ink = _cell_colour(cell.q or 0.0), None, wx.TXT if (cell.q or 0) > 0.45 else wx.SOFT
+    if cell.warn:
+        fill, edge, ink = wx.mix(wx.AMBER, wx.CARD, 0.78), wx.mix(wx.AMBER, wx.CARD, 0.2), wx.AMBER
+    elif cell.q is None:
+        fill, ink = wx.CARD, wx.LABEL
+        edge = wx.CARD_EDGE
+    c.rect(x, y, w, h, fill, r=min(7, h / 3), outline=edge, width=1.5)
+    size = size if c.tw(cell.text, size, cell.warn) <= w - 2 else small
+    if floor is not None and (width := c.tw(cell.text, size, cell.warn)) > w - 2:
+        size = max(floor, size * (w - 2) / width)
+    if c.tw(cell.text, size, cell.warn) <= w:
+        c.text(x + w / 2, y + h / 2, cell.text, size, ink, anchor="mm", bold=cell.warn)
+
+
 def _swatch(c: wx.C, x: float, y: float, h: float, s_colour: tuple, dash: tuple | None, night: bool) -> None:
     """The mark of a table row that is drawn on the chart: a bar of the curve's colour; in the night look a piece of
     its line."""
@@ -440,16 +458,7 @@ class TonightScene(P.PartsScene):
                 b = min(x1, _x(cell.t + M.HOUR, m.t0, m.t1, x0, x1))
                 if b - a < 8:
                     continue
-                fill, edge, ink = _cell_colour(cell.q or 0.0), None, wx.TXT if (cell.q or 0) > 0.45 else wx.SOFT
-                if cell.warn:
-                    fill, edge, ink = wx.mix(wx.AMBER, wx.CARD, 0.78), wx.mix(wx.AMBER, wx.CARD, 0.2), wx.AMBER
-                elif cell.q is None:
-                    fill, ink = wx.CARD, wx.LABEL
-                    edge = wx.CARD_EDGE
-                c.rect(a + 2, yy + 4, b - a - 4, rh - 10, fill, r=7, outline=edge, width=1.5)
-                size = 17 if c.tw(cell.text, 17, cell.warn) <= b - a - 6 else 13
-                if c.tw(cell.text, size, cell.warn) <= b - a - 4:
-                    c.text((a + b) / 2, yy - 1 + rh / 2, cell.text, size, ink, anchor="mm", bold=cell.warn)
+                cond_cell(c, cell, a + 2, yy + 4, b - a - 4, rh - 10)
         self._lane(c, x, r0 + 258, x0, x1, m)
 
     def _lane(self, c: wx.C, x: float, y: float, x0: float, x1: float, m: M.Model) -> None:

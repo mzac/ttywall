@@ -1367,7 +1367,7 @@ widget (step 2, section 17.1).
   `Grid.pixel_marks` (copied by `Grid.copy`). **`render/layout.py`**: `render_page(..., pixels: PixelEnv | None)`: with it a
   pixel box whose widget returns a token leaves its interior blank and appends a mark; interiors smaller than 4x2 cells
   stay text (a built-in widget may ask for more with `pixel_min = (cols, rows)`, as `sky.altitude`, `sky.planets`,
-  `satellites.passes` and `hazards.space` do).
+  `satellites.passes`, `hazards.space` and the `skycast` boxes do).
 - **`render/gfx/layer.py`**: `LayerScene(w, h, fmt, boxes)` (`make_scene("layer")`): `set(items)` with
   `(widget, view, env, token)` per box, `render(t)` redraws only boxes whose token changed and returns the same object
   while nothing changed. `TrueColourEncoder(clip=boxes)` sends only inside the boxes (`clip_rects`).
@@ -1935,6 +1935,10 @@ sunset-sunrise, its pixel box, the same chart over the same axis, does not) and
 From `satellites`: the first visible pass in `passes`; from `hazards`: the item `space/kp` (a pill from the source's
 limit, else from Kp 5). The verdict lane is the dark stretches within `good`, so it is the user's own limits, not a
 rating.
+
+The `skycast.now`, `hours` and `outlook` pixel boxes (#896: `plugins/_skycast_box.py`, model `render/skycastmodel.py`,
+`render/gfx/skycast.py`) read the same `skycast` facts plus `ok`, `nights` and `credit`, and take their cells from
+`tonightmodel.conditions(..., full=True)` (the jet stream also beside a seeing provider; every value past a limit marked).
 
 `PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
 its source, so hold-on-problem works without `boxes`.
