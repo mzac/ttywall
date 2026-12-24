@@ -1509,7 +1509,7 @@ class ViewerRegistry:
         if v.saver is None:
             v.ss_since = self.clock()
             return False
-        if "key" not in ss.settings(self.config, v.display_id).interrupt_on:  # interrupt_on has no override
+        if "key" not in ss.settings(self.config, v.display_id, self.store.display_state(v.display_id)).interrupt_on:
             return True
         v.ss_since = self.clock()
         self._saver_end(v)
@@ -1611,6 +1611,12 @@ class ViewerRegistry:
         crit = sum(1 for p in open_ if p.severity == Severity.CRIT)
         return crit, len(open_) - crit
 
+    def _all_clear_since(self, now: float) -> float | None:
+        """The time for "all clear since": when the last problem ended (``Store.clear_since``). None when unknown, or
+        a day or more ago: the line has a time without a date."""
+        since = self.store.clear_since
+        return since if since is not None and now - since < 86400.0 else None
+
     def _saver_grid(self, v: Viewer, now: float, theme: themes.Theme) -> Grid:
         """One frame of the text saver: the animation and the status line."""
         slot = int(now // 600)  # the clock row swaps between the top and the bottom every 10 minutes
@@ -1625,7 +1631,9 @@ class ViewerRegistry:
             note = ", ".join(t for t, n in ((f"{crit} critical", crit), (f"{others} other" if crit else
                              f"{others} problem{'s' if others != 1 else ''}", others)) if n) + " open"
         else:
-            note = f"all clear since {W.format_hhmm(v.ss_since or now, self.config.timezone, self.config.time_format)}"
+            since = self._all_clear_since(now)
+            note = "all clear" + (f" since {W.format_hhmm(since, self.config.timezone, self.config.time_format)}"
+                                  if since else "")
         savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  {note}", alert=bool(crit or others))
         return themes.recolour(grid, theme.remap())
 
@@ -1648,7 +1656,7 @@ class ViewerRegistry:
         msg = {"style": v.saver.name, "seed": v.saver_seed, "speed": cfg.speed,
                "fps": max(ss.MIN_PIXEL_FPS, min(ss.MAX_PIXEL_FPS, cfg.pixel_fps)),
                "clock": "12h" if self.config.time_format == "12h" else "24h",
-               "tz": int(offset.total_seconds()) if offset else 0, "since": int(v.ss_since or 0),
+               "tz": int(offset.total_seconds()) if offset else 0, "since": int(self._all_clear_since(now) or 0),
                "crit": min(crit, ss.MAX_OPEN), "other": min(others, ss.MAX_OPEN),
                "colours": [colours.palette[remap[i]].lstrip("#").lower() for i in range(16)]}
         if msg != v.saver_pixels:

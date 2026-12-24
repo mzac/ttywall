@@ -6,6 +6,7 @@ controller can use it. Off by default.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -40,6 +41,10 @@ MIN_KBYTES, MAX_KBYTES = 4.0, 128.0
 BLOCKERS = ("acked",)  # extra things that keep a saver away (blocked_by): acknowledged problems count too
 INTERRUPTS = ("problem", "message", "key")  # what ends a showing saver (interrupt_on); default all three
 MAX_PLAYLIST = 32
+# interrupt_on as one choice (the MQTT select): label -> what it stands for
+INTERRUPT_CHOICES: dict[str, tuple[str, ...]] = {
+    ", ".join(c) or "nothing": c for n in (3, 2, 1, 0) for c in itertools.combinations(INTERRUPTS, n)}
+ALL_SAVERS = "all"  # the playlist text that stands for an empty playlist
 
 
 @dataclass(frozen=True)
@@ -241,19 +246,55 @@ def effective(config: Any, state: Mapping[str, Any], display_id: str) -> tuple[s
     return own, False
 
 
+def interrupt_label(interrupt_on: tuple[str, ...]) -> str:
+    return ", ".join(x for x in INTERRUPTS if x in interrupt_on) or "nothing"
+
+
+def parse_playlist(text: str) -> tuple[str, ...] | None:
+    """``rain, snow`` -> the names (``all`` -> ()); None when a name is not a saver this server has."""
+    if text.strip() == ALL_SAVERS:
+        return ()
+    names = tuple(dict.fromkeys(x.strip() for x in text.split(",") if x.strip()))
+    have = available()
+    return names if names and len(names) <= MAX_PLAYLIST and all(n in have for n in names) else None
+
+
+def playlist_text(playlist: tuple[str, ...], limit: int = 255) -> str:
+    """The playlist as ``parse_playlist`` reads it, with as many whole names as fit in ``limit`` characters."""
+    out = ""
+    for name in playlist:
+        more = f"{out},{name}" if out else name
+        if len(more) > limit:
+            break
+        out = more
+    return out or ALL_SAVERS
+
+
 def settings(config: Any, display_id: str, state: Mapping[str, Any] | None = None) -> ScreensaverConfig:
     """The saver options of a display; ``state`` (its runtime overrides, set by MQTT entities, #556) wins over the
-    setting for ``after``, ``resume_after`` and ``blocked_by`` acked."""
+    setting for ``after``, ``resume_after``, ``every``, ``allow_heavy``, ``interrupt_on``, ``playlist`` and
+    ``blocked_by`` acked."""
     d = config.displays.get(display_id)
     cfg = d.screensaver if d else ScreensaverConfig()
     if not state:
         return cfg
     ch: dict[str, Any] = {}
-    for key, name in (("ss_after", "after"), ("ss_resume_after", "resume_after")):
+    for key, name in (("ss_after", "after"), ("ss_resume_after", "resume_after"), ("ss_every", "every")):
         v = state.get(key)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1440:
             ch[name] = float(v)
     if "ss_blocked_acked" in state:
         rest = tuple(x for x in cfg.blocked_by if x != "acked")
         ch["blocked_by"] = rest + (("acked",) if state["ss_blocked_acked"] else ())
+    if "ss_allow_heavy" in state:
+        ch["allow_heavy"] = bool(state["ss_allow_heavy"])
+    choice = state.get("ss_interrupt_on")
+    if isinstance(choice, str) and choice in INTERRUPT_CHOICES:
+        ch["interrupt_on"] = INTERRUPT_CHOICES[choice]
+    text = state.get("ss_playlist")
+    if isinstance(text, str):
+        if text == ALL_SAVERS:
+            ch["playlist"] = ()
+        else:  # names only; ``pick`` skips a saver that is not installed any more
+            ch["playlist"] = tuple(n for n in text.split(",") if is_saver(n))[:MAX_PLAYLIST]
     return replace(cfg, **ch) if ch else cfg

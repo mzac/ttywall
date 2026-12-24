@@ -1721,7 +1721,10 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   the display-state override `screensaver` (command, MQTT select, schedule) wins over the setting, which wins over the effective
   dashboard's `screensaver` when the display's own style is `off` (#556); an override starts the saver after `FORCED_AFTER` (30 s)
   quiet, the setting after `after` minutes. `settings(config, display, state=None)`: the display's options with the display-state
-  overrides `ss_after`, `ss_resume_after` (minutes, 0-1440) and `ss_blocked_acked` (bool) applied (#556).
+  overrides `ss_after`, `ss_resume_after`, `ss_every` (minutes, 0-1440), `ss_blocked_acked`, `ss_allow_heavy` (bool),
+  `ss_interrupt_on` (an `INTERRUPT_CHOICES` label) and `ss_playlist` (`a,b` or `all`) applied (#556). `Store.clear_since`:
+  since when no unacknowledged problem is open (None while one is, or a source has not reported yet); in memory only. The
+  status line and the client's `since` use it, and send none when it is a day or more old.
 - External savers (#89): `render/extsaver.py` (`Screensaver`, `SaverContext`, exported by `ttywall.plugin_api` since 1.16;
   their own `api = 1`). Discovery: entry-point group `ttywall.screensavers` and the files of `TTYWALL_PLUGIN_DIRS`, both from
   `load_registry`. Style name `x-<name>`, registered in `savers.EXTERNAL` and `core.screensaver` (`available()`, `styles()`:
@@ -1742,9 +1745,10 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   `Keyboard.sync_any(v)` (each pass, after `_screensaver`) sends `C {"keys": {"send": <sent_keys>, "any": bool}}` when
   `Viewer.saver` starts or ends (only with cap `keys` and a control channel; `Viewer.sent_any`); `on_key(v, "any")` ends
   the saver whatever the keyboard setting, and is `ignored` with no saver showing (wire 4.3a, #556).
-- Controller `set_screensaver(display, style|None)`, `set_screensaver_option(display, after|resume_after|blocked_acked, value|None)`
+- Controller `set_screensaver(display, style|None)`, `set_screensaver_option(display, after|resume_after|every|blocked_acked|allow_heavy|interrupt_on|playlist, value|None)`
   (#556); schedule property `screensaver`; MQTT select `screensaver` (`<prefix>/display/<id>/screensaver/set|state`), numbers
-  `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked` (same topic pattern, #556); API: assignment field `screensaver` (object or null), display command
+  `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked`, and (discovery `enabled_by_default: false`)
+  select `ss_interrupt_on`, text `ss_playlist`, number `ss_every`, switch `ss_allow_heavy` (same topic pattern, #556); API: assignment field `screensaver` (object or null), display command
   `screensaver`, display document fields `screensaver` and `effective.screensaver` (`style`, `showing`, `reason`:
   `off|not_connected|failed|problem|message|key|other|waiting`).
 - Pixel savers (#793, wire 2.5a): `PIXEL_SAVERS`, `SPEEDS`, `ScreensaverConfig.speed` (a text saver takes 0.5/1/2 steps a

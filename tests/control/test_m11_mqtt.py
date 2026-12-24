@@ -7,6 +7,7 @@ import json
 import pytest
 
 from tests.conftest import FakeClock
+from ttywall.core import screensaver as ss
 from ttywall.config import build_config
 from ttywall.control.controller import StoreController
 from ttywall.control.mqtt import MqttBridge, discovery_messages, parse_command, state_messages
@@ -256,3 +257,39 @@ def test_screensaver_option_entities(world):  # #556
     m = {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}
     assert m["ttywall/display/desk-1/ss_after/state"] == "3"
     assert m["ttywall/display/desk-1/ss_blocked_acked/state"] == "ON"
+
+
+def test_screensaver_finer_option_entities(world):  # #556
+    cfg, store, reg = world
+    ents = by_uid(cfg)
+    kinds = {"ss_interrupt_on": "options", "ss_playlist": "max", "ss_every": "max", "ss_allow_heavy": "payload_on"}
+    for k, field in kinds.items():
+        e = ents[f"ttywall_desk-1_{k}"]
+        assert e["enabled_by_default"] is False and e["entity_category"] == "config" and field in e
+    t = "ttywall/display/desk-1/%s/set"
+    for entity, bad in (("ss_interrupt_on", "key, problem"), ("ss_playlist", "rain, nope"), ("ss_every", "2000"),
+                        ("ss_allow_heavy", "maybe")):
+        assert parse_command(cfg, t % entity, bad) is None
+
+    def state(k):
+        return {t_: p for t_, p, _ in state_messages(cfg, store, reg, 15)}[f"ttywall/display/desk-1/{k}/state"]
+
+    assert state("ss_interrupt_on") == "problem, message, key"
+    assert state("ss_playlist") == "all" and state("ss_allow_heavy") == "OFF" and state("ss_every") == "0"
+    real = MqttBridge(cfg, store, reg, StoreController(store, None))
+    assert real.handle_message(t % "ss_interrupt_on", b"key")
+    assert real.handle_message(t % "ss_playlist", b"rain, snow,rain")
+    assert real.handle_message(t % "ss_every", b"5")
+    assert real.handle_message(t % "ss_allow_heavy", b"ON")
+    assert [state(k) for k in kinds] == ["key", "rain,snow", "5", "ON"]
+    s = ss.settings(cfg, "desk-1", store.display_state("desk-1"))
+    assert (s.interrupt_on, s.playlist, s.every, s.allow_heavy) == (("key",), ("rain", "snow"), 5.0, True)
+    assert real.handle_message(t % "ss_interrupt_on", b"nothing")
+    assert ss.settings(cfg, "desk-1", store.display_state("desk-1")).interrupt_on == ()
+    assert real.handle_message(t % "ss_playlist", b"")  # empty: back to the configured playlist
+    assert "ss_playlist" not in store.display_state("desk-1")
+
+
+def test_playlist_text_keeps_whole_names():
+    assert ss.playlist_text(()) == "all"
+    assert ss.playlist_text(("rain", "snow"), 8) == "rain"

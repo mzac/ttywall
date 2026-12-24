@@ -262,6 +262,8 @@ class Store:
         self._acks: dict[str, _Ack] = {}
         self._muted_until: float | None = None
         self._muted_at: float | None = None
+        # since when no unacknowledged problem has been open (``clear_since``); not persisted on purpose
+        self._clear_since: float | None = None
         self._flashing_enabled = self.policy.flashing
         self._display: dict[str, dict[str, Any]] = {}
         # when and by whom each display property was last set (17.5): {display: {prop: {"by", "at"}}}
@@ -858,6 +860,7 @@ class Store:
             changed = True
         if changed:
             self._bump()
+        self.problems()  # notes when the last problem ended, also with no display attached (``clear_since``)
         return changed
 
     def problems(self) -> list[Problem]:
@@ -871,7 +874,24 @@ class Store:
             out = self._raw_problems()
             out.sort(key=lambda p: (p.acked, -int(p.severity), p.since, p.key))
             cached = self._problems_cache = (key, out, self._count(out))
+            self._track_clear(out, now)
         return list(cached[1])
+
+    def _track_clear(self, problems: list[Problem], now: float) -> None:
+        if any(not p.acked for p in problems):
+            self._clear_since = None
+        elif self._clear_since is None and not any(  # a source that has not reported yet may still bring one
+                st.state is not SourceState.FRESH and st.last_ok is None and st.last_error is None
+                and now - st.since < self.policy.startup_grace for st in self._status.values()):
+            self._clear_since = now
+
+    @property
+    def clear_since(self) -> float | None:
+        """When the last unacknowledged problem ended (resolved or acknowledged); None while one is open, or while
+        that is not known yet. After a restart it counts from when every source has reported: what happened while the
+        server was down is not known."""
+        self.problems()
+        return self._clear_since
 
     @staticmethod
     def _count(ps: list[Problem]) -> dict[str, int]:
@@ -1075,7 +1095,8 @@ class Store:
         bell: str | None = None, lock_vt: bool | None = None, motion: bool | None = None,
         bell_quiet_from: str | None = None, bell_quiet_to: str | None = None, bell_quiet_mode: str | None = None,
         screensaver: str | None = None, ss_after: float | None = None, ss_resume_after: float | None = None,
-        ss_blocked_acked: bool | None = None, night: str | None = None, brightness: int | None = None,
+        ss_blocked_acked: bool | None = None, ss_interrupt_on: str | None = None, ss_playlist: str | None = None,
+        ss_every: float | None = None, ss_allow_heavy: bool | None = None, night: str | None = None, brightness: int | None = None,
         by: str | None = None, at: float | None = None,
     ) -> None:
         """Set the desired state of a display (kept across restarts and applied when it attaches). With ``by``
@@ -1088,9 +1109,11 @@ class Store:
                             ("bell", bell), ("lock_vt", lock_vt), ("motion", motion), ("bell_quiet_from", bell_quiet_from),
                             ("bell_quiet_to", bell_quiet_to), ("bell_quiet_mode", bell_quiet_mode),
                             ("screensaver", screensaver), ("ss_after", ss_after), ("ss_resume_after", ss_resume_after),
-                            ("ss_blocked_acked", ss_blocked_acked), ("night", night), ("brightness", brightness)):
+                            ("ss_blocked_acked", ss_blocked_acked), ("ss_interrupt_on", ss_interrupt_on),
+                            ("ss_playlist", ss_playlist), ("ss_every", ss_every), ("ss_allow_heavy", ss_allow_heavy),
+                            ("night", night), ("brightness", brightness)):
             if value is not None:
-                d[name] = (value if isinstance(value, str) else float(value) if name in ("ss_after", "ss_resume_after")
+                d[name] = (value if isinstance(value, str) else float(value) if name in ("ss_after", "ss_resume_after", "ss_every")
                            else int(value) if name == "brightness" else bool(value))
                 if by is not None and name != "schedules":
                     self._stamp(display_id, name, by, at)
@@ -1322,7 +1345,8 @@ class Store:
                     k: v for k, v in d.items()
                     if k in ("page", "screen", "dashboard", "theme", "rotate", "flash", "schedules", "mode", "bell", "lock_vt", "motion",
                              "bell_quiet_from", "bell_quiet_to", "bell_quiet_mode", "screensaver",
-                             "ss_after", "ss_resume_after", "ss_blocked_acked", "night", "brightness")
+                             "ss_after", "ss_resume_after", "ss_blocked_acked", "ss_interrupt_on", "ss_playlist",
+                             "ss_every", "ss_allow_heavy", "night", "brightness")
                 }
                 gm = d.get("games")
                 if isinstance(gm, dict):

@@ -9,7 +9,8 @@ from tests.transport.test_viewers import mk
 from ttywall.config import build_config
 from ttywall.core import screensaver as ss
 from ttywall.core.severity import Severity
-from ttywall.core.state import Item, Snapshot
+from ttywall.core.state import Item, Snapshot, Store
+from ttywall.render import widgets as W
 from ttywall.render.term import LINUX
 from ttywall.transport.viewers import Viewer
 
@@ -681,3 +682,58 @@ def test_a_saver_that_is_not_installed_leaves_the_dashboard(keys, clock):
     run(reg, clock, 300, 10)
     assert v.saver is None and not v.ss_failed
     assert reg.saver_state("d1")["reason"] == "not_installed"
+
+
+def test_all_clear_since_is_when_the_last_problem_ended(keys, clock):  # #556
+    store, reg, v, out = setup(keys, clock)
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN)]))
+    run(reg, clock, 300, 10)
+    assert store.clear_since is None
+    store.publish("src", Snapshot(items=[]))
+    ended = clock()
+    store.tick()
+    run(reg, clock, 90)
+    assert v.saver is not None and store.clear_since == ended
+    reg.end_saver(v)  # a key restarts the quiet time, not "since"
+    run(reg, clock, 70)
+    assert v.saver is not None and v.ss_since > ended and store.clear_since == ended
+    hhmm = W.format_hhmm(ended, reg.config.timezone, reg.config.time_format)
+    assert f"all clear since {hhmm}" in _row(v)
+    clock.advance(86400)
+    store.publish("src", Snapshot(items=[]))
+    reg.render_pass()
+    assert "all clear" in _row(v) and "since" not in _row(v)
+
+
+def test_all_clear_since_ack_and_restart(clock, tmp_path):  # #556
+    path = tmp_path / "state.json"
+    store = Store(path=path, clock=clock)
+    store.register_source("src")
+    store.register_source("late")
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN)]))
+    store.publish("late", Snapshot(items=[]))
+    assert store.clear_since is None
+    clock.advance(100)
+    store.publish("src", Snapshot(items=[Item("a", "a", Severity.WARN)]))
+    store.publish("late", Snapshot(items=[]))
+    assert store.ack(store.problems()[0].key)
+    assert store.clear_since == clock()
+    store.save()
+
+    clock.advance(1000)
+    again = Store(path=path, clock=clock)  # a restart: nothing is claimed about the time before
+    again.register_source("src")
+    again.register_source("late")
+    again.publish("src", Snapshot(items=[]))
+    assert again.clear_since is None  # "late" has not reported
+    clock.advance(5)
+    again.publish("late", Snapshot(items=[]))
+    assert again.clear_since == clock()
+
+
+def test_key_override_of_interrupt_on(keys, clock):  # #556
+    store, reg, v, out = setup(keys, clock)
+    run(reg, clock, 70)
+    store.set_display_state("d1", ss_interrupt_on="problem")
+    reg.render_pass()
+    assert reg.end_saver(v) and v.saver is not None
