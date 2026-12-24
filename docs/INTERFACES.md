@@ -1783,6 +1783,11 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   buffer, sparks and the pen as an overlay applied when a row is shown, and flies a finished character as runs of equal
   brightness scaled to any size. Server (text version): `savers.Scribe` with its own copy of the network in
   `render/scribenet.py` (the client is one file). A client that does not list the style gets the text version.
+- `orb` (#892): the client's `OrbSaver` keeps a Hopfield memory of up to 900 units on a sphere. The sphere is put
+  together behind the screen (a buffer of its own box) 30 times a second and the rows of its disc are copied out; a
+  point over the lit middle is made again, blended with the light there; the faint points at the sides and the ring are
+  drawn on the screen outside the disc. Server (text version): `savers.Orb` with its own copy of the memory in
+  `render/orbnet.py`.
 - Pixel preview (#89): `POST /api/v1/screensaver/preview` (optional `mode`, else the display's) adds `pixel`
   (`{src, exact}` or null): a still `web/static/savers/<style>-<built-in theme>.webp`, made by
   `scripts/gfx-screenshots.py --savers-only` with the client's code, so the server runs none of it. null for text mode, a

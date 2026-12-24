@@ -15,7 +15,7 @@ GOLDEN = Path(__file__).resolve().parents[1] / "golden" / "client_savers"
 PALETTE = ["000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a", "d3d7cf",
            "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec"]
 STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
-          "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe")
+          "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe", "orb")
 T0 = 1766400000.0      # 2025-12-22 10:40:00 UTC
 W, H = 192, 108
 
@@ -584,3 +584,158 @@ def test_scribe_every_phase_redraws_the_same(tt, tmp_path, kind, rotate):
         saver.frame()
         assert path.read_bytes() == incremental, s.phase
     assert {"flare", "fly"} <= seen
+
+
+# -- orb (#892): a sphere of units that is a memory
+def orb(tt, tmp_path, w=W, h=H, **kw):
+    saver, fb, path, now = run(tt, tmp_path, "orb", frames=1, w=w, h=h, **kw)
+
+    def step(dt=1 / 30):
+        now[0] += dt
+        saver.frame()
+    return saver, fb, path, step
+
+
+def upto(s, step, phase, dt=0.1, limit=400):
+    for _ in range(limit):
+        if s.phase == phase:
+            return
+        step(dt)
+    raise AssertionError(f"never reached {phase}: {s.phase}")
+
+
+def ask(s, step, cue):
+    """One thought about the pattern after the one it holds, with this cue; returns the verdict."""
+    s.MIX, s.NOISY = {"clean": (0.0, 0.0), "mixture": (1.0, 0.0), "damaged": (0.0, 1.0)}[cue]
+    s._begin()
+    assert s.cue_kind == cue and s.target != s.cur
+    upto(s, step, "settle")
+    for _ in range(100):
+        if s.phase != "settle":
+            break
+        step(0.1)
+    return s.outcome
+
+
+def test_orb_recalls_a_clean_cue_and_the_verdict_is_the_overlap(tt, tmp_path):
+    saver, _, _, step = orb(tt, tmp_path, w=480, h=270)
+    s = saver.saver
+    for _ in range(4):
+        assert ask(s, step, "clean") == "recalled"
+        assert s.phase == "insight" and s.m[s.target] >= s.GOOD
+        overlap = sum(a * b for a, b in zip(s.s, s.pat[s.target])) / s.N
+        assert overlap == pytest.approx(s.m[s.target])
+
+
+@pytest.mark.parametrize("held,verdict", [("other", "wrong pattern"), ("inverse", "inverted pattern"),
+                                          ("noise", "mixture")])
+def test_orb_every_miss_is_named_and_a_clean_cue_repairs_it(tt, tmp_path, held, verdict):
+    saver, _, _, step = orb(tt, tmp_path, w=480, h=270)
+    s = saver.saver
+    s.MIX = s.NOISY = 0.0
+    s._begin()
+    other = next(k for k in range(len(s.pat)) if k not in (s.target, s.cur))
+    pattern = {"other": s.pat[other], "inverse": [-v for v in s.pat[s.target]],
+               "noise": [s.rng.choice((-1, 1)) for _ in range(s.N)]}[held]
+    s.s = list(pattern)
+    s._bind_patterns()
+    s._judge()
+    assert s.outcome == verdict and s.phase == "doubt" and s.wave_at is None
+    step()
+    assert s.dim == 2           # the sphere dims with its middle
+    step(1.0)
+    step(1.0)
+    assert s.dim == 0           # for a moment
+    upto(s, step, "think")      # the same pattern again, this time with a clean cue: it gets there
+    assert s.cue_kind == "clean"
+    upto(s, step, "insight")
+    assert s.outcome == "recalled"
+
+
+def test_orb_the_inverse_is_a_resting_state(tt, tmp_path):
+    saver, _, _, _ = orb(tt, tmp_path, w=480, h=270)
+    s = saver.saver
+    s.s = [-v for v in s.pat[0]]
+    s._bind_patterns()
+    assert not any(s._decide(i, 0.05, 0.0) for i in range(s.N))
+    assert s.m[0] == pytest.approx(-1.0)
+
+
+def test_orb_keeps_going_for_half_an_hour(tt, tmp_path):
+    saver, *_ = orb(tt, tmp_path, w=129, h=97)
+    s = saver.saver
+    last, since, stall, seen = None, 0.0, 0.0, set()
+    for _ in range(3600):       # the story alone, half a second a step: 30 minutes
+        s.t += 0.5
+        s._story(0.5)
+        s._advance()
+        since = 0.0 if s.phase != last else since + 0.5
+        last, stall = s.phase, max(stall, since)
+        seen.add(s.phase)
+        while s.jobs:
+            list(s.jobs.pop())
+    assert seen == {"calm", "think", "settle", "doubt", "insight", "after"} and stall <= 15
+    assert s.recalls >= 40 and s.misses >= 3 and all(math.isfinite(v) for v in s.m + s.a)
+    assert len(s.rays) <= s.RAYS and len(s.pending) == len(s.rays)
+
+
+def test_orb_same_seed_same_picture(tt, tmp_path):
+    shots = []
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        *_, path, _ = run(tt, tmp_path / name, "orb", frames=200, w=320, h=200)
+        shots.append(path.read_bytes())
+    assert shots[0] == shots[1]
+
+
+def test_orb_is_there_in_the_first_frame_and_its_buffers_are_bounded(tt, tmp_path):
+    saver, fb, path, _ = orb(tt, tmp_path, w=1920, h=1080, kind="xrgb8888")
+    s = saver.saver
+    assert any(path.read_bytes()[fb.stride * 540:fb.stride * 541])
+    for _ in range(100):
+        if not s.jobs:
+            break
+        saver.frame()
+
+    def held(rows):
+        return sum({id(r[2]): len(r[2]) for r in rows}.values())
+    total = (len(s.back) + held(s.ground) + held(s.ground_dim) + sum(held(v) for v in s.glow.values())
+             + sum(len(r[2]) for kind in s.spr for spr in kind for r in spr[1] + spr[2]))
+    assert total < 9e6
+
+
+@pytest.mark.parametrize("w,h,kind,rotate,speed", [(129, 97, "rgb565", 1, "fast"), (480, 270, "rgb888", 2, "slow"),
+                                                   (480, 270, "xrgb8888", 3, "fast"), (640, 360, "rgb565", 0, "slow")])
+def test_orb_every_phase_redraws_the_same(tt, tmp_path, w, h, kind, rotate, speed):
+    """What is on the screen at any moment, the rays, the wave, the ring and a miss included, is what a cleared
+    screen would get."""
+    saver, fb, path, step = orb(tt, tmp_path, w=w, h=h, kind=kind, rotate=rotate, speed=speed)
+    s, seen = saver.saver, set()
+    s.MIX = 1.0             # the first thought misses
+    for i in range(3000):
+        step()
+        if s.phase == "doubt":
+            s.MIX = s.NOISY = 0.0
+        key = "ring" if s.ring_old else s.phase
+        if key in seen or s.since < 0.1 and key != "ring" or s.jobs:
+            continue
+        seen.add(key)
+        incremental = path.read_bytes()
+        saver.invalidate()
+        saver.frame()
+        assert path.read_bytes() == incremental, key
+        if {"think", "doubt", "insight", "ring", "after"} <= seen:
+            return
+    raise AssertionError(seen)
+
+
+def test_orb_draws_the_sphere_thirty_times_a_second(tt, tmp_path, monkeypatch):
+    drawn = []
+    monkeypatch.setattr(tt.OrbSaver, "_blit", lambda self: drawn.append(1))
+    for fps, calls, expect in ((30, 30, 30), (60, 60, 30), (10, 10, 10)):
+        drawn.clear()
+        (tmp_path / str(fps)).mkdir()
+        _, _, _, step = orb(tt, tmp_path / str(fps), fps=fps)
+        for _ in range(calls):
+            step(1 / fps)
+        assert len(drawn) - 1 == expect, fps

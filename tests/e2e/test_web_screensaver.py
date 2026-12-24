@@ -49,6 +49,15 @@ def test_screensaver_setting_in_the_browser(server, size):  # noqa: F811
             pg.locator("#assign-ss-imgnote").scroll_into_view_if_needed()
             shot(pg, f"screensaver-scribe-{tag}")
             pg.eval_on_selector("#assign-mode", "e => e.value = 'text'")
+            pg.select_option("#assign-ss-style", "orb")        # #892: and its picture
+            assert "draws this one in pixels" in pg.inner_text("#assign-ss-pixels")
+            pg.eval_on_selector("#assign-mode", "e => e.value = 'graphics'")
+            pg.click("#assign-ss-preview")
+            pg.wait_for_selector("#assign-ss-img[src*='orb-']:not([hidden])")
+            assert pg.eval_on_selector("#assign-ss-img", "i => i.decode().then(() => i.naturalWidth)") == 480
+            pg.locator("#assign-ss-imgnote").scroll_into_view_if_needed()
+            shot(pg, f"screensaver-orb-{tag}")
+            pg.eval_on_selector("#assign-mode", "e => e.value = 'text'")
             pg.select_option("#assign-ss-style", "pipes")
             pg.select_option("#assign-ss-speed", "slow")
             pg.fill("#assign-ss-after", "3")

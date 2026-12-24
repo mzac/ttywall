@@ -15,7 +15,7 @@ from typing import Any, Mapping
 
 import jsonschema
 
-SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock", "fireworks", "snow", "boids", "polylines", "ant", "sort", "scribe")  # the built-in savers (savers.REGISTRY); "random" picks one each time a saver starts
+SAVERS = ("rain", "starfield", "wireframe", "flyby", "bounce", "life", "pipes", "fire", "plasma", "maze", "aquarium", "clock", "fireworks", "snow", "boids", "polylines", "ant", "sort", "scribe", "orb")  # the built-in savers (savers.REGISTRY); "random" picks one each time a saver starts
 STYLES = ("off",) + SAVERS + ("random",)
 # A saver from outside (docs/screensavers.md "Your own saver") is named ``x-<name>``. The settings accept any such name,
 # installed or not, so that removing one never makes the configuration invalid: the display then shows its dashboard.
@@ -29,7 +29,7 @@ _OPTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,23}")
 _OPTION_KEYS = {"type", "title", "description", "default", "enum", "minimum", "maximum", "maxLength"}
 # the savers a display client can draw in pixels itself (#793, docs/wire.md 2.5a): all built-in ones; external ones are text
 PIXEL_SAVERS = ("rain", "starfield", "wireframe", "bounce", "clock", "fireworks", "snow",
-                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe")
+                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe", "orb")
 SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 MIN_PIXEL_FPS, MAX_PIXEL_FPS, DEFAULT_PIXEL_FPS = 5, 60, 30
 MAX_OPEN = 100000  # the most open problems of a kind sent to a client

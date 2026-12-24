@@ -1,0 +1,27 @@
+-- frame 0
+                    o                   
+               o x   o, +               
+              .    ,  O                 
+              x   x     .xo             
+             + ,    *O                  
+               ,O      . x+             
+               o  .O  +                 
+                  +  ,                  
+-- frame 1
+                    o                   
+               o x   o, +               
+              .   ,   O                 
+              x   x     .xo             
+             + ,    *.O                 
+               ,O      . x+             
+               o  .O  +                 
+                  +  ,                  
+-- frame 50
+                +  ,+                   
+                .   x   +               
+              + x     .                 
+             .    ,    x  +             
+              O,   x*  ,                
+             +  O   . O  +              
+                +.  O.                  
+                      +                 

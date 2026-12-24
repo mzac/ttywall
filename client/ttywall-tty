@@ -2862,7 +2862,8 @@ def open_graphics(s: "Settings", tty: Any) -> "tuple[Graphics | None, str]":
 # framebuffer. Drawing is filled rectangles and prepared bitmaps written into the mapping (shapes over each other are put
 # together behind the screen first): what moved is erased, nothing else is touched. Time, not frames, drives the movement.
 SAVER_STYLES = ("starfield", "wireframe", "rain", "bounce", "clock", "fireworks", "snow",
-                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe")
+                "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe",
+                "orb")
 SAVER_SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 SAVER_MAX_FPS = 60
 SAVER_MAX_OPEN = 100000
@@ -6867,11 +6868,1004 @@ class ScribeSaver(PixelSaver):
             self._draw_flight()
 
 
+# ---------------------------------------------------------------- orb: a sphere of units that recalls (#892)
+# Every point of a turning sphere is a unit of a Hopfield associative memory: what the network holds is the pattern
+# one sees. The sphere is put together behind the screen (a buffer of its own box: the glass, the middle, the far
+# points, the rays, the near points) and the rows of its disc are copied out; the faint points at the sides and the
+# ring are drawn on the screen itself, outside the disc.
+_ORB_S = 0.07       # the step of the middle's brightness a point is blended over
+
+
+def _vivid(c: tuple, k: float = 2.4) -> tuple:
+    """A theme colour with its hue kept and its grey taken out, as light: as bright as it goes."""
+    m = sum(c) / 3
+    c = tuple(max(0, min(255, int(m + (v - m) * k))) for v in c)
+    f = 255 / max(1, max(c))
+    return tuple(min(255, int(v * f)) for v in c)
+
+
+def _luma(c: tuple) -> float:
+    return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+
+
+class _OrbFlatFb:
+    def __init__(self, s: int, B: int) -> None:
+        self.w = self.h = s
+        self.Bpp, self.stride, self.xoff, self.yoff = B, s * B, 0, 0
+
+
+class _OrbFlat:
+    """The buffer behind the screen as a canvas for ``_Lines``: upright, nothing turned."""
+    rot, origin = 0, 0
+
+    def __init__(self, s: int, B: int) -> None:
+        self.fb = _OrbFlatFb(s, B)
+        self.w = self.h = s
+
+    def _turn(self, x: int, y: int, w: int, h: int) -> tuple:
+        return x, y, w, h
+
+    def point(self, x: float, y: float) -> tuple:
+        return x, y
+
+
+def _orb_design(rng: random.Random, pts: list) -> tuple:
+    """One pattern to remember: +1/-1 per unit, a shape one can name from across the room, about half of each."""
+    def direction() -> list:
+        while True:
+            v = [rng.gauss(0, 1) for _ in range(3)]
+            n = math.sqrt(sum(q * q for q in v))
+            if n > 0.3:
+                return [q / n for q in v]
+
+    while True:
+        a = direction()
+        b = [a[1], -a[0], 0.0] if abs(a[2]) < 0.9 else [0.0, a[2], -a[1]]
+        n = math.sqrt(sum(v * v for v in b))
+        b = [v / n for v in b]
+        c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        kind = rng.choice(("bands", "bands", "spiral", "spiral", "caps", "continents", "continents", "lunes", "eye"))
+        k, m, ph = rng.choice((2, 3, 4)), rng.choice((1, 2, 3)), rng.random() * 6.283
+        extra: list = []
+        if kind == "caps":
+            extra = [(direction(), math.cos(rng.uniform(0.5, 0.85))) for _ in range(rng.choice((3, 4, 5)))]
+        elif kind == "continents":
+            extra = [(direction(), rng.uniform(2.0, 4.2), rng.random() * 6.283) for _ in range(5)]
+        pat = []
+        for p in pts:
+            u = p[0] * a[0] + p[1] * a[1] + p[2] * a[2]
+            lat = math.asin(max(-1.0, min(1.0, u)))
+            lon = math.atan2(p[0] * c[0] + p[1] * c[1] + p[2] * c[2], p[0] * b[0] + p[1] * b[1] + p[2] * b[2])
+            if kind == "bands":
+                v = math.sin((k + 0.5) * lat * 1.25 + ph)
+            elif kind == "spiral":
+                v = math.sin(k * 1.5 * lat + m * lon)
+            elif kind == "lunes":
+                v = math.sin((m + 1) * lon)
+            elif kind == "eye":
+                v = 1.0 if u > 0.72 or -0.25 < u < 0.2 else -1.0
+            elif kind == "caps":
+                v = 1.0 if any(p[0] * q[0] + p[1] * q[1] + p[2] * q[2] > lim for q, lim in extra) else -1.0
+            else:
+                v = sum(math.sin(f * (p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) + o) for q, f, o in extra)
+            pat.append(1 if v > 0 else -1)
+        if abs(sum(pat)) < 0.36 * len(pat):
+            return pat, kind
+
+
+def _orb_invert(c: list) -> "list | None":
+    """The inverse of a small square matrix (Gauss-Jordan), None if it has none worth using."""
+    n = len(c)
+    a = [list(row) + [1.0 if i == j else 0.0 for j in range(n)] for i, row in enumerate(c)]
+    for i in range(n):
+        p = max(range(i, n), key=lambda r: abs(a[r][i]))
+        if abs(a[p][i]) < 0.05:
+            return None
+        a[i], a[p] = a[p], a[i]
+        d = a[i][i]
+        a[i] = [v / d for v in a[i]]
+        for r in range(n):
+            if r != i and a[r][i]:
+                f = a[r][i]
+                a[r] = [v - f * w for v, w in zip(a[r], a[i])]
+    return [row[n:] for row in a]
+
+
+class OrbSaver(PixelSaver):
+    """A sphere of units is a memory that recalls (docs/screensavers.md "orb")."""
+
+    POINTS = 900        # units at most (fewer on small screens)
+    MAX_R = 560         # the sphere's radius in pixels at most (4K would cost four times as much)
+    SIZE = 0.455        # the radius, of the smaller side of the saver's area
+    NB = 16             # steps of depth, each with its own picture of a point
+    STORED = 7          # patterns it remembers
+    TURN = 210.0        # seconds for one turn
+    BALL_HZ = 30        # the sphere is put together this often
+    PARTS = 2           # a unit's place is worked out in every second of those (it moves a pixel at a time)
+    CALM = (7.0, 15.0)  # seconds between two thoughts
+    THINK = 8.5         # seconds the band of doubt takes over the sphere
+    BAND = 0.95         # its width, radians
+    SETTLE = 1.7        # seconds it is left alone before it is judged
+    GOOD = 0.955        # overlap with the pattern asked for that counts as having it
+    T_CALM, T_BAND, T_COOL, T_SETTLE, T_SHIVER = 0.30, 0.9, 0.12, 0.15, 0.6
+    G_BAND, G_COOL = 0.3, 1.4       # strength of the cue in the band and behind it
+    RATE_CALM, RATE_BAND, RATE_COOL, RATE_SETTLE = 400.0, 1100.0, 500.0, 1300.0     # units deciding per second
+    RAYS = 22           # rays at a time at most
+    RAY_SHARE = 0.8     # of the changes of mind that get a ray while it thinks
+    RAY_T = 0.22        # seconds a ray takes
+    FLASH_HZ = 15.0     # steps a second of the fading from white
+    WAVE_T = 0.87       # seconds the white wave takes over the sphere
+    RING_T = 0.9        # seconds the ring takes to leave
+    MIX, NOISY = 0.14, 0.14     # how often the cue is a mixture of three patterns / a damaged, weak one
+    FORGET_EVERY = 3    # recalls after which one pattern is replaced by a new one
+    FAR = 140           # the faint points around the sphere
+    KINDS = 11          # pictures of a unit: off, on, 2..6 just changed, then off and on dimmed twice
+
+    # -- set-up
+    def start(self) -> None:
+        cv, rng = self.cv, self.rng
+        fb = cv.fb
+        B = self.B = fb.Bpp
+        ax, ay, aw, ah = cv._turn(0, self.top, self.w, self.h)
+        self.ax0, self.ay0, self.ax1, self.ay1 = max(0, ax), max(0, ay), min(fb.w, ax + aw), min(fb.h, ay + ah)
+        m = min(self.w, self.h)
+        r0 = min(self.SIZE * m, self.MAX_R)
+        self.rmax = max(1.5, r0 * 0.03)                 # the radius of the nearest points
+        pad = int(self.rmax * 1.75) + 3
+        R = self.R = max(6.0, min(r0, m / 2 - pad - 1))
+        self.wander = max(0.0, min(0.03 * m, m / 2 - R - pad - 1))
+        Rd = self.Rd = int(R) + pad                     # the disc that is ours on the screen
+        self.fits = 2 * Rd + 1 <= m                     # a screen of a few characters stays black
+        S = self.S = 2 * Rd + 1
+        self.bstride = S * B
+        self.back = bytearray(S * S * B)
+        self.bv = memoryview(self.back)
+        self.zero = bytes(max(S, fb.w) * B)
+        self.spans = []
+        for j in range(S):
+            half = int(math.sqrt(Rd * Rd - (j - Rd) ** 2))
+            a = j * self.bstride + (Rd - half) * B
+            self.spans.append((a, a + (2 * half + 1) * B, (j - Rd) * fb.stride - half * B))
+        # the units
+        N = self.N = max(40, min(self.POINTS, int(R * R / 230)))
+        self.pts = []
+        for i in range(N):
+            y = 1 - 2 * (i + 0.5) / N
+            r = math.sqrt(1 - y * y)
+            a = i * math.pi * (3 - math.sqrt(5))
+            self.pts.append((r * math.cos(a), y, r * math.sin(a)))
+        # the memory
+        self.pat: list = []
+        self.names: list = []
+        while len(self.pat) < self.STORED:
+            pat, kind = _now(self._design(None))
+            self.pat.append(pat)
+            self.names.append(kind)
+        self.s = list(self.pat[0])
+        self.cur = self.target = 0
+        self._bind_patterns()
+        self.cue, self.cue_kind, self.g_cool = self.pat[0], "clean", self.G_COOL
+        self.shown = [1 if v > 0 else 0 for v in self.s]
+        self.kind = list(self.shown)
+        self.born = [0.0] * N
+        self.flashing: set = set()
+        self.rays: list = []                    # [unit, when it left the middle]
+        self.pending: set = set()
+        self.off, self.depth, self.near = [0] * N, [0] * N, [False] * N     # place in the buffer, depth step, side
+        self.XS, self.YS = [Rd] * N, [Rd] * N
+        self.lit = [0] * N                      # the middle's light where the unit is (0: not over it)
+        self.limb = [False] * N
+        self.hidden = [False] * N
+        self.order, self.angs = list(range(N)), [0.0] * N
+        # time and story
+        self.t = 0.0
+        self.phase, self.since, self.until = "calm", 0.0, 2.5
+        self.acc = 0.0
+        self.act = 0.0                          # changes of mind per second, smoothed
+        self.level, self.dim = 2, 0
+        self.flare = self.dark = 0.0
+        self.lo = self.hi = 0
+        self.phi = 0.0
+        self.wave_at: "float | None" = None
+        self.wave_k = 0
+        self.ring_at: "float | None" = None
+        self.ring_old: "tuple | None" = None    # the radii on the screen
+        self.ring_r = 0.0
+        self.recalls = self.misses = self.thoughts = self.flips = 0
+        self.outcome = ""
+        self.theta = rng.random() * 6.283
+        self.ph = [rng.random() * 6.283 for _ in range(8)]
+        self.frames = 0
+        self.part = 0
+        self.placed = False
+        self.fresh = True
+        self.shown_far = False
+        self.centre: "tuple | None" = None
+        # pictures
+        self.lines = _Lines(_OrbFlat(S, B), self.kit, 0, S)     # type: ignore[arg-type]
+        self.hue: "int | None" = None
+        self.spr: list = [[None] * (self.NB + 1) for _ in range(self.KINDS)]
+        self.over: list = [[{} for _ in range(self.NB + 1)] for _ in range(self.KINDS)]    # over the middle
+        self.todo: list = []
+        self.masks: dict = {}           # radius in eighths of a pixel -> the shape of a point
+        self.ray_tab: list = []
+        self._glow_light()
+        self._colours(True)
+        self.glow: dict = {}
+        self.ground: "list | None" = None
+        self.ground_dim: list = []
+        self.jobs = [self._ground_job()] + [self._glow_job(lv) for lv in (2, 1, 3, 4, 5, 6, 7, 0)]
+        # the sides
+        self.far: list = []
+        r2 = random.Random(rng.random())
+        while len(self.far) < self.FAR:
+            v = [r2.gauss(0, 1) for _ in range(3)]
+            n = math.sqrt(sum(c * c for c in v))
+            if n > 0.2:
+                self.far.append([v[0] / n, v[1] / n, v[2] / n, int(r2.random() < 0.55), None])
+        self.far_i = 0
+
+    # -- the memory
+    def _design(self, slot: "int | None") -> Any:
+        """Generator: a new pattern unlike those it has (so that they can be told apart)."""
+        for _ in range(200):
+            pat, kind = _orb_design(self.rng, self.pts)
+            if all(abs(sum(map(operator.mul, pat, q))) < 0.42 * len(pat) for k, q in enumerate(self.pat) if k != slot):
+                break
+            yield 1
+        return pat, kind
+
+    def _bind_patterns(self) -> None:
+        """Per unit its value in every pattern; the overlaps with what it holds; the projection rule's matrix."""
+        N, P, mul = self.N, len(self.pat), operator.mul
+        self.pu = list(zip(*self.pat))
+        q = _orb_invert([[sum(map(mul, a, b)) / N for b in self.pat] for a in self.pat])
+        if q is None:       # patterns too alike (only with very few units): the plain Hebb rule
+            q = [[1.0 if i == j else 0.0 for j in range(P)] for i in range(P)]
+        self.Q = q
+        self.m = [sum(map(mul, p, self.s)) / N for p in self.pat]
+        self.a = [sum(map(mul, row, self.m)) for row in q]
+
+    def _forget_job(self, slot: int) -> Any:
+        pat, kind = yield from self._design(slot)
+        yield 1
+        self.pat[slot], self.names[slot] = pat, kind
+        self._bind_patterns()
+
+    def _decide(self, i: int, T: float, g: float) -> bool:
+        """One unit decides again (Glauber dynamics). Its field: the stored patterns, weighted by how much of each
+        the whole sphere holds (projection rule), plus the cue. True if it changed its mind."""
+        s = self.s
+        x = -2.0 * (sum(map(operator.mul, self.pu[i], self.a)) + g * self.cue[i]) / T
+        want = 1 if (x < -40 or (x < 40 and self.rng.random() < 1 / (1 + math.exp(x)))) else -1
+        if want == s[i]:
+            return False
+        s[i] = want
+        k = 2.0 * want / self.N
+        m = self.m
+        for u, v in enumerate(self.pu[i]):
+            m[u] += k * v
+        self.a = [sum(map(operator.mul, row, m)) for row in self.Q]
+        return True
+
+    def _changed(self, i: int, ray: bool) -> None:
+        self.flips += 1
+        if i in self.pending:
+            return
+        if ray and len(self.rays) < self.RAYS and self.rng.random() < self.RAY_SHARE:
+            self.rays.append([i, self.t])
+            self.pending.add(i)
+        else:
+            self._show_unit(i, 2)
+
+    def _show_unit(self, i: int, f: int) -> None:
+        self.shown[i] = 1 if self.s[i] > 0 else 0
+        self.born[i] = self.t - (3 - f) / self.FLASH_HZ
+        self.kind[i] = 6 if f >= 3 else self.shown[i] + 2 * f
+        self.flashing.add(i)
+
+    # -- the story
+    def _begin(self, retry: bool = False) -> None:
+        rng, N = self.rng, self.N
+        if not retry:
+            self.target = rng.choice([k for k in range(len(self.pat)) if k != self.cur])
+        tp = self.pat[self.target]
+        r = rng.random()
+        if retry or r >= self.MIX + self.NOISY:
+            self.cue, self.cue_kind, self.g_cool = tp, "clean", self.G_COOL
+        elif r < self.MIX:              # three patterns at once: the majority of each unit
+            a, b = rng.sample([k for k in range(len(self.pat)) if k != self.target], 2)
+            self.cue = [1 if x + y + z > 0 else -1 for x, y, z in zip(tp, self.pat[a], self.pat[b])]
+            self.cue_kind, self.g_cool = "mixture", self.G_COOL
+        else:                           # a damaged cue, and a weak one
+            self.cue = [-v if rng.random() < 0.3 else v for v in tp]
+            self.cue_kind, self.g_cool = "damaged", 0.75
+        q = self.pts[rng.randrange(N)]
+        ang = [math.acos(max(-1.0, min(1.0, p[0] * q[0] + p[1] * q[1] + p[2] * q[2]))) for p in self.pts]
+        self.order = sorted(range(N), key=ang.__getitem__)
+        self.angs = [ang[i] for i in self.order]
+        self.lo = self.hi = 0
+        self.phi = 0.0
+        self.thoughts += 1
+        self.phase, self.since = "think", 0.0
+
+    def _judge(self) -> None:
+        """The verdict is the measured overlap with what was asked for."""
+        m = self.m
+        best = max(range(len(m)), key=lambda k: abs(m[k]))
+        if m[self.target] >= self.GOOD:
+            what = "recalled"
+        elif m[best] >= self.GOOD:
+            what = "wrong pattern"
+        elif m[best] <= -self.GOOD:
+            what = "inverted pattern"
+        else:
+            what = "mixture"
+        self.outcome = what
+        if what == "recalled":
+            self.recalls += 1
+            self.cur = self.target
+            self.phase, self.since = "insight", 0.0
+            self.wave_at, self.wave_k = self.t, 0
+            self.flare = 1.0
+        else:
+            self.misses += 1
+            if abs(m[best]) >= self.GOOD:
+                self.cur = best
+            self.phase, self.since, self.dark = "doubt", 0.0, 1.0
+
+    def _some(self, dt: float, rate: float, T: float, ray: bool) -> None:
+        self.acc += rate * dt
+        N, random_ = self.N, self.rng.random
+        while self.acc >= 1:
+            self.acc -= 1
+            i = int(random_() * N)
+            if self._decide(i, T, 0.0):
+                self._changed(i, ray)
+
+    def _story(self, dt: float) -> None:
+        rng, N, order = self.rng, self.N, self.order
+        self.since += dt
+        ph = self.phase
+        self.flips = 0
+        if ph == "calm":
+            self._some(dt, self.RATE_CALM, self.T_CALM, False)
+            if self.since >= self.until:
+                self._begin()
+        elif ph == "think":
+            self.phi += dt * (math.pi + self.BAND) / self.THINK
+            angs, cool = self.angs, self.phi - self.BAND
+            lo, hi = self.lo, self.hi
+            while hi < N and angs[hi] <= self.phi:
+                hi += 1
+            while lo < hi and angs[lo] <= cool:
+                lo += 1
+            self.lo, self.hi = lo, hi
+            self.acc += dt
+            n = int(self.acc * self.RATE_BAND)
+            k = int(self.acc * self.RATE_COOL)
+            self.acc -= n / self.RATE_BAND
+            if hi > lo:
+                for _ in range(n):
+                    i = order[lo + int(rng.random() * (hi - lo))]
+                    if self._decide(i, self.T_BAND, self.G_BAND):
+                        self._changed(i, True)
+            if lo:
+                for _ in range(min(k, n)):
+                    i = order[int(rng.random() * lo)]
+                    if self._decide(i, self.T_COOL, self.g_cool):
+                        self._changed(i, True)
+            if lo >= N:
+                self.phase, self.since, self.acc = "settle", 0.0, 0.0
+        elif ph == "settle":            # the cue is gone: does it hold what it has by itself?
+            self._some(dt, self.RATE_SETTLE, self.T_SETTLE, True)
+            if self.since >= self.SETTLE:
+                self._judge()
+        elif ph == "doubt":             # it did not find it: dark, a shiver, then again
+            self._some(dt, self.RATE_SETTLE, self.T_SHIVER if 0.5 < self.since < 1.1 else self.T_SETTLE, False)
+            self.dark = max(0.0, 1.0 - self.since / 2.4)
+            if self.since >= 2.6:
+                self.dark = 0.0
+                self._begin(retry=True)
+        else:                           # insight (the wave), then after
+            self._some(dt, self.RATE_CALM, self.T_SETTLE, False)
+            self.flare = max(0.0, 1.0 - self.since / 3.6) if ph == "after" else 1.0
+            if ph == "after" and self.since >= 4.0:
+                if self.recalls % self.FORGET_EVERY == 0:
+                    slot = rng.choice([k for k in range(len(self.pat)) if k != self.cur])
+                    self.jobs.append(self._forget_job(slot))
+                self.phase, self.since = "calm", 0.0
+                self.until = rng.uniform(*self.CALM)
+        if dt:
+            self.act += (self.flips / dt - self.act) * min(1.0, dt * 2.5)
+
+    # -- colours and pictures
+    def _colours(self, now: bool = False) -> None:
+        """The two colours of the units move slowly between their neighbours in the theme; the pictures follow, a
+        few at a time."""
+        step = int((self.t / 45.0 + self.ph[6]) % 12)
+        if step != self.hue:
+            self.hue = step
+            k = 0.5 - 0.5 * math.cos(step * math.pi / 6)
+            rgb = self.rgb
+            on = _vivid(_mix(_mix(rgb(6), rgb(2), 0.34), _mix(rgb(6), rgb(4), 0.10), k), 2.0)
+            off = _vivid(_mix(_mix(rgb(5), rgb(4), 0.42), _mix(rgb(5), rgb(1), 0.12), k), 2.6)
+            self.off_lum = 1.0
+            if sum(abs(a - b) for a, b in zip(on, off)) < 120:   # a theme of one hue: off is told by being dim
+                self.off_lum = 0.42
+            else:           # both colours carry the same weight: the darker one is lifted towards white
+                while _luma(off) < 0.78 * _luma(on):
+                    off = _mix(off, (255, 255, 255), 0.08)
+                while _luma(on) < 0.78 * _luma(off):
+                    on = _mix(on, (255, 255, 255), 0.08)
+            self.on_rgb, self.off_rgb, self.white = on, off, rgb(15)
+            self.todo = [(kd, d) for d in range(self.NB, -1, -1) for kd in range(self.KINDS)]
+            self.ray_tab = [self.lines.shade(tuple(int(c * k) for c in _mix(on, self.white, 0.5)))
+                            for k in (0.55, 0.8, 1.0)]
+        for _ in range(len(self.todo) if now else min(2, len(self.todo))):
+            self._make(*self.todo.pop())
+
+    def _look(self, kd: int, d: int) -> tuple:
+        """A unit's picture as numbers: (radius, colour of the edge, of the core, brightness)."""
+        dep = d / self.NB
+        dimmed = 1.0
+        if kd >= 7:
+            dimmed, kd = (0.62, 0.36)[(kd - 7) // 2], (kd - 7) % 2
+        fl = (0, 0, 1, 1, 2, 2, 3)[kd]
+        on = kd in (1, 3, 5)
+        r = (0.8 + (self.rmax - 0.8) * dep ** 1.9) * (1.0 if on or fl else 0.93) * (1 + 0.14 * fl)
+        base = self.on_rgb if on else self.off_rgb
+        lum = (0.13 + 0.87 * dep ** 1.5) * (1.0 if on else self.off_lum)
+        if fl:
+            base = _mix(base, self.white, (0.0, 0.4, 0.72, 1.0)[fl])
+            lum = min(1.0, (0.13 + 0.87 * dep ** 1.5) + 0.3 * fl * (0.4 + 0.6 * dep))
+            r = max(r, 1.6)
+        return r, base, _mix(base, self.white, 0.5 * dep ** 2), lum * dimmed
+
+    def _mask(self, r: float) -> tuple:
+        """The shape of a point of radius ``r``, its edge soft: (half width, rows (row, first pixel, cover 0..32,
+        first and end of the dense part))."""
+        key = int(r * 8 + 0.5)
+        got = self.masks.get(key)
+        if got is None:
+            r = key / 8
+            half = int(r * 1.15 + 0.5)
+            rows = []
+            for j in range(-half, half + 1):
+                cover, first, keep = bytearray(), 0, []
+                for i in range(-half, half + 1):
+                    q = math.hypot(i, j) / (r + 0.5)
+                    if r > 1.2:
+                        a = min(1.0, max(0.0, (1.16 - q) / 0.78))
+                        a = a * a * (3 - 2 * a)
+                    else:
+                        a = min(1.0, max(0.0, 1.25 - q * 1.1))
+                    if a < 0.13:    # fainter than this it is not worth a row
+                        continue
+                    if not cover:
+                        first = i
+                    cover.append(int(a * 32 + 0.5))
+                    if a >= 0.6:
+                        keep.append(i)
+                if cover:
+                    rows.append((j, first, bytes(cover), keep[0] - first if keep else 0,
+                                 keep[-1] + 1 - first if keep else 0))
+            got = self.masks[key] = (half, rows)
+        return got
+
+    def _picture(self, kd: int, d: int, ground: tuple = (0, 0, 0)) -> tuple:
+        """The pixels of a unit over ``ground``: (half width, rows (row, first, pixels), the same as places in the
+        buffer, those without the soft edge, and the rows without it)."""
+        r, base, core, lum = self._look(kd, d)
+        half, mask = self._mask(r)
+        colour, B, bs = self.cv.colour, self.B, self.bstride
+        pix = []
+        for v in range(33):
+            a = v / 32
+            c = _mix(base, core, (a - 0.55) / 0.45) if a > 0.55 else base
+            if d < self.NB // 2 or kd >= 7:     # a far or a dimmed point only shines through: it takes no light away
+                pix.append(colour(tuple(int(g + max(0.0, x * lum - g) * a) for x, g in zip(c, ground))))
+            else:
+                pix.append(colour(tuple(int(g + (x * lum - g) * a) for x, g in zip(c, ground))))
+        tabs = [bytes(p[k] for p in pix).ljust(256, b"\0") for k in range(B)]
+        px = self.kit._px
+        rows, back, tight, dense = [], [], [], []
+        for j, first, cover, lo, hi in mask:
+            row = px(cover, tabs)
+            rows.append((j, first, row))
+            o = j * bs + first * B
+            back.append((o, o + len(row), row))
+            if hi > lo:
+                part = row[lo * B:hi * B]
+                dense.append((j, first + lo, part))
+                o += lo * B
+                tight.append((o, o + len(part), part))
+        return half, rows, back, tight, dense
+
+    def _make(self, kd: int, d: int) -> None:
+        self.spr[kd][d] = self._picture(kd, d)
+        self.over[kd][d].clear()
+
+    def _middle_colour(self, s: float) -> tuple:
+        """The middle's light: 0 dark, then teal, then white."""
+        if s < 0.55:
+            return tuple(int(c * (s / 0.55) ** 1.25) for c in self.teal)
+        return _mix(self.teal, self.rgb(15), min(1.0, (s - 0.55) / 0.5))
+
+    def _tabs4(self, fn: Callable[[int], tuple]) -> list:
+        """Brightness 0..255 -> pixel bytes, four times: for the four places of a 2x2 pattern, so that a soft glow
+        has no steps where the screen has few colours."""
+        ro, rl, go, gl, bo, bl = self.cv.fb.rgb
+        steps = (256 >> rl, 256 >> gl, 256 >> bl)
+        colour, B, out = self.cv.colour, self.B, []
+        cols = [fn(v) for v in range(256)]
+        for off in (-0.375, 0.125, 0.375, -0.125):
+            pix = [colour(tuple(max(0, min(255, int(c + off * st + 0.5))) if st > 1 and c > 0.4 else int(c)
+                                for c, st in zip(col, steps))) for col in cols]
+            out.append([bytes(p[k] for p in pix) for k in range(B)])
+        return out
+
+    def _soft(self, light: bytes, odd: int, tabs: list) -> bytes:
+        """A row of brightness -> its pixels."""
+        B = self.B
+        ta, tb = tabs[2 * odd], tabs[2 * odd + 1]
+        px = bytearray(len(light) * B)
+        ev, od = light[0::2], light[1::2]
+        for k in range(B):
+            px[k::2 * B] = ev.translate(ta[k])
+            px[B + k::2 * B] = od.translate(tb[k])
+        return bytes(px)
+
+    def _glow_light(self) -> None:
+        """The middle as rows of brightness (one half; the other is the same rows again)."""
+        rg = self.rg = max(3, int(self.R * 0.37))
+        self.core2 = (rg * 0.42) ** 2
+        n = rg * rg + 1
+        prof = self.prof = bytes(min(255, int(255 * min(1.0, 0.72 * max(0.0, 1 - math.sqrt(i / n)) ** 2.1
+                                                        + 0.6 * math.exp(-i / (n * 0.022)))))
+                                 for i in range(0, n + 16, 16))
+        sq = [i * i for i in range(rg + 1)]
+        self.glow_rows = []
+        for j in range(rg + 1):
+            half = int(math.sqrt(rg * rg - j * j))
+            jj = j * j
+            right = bytes([prof[(q + jj) >> 4] for q in sq[:half + 1]])
+            self.glow_rows.append((half, right[:0:-1] + right))
+        self.teal = _vivid(_mix(self.rgb(6), self.rgb(2), 0.22), 1.8)
+
+    SCALES = (0.16, 0.36, 0.5, 0.62, 0.74, 0.88, 1.12, 1.7)     # the middle's brightness at its eight levels
+
+    def _glow(self, level: int) -> list:
+        got = self.glow.get(level)
+        if got is None:
+            scale = self.SCALES[level]
+            tabs, Rd, bs, B = self._tabs4(lambda v: self._middle_colour(v / 255 * scale)), self.Rd, self.bstride, self.B
+            got = []
+            for j, (half, light) in enumerate(self.glow_rows):
+                row = self._soft(light, (Rd - j) & 1, tabs)       # the same bytes above and below the middle
+                for jj in ((Rd - j, Rd + j) if j else (Rd,)):
+                    o = jj * bs + (Rd - half) * B
+                    got.append((o, o + len(row), row))
+            self.glow[level] = got
+        return got
+
+    def _glow_job(self, level: int) -> Any:
+        yield 1
+        self._glow(level)
+
+    def _ground_job(self) -> Any:
+        """The glass of the sphere: nothing in the middle, a little light towards the limb, a fine bright limb and
+        a breath of light outside it. Made a few rows a frame; the limb once more, dimmer, for a miss."""
+        R, Rd, B, bs = self.R, self.Rd, self.B, self.bstride
+        n = Rd * Rd + 1
+
+        def light(i: int) -> int:
+            r = math.sqrt(i) / R
+            v = 0.0
+            if r > 0.45:
+                v += 0.30 * min(1.0, (r - 0.45) / 0.55) ** 3.2
+            v += 0.5 * math.exp(-((r - 1.0) / 0.016) ** 2)
+            if r > 1.0:
+                v = max(v, 0.36 * math.exp(-(r - 1.0) / 0.012))
+            edge = (Rd - 1.5 - math.sqrt(i)) / 3.0
+            return int(255 * max(0.0, min(1.0, v * max(0.0, min(1.0, edge)))))
+        prof = bytes(light(i) for i in range(0, n + 16, 16))
+        limb = _mix(_vivid(self.rgb(6), 1.6), self.rgb(12), 0.3)
+        tabs = self._tabs4(lambda v: tuple(int(c * 0.52 * v / 255) for c in limb))
+        yield 1
+        dim = self._tabs4(lambda v: tuple(int(c * 0.2 * v / 255) for c in limb))
+        sq = [i * i for i in range(Rd + 1)]
+        rows: list = []
+        low: list = []
+        hole, inner = (0.45 * R) ** 2, (0.6 * R) ** 2   # nothing inside; further in the dim limb gives next to none
+        zero = memoryview(self.zero)
+        yield 1
+        for j in range(Rd + 1):
+            half = int(math.sqrt(Rd * Rd - j * j))
+            jj = j * j
+            right = bytes([prof[(q + jj) >> 4] for q in sq[:half + 1]])
+            line = bytes(Rd - half) + right[:0:-1] + right + bytes(Rd - half)
+            lit, faint = self._soft(line, (Rd - j) & 1, tabs), self._soft(line, (Rd - j) & 1, dim)
+            empty = int(math.sqrt(hole - jj)) if jj < hole else 0
+            for out, pix, cut in ((rows, lit, empty), (low, faint, int(math.sqrt(inner - jj)) if jj < inner else 0)):
+                first, end = Rd - half, Rd + half + 1       # only the disc is ever drawn on
+                parts = [(first, Rd - cut), (Rd + cut + 1, end)] if cut else [(first, end)]
+                got = [(a, e, pix[a * B:e * B]) for a, e in parts]
+                if cut and out is rows:
+                    got.append((Rd - cut, Rd + cut + 1, zero[:(2 * cut + 1) * B]))
+                for y in ((Rd - j, Rd + j) if j else (Rd,)):
+                    out.extend((y * bs + a * B, y * bs + e * B, part) for a, e, part in got)
+            if j % 12 == 11:
+                yield 1
+        self.ground_dim = low
+        self.ground = rows
+
+    # -- the sphere
+    def _view(self) -> tuple:
+        """Rows of the matrix: unit -> place in the buffer and depth; the screen's turn is in it."""
+        t = self.t
+        ct, st = math.cos(self.theta), math.sin(self.theta)
+        tau = 0.44 + 0.27 * math.sin(6.283 * t / 410 + self.ph[0])
+        rho = 0.32 * math.sin(6.283 * t / 530 + self.ph[1])
+        cl, sl, cr, sr = math.cos(tau), math.sin(tau), math.cos(rho), math.sin(rho)
+        # after the turn about y: (x1, y, z1); tilt: y2 = y cl - z1 sl, z2 = y sl + z1 cl; roll in the picture
+        x1 = (ct, 0.0, st)
+        z1 = (-st, 0.0, ct)
+        y2 = (-z1[0] * sl, cl, -z1[2] * sl)
+        z2 = (z1[0] * cl, sl, z1[2] * cl)
+        sx = tuple(x1[k] * cr - y2[k] * sr for k in range(3))
+        sy = tuple(-(x1[k] * sr + y2[k] * cr) for k in range(3))
+        rot, R = self.cv.rot, self.R
+        if rot == 1:
+            sx, sy = tuple(-v for v in sy), sx
+        elif rot == 2:
+            sx, sy = tuple(-v for v in sx), tuple(-v for v in sy)
+        elif rot == 3:
+            sx, sy = sy, tuple(-v for v in sx)
+        return tuple(v * R for v in sx), tuple(v * R for v in sy), z2
+
+    def _place(self, first: int, step: int) -> None:
+        """Where every ``step``-th unit from ``first`` on is now."""
+        (a0, a1, a2), (b0, b1, b2), (c0, c1, c2) = self._view()
+        Rd, bs, B = self.Rd, self.bstride, self.B
+        ox = Rd + 0.5
+        half_nb, core2, rg2, prof = self.NB / 2 * 0.9999, self.core2, self.rg * self.rg, self.prof
+        limb2 = (self.R * 0.9) ** 2
+        off, depth, near, XS, YS, lit, limb, hidden, pts = (self.off, self.depth, self.near, self.XS, self.YS,
+                                                            self.lit, self.limb, self.hidden, self.pts)
+        for i in range(first, self.N, step):
+            x, y, z = pts[i]
+            d = c0 * x + c1 * y + c2 * z
+            k = 0.984 + 0.177 * d           # the near half comes towards us
+            XS[i] = X = int((a0 * x + a1 * y + a2 * z) * k + ox)
+            YS[i] = Y = int((b0 * x + b1 * y + b2 * z) * k + ox)
+            q = (X - Rd) * (X - Rd) + (Y - Rd) * (Y - Rd)
+            off[i] = Y * bs + X * B
+            depth[i] = int((d + 1) * half_nb)
+            near[i] = d >= 0
+            lit[i] = prof[q >> 4] if q < rg2 else 0
+            limb[i] = q > limb2
+            hidden[i] = d < 0 and q <= core2
+
+    def _advance(self) -> None:
+        """What moves by itself between two pictures of the sphere: rays, the wave, the fading from white."""
+        t = self.t
+        if self.rays:
+            gone = [r for r in self.rays if t - r[1] >= self.RAY_T]
+            if gone:
+                self.rays = [r for r in self.rays if t - r[1] < self.RAY_T]
+                for i, _ in gone:
+                    self.pending.discard(i)
+                    self._show_unit(i, 3)
+        if self.wave_at is not None:        # from where the thought began to the other side
+            front = (t - self.wave_at) * math.pi / self.WAVE_T
+            angs, order, k, N = self.angs, self.order, self.wave_k, self.N
+            while k < N and angs[k] <= front:
+                self._show_unit(order[k], 3)
+                k += 1
+            self.wave_k = k
+            if k >= N:                      # it has gone round: the light leaves the sphere
+                self.wave_at = None
+                self.ring_at, self.ring_old = t, None
+                self.phase, self.since = "after", 0.0
+        for i in list(self.flashing):
+            f = 3 - int((t - self.born[i]) * self.FLASH_HZ + 1e-6)
+            if f <= 0:
+                self.kind[i] = self.shown[i]
+                self.flashing.discard(i)
+            else:
+                self.kind[i] = 6 if f >= 3 else self.shown[i] + 2 * f
+        # the middle lives on what the network does: changes of mind a second, the flare, the dark of a miss
+        lv = 1 + min(4.0, self.act / (0.035 * self.N))
+        if self.phase == "calm":
+            lv += 0.6 * math.sin(t * 0.8)
+        lv = lv + (7.4 - lv) * self.flare
+        lv *= 1 - 0.95 * self.dark
+        self.level = max(0, min(7, int(lv + 0.5)))
+        self.dim = 2 if self.dark > 0.55 else 1 if self.dark > 0.3 else 0
+        self._colours()
+
+    def _ball(self) -> None:
+        back, Rd = self.bv, self.Rd    # a view: its slices are written faster than a bytearray's
+        if self.ground is None:
+            self.back[:] = bytes(len(self.back))
+        else:
+            for a, e, row in self.ground:
+                back[a:e] = row
+            if self.dim:
+                for a, e, row in self.ground_dim:
+                    back[a:e] = row
+        for a, e, row in self._glow(self.level):
+            back[a:e] = row
+        spr, over, dim, shown = self.spr, self.over, self.dim, self.shown
+        kind = [7 + 2 * (dim - 1) + v for v in shown] if dim else self.kind
+        scale = self.SCALES[self.level] / 255 / _ORB_S
+        off, depth, near, lit, limb, hidden = self.off, self.depth, self.near, self.lit, self.limb, self.hidden
+        N = self.N
+
+        def pictures(front: bool) -> None:
+            for i in range(N):
+                if near[i] is not front or hidden[i]:
+                    continue
+                k, d = kind[i], depth[i]
+                v = lit[i]
+                if v:
+                    g = int(v * scale + 0.5)
+                    if g:           # over the lit middle: blended with what is there
+                        got = over[k][d].get(g)
+                        if got is None:
+                            got = over[k][d][g] = self._picture(k, d, self._middle_colour(g * _ORB_S))[2]
+                    else:
+                        got = spr[k][d][2]
+                else:
+                    got = spr[k][d][3 if limb[i] else 2]
+                base = off[i]
+                for a, e, row in got:
+                    back[base + a:base + e] = row
+
+        pictures(False)
+        if self.rays:
+            out: list = []
+            line = self.lines.line
+            t = max(1.5, self.u * 1.1)
+            g0 = self.rg * 0.5
+            XS, YS, now = self.XS, self.YS, self.t
+            for i, born in self.rays:
+                p = max(0.0, min(1.0, (now - born) / self.RAY_T))
+                f0, f1 = 0.04 + 0.6 * p, min(1.0, 0.3 + 0.75 * p)
+                dx, dy = XS[i] - Rd, YS[i] - Rd
+                n = math.hypot(dx, dy)
+                if n > g0 + 4:
+                    f0, f1 = (g0 + (n - g0) * f0) / n, (g0 + (n - g0) * f1) / n
+                    line(out, Rd + dx * f0, Rd + dy * f0, Rd + dx * f1, Rd + dy * f1, t, self.ray_tab[min(2, int(p * 3))])
+            for a, e, row in out:
+                back[a:e] = row
+        pictures(True)
+        self._blit()
+
+    def _blit(self) -> None:
+        """The rows of the disc, from behind the screen onto it."""
+        fx, fy = self._centre()
+        fb = self.cv.fb
+        mm, bv = fb.mm, self.bv
+        sh = self.cv.origin + fy * fb.stride + fx * self.B
+        for a, e, rel in self.spans:
+            mm[sh + rel:sh + rel + e - a] = bv[a:e]
+
+    def _centre(self) -> tuple:
+        """Where the sphere's middle is on the screen: it wanders a little over minutes, a pixel at a time (and
+        stands still while the ring is around it)."""
+        if self.centre is not None and self.ring_at is not None:
+            return self.centre
+        t, wd = self.t, self.wander
+        x = self.w / 2 + wd * math.sin(6.283 * t / 700 + self.ph[2])
+        y = self.h / 2 + wd * math.sin(6.283 * t / 560 + self.ph[3])
+        px, py = self.cv.point(x, y + self.top)
+        fx, fy = int(px), int(py)
+        if self.centre is not None:
+            cx, cy = self.centre
+            fx = cx + max(-1, min(1, fx - cx))
+            fy = cy + max(-1, min(1, fy - cy))
+        self.centre = (fx, fy)
+        return fx, fy
+
+    # -- the sides
+    def _far_at(self, p: list) -> "tuple | None":
+        """A far point's place and picture on the screen now, or None while it is hidden."""
+        x, y, z = p[0], p[1], p[2]
+        a = self.t * 6.283 / 1100 + self.ph[4]
+        ca, sa = math.cos(a), math.sin(a)
+        x1, z1 = x * ca + z * sa, -x * sa + z * ca
+        k = self.R * 2.4 * (1 + 0.3 * z1)
+        px, py = self.cv.point(self.w / 2 + k * x1, self.h / 2 - k * y * 0.8 + self.top)
+        fx, fy = int(px), int(py)
+        nx, ny = self.cv.point(self.w / 2, self.h / 2 + self.top)
+        dist = math.hypot(fx - nx, fy - ny)
+        if dist < self.Rd + self.wander + 9:
+            return None
+        d = 6 + int(5.99 * (z1 + 1) / 2)
+        kd = p[3]
+        if self.ring_at is not None and abs(dist - self.ring_r) < self.R * 0.16:
+            kd, d = 6, d + 1
+        spr = self.spr[kd][d]
+        h = spr[0]
+        if fx - h < self.ax0 or fy - h < self.ay0 or fx + h >= self.ax1 or fy + h >= self.ay1:
+            return None
+        return fx, fy, spr
+
+    def _far_put(self, cur: tuple) -> None:
+        fx, fy, spr = cur
+        rows = spr[1]
+        if self.ring_old is not None:       # on the ring a soft edge (towards black) would cut a hole in it
+            nx, ny = self.cv.point(self.w / 2, self.h / 2 + self.top)
+            if abs(math.hypot(fx - nx, fy - ny) - self.ring_r) < self.R * 0.16:
+                rows = spr[4]
+        fb = self.cv.fb
+        mm, B, stride = fb.mm, self.B, fb.stride
+        base = self.cv.origin + fy * stride + fx * B
+        for j, a, row in rows:
+            o = base + j * stride + a * B
+            mm[o:o + len(row)] = row
+
+    def _far_erase(self, cur: tuple) -> None:
+        fx, fy, spr = cur
+        h = spr[0]
+        fb = self.cv.fb
+        mm, B, stride = fb.mm, self.B, fb.stride
+        n = (2 * h + 1) * B
+        o = self.cv.origin + (fy - h) * stride + (fx - h) * B
+        z = self.zero[:n]
+        for _ in range(2 * h + 1):
+            mm[o:o + n] = z
+            o += stride
+
+    def _far_all(self) -> None:
+        for p in self.far:
+            if p[4] is not None:
+                self._far_put(p[4])
+
+    def _far_some(self, n: int) -> None:
+        """Look at ``n`` of the faint points; if one moved, all are drawn again in their order (where two touch, the
+        same one is on top as on a fresh screen)."""
+        far, moved = self.far, False
+        for _ in range(n):
+            self.far_i = (self.far_i + 1) % len(far)
+            p = far[self.far_i]
+            new, cur = self._far_at(p), p[4]
+            if cur is not None and new is not None and cur[0] == new[0] and cur[1] == new[1] and cur[2] is new[2]:
+                continue
+            if cur is None and new is None:
+                continue
+            moved = True
+            if cur is not None:
+                self._far_erase(cur)
+            p[4] = new
+        if moved:
+            self._far_all()
+
+    # -- the ring
+    def _ring(self) -> None:
+        """The light that leaves the sphere at the insight: a soft ring that widens and fades out."""
+        k = (self.t - (self.ring_at or 0.0)) / self.RING_T
+        old = self.ring_old
+        for p in self.far:          # they are looked at afresh, and drawn again over the ring
+            if p[4] is not None:
+                self._far_erase(p[4])
+        if k >= 1.0:
+            if old is not None:
+                self._annulus(old[0], old[1], old[1], None)
+            self.ring_at = self.ring_old = None
+        else:
+            cx, cy = self.centre or (0, 0)
+            reach = math.hypot(max(cx - self.ax0, self.ax1 - cx), max(cy - self.ay0, self.ay1 - cy))
+            r1 = self.Rd + 4 + (reach - self.Rd) * (1 - (1 - k) ** 1.7)
+            r0 = max(self.Rd + 1.0, r1 - max(3.0, self.u * (6.0 - 2.0 * k)))
+            self.ring_r = (r0 + r1) / 2
+            lv = (1 - k) ** 1.3
+            colour = tuple(int(c * lv) for c in _mix(self.on_rgb, self.white, 0.75 * lv))
+            self._annulus(r0 if old is None else old[0], r0, max(r1, r0 + 1.0), self.kit.table(colour, 255))
+            self.ring_old = (r0, r1)
+        for p in self.far:
+            p[4] = self._far_at(p)
+        self._far_all()
+
+    def _annulus(self, was: float, r0: float, r1: float, tab: "list | None") -> None:
+        """Black from radius ``was`` to ``r0``, then the ring's soft cross-section (``tab``) out to ``r1``."""
+        cx, cy = self.centre or (0, 0)
+        fb = self.cv.fb
+        mm, B, stride, origin = fb.mm, self.B, fb.stride, self.cv.origin
+        ax0, ax1, zero, px = self.ax0, self.ax1, self.zero, self.kit._px
+        rows: dict = {}
+        wide = r1 - r0
+
+        def put(y: int, a: int, row: bytes) -> None:
+            e = a + len(row) // B
+            if a < ax0:
+                row, a = row[(ax0 - a) * B:], ax0
+            if e > ax1:
+                row, e = row[:max(0, (ax1 - a)) * B], ax1
+            if e > a:
+                o = origin + y * stride + a * B
+                mm[o:o + len(row)] = row
+
+        def shade(u: float) -> int:
+            return int(255 * math.sin(math.pi * u) ** 1.3) if 0.0 < u < 1.0 else 0
+
+        for dy in range(int(r1) + 1):
+            both = [y for y in ((cy - dy, cy + dy) if dy else (cy,)) if self.ay0 <= y < self.ay1]
+            if not both:
+                continue
+            xo = int(math.sqrt(r1 * r1 - dy * dy) + 0.5) if dy < r1 else 0
+            xi = int(math.sqrt(r0 * r0 - dy * dy) + 0.5) if dy < r0 else 0
+            xw = int(math.sqrt(was * was - dy * dy) + 0.5) if dy < was else 0
+            gap = zero[:max(0, xi - xw) * B]
+            left = right = b""
+            if tab is not None and dy < r0:
+                run = rows.get(xo - xi)
+                if run is None:
+                    w = xo - xi
+                    run = rows[w] = px(bytes(shade((i + 0.5) / w) for i in range(w)), tab)
+                left = right = run
+            elif tab is not None and xo:        # the top and the bottom of the ring: one run, pixel by pixel
+                right = px(bytes(shade((math.hypot(i, dy) - r0) / wide) for i in range(xo)), tab)
+                left = px(bytes(shade((math.hypot(i, dy) - r0) / wide) for i in range(xo, 0, -1)), tab)
+            for y in both:
+                if gap:
+                    put(y, cx - xi, gap)
+                    put(y, cx + xw, gap)
+                if right:
+                    put(y, cx - xo, left)
+                    put(y, cx + xi, right)
+
+    # -- a frame
+    def invalidate(self) -> None:
+        self.fresh = True
+
+    def draw(self, dt: float) -> None:
+        self.t += dt
+        fresh, self.fresh = self.fresh, False
+        if not self.fits:
+            return
+        if fresh:
+            self.ring_old = None
+        if self.jobs:
+            try:
+                next(self.jobs[0])
+            except StopIteration:
+                self.jobs.pop(0)
+        if dt:
+            # it turns one way for minutes, then slowly the other
+            self.theta += dt * 6.283 / self.TURN * math.tanh(4 * math.sin(6.283 * self.t / 640 + self.ph[5]))
+            self._story(dt)
+            self.frames += 1
+        every = max(1, int(round(self.p.get("fps", 30) / self.BALL_HZ)))
+        if fresh or (dt and self.frames % every == 0):
+            if dt:
+                self._advance()
+                if self.placed:
+                    self.part = (self.part + 1) % self.PARTS
+                    self._place(self.part, self.PARTS)
+            if not self.placed:
+                self.placed = True
+                self._place(0, 1)
+            self._ball()
+        if self.ring_at is not None and (dt or fresh):
+            self._ring()
+        elif fresh:
+            if self.shown_far:      # as they stood
+                self._far_all()
+            else:
+                self.shown_far = True
+                self._far_some(len(self.far))
+        elif dt:
+            self._far_some(max(1, len(self.far) // 6))
+
+
 _SAVERS: dict[str, type] = {"starfield": StarfieldSaver, "wireframe": WireframeSaver, "rain": RainSaver,
                             "bounce": BounceSaver, "clock": ClockSaver, "fireworks": FireworksSaver, "snow": SnowSaver,
                             "life": LifeSaver, "pipes": PipesSaver, "maze": MazeSaver, "aquarium": AquariumSaver,
                             "flyby": FlybySaver, "boids": BoidsSaver, "polylines": PolylinesSaver, "ant": AntSaver,
-                            "sort": SortSaver, "fire": FireSaver, "plasma": PlasmaSaver, "scribe": ScribeSaver}
+                            "sort": SortSaver, "fire": FireSaver, "plasma": PlasmaSaver, "scribe": ScribeSaver, "orb": OrbSaver}
 
 
 class LocalSaver:

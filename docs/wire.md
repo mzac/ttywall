@@ -212,7 +212,7 @@ the client's hello lists the capability `saver`, its `savers` holds the style, a
 
 | Key | Meaning | Limits, checked by both sides |
 |---|---|---|
-| `style` | what to draw | one of `rain`, `starfield`, `wireframe`, `bounce`, `clock`, `fireworks`, `snow`, `life`, `pipes`, `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant`, `sort`, `fire`, `plasma`, `scribe` (and in the client's `savers`; the first seven are all a 1.1.0 client has) |
+| `style` | what to draw | one of `rain`, `starfield`, `wireframe`, `bounce`, `clock`, `fireworks`, `snow`, `life`, `pipes`, `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant`, `sort`, `fire`, `plasma`, `scribe`, `orb` (and in the client's `savers`; the first seven are all a 1.1.0 client has) |
 | `seed` | random seed | integer, 0 to 2^53 |
 | `speed` | how fast things move | `slow`, `normal`, `fast` (0.5, 1, 2) |
 | `fps` | frames per second at most | 1-60 on the client; the server sends 5-60, default 30 |

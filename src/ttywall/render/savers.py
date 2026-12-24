@@ -17,7 +17,7 @@ import math
 import random
 from typing import Callable
 
-from ttywall.render import scribenet
+from ttywall.render import orbnet, scribenet
 from ttywall.render.bignum import big_number, big_size, fit_best
 from ttywall.render.cells import Canvas, Grid
 from ttywall.render.term import ASCII_GLYPHS, GlyphSet
@@ -1321,10 +1321,118 @@ class Scribe(Saver):
             grid.set(x, top + y, ch, colour, 0, bold)
 
 
+class Orb(Saver):
+    """A sphere of units is a memory that recalls (#892): the text version of the client's ``orb``, with fewer units.
+    Cyan capitals are on, magenta crosses are off, near units larger. From one spot a band of doubt goes round, behind
+    it the recalled pattern stands; if the measured overlap says so the units flash white from that spot on, else the
+    middle and the sphere dim and it tries again."""
+
+    name = "orb"
+    fills = False
+    CALM = 40  # ticks between two thoughts
+    THINK = 36  # ticks the band takes
+    BAND = 0.95  # its width, radians
+    SETTLE, WAVE, DOUBT = 8, 6, 12
+    TURN = 300  # ticks for one turn
+
+    def start(self) -> None:
+        self.r = max(2.0, min(self.rows / 2 - 0.6, self.cols / 4 - 1))  # a cell is about twice as high as wide
+        pts = orbnet.sphere(max(24, min(260, int(self.r * self.r * 2.6))))
+        self.net = orbnet.Memory(self.rng, pts, 4)
+        self.white: set = set()
+        self.ang = [0.0] * len(pts)
+        self.cur = self.target = self.recalls = 0
+        self.cue = self.net.pat[0]
+        self.g = 1.4
+        self.outcome = ""
+        self.phase, self.at = "calm", self.CALM // 2
+
+    def begin(self, retry: bool = False) -> None:
+        rng, net = self.rng, self.net
+        if not retry:
+            self.target = rng.choice([k for k in range(len(net.pat)) if k != self.cur])
+        tp = net.pat[self.target]
+        if retry or rng.random() >= 0.25:
+            self.cue, self.g = tp, 1.4
+        else:  # a damaged cue, and a weak one
+            self.cue, self.g = [-v if rng.random() < 0.3 else v for v in tp], 0.75
+        q = net.pts[rng.randrange(net.n)]
+        self.ang = [math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(p, q))))) for p in net.pts]
+        self.phase, self.at = "think", 0
+
+    def some(self, units: list, count: int, temperature: float, g: float) -> None:
+        for _ in range(count if units else 0):
+            self.net.decide(self.rng.choice(units), temperature, self.cue, g)
+
+    def step(self) -> None:
+        super().step()
+        self.at += 1
+        net, everyone = self.net, range(self.net.n)
+        self.white = set()
+        if self.phase == "calm":
+            self.some(everyone, max(1, net.n // 60), 0.3, 0.0)
+            if self.at >= self.CALM:
+                self.begin()
+        elif self.phase == "think":
+            front = self.at * (math.pi + self.BAND) / self.THINK
+            band = [i for i in everyone if front - self.BAND < self.ang[i] <= front]
+            behind = [i for i in everyone if self.ang[i] <= front - self.BAND]
+            self.some(band, len(band) // 3, 0.9, 0.3)
+            self.some(behind, len(behind) // 2, 0.12, self.g)
+            if self.at >= self.THINK:
+                for i in everyone:  # the last of them, once each
+                    net.decide(i, 0.12, self.cue, self.g)
+                self.phase, self.at = "settle", 0
+        elif self.phase == "settle":  # the cue is gone: does it hold what it has by itself?
+            self.some(everyone, net.n // 3, 0.15, 0.0)
+            if self.at >= self.SETTLE:
+                self.judge()
+        elif self.phase == "wave":
+            front = self.at * math.pi / self.WAVE
+            self.white = {i for i in everyone if front - math.pi / self.WAVE - 0.2 < self.ang[i] <= front}
+            if self.at > self.WAVE:
+                self.phase, self.at = "calm", 0
+                if self.recalls % 3 == 0:
+                    net.forget(self.rng.choice([k for k in range(len(net.pat)) if k != self.cur]))
+        else:  # doubt: a shiver, then again
+            self.some(everyone, net.n // 8, 0.6 if 2 < self.at < 6 else 0.15, 0.0)
+            if self.at >= self.DOUBT:
+                self.begin(retry=True)
+
+    def judge(self) -> None:
+        self.outcome = self.net.verdict(self.target)
+        self.at = 0
+        if self.outcome == "recalled":
+            self.cur, self.phase = self.target, "wave"
+            self.recalls += 1
+        else:
+            self.phase = "doubt"
+
+    def draw(self, grid: Grid, top: int = 0) -> None:
+        cx, cy, r = self.cols / 2, self.rows / 2, self.r
+        a = self.tick * 6.283 / self.TURN
+        ca, sa, cl, sl = math.cos(a), math.sin(a), math.cos(0.45), math.sin(0.45)
+        miss = self.phase == "doubt" and self.at < 8
+        cells: dict[tuple[int, int], tuple] = {(int(cx), int(cy)): (0.0, "*", DIM if miss else 6 if self.phase == "calm" else 15)}
+        for i, (x, y, z) in enumerate(self.net.pts):
+            x1, z1 = x * ca + z * sa, -x * sa + z * ca
+            y2, z2 = y * cl - z1 * sl, y * sl + z1 * cl
+            col, row = int(cx + 2 * r * x1), int(cy - r * y2)
+            if 0 <= col < self.cols and 0 <= row < self.rows and z2 > cells.get((col, row), (-9.0,))[0]:
+                on = self.net.s[i] > 0
+                size = 0 if z2 > 0.45 else 1 if z2 > -0.2 else 2
+                ch = ("Oo." if on else "x+,")[size]
+                colour = DIM if miss else 15 if i in self.white else (14 if z2 > 0 else 6) if on else (13 if z2 > 0 else 5)
+                cells[(col, row)] = (z2, ch, colour)
+        for (col, row), (_, ch, colour) in cells.items():
+            grid.set(col, top + row, ch, colour, 0, colour >= 13)
+
+
 REGISTRY: dict[str, Callable[..., Saver]] = {
     "rain": Rain, "starfield": Starfield, "wireframe": Wireframe, "flyby": Flyby, "bounce": Bounce,
     "life": Life, "pipes": Pipes, "fire": Fire, "plasma": Plasma, "maze": Maze, "aquarium": Aquarium, "clock": Clock,
     "fireworks": Fireworks, "snow": Snow, "boids": Boids, "polylines": Polylines, "ant": Ant, "sort": Sort, "scribe": Scribe,
+    "orb": Orb,
 }
 
 # external savers (render/extsaver.py): style name ``x-<name>`` -> factory with the arguments of ``Saver``
