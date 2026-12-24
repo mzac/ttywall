@@ -295,6 +295,6 @@ def settings(config: Any, display_id: str, state: Mapping[str, Any] | None = Non
     if isinstance(text, str):
         if text == ALL_SAVERS:
             ch["playlist"] = ()
-        else:  # a saver that is not installed any more is left out
+        else:  # names only; ``pick`` skips a saver that is not installed any more
             ch["playlist"] = tuple(n for n in text.split(",") if is_saver(n))[:MAX_PLAYLIST]
     return replace(cfg, **ch) if ch else cfg
