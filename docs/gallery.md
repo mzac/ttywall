@@ -93,6 +93,9 @@ A graphics display draws these widgets as pictures inside an ordinary page; a te
 <td align="center" valign="top"><a href="images/hfprop-box.webp"><img src="images/hfprop-box.webp" width="300" alt="HF bands"></a><br><sub><a href="plugins/hfprop.md">HF bands</a></sub></td>
 <td align="center" valign="top"><a href="images/tonight-box.webp"><img src="images/tonight-box.webp" width="300" alt="Tonight"></a><br><sub><a href="plugins/sky.md">Tonight</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="images/altitude-box.webp"><img src="images/altitude-box.webp" width="300" alt="Target altitude"></a><br><sub><a href="plugins/sky.md">Target altitude</a></sub></td>
+</tr>
 </table>
 
 ## Text themes

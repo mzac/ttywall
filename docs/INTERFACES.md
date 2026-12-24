@@ -1366,7 +1366,7 @@ widget (step 2, section 17.1).
 - **`render/cells.py`**: `PixelMark(index, widget, view, env, token, x, y, w, h)` (interior in cells) and
   `Grid.pixel_marks` (copied by `Grid.copy`). **`render/layout.py`**: `render_page(..., pixels: PixelEnv | None)`: with it a
   pixel box whose widget returns a token leaves its interior blank and appends a mark; interiors smaller than 4x2 cells
-  stay text.
+  stay text (a built-in widget may ask for more with `pixel_min = (cols, rows)`, as `sky.altitude` does).
 - **`render/gfx/layer.py`**: `LayerScene(w, h, fmt, boxes)` (`make_scene("layer")`): `set(items)` with
   `(widget, view, env, token)` per box, `render(t)` redraws only boxes whose token changed and returns the same object
   while nothing changed. `TrueColourEncoder(clip=boxes)` sends only inside the boxes (`clip_rects`).
@@ -1922,7 +1922,8 @@ Scene `tonight` (#800: `core/tonightopts.py`, `render/gfx/tonight.py`, model `re
 `sky.tonight` pixel box): options `source` (a `sky` source), `conditions` (`skycast`), `satellites`, `space`
 (`hazards`), `title`, `pinned` (at most 5 target ids), `tz` (default: the sky source's zone, else the server's),
 `hour_format`, `alerts`. From `sky` it reads the night facts, `targets`, `planets`, `moon_curve` and the `curve` of
-each (they start an hour before sunset and end an hour after sunrise; `sky.altitude` cuts them to sunset-sunrise) and
+each (they start an hour before sunset and end an hour after sunrise; the text of `sky.altitude` cuts them to
+sunset-sunrise, its pixel box, the same chart over the same axis, does not) and
 `target_list` (the ids as one text, for the page editor). From `skycast`: `hourly`, `good`, `limits`, `updated`,
 `seeing_from`, the units and the item `dew`; a forecast older than 12 h or of a source that is not fresh is marked old.
 From `satellites`: the first visible pass in `passes`; from `hazards`: the item `space/kp` (a pill from the source's

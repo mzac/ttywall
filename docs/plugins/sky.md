@@ -34,12 +34,22 @@ None. The default interval of 1 minute only updates "where is it now"; the night
 | `sky.night` | Time to darkness, dark from/to, moon-free hours, the moon, and the night as a one-row bar |
 | `sky.targets` | Object, best time, altitude then, hours dark and above `min_altitude`, degrees from the Moon |
 | `sky.planets` | Best time, altitude, rise and set; Jupiter's moons as `1`-`4` (Io to Callisto) around `O`, east left |
-| `sky.altitude` | Altitude curves over the night for your targets, a dotted line at `min_altitude`, a column for now |
+| `sky.altitude` | Altitude curves over the night for your targets, the `min_altitude` line and now. On graphics displays a picture with the twilight steps and the Moon; `pixels: off` keeps the text |
 | `sky.problems` | The source's items (only the darkness notice) |
 | `sky.tonight` | The night in brief: on graphics displays a picture (time to darkness, Moon, the night as a bar, up to six targets), else the text of `sky.night`; `pixels: off` keeps the text |
 
-All draw from 40x8. Each takes `hour_format` (`inherit`, `24h`, `12h`); `sky.altitude` also `max` (curves, 1 to 6).
+All draw from 40x8. Each takes `hour_format` (`inherit`, `24h`, `12h`); `sky.altitude` also `max` (curves, 1 to 6);
+`sky.altitude` and `sky.tonight` take `pixels` (`auto`, `off`).
 
+
+The `sky.altitude` box as a picture:
+
+![Altitude box](../images/altitude-box.webp)
+
+The curves are your own targets (else the suggestions with the most hours), at most `max`, as in the text; the Moon is
+dashed. The axis runs from an hour before sunset to an hour after sunrise, and the line for now shows only within it,
+moving every two minutes. A box smaller than 36x8 characters inside its border keeps the text, as do text displays, the
+mirror and `/view`. A line above the chart says when there is no darkness or the data is old.
 
 The `sky.tonight` box as a picture:
 

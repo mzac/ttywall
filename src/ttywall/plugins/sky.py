@@ -23,7 +23,7 @@ from ttywall.plugin_api import (Canvas, Column, Context, Item, Plugin, Severity,
                                 TermProfile)
 from ttywall.plugins._common import (C_BLUE, C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
                                      ProblemsWidget, draw_table, notice, parse_location, zone)
-from ttywall.plugins._tonight_box import PixelTonight
+from ttywall.plugins._tonight_box import PixelAltitude, PixelTonight
 
 DARK_LIMITS = {"astronomical": astro.ASTRONOMICAL_ALT, "nautical": astro.NAUTICAL_ALT}
 PLACE_STEP = 0.1           # degrees
@@ -421,6 +421,10 @@ _HOURS_SCHEMA = {"enum": ["inherit", "24h", "12h"], "default": "inherit", "title
                  "description": "inherit: the source's hour format"}
 
 
+_PIXELS_SCHEMA = {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                  "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}
+
+
 class _SkyWidget:
     size_hints = SizeHints((40, 8), (80, 20), None, "both")
     options_schema = {"type": "object", "additionalProperties": False, "properties": {"hour_format": _HOURS_SCHEMA}}
@@ -600,24 +604,31 @@ class PlanetsWidget(_SkyWidget):
 CURVE_COLOURS = (C_GREEN, C_CYAN, C_YELLOW, C_RED, C_WHITE, C_BLUE)
 
 
-class AltitudeWidget(_SkyWidget):
+class AltitudeWidget(PixelAltitude, _SkyWidget):
     """Altitude over the night for your targets (else the first suggestions), in half blocks where the font has them.
     Every curve carries its name at its peak; the dotted row is the lowest useful altitude, the dotted column is now.
-    Options: ``max`` (curves, default 4)."""
+    Options: ``max`` (curves, default 4). On a graphics display it is a picture of the same curves with the Moon and
+    the twilight steps (``plugins/_tonight_box.py``); option ``pixels``: auto or off."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "hour_format": _HOURS_SCHEMA,
-        "max": {"type": "integer", "minimum": 1, "maximum": 6, "default": 4, "title": "Most curves"}}}
+        "max": {"type": "integer", "minimum": 1, "maximum": 6, "default": 4, "title": "Most curves"},
+        "pixels": _PIXELS_SCHEMA}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         super().__init__(options)
         self.max = min(6, max(1, int((options or {}).get("max") or 4)))
+        self.init_pixels(options or {})
+
+    def curve_targets(self, facts: Mapping[str, Any]) -> list[Any]:
+        """Your own targets in your order, else the suggestions with the most hours; at most ``max``."""
+        targets = [t for t in facts.get("targets") or () if not t.get("suggested")]
+        targets = targets or sorted(facts.get("targets") or (), key=lambda t: -t["hours"])
+        return targets[: self.max]
 
     def draw(self, view: SourceView, canvas: Canvas, clock: _Times) -> None:
         f = view.facts
-        targets = [t for t in f.get("targets") or () if not t.get("suggested")]
-        targets = targets or sorted(f.get("targets") or (), key=lambda t: -t["hours"])
-        targets = targets[: self.max]
+        targets = self.curve_targets(f)
         if not targets:
             notice(canvas, view, "no targets")
             return
@@ -700,9 +711,7 @@ class TonightWidget(PixelTonight, NightWidget):
     ``plugins/_tonight_box.py``), elsewhere the text of the ``night`` widget. Option ``pixels``: auto or off."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
-        "hour_format": _HOURS_SCHEMA,
-        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
-                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
+        "hour_format": _HOURS_SCHEMA, "pixels": _PIXELS_SCHEMA}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         super().__init__(options)
