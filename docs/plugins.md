@@ -214,10 +214,13 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `ecowitt` | [Weather station (Ecowitt, local)](plugins/ecowitt.md) | Ecowitt gateway or console read on your network: outdoor, wind, pressure, rain, sun, lightning. |
 | `hazards` | [Hazards (earthquakes, space weather, disasters)](plugins/hazards.md) | Earthquakes near you, space weather and, optionally, floods, cyclones and volcanoes. |
 | `metno` | [Weather (MET Norway)](plugins/metno.md) | Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key. |
+| `nws` | [Weather (US National Weather Service)](plugins/nws.md) | Hourly and daily forecast of the US National Weather Service (api.weather.gov), US only, no key. |
 | `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts. |
 | `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API. |
+| `weatherlink` | [Weather station (Davis WeatherLink Live, local)](plugins/weatherlink.md) | Davis stations through a WeatherLink Live on your network: outdoor, wind, barometer, rain, sun. |
 
 **Transport**
 

@@ -1,7 +1,7 @@
 # Weather data contract
 
 Every weather source publishes the same fact names, so a weather page works with any of them (`weatherflow`,
-`weather`, a Home Assistant `weather.*` entity, later others). The core weather widgets (`wind`, `trend`, `forecast`,
+`weather`, `metno`, `nws`, `ecowitt`, `weatherlink`, a Home Assistant `weather.*` entity and others). The core weather widgets (`wind`, `trend`, `forecast`,
 `suntimes`, `history`) and the weather pages read these names; the code is `src/ttywall/plugins/_weather.py`.
 
 Rules:
@@ -54,7 +54,7 @@ Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` 
 
 Which source fills what (first wave): `weatherflow` the observation, statistics and history fields (with `mode: both|api` also `hourly`, `daily`, `condition`, `condition_code` from the Tempest forecast, and the fact `forecast_credit`); `weather`
 (Open-Meteo) temperature, feels like, humidity, pressure, wind, cloud cover, condition, today's high/low and rain,
-`hourly` and `daily`, and with `air_quality: true` the air quality and pollen fields; `metno` (MET Norway) temperature, dew point, humidity, pressure, wind and direction, cloud cover, condition, today's high/low and rain, `hourly` and `daily` (no pressure history, so no tendency); `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
+`hourly` and `daily`, and with `air_quality: true` the air quality and pollen fields; `metno` (MET Norway) temperature, dew point, humidity, pressure, wind and direction, cloud cover, condition, today's high/low and rain, `hourly` and `daily` (no pressure history, so no tendency); `nws` (US National Weather Service, forecast only) temperature, dew point, humidity, wind and direction, condition, today's high/low, `hourly` and `daily`; `ecowitt` and `weatherlink` (local stations) the observation, pressure and rain fields their devices give (no forecast or history); `rtl433` the fields of the stations marked `weather` (rtl_433 sensors); `homeassistant` whatever the `weather_entity` has (temperature, humidity, pressure, wind,
 gust, bearing, dew point, visibility, cloud cover, UV, condition, forecasts). The Home Assistant source uses the
 units the entity reports, and with `weather_sensors` it fills fields from sensor entities (a station integrated in Home
 Assistant: Ecowitt, Davis, Netatmo, Ambient, ...; docs/plugins/homeassistant.md). `mqtt_topic` fills the single-value
@@ -77,5 +77,5 @@ for the Tempest, for Open-Meteo from the hourly sea-level pressure of the last 3
 pressure history leaves them blank (a `weather.*` entity alone, met.no; `mqtt_topic` only shows what a topic sends).
 
 Not done yet: the page editor greying out widgets a source cannot feed (`weather_fields` is declared; only the
-professional panels use it, through `widgets_for`; the weather scene has no editor form), the other adapters
-(Ecowitt, Davis, Ambient, Netatmo, NWS as a forecast source).
+professional panels use it, through `widgets_for`; the weather scene has no editor form), adapters for the Ambient Weather
+and Netatmo clouds (on request: they need an account there; both work today through Home Assistant).

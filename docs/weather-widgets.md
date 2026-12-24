@@ -17,7 +17,7 @@ end values, the limits as dashed lines, points past a limit in amber or red); `p
 
 ## Temperature colours and bars
 
-The text weather widgets (`forecast`, the `current`, `hourly` and `daily` widgets of `weather` and `metno`, the
+The text weather widgets (`forecast`, the `current`, `hourly` and `daily` widgets of `weather`, `metno` and `nws`, the
 `weatherflow` `now` widget, the Home Assistant `weather` widget and the text version of `thermometer`) colour
 temperatures by fixed bands. The number is always there; the colour is only a second cue. Red and amber are left out on
 purpose, since they mean critical and warning.
