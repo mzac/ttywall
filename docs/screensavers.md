@@ -30,6 +30,7 @@ differ, and the display client draws it like a page. On a display in [graphics m
 | `ant` | Langton's ant, one to three of them on a torus, each in its own colour: the chaos they paint turns into a "highway". A new start after a while, or when a third of the screen is painted. Half-block profiles have twice as many rows. Light. |
 | `sort` | A shuffled bar chart is put in order by quick sort, heap sort, shell sort and bubble sort in turn (the name is in the top left); the bars being moved are bright, a sorted chart turns green, then it is shuffled again. |
 | `scribe` | A small neural network learns to write while you watch: a teacher traces a character of a script that does not exist, the network writes it again and again, older attempts dim, and after a few new characters it writes everything it knows in a line ([what is computed](#scribe)). |
+| `orb` | A slowly turning sphere of points is an associative memory: a band of doubt goes over it, and behind the band a stored pattern is recalled, or not ([what is computed](#orb)). |
 | `random` | One of the above, picked each time a saver starts (not the heavy ones unless `allow_heavy`). |
 
 All use only the 16 console colours, so the theme of the display (green, amber, ...) recolours them. Nothing blinks.
@@ -41,7 +42,7 @@ All use only the 16 console colours, so the theme of the display (green, amber, 
 On a display whose mode is `graphics`, with a client that can do it, these styles are animated **on the display**, on
 its framebuffer: `rain` (fading tails), `starfield` (stars with streaks), `wireframe` (icosahedron, cube and
 octahedron with depth shading), `bounce`, `clock`, `fireworks`, `snow` (with a drift that piles up), `life`, `pipes`
-(shaded tubes), `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant`, `sort`, `fire`, `plasma` and `scribe`. Savers of your
+(shaded tubes), `maze`, `aquarium`, `flyby`, `boids`, `polylines`, `ant`, `sort`, `fire`, `plasma`, `scribe` and `orb`. Savers of your
 own, every display in text mode and every client that does not list the style show the text saver: a client from before
 a style was added keeps the text version of that one until it is updated.
 
@@ -101,6 +102,7 @@ Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a disp
 | `fire` | 0.1 ms | 0.3 ms | 0.4 % |
 | `plasma` | 0.3 ms | 0.5 ms | 0.7 % |
 | `scribe` | 1.2 ms | 2.8 ms | 3.5 % |
+| `orb` | 1.1 ms | 2.0 ms | 3.3 % |
 
 The slowest single frames are the ones that make a new picture (a new kind of thing to prepare, a new `life` start):
 about 10 ms here. A Raspberry Pi is several times slower (an early test on a Pi 4 needed 10-15 ms for starfield and
@@ -138,6 +140,44 @@ network: the teacher's dots, the pen's light in four steps and the line; no flig
 screen smaller than 200 pixels in its short side the known characters are not shown at the edges. On a slow device
 that draws few frames a second it learns more slowly. Not yet run on real hardware.
 
+## orb
+
+![orb: a sphere of points around a glowing middle; rays run to the units that change their mind](images/screensaver-orb.webp)
+
+A sphere of up to 900 points turns slowly around a glowing middle. Every point is a unit that is on (teal) or off
+(violet), so what the sphere holds is the pattern one sees: bands, a spiral, caps, continents, lunes, an eye. In calm
+a unit shimmers now and then. A thought starts at one spot: a band of doubt moves over the sphere, rays run from the
+middle to units that change their mind, and behind the band the new pattern stands. Then it is left alone for a
+moment. If it holds the pattern, a white wave runs from where the thought began to the other side, the middle flares
+and a ring of light leaves the sphere. If it settled on something else, there is no wave: the middle and the sphere
+go dim, the sphere shivers, and it tries again.
+
+What is computed, on the display itself, while it runs:
+
+- The memory: a Hopfield associative memory, one unit per point, with seven stored patterns and the projection
+  (pseudo-inverse) rule. A unit's field is what the stored patterns say, weighted by how much of each the whole sphere
+  holds, plus a cue.
+- Units decide again one at a time with a temperature (Glauber dynamics), 400 to 1600 decisions a second.
+- The verdict: with the cue taken away, the measured overlap with the pattern asked for has to be at least 0.955.
+  Otherwise it is a miss (a mixture, a wrong or an inverted pattern).
+- Some cues are hard: about one in seven is a mixture of three patterns, one in seven is damaged (30 % of the units
+  flipped) and weak. A clean cue is normally recalled, a mixture seldom. After a miss it gets the clean cue.
+- After every third recall one pattern is forgotten and a new one learned.
+- The rays, the flashes and the middle's brightness follow the units that really changed.
+
+What is staged:
+
+- Where and when a thought starts, the band's way over the sphere, and the schedule of temperature and cue (hot in the
+  band, cool behind it). What the units do in the band is the memory.
+- A ray shows only a part of the changes (up to 22 at a time); such a unit shows its new state when the ray arrives.
+- The white wave, the flare, the ring, the dimming and the shiver of a miss (the shiver is a real rise of
+  temperature), the glass around the sphere, the faint points at the sides and the breathing of the middle.
+
+The colours come from the theme's cyan and magenta; a theme of one colour (amber, green, red) shows "off" as dim
+units. The sphere is drawn 30 times a second. On text displays (and on a client from before this style) a small
+version runs on the server with the same kind of memory: a few dozen to 260 characters (`Oo.` on, `x+,` off), four
+patterns, no rays and no ring. Not yet run on real hardware.
+
 ## Settings
 
 Per display, in the display's settings (section Screensaver), in the YAML file, or by `PUT /api/v1/displays/{id}/assignment`:
@@ -146,7 +186,7 @@ Per display, in the display's settings (section Screensaver), in the YAML file, 
 displays:
   desk-1:
     screensaver:
-      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | polylines | ant | sort | scribe | x-<name> | random
+      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | polylines | ant | sort | scribe | orb | x-<name> | random
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128

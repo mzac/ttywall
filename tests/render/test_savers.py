@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import os
+import random
 from pathlib import Path
 
 import pytest
 
-from ttywall.render import savers
+from ttywall.render import orbnet, savers
 from ttywall.render.cells import Grid
 from ttywall.render.term import ASCII_GLYPHS, LINUX_BLOCKS_GLYPHS, LINUX_GLYPHS, UNICODE_GLYPHS
 
@@ -245,7 +246,7 @@ def test_maze_is_solved_then_restarts():
 KBPS_CEILING = {"rain": 29, "starfield": 35, "wireframe": 24, "flyby": 4, "bounce": 1, "life": 43, "pipes": 1.5,
                 "fire": 44, "plasma": 40, "maze": 1.5, "aquarium": 4.5, "clock": 0.6,
                 "fireworks": 5, "snow": 7.5, "boids": 4,
-                "polylines": 31, "ant": 1, "sort": 11, "scribe": 1.8}
+                "polylines": 31, "ant": 1, "sort": 11, "scribe": 1.8, "orb": 27}
 
 
 def _kbps(name, glyphs, fps=5):
@@ -345,3 +346,38 @@ def test_scribe_learns_dreams_and_writes_its_line():
         lines += s.line > line
     assert len(errors) >= 3 and errors[-1] < errors[0] / 3
     assert dreams >= 2 and lines >= 1 and len(s.known) == s.KNOWN
+
+
+def test_orb_recalls_and_misses_by_its_measured_overlap():
+    s = savers.make("orb", 60, 20, LINUX_GLYPHS, seed=1)
+    seen, stall, last, since = [], 0, None, 0
+    for _ in range(3000):
+        phase = s.phase
+        s.step()
+        since = 0 if s.phase != last else since + 1
+        last, stall = s.phase, max(stall, since)
+        if phase == "settle" and s.phase != "settle":
+            seen.append(s.outcome)
+            assert (s.outcome == "recalled") == (s.net.m[s.target] >= 0.955)
+    assert seen.count("recalled") > 20 and stall <= s.CALM
+
+
+@pytest.mark.parametrize("pattern,verdict", [(1, "recalled"), (-1, "inverted pattern"), (0, "mixture")])
+def test_orb_memory_names_what_it_holds(pattern, verdict):
+    net = orbnet.Memory(random.Random(3), orbnet.sphere(120), 4)
+    net.s = [pattern * v for v in net.pat[1]] if pattern else [net.rng.choice((-1, 1)) for _ in range(net.n)]
+    net.bind()
+    assert net.verdict(1) == verdict
+    assert net.verdict(2) == ("wrong pattern" if pattern == 1 else verdict)
+
+
+def test_orb_dims_after_a_miss():
+    s = savers.make("orb", 40, 8, LINUX_GLYPHS, seed=1)
+    s.begin()
+    s.net.s = [-v for v in s.net.pat[s.target]]
+    s.net.bind()
+    s.judge()
+    g = Grid(40, 8)
+    s.draw(g)
+    assert s.outcome == "inverted pattern" and s.phase == "doubt"
+    assert {g.fg[i] for i, c in enumerate(g.cp) if c != ord(" ")} == {savers.DIM}

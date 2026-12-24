@@ -3583,7 +3583,7 @@
     });
     var ssPixelNote = function () {     // which styles a graphics display draws in pixels (#793)
       var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow',
-        'life', 'pipes', 'maze', 'aquarium', 'flyby', 'boids', 'polylines', 'ant', 'sort', 'fire', 'plasma', 'scribe'];
+        'life', 'pipes', 'maze', 'aquarium', 'flyby', 'boids', 'polylines', 'ant', 'sort', 'fire', 'plasma', 'scribe', 'orb'];
       $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws all built-in styles in pixels; savers of your own stay text.' :
         px.indexOf(st) >= 0 ? 'A display in graphics mode draws this one in pixels (frame rate and bandwidth cap apply to text only).' : 'This one is always drawn as text.';
     };
