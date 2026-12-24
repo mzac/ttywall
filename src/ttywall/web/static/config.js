@@ -527,6 +527,10 @@
       // a list the source can read (entities, labels...): the typed value stays editable, the button picks from the list
       pick = el('button', { type: 'button', 'class': 'pick-choices', 'data-choices': xt.choices, 'data-for': id, 'data-multi': input.dataset.kind === 'lines' ? 'yes' : 'no', 'data-title': label, text: 'Choose from the list...' });
     }
+    if (xt.source_types && (input.tagName === 'INPUT' || input.dataset.kind === 'lines')) {
+      // the id of another source: the button lists the configured ones of these types; a typed id stays possible
+      pick = el('button', { type: 'button', 'class': 'pick-source', 'data-types': xt.source_types.join(' '), 'data-for': id, 'data-multi': input.dataset.kind === 'lines' ? 'yes' : 'no', 'data-title': label, text: 'Choose a configured source...' });
+    }
     if (xt.fact_refs && input.dataset.kind === 'lines') {
       // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
       pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
@@ -557,8 +561,20 @@
     return out;
   }
 
+  // the source picker (x-ttywall.source_types), shared by the source forms and the page editor
+  function pickSource(btn, fail) {
+    var input = $(btn.dataset['for']), types = btn.dataset.types.split(' '), old = btn.textContent;
+    btn.disabled = true; btn.textContent = 'reading the sources...';
+    api('GET', 'plugins').then(function (d) {
+      var opts = (d.plugins || []).filter(function (p) { return types.indexOf(p.type) >= 0; }).map(function (p) {
+        return { value: p.id, label: p.id, detail: p.type + ', ' + (p.enabled ? p.state || 'not running' : 'disabled'), group: 'Configured sources', facets: {} };
+      });
+      showPicker(input, btn.dataset.multi === 'yes', btn.dataset.title, opts, false, null,
+        'No ' + types.join(' or ') + ' source is configured yet. Close this and type the id of the one you will add.');
+    }, fail).then(function () { btn.disabled = false; btn.textContent = old; });
+  }
   // the picker dialog (sources and the page editor): shared
-  function showPicker(input, multi, title, options, truncated, extra) {
+  function showPicker(input, multi, title, options, truncated, extra, none_text) {
     var chosen = {}, order = [];
     function setVals(list) { chosen = {}; order = []; list.forEach(function (v) { if (!chosen[v]) { chosen[v] = true; order.push(v); } }); }
     // with an extra step (the fact picker) the field's lines are not choices of the list: nothing is preselected
@@ -600,7 +616,7 @@
         });
         list.appendChild(el('label', { 'class': 'pick-row' }, [inp, el('span', { 'class': 'pick-name', text: o.label }), el('span', { 'class': 'pick-detail dim', text: o.detail || o.value })]));
       });
-      if (!vis.length) list.appendChild(el('p', { 'class': 'dim', text: options.length ? 'Nothing matches.' : ((extra && extra.none) || 'The source lists nothing.') }));
+      if (!vis.length) list.appendChild(el('p', { 'class': 'dim', text: all.length ? 'Nothing matches.' : (none_text || (extra && extra.none) || 'The source lists nothing.') }));
       if (vis.length > shown.length) list.appendChild(el('p', { 'class': 'dim', text: (vis.length - shown.length) + ' more: narrow the search or the filters.' }));
       tally(vis.length);
     }
@@ -848,6 +864,7 @@
       if (b.id === 'src-cancel') { M.close(box); return; }
       if (b.classList.contains('pick-choices')) { openPicker(b); return; }
       if (b.classList.contains('pick-facts')) { openFactPicker(b); return; }
+      if (b.classList.contains('pick-source')) { clearErr(); pickSource(b, err); return; }
       if (b.classList.contains('read-contexts')) {
         var ta2 = form.querySelector('[data-secret="' + b.dataset.secretName + '"]');
         readContexts(byType[current.type], ta2, !!(current.src && current.src.secrets.filter(function (x) { return x.name === b.dataset.secretName; })[0]));
@@ -2443,6 +2460,8 @@
     $('pe-opts-form').addEventListener('click', function (ev) {  // rows added, moved or removed fire no input event
       var pc = ev.target.closest && ev.target.closest('button.pick-choices');
       if (pc) { pickChoices(pc); return; }
+      var ps = ev.target.closest && ev.target.closest('button.pick-source');
+      if (ps) { if (!pageLocked) pickSource(ps, function (e) { say(e.message || String(e)); }); return; }
       if (ev.target.tagName === 'BUTTON') setTimeout(function () { optsWrite(true); }, 0);
     });
     $('pe-opts-json').addEventListener('change', function () { optsBuilt.key = null; syncOpts(); });

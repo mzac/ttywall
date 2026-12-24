@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import jsonschema
 import pytest
@@ -94,3 +95,80 @@ async def test_shelly_gen1_single_channel(sh):
     assert (await poll(ShellyEmPlugin(), sh, generation="1", model="em1", channel=1)).facts["grid_w"] == 625.2
     with pytest.raises(ValueError):
         await poll(ShellyEmPlugin(), sh, generation="1", model="em1", channel=5)
+
+
+async def test_shelly_gen2_digest_login(sh, caplog):
+    caplog.set_level(logging.DEBUG)
+    sh.password = "synthetic-shelly-digest-0003"
+    with pytest.raises(AuthError, match="enter its password"):
+        await poll(ShellyEmPlugin(), sh)
+    with pytest.raises(AuthError, match="rejected") as e:
+        await poll(ShellyEmPlugin(), sh, {"password": "synthetic-wrong-0004"})
+    assert "synthetic-wrong-0004" not in str(e.value) and "Digest" not in str(e.value)
+    p = ShellyEmPlugin()
+    h = Harness(p, {"url": sh.url}, {"password": sh.password})
+    try:
+        snap = await p.poll(h.ctx)
+        assert snap.facts["grid_w"] == 1250.5
+        n = len(sh.requests)
+        await p.poll(h.ctx)
+        assert len(sh.requests) == n + 2  # the nonce is kept: no second 401
+        sh.nonce = "synthetic-nonce-2"  # expired: one new challenge
+        assert (await p.poll(h.ctx)).facts["grid_w"] == 1250.5
+    finally:
+        await h.sessions.close()
+    assert len(set(sh.seen)) == len(sh.seen)  # no replayed header
+    assert sh.password not in repr(snap) + caplog.text + " ".join(sh.seen) and sh.violations == []
+
+
+async def test_shelly_gen2_refuses_a_weaker_digest(sh):
+    sh.password, sh.algorithm = "synthetic-shelly-digest-0005", "MD5"
+    with pytest.raises(AuthError, match="SHA-256"):
+        await poll(ShellyEmPlugin(), sh, {"password": sh.password})
+    assert sh.seen == []  # nothing derived from the password was sent
+
+
+def _clock(plugin, at):
+    plugin._day.now = lambda: at[0]
+
+
+@pytest.mark.parametrize("cfg", [{}, {"model": "em1"}, {"generation": "1"}])
+async def test_shelly_daily_energy(sh, cfg):
+    at = [time.mktime((2026, 3, 10, 23, 59, 0, 0, 0, -1))]
+    p = ShellyEmPlugin()
+    _clock(p, at)
+    h = Harness(p, {"url": sh.url, **cfg})
+    try:
+        f = (await p.poll(h.ctx)).facts
+        assert "import_today_kwh" not in f  # started in the middle of a day
+        at[0] += 120  # past midnight: the last reading of yesterday is the start
+        sh.total += 2500
+        sh.returned += 400
+        snap = await p.poll(h.ctx)
+        f = snap.facts
+        check_golden("shelly_em_today", ShellyEmPlugin.widgets["today"](), view_of(snap))
+        assert f["import_today_kwh"] == 2.5 and f["export_today_kwh"] == 0.4 and "pv_today_kwh" not in f
+        sh.counters = False  # no counters: the power stays
+        f = (await p.poll(h.ctx)).facts
+        assert f["grid_w"] == 1250.5 and "import_today_kwh" not in f
+    finally:
+        await h.sessions.close()
+    assert sh.violations == []
+
+
+async def test_shelly_daily_energy_solar_and_changed_setup(sh):
+    at = [time.mktime((2026, 3, 10, 23, 59, 0, 0, 0, -1))]
+    p = ShellyEmPlugin()
+    _clock(p, at)
+    h = Harness(p, {"url": sh.url, "role": "pv", "invert": True})
+    try:
+        await p.poll(h.ctx)
+        at[0] += 120
+        sh.returned += 1500  # a turned clamp counts production as returned energy
+        f = (await p.poll(h.ctx)).facts
+        assert f["pv_today_kwh"] == 1.5 and "export_today_kwh" not in f
+        h.ctx.config = {**h.ctx.config, "invert": False}  # other counters: the kept start values do not fit any more
+        at[0] += 5
+        assert "pv_today_kwh" not in (await p.poll(h.ctx)).facts
+    finally:
+        await h.sessions.close()

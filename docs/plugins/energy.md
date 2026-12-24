@@ -19,7 +19,9 @@ the series that source keeps for the mapped sensors (`entity/<id>/spark`; kW are
 1. Have a `homeassistant` source running (see [Home Assistant](homeassistant.md)).
 2. Make that source fetch the energy entities: add them to its `entities` (or `aux_entities`) option. A source only
    publishes the entities it selected.
-3. Add an `energy` source, name the HA source in `source` and map the entities. Name only what you have: the diagram
+3. Add an `energy` source, name the HA source in `source` (the web form's
+   **Choose a configured source...** button lists your `homeassistant` sources; you can also type the id of one you
+   add later) and map the entities. Name only what you have: the diagram
    leaves out what is not configured. When `load` is empty the house consumption is computed as solar + grid - battery.
 
 Units are converted by the unit Home Assistant reports (`W`, `kW`, `MW`; `Wh`, `kWh`, `MWh`; `V`, `%`); an unknown unit is
