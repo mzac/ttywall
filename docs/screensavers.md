@@ -48,6 +48,14 @@ a style was added keeps the text version of that one until it is updated.
 
 ![More screensavers drawn in pixels](images/screensavers-pixels-2.webp)
 
+The drawings are made at the screen's own resolution, with smooth edges and some shading (issue #879): fish with fins
+and an eye, hardware with panels and feathered wings, round tubes, rounded lettering. The display prepares these pictures
+itself when a saver starts, a little in every frame, so nothing waits for it: for up to a few seconds after the start
+(a guess for a Raspberry Pi) some things are not there yet, for example the lettering of `bounce` and `clock`, the
+falling characters of `rain` or the birds of `boids`. The prepared pictures are held in memory, at most 8 MB or two screens' worth,
+whichever is more (`starfield`: 16 MB). Movement and speeds are as before. It needs no setting; a client from before keeps the blockier look
+until it is updated.
+
 `fire` and `plasma` are worked out at a low resolution (8x8 pixels per point at 1920x1080), 15 times a second, and scaled
 up. The `wireframe` solids come in turns: three as wire frames, then the same three with filled, shaded faces, 20 seconds
 each.
@@ -73,29 +81,31 @@ Time to draw one frame at 1920x1080, 16 bit, on a desktop PC (x86_64, not a disp
 
 | Style | Mean | Slowest 1 % | Share of one core at 30 fps |
 |---|---|---|---|
-| `starfield` | 4.2 ms | 6.0 ms | 12.6 % |
-| `wireframe` | 6.2 ms | 15.6 ms | 18.7 % |
-| `rain` | 0.6 ms | 1.1 ms | 1.8 % |
-| `bounce` | 0.1 ms | 1.2 ms | 0.3 % |
-| `clock` | 0.1 ms | 0.1 ms | 0.2 % |
-| `fireworks` | 0.2 ms | 0.7 ms | 0.8 % |
-| `snow` | 0.7 ms | 1.2 ms | 2.0 % |
-| `life` | 0.3 ms | 2.5 ms | 0.9 % |
-| `pipes` | 0.0 ms | 0.1 ms | 0.0 % |
-| `maze` | 0.0 ms | 0.1 ms | 0.1 % |
-| `aquarium` | 2.1 ms | 3.3 ms | 6.2 % |
-| `flyby` | 0.7 ms | 1.1 ms | 2.1 % |
-| `boids` | 1.6 ms | 2.5 ms | 4.9 % |
-| `polylines` | 5.0 ms | 11.5 ms | 14.9 % |
+| `starfield` | 3.5 ms | 5.2 ms | 10.4 % |
+| `wireframe` | 2.3 ms | 5.6 ms | 7.0 % |
+| `rain` | 0.4 ms | 0.8 ms | 1.3 % |
+| `bounce` | 0.1 ms | 1.0 ms | 0.3 % |
+| `clock` | 0.1 ms | 0.8 ms | 0.2 % |
+| `fireworks` | 0.2 ms | 0.4 ms | 0.6 % |
+| `snow` | 0.5 ms | 0.6 ms | 1.3 % |
+| `life` | 0.2 ms | 2.0 ms | 0.7 % |
+| `pipes` | 0.0 ms | 0.4 ms | 0.0 % |
+| `maze` | 0.0 ms | 0.5 ms | 0.1 % |
+| `aquarium` | 1.0 ms | 2.5 ms | 2.8 % |
+| `flyby` | 0.4 ms | 0.6 ms | 1.1 % |
+| `boids` | 0.8 ms | 1.2 ms | 2.5 % |
+| `polylines` | 1.7 ms | 4.7 ms | 5.2 % |
 | `ant` | 0.0 ms | 0.0 ms | 0.0 % |
-| `sort` | 0.1 ms | 0.3 ms | 0.3 % |
-| `fire` | 0.1 ms | 0.3 ms | 0.3 % |
-| `plasma` | 0.3 ms | 0.8 ms | 0.8 % |
+| `sort` | 0.1 ms | 0.2 ms | 0.2 % |
+| `fire` | 0.1 ms | 0.3 ms | 0.4 % |
+| `plasma` | 0.3 ms | 0.5 ms | 0.7 % |
 
-The slowest single frames are the ones that build a new picture (a new `life` start, a shuffled `sort` chart): under
-25 ms here. A Raspberry Pi is several times slower (an early test on a Pi 4 needed 10-15 ms for starfield and
-wireframe). `fire` and `plasma` rewrite most of the screen, so on a display device the memory of the framebuffer, not
-the calculation, is likely to set their cost. Not yet measured with this code on real hardware.
+The slowest single frames are the ones that make a new picture (a new kind of thing to prepare, a new `life` start):
+about 10 ms here. A Raspberry Pi is several times slower (an early test on a Pi 4 needed 10-15 ms for starfield and
+wireframe with the blocky drawing). The smooth drawings cost no more per frame than the blocky ones before them on this
+PC, and for the styles with large moving shapes about half; `maze` alone does a little more (0.01 -> 0.03 ms). `fire`
+and `plasma` rewrite most of the screen, so on a display device the memory of the framebuffer, not the calculation, is
+likely to set their cost. Not yet measured with this code on real hardware.
 
 ## Settings
 
@@ -124,9 +134,11 @@ displays:
 With `with_problems: true` the saver also runs while problems are open, critical ones too. The status line then says how
 many are open instead of "all clear". A problem that is new, or gets worse, still ends the saver so that the dashboard is
 seen; it may start again after the quiet time (`resume_after`, else `after`). Without `problem` in `interrupt_on` it
-keeps running even then. A problem that comes and goes counts as new each time.
+keeps running even then, and a new or worse problem does not restart the quiet time before it starts either (#879),
+so frequent alerts do not keep it away. A problem that comes and goes counts as new each time.
 
-`interrupt_on` only concerns a saver that is already showing; a problem or message still keeps one from starting. A key
+`interrupt_on` only concerns a saver that is already showing; a problem or message still keeps one from starting (with
+`with_problems`, see above). A key
 that is not in `interrupt_on` is swallowed (not passed on to the dashboard) and the saver stays. Identify, a camera command,
 and the screen off always end it. With `every` set, a random saver steps through the playlist in order.
 

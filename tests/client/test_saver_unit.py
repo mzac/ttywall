@@ -34,6 +34,17 @@ def run(tt, tmp_path, style, frames=40, dt=0.1, w=W, h=H, kind="rgb565", rotate=
     return saver, fb, path, now
 
 
+def settled(saver, path) -> bytes:
+    """The screen after what was being prepared (spread over frames) is done; no time passes."""
+    for _ in range(200):
+        saver.frame()
+        if not saver.saver.prep.jobs:
+            break
+    saver.frame()
+    assert not saver.saver.prep.jobs
+    return path.read_bytes()
+
+
 def pixels(fb, path) -> list[list[bytes]]:
     data = path.read_bytes()
     return [[data[y * fb.stride + x * fb.Bpp:y * fb.stride + (x + 1) * fb.Bpp] for x in range(fb.w)]
@@ -65,7 +76,7 @@ def test_golden_frame(tt, tmp_path, style):
 def test_nothing_is_left_behind(tt, tmp_path, style, kind, rotate):
     """What the frame-by-frame erasing leaves is exactly what a fresh screen would show."""
     saver, fb, path, now = run(tt, tmp_path, style, frames=150, kind=kind, rotate=rotate)
-    incremental = path.read_bytes()
+    incremental = settled(saver, path)
     saver.invalidate()
     saver.frame()           # no time has passed: the same state on a cleared screen
     assert path.read_bytes() == incremental
@@ -318,7 +329,7 @@ def test_wireframe_solids_come_as_wire_frames_then_filled(tt, tmp_path):
     for _ in range(100):
         now[0] += 0.1
         saver.frame()
-    incremental = path.read_bytes()
+    incremental = settled(saver, path)
     saver.invalidate()
     saver.frame()
     assert path.read_bytes() == incremental
@@ -340,9 +351,9 @@ def test_scaled_savers_fill_their_area_at_a_size_that_does_not_divide(tt, tmp_pa
 
 def test_flyby_has_one_ups_at_a_time(tt, tmp_path):
     saver, *_ = run(tt, tmp_path, "flyby", w=1920, h=1080)
-    ups, most = len(tt._GEAR_ART) - 1, 0
+    ups, most = len(tt._GEAR_BOX) - 1, 0
     for _ in range(3000):
-        saver.saver.shapes(0.5)
+        saver.saver.move(0.5)
         most = max(most, sum(o[2] == ups for o in saver.saver.objects))
     assert most == 1
 
@@ -351,7 +362,144 @@ def test_flyby_has_one_ups_at_a_time(tt, tmp_path):
 def test_nothing_is_left_behind_over_many_rounds(tt, tmp_path, style):
     """Five minutes of animation: boards are wiped and started again, charts are shuffled, things come and go."""
     saver, fb, path, _ = run(tt, tmp_path, style, frames=600, dt=0.5, w=96, h=64, speed="fast")
-    incremental = path.read_bytes()
+    incremental = settled(saver, path)
     saver.invalidate()
     saver.frame()
     assert path.read_bytes() == incremental
+
+
+# ---- smooth drawing (#879) ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("style", ["aquarium", "flyby", "boids", "rain", "bounce", "clock"])
+def test_preparation_is_spread_over_frames(tt, tmp_path, style, monkeypatch):
+    """No frame makes everything at once: each takes a slice of what yields its cost, and it gets done."""
+    spent = []
+    real = tt._Prep.run
+
+    def counted(prep):
+        total = [0]
+        for key, job in list(prep.jobs.items()):
+            def counting(job=job, total=total):
+                while True:
+                    try:
+                        cost = next(job)
+                    except StopIteration as done:
+                        return done.value
+                    total[0] += cost
+                    yield cost
+            if not job.__name__ == "counting":
+                prep.jobs[key] = counting()
+        real(prep)
+        spent.append(total[0])
+
+    monkeypatch.setattr(tt._Prep, "run", counted)
+    saver, *_ = run(tt, tmp_path, style, frames=1, w=1920, h=1080)
+    assert saver.saver.prep.jobs                       # the first frame has not made it all
+    now = saver._clock()
+    for i in range(400):
+        saver._clock = lambda i=i: now + (i + 1) / 30
+        saver.frame()
+        if not saver.saver.prep.jobs:
+            break
+    assert not saver.saver.prep.jobs or style == "flyby"      # flyby asks for more as things arrive
+    assert 0 < max(spent) <= 2 * tt._Prep.BUDGET
+
+
+def test_prepared_pictures_are_bounded(tt):
+    prep = tt._Prep(100)
+    for i in range(10):
+        prep.put(i, f"p{i}", 30)
+        assert prep.size <= 100
+    assert prep.get(0) is None and prep.get(9) == "p9"
+    prep.get(7)                        # used again: kept longer than what was used before it
+    prep.put("new", "n", 30)
+    assert prep.get(7) == "p7" and prep.get(8) is None
+
+
+def test_the_way_through_the_maze_has_no_gaps(tt, tmp_path):
+    saver, fb, path, now = run(tt, tmp_path, "maze", frames=1, w=640, h=360)
+    maze = saver.saver
+    for _ in range(5000):
+        maze.draw(maze.PERIOD)
+        if maze.way and len(maze.solved) == len(maze.way):
+            break
+    px, gold = pixels(fb, path), saver.cv.colour(saver.p["colours"][11])
+    c = maze.c
+    for (ax, ay), (bx, by) in zip(maze.way, maze.way[1:]):
+        x = maze.x0 + (ax + bx) * c // 2 + c // 2
+        y = maze.y0 + (ay + by) * c // 2 + c // 2
+        # the two pixels at the border of the two cells, on the middle of the line
+        assert px[y][x] == gold and px[y - (by - ay)][x - (bx - ax)] == gold, ((ax, ay), (bx, by))
+
+
+@pytest.mark.parametrize("size", [6, 30, 48])
+def test_the_lettering_has_straight_edges(tt, size):
+    """The bar of a T: the same coverage all along its edge (no scallops where a disc lies on a bar)."""
+    _w, _h, rows = tt._now(tt._Kit.letters(type("K", (), {"glyphs": {}})(), "T", size))
+    for y in range(size):
+        edge = rows[y][size:2 * size - 1] + rows[y][3 * size + 1:4 * size]      # beside the stem
+        assert max(edge) - min(edge) <= 1, (y, list(edge))
+
+
+@pytest.mark.parametrize("kind", ["rgb565", "xrgb8888"])
+@pytest.mark.parametrize("style", STYLES)
+def test_a_framebuffer_offset_stays_untouched_outside(tt, tmp_path, style, kind):
+    fb, path = make_fb(tt, tmp_path, W, H, kind)
+    B, stride = fb.Bpp, fb.stride + 6 * fb.Bpp
+    path.write_bytes(bytes(stride * (H + 5)))
+    geometry = {"name": "t", "w": W, "h": H, "vh": H + 5, "xoff": 4, "yoff": 3, "bpp": fb.bpp, "stride": stride,
+                "rgb": fb.rgb}
+    fb = tt.Fb(str(path), geometry)
+    now = [100.0]
+    saver = tt.LocalSaver(tt.SaverCanvas(fb), tt.parse_saver(message(style)), clock=lambda: now[0])
+    for _ in range(60):
+        now[0] += 0.1
+        saver.frame()
+    incremental = settled(saver, path)
+    saver.invalidate()
+    saver.frame()
+    assert path.read_bytes() == incremental
+    for y in range(H + 5):
+        row = incremental[y * stride:(y + 1) * stride]
+        if 3 <= y < H + 3:
+            row = row[:4 * B] + row[(4 + W) * B:]
+        assert not any(row), y
+
+
+@pytest.mark.parametrize("rotate", [0, 1])
+def test_a_filled_solid_has_no_dark_seams_beside_its_edges(tt, tmp_path, rotate):
+    """A solid is convex: along a row nothing is black between its two sides. An edge smoothed over black on top of
+    the filled sides would be."""
+    saver, fb, path, now = run(tt, tmp_path, "wireframe", frames=1, w=640, h=360, rotate=rotate)
+    saver.saver.turns = 3       # filled
+    holed = total = 0
+    for _ in range(60):
+        now[0] += 0.4
+        saver.frame()
+        rows = pixels(fb, path)
+        if rotate:
+            rows = [list(column) for column in zip(*rows)]      # along the framebuffer's columns: the upright rows
+        for row in rows[20:-20]:       # without the status line
+            lit = [x for x, p in enumerate(row) if any(p)]
+            total += bool(lit)
+            holed += bool(lit) and len(lit) != lit[-1] - lit[0] + 1
+    assert total > 5000 and holed < total / 100        # a pixel where two strokes of the outline meet at a corner
+
+
+@pytest.mark.parametrize("rotate", [0, 1, 2, 3])
+def test_a_steep_line_at_the_edge_is_cut_not_left_out(tt, tmp_path, rotate):
+    """A line that runs into the left or right edge reaches it: every row of it is there, and none leaves the screen."""
+    fb, _path = make_fb(tt, tmp_path, W, H, "rgb565")
+    cv = tt.SaverCanvas(fb, rotate)
+    lines = tt._Lines(cv, tt._Kit(cv), 0, cv.h)
+    tab = lines.shade((255, 255, 255))
+    for x0, x1 in ((0, 0), (cv.w - 1, cv.w - 1), (0, 30), (cv.w - 1, cv.w - 31)):
+        out: list = []
+        lines.line(out, x0, 5, x1, 45, 3.0, tab)
+        assert out
+        if rotate in (0, 2):        # turned sideways it lies flat: few, long runs
+            assert len({a // fb.stride for a, _, _ in out}) == 40
+        for a, e, run in out:
+            assert 0 <= a < e <= len(fb.mm) and len(run) == e - a
+            assert a // fb.stride == (e - 1) // fb.stride
