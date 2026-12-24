@@ -2481,7 +2481,8 @@ class ViewerRegistry:
             def rgb(i: int) -> tuple[int, int, int]:
                 hx = theme.palette[remap[i]].lstrip("#")
                 return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
-            kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6), "colours": theme.pixel_colours()}
+            state = (("state_crit", rgb(9)), ("state_warn", rgb(11)), ("state_ok", rgb(2)), ("state_unknown", rgb(7)))
+            kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6), "colours": theme.pixel_colours() + state}
         return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, **kw)
 
     @staticmethod

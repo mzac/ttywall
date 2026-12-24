@@ -77,6 +77,10 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "steps": ["Use the tabs: flashing, ack and mute, overrides, rules.", "Rules can ignore, cap, raise or rename an item.",
                   "One Save button stores all tabs."],
         "links": [("Problems", "problems"), ("Sources", "sources")], "doc": "architecture.md"},
+    "incidents": {
+        "about": "When each source had a problem, and how much of the time it was up. Up to 31 days are kept.",
+        "steps": ["Pick the time span or one source and press Show.", "The bar and the list show acknowledged problems too."],
+        "links": [("Problems", "problems")], "doc": "architecture.md"},
     "settings": {
         "about": "How this server is set up, in groups: server, access, integrations, data and about.",
         "steps": ["Change a setting and save: each section has its own Save.", "Export or import the configuration as YAML (a dry run shows the changes).",

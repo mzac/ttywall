@@ -428,14 +428,25 @@ def _draw_template_box(store: Store, canvas: Canvas, box: Box, phase: int, index
 
 
 def _draw_timeline_box(store: Store, canvas: Canvas, box: Box, index: int, marks: list[BoxMark],
-                       scroll: Mapping[int, int]) -> None:
-    """The core ``timeline`` widget (#133, render/timelinewidget.py): incident bars per source; a quiet border."""
+                       scroll: Mapping[int, int], now: float, env: Any = None, pixels: bool = False,
+                       pixel_marks: list[PixelMark] | None = None) -> None:
+    """The core ``timeline`` widget (#133, render/timelinewidget.py): incident bars per source; a quiet border. On
+    a display that shows pixel boxes the bar area alone is a picture (#543, render/timelinebars.py)."""
     from ttywall.render import timelinewidget as TLW
 
     inner = _frame(canvas, box, _CALM, box.title or "Timeline")
     _mark(marks, canvas, inner, box, index, box.title or "timeline", "", scroll)
     try:
-        TLW.draw_timeline(inner, store, box.options)
+        opt = (box.options or {}).get("pixels", "auto")
+        picture = pixels and env is not None and pixel_marks is not None and opt is not False and opt != "off"
+        bars = TLW.draw_timeline(inner, store, box.options, MIN_PIXEL_W if picture else 0)
+        if bars is not None:
+            from ttywall.render.timelinebars import TimelineBars
+
+            widget = TimelineBars(bars)
+            token = widget.pixel_state(None, env, now)
+            pixel_marks.append(PixelMark(index, widget, None, env, token, inner.x + bars.x, inner.y + bars.y,
+                                         bars.w, len(bars.keys)))
     except Exception:
         log.exception("timeline widget failed")
         inner.fill()
@@ -675,7 +686,7 @@ def _draw_box(
         return
 
     if box.widget == "timeline":
-        _draw_timeline_box(store, canvas, box, index, marks, scroll)
+        _draw_timeline_box(store, canvas, box, index, marks, scroll, now, env, pixels, pixel_marks)
         return
 
     if box.widget == "sla":

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from ttywall.web import api_auth, api_backup, api_cameras, api_config, api_displays, api_facts, api_layout, api_messages, api_rename, api_status, api_syslog, api_templates, api_timers, api_users, api_walls, api_webhooks, api_write, mcp, oidc, openapi, pages
+from ttywall.web import api_auth, api_backup, api_cameras, api_config, api_displays, api_facts, api_incidents, api_layout, api_messages, api_rename, api_status, api_syslog, api_templates, api_timers, api_users, api_walls, api_webhooks, api_write, mcp, oidc, openapi, pages
 from ttywall.web.auth import error_middleware, make_auth_middleware
 from ttywall.web.context import CTX, JINJA, WebContext
 
@@ -51,7 +51,7 @@ def mount_web(app: web.Application, ctx: WebContext) -> None:
         ctx.closing.set()  # ends event streams, else aiohttp waits shutdown_timeout for each of them
 
     app.on_shutdown.append(_closing)
-    for mod in (api_auth, api_status, api_config, api_displays, api_write, api_layout, api_rename, api_backup, api_users, api_cameras, api_facts, api_messages, api_syslog, api_templates, api_timers, api_walls, api_webhooks, oidc, openapi):
+    for mod in (api_auth, api_status, api_config, api_displays, api_write, api_layout, api_rename, api_backup, api_users, api_cameras, api_facts, api_incidents, api_messages, api_syslog, api_templates, api_timers, api_walls, api_webhooks, oidc, openapi):
         mod.add_routes(app, API)
     mcp.add_routes(app)  # /mcp (#274): 404 unless general.mcp is on
     # the PoC's /api/state stays one release as an alias of /api/v1/state (now behind sign-in)

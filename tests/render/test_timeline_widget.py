@@ -389,3 +389,43 @@ def test_annotations_fit_minimum_and_large_sizes_and_age_out_on_load():
     t = TL.Annotations()
     t.load([[now - TL.RETENTION - 10, TL.SCHED, ""], [now - 60, TL.MUTE, ""]], now)
     assert [k for _, k, _ in t.between(0, now + 1)] == [TL.MUTE]
+
+
+def test_more_uptime_columns_with_names_and_narrow_boxes():
+    s = mk_store()
+    _, lines = draw(s, {"columns": ["7d", "30d"]}, 70, 5)
+    assert lines[0].rstrip().endswith("30d") and "7d" in lines[0] and "24h" in lines[0]
+    assert lines[1].count("%") == 3
+    _, lines = draw(s, {"columns": ["7d", "30d"], "uptime": False}, 70, 5)
+    assert lines[1].count("%") == 2 and "24h" not in lines[0].replace("-24h", "")
+    _, lines = draw(s, {"columns": ["7d", "30d"]}, 30, 5)
+    assert lines[1].count("%") == 1                       # no room: the extra columns go first
+    for w, h in [(1, 1), (8, 2), (20, 3), (30, 4)]:
+        draw(s, {"columns": ["24h", "7d", "30d"]}, w, h)
+
+
+def _page_marks(store, options, pixels=True, cols=120, rows=36):
+    from ttywall.plugins.base import PixelEnv
+
+    store.pages = {"tl": {"title": "Timeline", "grid": {"cols": 12, "rows": 6},
+                          "boxes": [{"widget": "timeline", "at": [0, 0, 12, 6], "options": options}]}}
+    return render_page(store, "tl", cols, rows, LINUX_BLOCKS, 0, info(page_name="tl", page_count=1, now=store.clock()),
+                       pixels=PixelEnv(timezone="UTC") if pixels else None)
+
+
+def test_pixel_bars_replace_only_the_bar_cells():
+    s = mk_store()
+    g = _page_marks(s, {})
+    assert len(g.pixel_marks) == 1
+    m = g.pixel_marks[0]
+    text = g.text_lines()
+    assert m.h == 3 and all(text[y][m.x:m.x + m.w] == " " * m.w for y in range(m.y, m.y + m.h))
+    assert "K8S" in text[m.y] and text[m.y].count("%") == 1
+    img = m.widget.render_pixels(None, m.env, m.w * 8, m.h * 16, T0)
+    assert img.size == (m.w * 8, m.h * 16)
+    colours = {c for _, c in img.crop((0, 0, m.w * 8, 16)).getcolors(10000)}
+    assert (255, 85, 85) in colours and (255, 190, 60) in colours       # node1's source: a crit and a warn hour
+    assert m.widget.pixel_state(None, m.env, T0) == m.token              # quiet: the same picture
+    assert not _page_marks(s, {}, pixels=False).pixel_marks
+    assert not _page_marks(s, {"pixels": "off"}).pixel_marks
+    assert not _page_marks(s, {"pixels": False}).pixel_marks

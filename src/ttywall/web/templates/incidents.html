@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Incident history</h1>
+<p><a href="problems">Current problems</a></p>
+<form method="get" action="incidents" class="actions">
+  <label>Time span <select name="hours">{% for h, label in ((24, "24 hours"), (168, "7 days"), (720, "30 days")) %}<option value="{{ h }}"{% if data.hours == h %} selected{% endif %}>{{ label }}</option>{% endfor %}{% if data.hours not in (24, 168, 720) %}<option value="{{ data.hours }}" selected>{{ data.hours }} hours</option>{% endif %}</select></label>
+  <label>Source <select name="source"><option value="">all</option>{% for s in sources %}<option value="{{ s }}"{% if s == source %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+  <button type="submit">Show</button>
+</form>
+{% macro pct(v) %}{{ "-" if v is none else ("100%" if v >= 99.995 else "%.2f%%"|format(v)) }}{% endmacro %}
+<p class="dim">{{ data.from|ts }} to {{ data.to|ts }}. Uptime counts critical and unknown time as down.</p>
+<table id="incident-sources"><thead><tr><th>Source</th><th class="hist">History</th><th>Span</th><th>24 h</th><th>7 d</th><th>30 d</th></tr></thead>
+<tbody>{% for s in data.sources %}<tr><td>{{ s.source }}</td>
+<td class="hist"><svg class="histbar" viewBox="0 0 1000 20" preserveAspectRatio="none" role="img" aria-label="{{ s.source }}: {{ s.segments|length }} incidents"><rect class="ok" x="{{ s.seen_x }}" y="8" width="{{ 1000 - s.seen_x }}" height="4"/>{% for g in s.segments %}<rect class="{{ g.level }}" x="{{ g.x }}" y="{{ {"crit": 0, "unknown": 5, "warn": 10}[g.level] }}" width="{{ g.w }}" height="{{ {"crit": 20, "unknown": 15, "warn": 10}[g.level] }}"><title>{{ g.level }}: {{ g.from|ts }} to {{ g.to|ts if g.to else "now" }}</title></rect>{% endfor %}</svg></td>
+<td>{{ pct(s.uptime) }}</td><td>{{ pct(s.uptime_24h) }}</td><td>{{ pct(s.uptime_7d) }}</td><td>{{ pct(s.uptime_30d) }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">no history yet</td></tr>{% endfor %}</tbody></table>
+<h2>Incidents</h2>
+{% if data.incidents_total > data.incidents|length %}<p class="dim">The newest {{ data.incidents|length }} of {{ data.incidents_total }}.</p>{% endif %}
+<table id="incidents"><thead><tr><th>Severity</th><th>Source</th><th>Object</th><th>Start</th><th>End</th><th>Lasted</th></tr></thead>
+<tbody>{% for i in data.incidents %}<tr class="sev-{{ i.level }}"><td>{{ i.level }}</td><td>{{ i.source }}</td><td>{{ i.title }}</td><td>{{ i.from|ts }}</td><td>{{ i.to|ts if i.to else "open" }}</td><td>{{ ((i.to or data.to) - i.from)|age }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">no incidents in this time span</td></tr>{% endfor %}</tbody></table>
+{% endblock %}

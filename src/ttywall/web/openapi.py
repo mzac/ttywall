@@ -31,6 +31,7 @@ SUMMARIES: dict[str, str] = {
     "GET /openapi.json": "This description",
     "GET /state": "Whole state document: sources, problems, displays, mute",
     "GET /problems": "Current problems",
+    "GET /incidents": "Incident history per source and per object (query: hours 1-744, source, limit)",
     "POST /problems/ack": "Acknowledge problems by key",
     "POST /problems/unack": "Take back acknowledgements by key",
     "POST /mute": "Mute flashing for some minutes",
