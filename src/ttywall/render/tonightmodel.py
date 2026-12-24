@@ -284,6 +284,19 @@ def _objects(f: Mapping[str, Any], pinned: tuple[str, ...], clock: _Clock, dark:
     return series, rows
 
 
+def altitude_series(f: Mapping[str, Any], ids: Any) -> tuple[Series, ...]:
+    """The curves of the ``sky.altitude`` box: the Moon, then the targets ``ids`` in that order, each with its own
+    colour."""
+    out: list[Series] = []
+    if moon := _curve(f.get("moon_curve")):
+        out.append(Series("Moon", "moon", -1, *moon))
+    by_id = {str(t["id"]): t for t in f.get("targets") or () if isinstance(t, Mapping) and t.get("id")}
+    for i, ident in enumerate(ids):
+        if c := _curve(by_id.get(str(ident), {}).get("curve")):
+            out.append(Series(clean(ident, 24), "target", i, *c))
+    return tuple(out)
+
+
 # ---- the conditions ------------------------------------------------------------------------------------------------
 
 

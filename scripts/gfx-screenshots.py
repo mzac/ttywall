@@ -209,7 +209,8 @@ def boxes(out: Path) -> None:
             ("starlink", StarlinkPlugin, "status", starlink_data, (960, 420)),
             ("satellites", SatellitesPlugin, "sky", satellites_data, (640, 640)),
             ("hfprop", HfPropPlugin, "bands", hfprop_data, (960, 420)),
-            ("tonight", SkyPlugin, "tonight", tonight_data, (960, 420))):
+            ("tonight", SkyPlugin, "tonight", tonight_data, (960, 420)),
+            ("altitude", SkyPlugin, "altitude", tonight_data, (1260, 360))):
         w, env = plugin.widgets[widget]({}), PixelEnv(timezone="UTC")
         view = data.view()
         if w.pixel_state(view, env, data.NOW) is None:

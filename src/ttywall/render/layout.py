@@ -739,7 +739,9 @@ def _draw_box(
             if bind is not None:
                 bind(benv)
             token = widget.pixel_state(view, benv, now) if pixels else None
-            if token is not None and inner.w >= MIN_PIXEL_W and inner.h >= MIN_PIXEL_H:
+            # a built-in widget may want more room than that for its picture (``pixel_min``, cells inside the border)
+            min_w, min_h = getattr(widget, "pixel_min", (MIN_PIXEL_W, MIN_PIXEL_H))
+            if token is not None and inner.w >= min_w and inner.h >= min_h:
                 inner.fill()  # the interior stays blank: the picture is drawn over it
                 if pixel_marks is not None:
                     pixel_marks.append(PixelMark(index, widget, view, benv, token, inner.x, inner.y, inner.w, inner.h))
