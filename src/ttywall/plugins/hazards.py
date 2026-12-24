@@ -27,6 +27,7 @@ from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, 
 from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, LocationError, ProblemsWidget, distance_bearing,
                                      draw_table, fmt_age, meter_row, notice, parse_location, read_capped)
 from ttywall.plugins._hazards_region import RegionWidget
+from ttywall.plugins._space_box import PixelSpace
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 FEEDS = ["significant", "4.5", "2.5", "1.0", "all"]
@@ -512,14 +513,17 @@ class QuakesWidget:
         draw_table(canvas, QUAKE_COLUMNS, rows)
 
 
-class SpaceWidget:
-    """The Kp index as a bar (0-9), the G/R/S scales now in force, and the recent SWPC alerts."""
+class SpaceWidget(PixelSpace):
+    """The Kp index as a bar (0-9), the G/R/S scales now in force, and the recent SWPC alerts. On a graphics display
+    whose client shows pixel boxes it is a picture (``plugins/_space_box.py``). Options: ``pixels``."""
 
     size_hints = SizeHints((32, 4), (60, 14), None, "both")
-    options_schema = {"type": "object", "additionalProperties": False, "properties": {}}
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
-        pass
+        self.init_pixels(options or {})
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         by = {i.key: i for i in view.items}

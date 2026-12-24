@@ -143,9 +143,21 @@ printable ASCII.
 |---|---|
 | `quakes` | Magnitude, distance, age and place of the quakes in range, newest first. Renders from 32x4; narrow widths drop the distance and place. Option `max` (1-100) limits the rows |
 | `region` | Magnitude, age and place of the quakes of a map region, newest first, without distances and not limited by `radius_km`: the text version of the map page. Options `region`, `max` |
-| `space` | The Kp index as a 0-9 bar, the G/R/S scales now in force with their text, and the recent SWPC alerts. Renders from 32x4; no options |
+| `space` | The Kp index as a 0-9 bar, the G/R/S scales now in force with their text, and the recent SWPC alerts. Renders from 32x4. On graphics displays that support pixel boxes it is a picture (below; option `pixels`: `auto` or `off`) |
 | `disasters` | GDACS events: alert level, type, distance, age and name, highest level first, with the GDACS credit on the last line. Option `max` |
 | `problems` | The warn/crit rows only, worst first |
+
+### The space weather box as a picture
+
+![Space weather box](../images/space-box.webp)
+
+On a graphics display the `space` box shows the planetary Kp index large, with a word (quiet, unsettled, active, or the
+G storm level) and a 0-9 meter with the G1-G5 marks; the G, R and S levels in force as three badges with NOAA's word;
+and the newest SWPC alerts with their age, as many as fit, their titles shortened. The data is NOAA SWPC's, credited
+in the picture. Amber and red marks come only from your thresholds, as in the text; a level above zero without one is
+tinted with its colour on the scale. A value that is not there says so, and a source that is stale or failed shows
+only that. The text version stays on text displays, in the text mirror and `/view`, with `pixels: off`, and in a box
+under 48x9 characters inside the border.
 
 Facts (for value widgets and rules): `quakes` (count in range), `quake_max_mag`, `quake_latest_mag`, `quake_latest_at`
 (epoch), `quake_nearest_km`, `kp`, `kp_at`, `g`, `r`, `s` (scale levels 0-5), `alerts`, and with `gdacs`: `disasters`,
