@@ -119,6 +119,25 @@ def test_hour_labels_do_not_overlap(width):
     assert all(a[1] < b[0] for a, b in zip(spans, spans[1:]))
 
 
+@pytest.mark.parametrize("height", [90, 160, 250, 600])
+def test_the_word_limit_is_never_over_an_altitude_label(height):
+    def y_of(alt):
+        return height * (1 - alt / 90)
+
+    shown = 0
+    for limit in range(0, 81):
+        y = y_of(limit)
+        scale = G._scale_labels(y, y_of)
+        assert all(abs(v - y) >= 18 for v in scale.values())
+        if G._limit_word_fits(y, scale.values()):
+            shown += 1
+            assert all(abs(v - y - 16) >= 16 for v in scale.values()), limit
+    assert shown
+    # the default, and a limit just above 30 degrees, where the word would lie over "30"
+    assert height < 120 or G._limit_word_fits(y_of(30), G._scale_labels(y_of(30), y_of).values())
+    assert height != 250 or not G._limit_word_fits(y_of(37), G._scale_labels(y_of(37), y_of).values())
+
+
 def test_states():
     june = D.when(6, 21, 23, 0)
     assert state(now=june, view=D.view(june, lat=60.0))[1] == "No darkness tonight"

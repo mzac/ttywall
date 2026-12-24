@@ -1,11 +1,10 @@
 """The Tonight page (#800): the graphics page ``graphics: {scene: tonight}``, and the picture of the ``sky.tonight``
 box. Time to darkness and the Moon, the night chart (twilight steps, the Moon, the brightest planet and up to five
 targets), the sky conditions on the same time axis, and the targets. All values come from ``render/tonightmodel.py``.
-``altitude_picture`` is the same chart
-as the ``sky.altitude`` box. Pillow only, no I/O."""
+``altitude_picture`` is the same chart as the ``sky.altitude`` box. Pillow only, no I/O."""
 from __future__ import annotations
 
-from typing import Any, Callable, Hashable, Mapping, Sequence
+from typing import Any, Callable, Hashable, Iterable, Mapping, Sequence
 
 from PIL import Image
 
@@ -561,6 +560,16 @@ def _tick_labels(c: wx.C, m: M.Model, x0: float, x1: float, edge: float) -> list
         every += 1
 
 
+def _scale_labels(limit_y: float, y_of: Callable[[float], float]) -> dict[int, float]:
+    """The altitudes labelled beside the plot and their height: not one the limit's own label would cover."""
+    return {alt: y_of(alt) for alt in (0, 30, 60, 90) if abs(y_of(alt) - limit_y) >= 18}
+
+
+def _limit_word_fits(limit_y: float, others: Iterable[float]) -> bool:
+    """Whether "limit", 16 units under the limit's label, is clear of the other altitude labels."""
+    return all(abs(limit_y + 16 - y) >= 16 for y in others)
+
+
 def altitude_picture(m: M.Model, w: int, h: int, note: str = "") -> Image.Image:
     """The picture of a ``sky.altitude`` box of ``w`` x ``h`` pixels: ``chart`` over the whole box with an altitude
     scale and hour labels. ``note`` is a line above the plot (no darkness, old data)."""
@@ -584,11 +593,11 @@ def altitude_picture(m: M.Model, w: int, h: int, note: str = "") -> Image.Image:
         return bot - alt / 90 * (bot - top)
 
     limit_y = y_of(m.min_alt)
-    for alt in (0, 30, 60, 90):
-        if abs(y_of(alt) - limit_y) >= 18:
-            c.text(x0 - 9, y_of(alt), f"{alt}°", 17, wx.LABEL, anchor="rm")
+    scale_ys = _scale_labels(limit_y, y_of)
+    for alt, y in scale_ys.items():
+        c.text(x0 - 9, y, f"{alt}°", 17, wx.LABEL, anchor="rm")
     c.text(x0 - 9, limit_y, f"{m.min_alt:.0f}°", 17, wx.TXT, anchor="rm", bold=True)
-    if bot - limit_y >= 40:
+    if bot - limit_y >= 16 and _limit_word_fits(limit_y, scale_ys.values()):     # not down in the hours
         c.text(x0 - 9, limit_y + 16, "limit", 12, wx.LABEL, anchor="rm")
     for x, centre, text in _tick_labels(c, m, x0, x1, rw):
         c.line([(x, bot), (x, bot + 5)], wx.LABEL, width=1.5, round_cap=False)

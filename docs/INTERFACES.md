@@ -1366,7 +1366,7 @@ widget (step 2, section 17.1).
 - **`render/cells.py`**: `PixelMark(index, widget, view, env, token, x, y, w, h)` (interior in cells) and
   `Grid.pixel_marks` (copied by `Grid.copy`). **`render/layout.py`**: `render_page(..., pixels: PixelEnv | None)`: with it a
   pixel box whose widget returns a token leaves its interior blank and appends a mark; interiors smaller than 4x2 cells
-  stay text.
+  stay text (a built-in widget may ask for more with `pixel_min = (cols, rows)`, as `sky.altitude` does).
 - **`render/gfx/layer.py`**: `LayerScene(w, h, fmt, boxes)` (`make_scene("layer")`): `set(items)` with
   `(widget, view, env, token)` per box, `render(t)` redraws only boxes whose token changed and returns the same object
   while nothing changed. `TrueColourEncoder(clip=boxes)` sends only inside the boxes (`clip_rects`).
