@@ -239,6 +239,12 @@ Other ways to start one (a "command"; the saver then shows after 30 seconds with
   next saver that starts or the next change.
 - API: `POST /api/v1/displays/{id}/command` with `{"command": "screensaver", "screensaver": "rain"}` (`null` = as set).
 
+A key press ends a saver that was started by a command (web interface, API, MQTT select): the display goes back to its own
+setting, as with `null`, and the web interface and MQTT show that. This needs `key` in `interrupt_on` and the saver on the
+screen; a key in the 30 quiet seconds before it shows leaves the command in place. A saver from a schedule keeps its
+period: a key only hides it, and it returns after 30 quiet seconds. An `off` command is not changed by a key, and a saver
+from the display's or dashboard's setting comes back after its quiet time.
+
 ## What ends it, what keeps it away
 
 A saver shows only when **none** of these is true; when one becomes true the next render pass is the dashboard, painted in
@@ -249,7 +255,7 @@ full (at most about 100 ms later):
 - a message on the board for this display;
 - identify, a camera command, the on-screen keyboard in use, or the screen off;
 - any key on a display with the keyboard on: the key ends the saver and is **not** passed on to the dashboard. The quiet
-  time then starts again.
+  time then starts again; a saver started by a command does not come back.
 
 If a saver raises an error, the display shows the dashboard and the saver stays off for that session (logged,
 `ttywall_screensaver_fallbacks_total`).

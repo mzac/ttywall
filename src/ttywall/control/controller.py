@@ -10,6 +10,7 @@ import contextlib
 import contextvars
 from typing import Any, Iterator, Protocol, runtime_checkable
 
+from ttywall.core.schedules import SCHEDULE_BY
 from ttywall.core.state import Store
 
 # Who is giving the command (17.5: the Schedules page shows "screen on: MQTT command at 23:31"). The caller of
@@ -293,6 +294,17 @@ class StoreController:
         """#89: ``off``, a saver name or ``random`` for this display now (it shows after a short quiet time);
         None goes back to its setting."""
         self._override(display, "screensaver", style, by, at)
+
+    def end_screensaver(self, display: str, *, by: str | None = None) -> bool:
+        """#902: a key ended the saver on a display. One that a command started is taken back (the display's own
+        setting applies again, as with ``set_screensaver(display, None)``); a schedule's keeps its period and an
+        ``off`` stays. Unlike that call, rotation and the page are left as they are. True when one was taken back."""
+        if self.store.display_state(display).get("screensaver") in (None, "off"):
+            return False
+        if self.store.display_prov(display).get("screensaver", {}).get("by", "").startswith(SCHEDULE_BY):
+            return False
+        self.store.clear_display_state(display, "screensaver", by=self._by(by))
+        return True
 
     def set_screensaver_option(self, display: str, name: str, value: float | bool | str | None, *, by: str | None = None,
                                at: float | None = None) -> None:

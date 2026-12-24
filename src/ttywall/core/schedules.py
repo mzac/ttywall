@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 PROPERTIES = ("screen", "dashboard", "page", "theme", "rotate", "flash", "screensaver", "night", "brightness")
 HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+SCHEDULE_BY = "schedule "  # how the provenance of a property names a schedule (a command never starts so)
 LOOKBACK_DAYS = 9  # a schedule that has not fired for longer than a week and a bit is not "recent"
 
 
@@ -141,13 +142,13 @@ def value_at(schedules: list[Schedule], display: str, tz: ZoneInfo, b: Boundary,
     """What boundary ``b`` says about ``prop``: (is there a value, the value, why). The end of a window hands the
     property to whichever other window then covers it, else back to the baseline (value None)."""
     if b.kind == "start":
-        return True, b.schedule.set[prop], f"schedule {b.schedule.id}"
+        return True, b.schedule.set[prop], f"{SCHEDULE_BY}{b.schedule.id}"
     # at the end instant the window itself no longer covers it (end is exclusive)
     cover = [s for s in active_at(schedules, display, tz, b.ts) if prop in s.set and s.id != b.schedule.id]
     if cover:
         s = cover[-1]
-        return True, s.set[prop], f"schedule {s.id}"
-    return True, None, f"schedule {b.schedule.id} ended"
+        return True, s.set[prop], f"{SCHEDULE_BY}{s.id}"
+    return True, None, f"{SCHEDULE_BY}{b.schedule.id} ended"
 
 
 class ScheduleEngine:
