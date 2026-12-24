@@ -174,3 +174,11 @@ def test_narrow_boxes_keep_what_matters(monkeypatch):
     w = planets(hour_format="12h")
     texts = [t[0] for t in drawn_text(monkeypatch, lambda: picture(w, T.view(NIGHT), NIGHT, (288, 128)))]
     assert "Jupiter" in texts and not any(" - " in t for t in texts)        # no rise and set: the chart has the room
+
+
+def test_the_text_version_of_the_tonight_page_has_no_pictures():
+    from ttywall.core import pagescenes
+
+    for extra in ({}, {"conditions": "wx"}):
+        boxes = pagescenes.text_boxes({"scene": "tonight", "source": "sky", **extra})
+        assert [b["options"].get("pixels") for b in boxes if b["widget"] == "sky.altitude"] == ["off"]

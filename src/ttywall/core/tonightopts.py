@@ -40,10 +40,12 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
 
 
 def text_boxes(o: Mapping[str, Any]) -> list[tuple[str, str, int, int, int, int, dict[str, Any]]]:
-    """The text version: ``(source, widget, x, y, w, h, options)`` on a 12x12 grid."""
+    """The text version: ``(source, widget, x, y, w, h, options)`` on a 12x12 grid (never pixels: the
+    picture of the page is the scene)."""
     sky, hours = o["source"], {} if o["hour_format"] == "inherit" else {"hour_format": o["hour_format"]}
+    curves = {**hours, "pixels": "off"}
     if o["conditions"]:
-        return [(sky, "night", 0, 0, 4, 6, hours), (sky, "altitude", 4, 0, 8, 6, hours),
+        return [(sky, "night", 0, 0, 4, 6, hours), (sky, "altitude", 4, 0, 8, 6, curves),
                 (sky, "targets", 0, 6, 5, 6, hours), (o["conditions"], "hours", 5, 6, 7, 6, hours)]
-    return [(sky, "night", 0, 0, 5, 6, hours), (sky, "altitude", 5, 0, 7, 12, hours),
+    return [(sky, "night", 0, 0, 5, 6, hours), (sky, "altitude", 5, 0, 7, 12, curves),
             (sky, "targets", 0, 6, 5, 6, hours)]

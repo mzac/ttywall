@@ -33,4 +33,4 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
 
 def widget_options(widget: str, o: Mapping[str, Any]) -> dict[str, Any]:
     """The options of the text version's boxes (never pixels: the picture of the page is the scene)."""
-    return {"pixels": "off"} if widget == "sky" else {}
+    return {"pixels": "off"} if widget in ("sky", "passes") else {}
