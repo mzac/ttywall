@@ -178,6 +178,7 @@ A `satellites.passes` box is a picture as well (option `pixels: off` keeps the t
 and the pass seen from the side: its peak elevation and the directions where it rises and sets. An eye marks a visible
 pass; a pass in progress is highlighted, counts down to its end and shows how far it has got. Countdowns are counted from
 the full minute, so the picture changes once a minute. It says when there are no passes, no location or old element sets.
+A narrow box gives peak and direction as text instead of the arc.
 A box smaller than 30x6 characters inside its border keeps the text.
 
 ![Passes box](../images/passes-box.webp)

@@ -52,7 +52,7 @@ Each row has the planet's best time and altitude, its rise and set, and a bar ov
 above the horizon, a thick bar while it is above `min_altitude`, bright where it is dark as well, and a dot at the best
 time. A planet that is never high enough in the dark is dimmed. The axis, the twilight steps and the line for now are
 those of the altitude picture below: the line shows from an hour before sunset to an hour after sunrise. Where there is
-room, a strip shows Jupiter's moons as they stand now, east on the left. A box smaller than 36x8 characters inside its
+room, a strip shows Jupiter's moons as they stand now, east on the left. A narrow box leaves out the rise and set times. A box smaller than 36x8 characters inside its
 border keeps the text.
 
 ### Altitude picture

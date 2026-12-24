@@ -17,7 +17,7 @@ from ttywall.plugins.sky import SkyPlugin  # noqa: E402
 
 ENV = PixelEnv(timezone="UTC")
 NIGHT = T.when(2, 10, 22, 0)
-SIZES = [(620, 400), (620, 200), (1240, 400), (300, 120), (1, 1)]
+SIZES = [(620, 400), (620, 200), (1240, 400), (300, 120), (240, 96), (288, 128), (1, 1)]
 
 
 def passes(**options):
@@ -142,3 +142,35 @@ def test_on_a_text_page(widget, plugin):
     assert not text.pixel_marks
     assert render_page(store, "p", 192, 54, LINUX_BLOCKS, 0, info(page_name="p"), pixels=PixelEnv()).pixel_marks
     assert not render_page(store, "p", 80, 24, LINUX_BLOCKS, 0, info(page_name="p"), pixels=PixelEnv()).pixel_marks
+
+
+def drawn_text(monkeypatch, make):
+    """(text, baseline, size) of everything written into a picture, in reference units."""
+    from ttywall.render.gfx import wxcanvas as wx
+
+    out, real = [], wx.C.text
+
+    def text(self, x, y, t, size, *a, **k):
+        out.append((t, y, size))
+        return real(self, x, y, t, size, *a, **k)
+
+    monkeypatch.setattr(wx.C, "text", text)
+    make()
+    return out
+
+
+@pytest.mark.parametrize("size", [(800, 250), (620, 400), (620, 130)])
+def test_pass_names_stay_inside_their_card(monkeypatch, size):
+    texts = drawn_text(monkeypatch, lambda: picture(passes(), S.view(), S.NOW, size))
+    name, base, px = next(t for t in texts if t[0].startswith("ISS"))
+    assert base - px * 0.75 >= 8, (name, base, px)
+
+
+def test_narrow_boxes_keep_what_matters(monkeypatch):
+    view = S.view()
+    view.facts["time_format"] = "12h"
+    texts = [t[0] for t in drawn_text(monkeypatch, lambda: picture(passes(), view, S.NOW, (240, 96)))]
+    assert any(t.startswith("ISS") for t in texts) and any("59°" in t for t in texts) and "SE" not in texts
+    w = planets(hour_format="12h")
+    texts = [t[0] for t in drawn_text(monkeypatch, lambda: picture(w, T.view(NIGHT), NIGHT, (288, 128)))]
+    assert "Jupiter" in texts and not any(" - " in t for t in texts)        # no rise and set: the chart has the room

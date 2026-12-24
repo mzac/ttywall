@@ -610,6 +610,7 @@ def altitude_picture(m: M.Model, w: int, h: int, note: str = "") -> Image.Image:
 
 PLANET_ROW_MAX, MOON_STRIP, PLANET_AXIS = 78, 88, 30        # reference units
 PLANET_DIM = (104, 114, 132)
+CHART_MIN, NO_TIMES = 130, 14.0         # least width of the chart beside rise and set; the right margin without them
 
 
 def _planet_row(c: wx.C, m: M.Model, p: M.Planet, y: float, h: float, x0: float, x1: float, rw: float,
@@ -625,7 +626,7 @@ def _planet_row(c: wx.C, m: M.Model, p: M.Planet, y: float, h: float, x0: float,
         c.text(8, mid - 3, P.fit(c, p.name, size, x0 - 20, True), size, name_c, bold=True)
         text, ss = _fitted(c, f"best {best}" if p.best is not None else best, sub, x0 - 16)
         c.text(8, mid + sub + 1, text, ss, sub_c)
-        for i, (word, value) in enumerate((("rise", p.rise_text), ("set", p.set_text))):
+        for i, (word, value) in enumerate((("rise", p.rise_text), ("set", p.set_text)) if side > NO_TIMES else ()):
             yy = mid - 3 if not i else mid + sub + 1
             c.text(rw - 8, yy, value, sub, sub_c, anchor="rs")
             c.text(rw - side + 6, yy, word, 14, wx.LABEL if p.observable else PLANET_DIM)
@@ -633,8 +634,9 @@ def _planet_row(c: wx.C, m: M.Model, p: M.Planet, y: float, h: float, x0: float,
         c.text(8, mid + size * 0.36, P.fit(c, p.name, size, x0 * 0.42, True), size, name_c, bold=True)
         text, ss = _fitted(c, best, sub, x0 * 0.58 - 14)
         c.text(x0 - 10, mid + ss * 0.36, text, ss, sub_c, anchor="rs")
-        text, ss = _fitted(c, f"{p.rise_text} - {p.set_text}", sub, side - 10)
-        c.text(rw - 8, mid + ss * 0.36, text, ss, sub_c, anchor="rs")
+        if side > NO_TIMES:
+            text, ss = _fitted(c, f"{p.rise_text} - {p.set_text}", sub, side - 10)
+            c.text(rw - 8, mid + ss * 0.36, text, ss, sub_c, anchor="rs")
     bar = max(8.0, min(24.0, h * 0.4))
     top = mid - bar / 2
     colour = PLANET_C if p.observable else PLANET_DIM
@@ -708,6 +710,8 @@ def planets_picture(m: M.Model, planets: Sequence[M.Planet], moons: Sequence[tup
     row = min(PLANET_ROW_MAX, (rh - top - PLANET_AXIS - strip) / n)
     side = 130.0 if row >= 40 else 150.0 if not m.twelve else 190.0
     x0 = max(150.0 if not m.twelve else 200.0, min(230.0, rw * 0.26))
+    if rw - side - x0 < CHART_MIN:      # the ends of the thin line show rise and set; the chart needs the room more
+        side = NO_TIMES
     x1 = rw - side
     top += max(0.0, (rh - top - PLANET_AXIS - strip - row * n) / 2)
     bot = top + row * n

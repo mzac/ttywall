@@ -838,6 +838,7 @@ def box_picture(m: SM.Model, w: int, h: int) -> Image.Image:
 # ---- the passes box ---------------------------------------------------------------------------------------------------
 
 PASS_ROW, PASS_ROW_MAX, PASS_GAP = 76, 140, 8        # reference units: a card's least and most height, between two
+PASS_TEXT_MIN = 130                                   # width of the text beside the arc; with less there is no arc
 
 
 def _dome(c: wx.C, x: float, y: float, w: float, h: float, p: SM.BoxPass, card: tuple) -> None:
@@ -885,38 +886,42 @@ def _pass_card(c: wx.C, x: float, y: float, w: float, h: float, p: SM.BoxPass, f
     c.text(right, mid - big * 0.42, word, 15, PATH if p.live else wx.LABEL, anchor="rs", bold=p.live)
     c.text(right, mid + big * 0.50, unit, big * 0.42, wx.LABEL, anchor="rs")
     c.text(right - uw - 6, mid + big * 0.50, number, big, wx.TXT, anchor="rs", bold=True)
-    # the arc, left of the countdown
-    dw = max(100.0, min(w * 0.24, 300.0))
-    dx = right - room - dw - 16
-    _dome(c, dx, y + 2, dw, h - 6, p, card)
-    # name, time, duration at the left
+    # the arc, left of the countdown; where the text would have no room beside it, the text names peak and direction
     tx = x + 14
-    tw = dx - 16 - tx
+    dw = max(100.0, min(w * 0.24, 300.0))
+    dx = right - room - dw - 28         # the direction under the right foot stands out by half its width
+    arc = dx - 20 - tx >= PASS_TEXT_MIN
+    if arc:
+        _dome(c, dx, y + 2, dw, h - 6, p, card)
+    tw = (dx - 20 if arc else right - room - 10) - tx
+    # name, time, duration at the left
     line = max(17.0, min(22.0, h * 0.21))
-    name, size = fit_size(c, p.name, max(19.0, min(28.0, h * 0.27)), tw, True, 0.7)
+    full = max(19.0, min(28.0, h * 0.27))
+    name, size = fit_size(c, p.name, full, tw, True, 0.7)
     three = h >= 100
-    y0 = mid - (line * 1.5 if three else line * 0.55)
-    c.text(tx, y0 + 4, name, size, wx.TXT, bold=True)
+    step = line * 1.35
+    base = mid + (full * 0.75 - step * (2 if three else 1)) / 2        # baseline of the name: the block is centred
+    c.text(tx, base, name, size, wx.TXT, bold=True)
     when = f"{tilde}{p.rise}"
-    if not three:
-        sub, ss = fit_size(c, f"{when}  ·  {p.length} min", line, tw - (30 if p.visible else 0))
-        c.text(tx, y0 + line * 1.5, sub, ss, wx.SOFT)
-        if p.visible:
-            eye(c, tx + c.tw(sub, ss) + 20, y0 + line * 1.5 - line * 0.35, 10)
-        return
-    text = f"{when}  from {compass(p.rise_az)}"
-    if c.tw(text, (line + 2) * 0.7) > tw:          # the foot of the arc names the direction too
-        text = when
-    sub, ss = fit_size(c, text, line + 2, tw)
-    c.text(tx, y0 + line * 1.6, sub, ss, wx.TXT)
-    c.text(tx, y0 + line * 2.9, P.fit(c, f"lasts {p.length} min", line, tw), line, wx.SOFT)
+    last = f"lasts {p.length} min"
+    if three:
+        text = f"{when}  from {compass(p.rise_az)}"
+        if arc and c.tw(text, (line + 2) * 0.7) > tw:          # the foot of the arc names the direction too
+            text = when
+        sub, ss = fit_size(c, text, line + 2, tw)
+        c.text(tx, base + step, sub, ss, wx.TXT)
+        if not arc:
+            last = f"{p.max_el}°  ·  {p.length} min"
+    else:
+        last = f"{when}  ·  {p.length} min" if arc else f"{when}  {p.max_el}° {compass(p.rise_az)}"
+    y1 = base + step * (2 if three else 1)
+    sub, ss = fit_size(c, last, line, tw - (30 if p.visible else 0))
+    c.text(tx, y1, sub, ss, wx.SOFT)
     if p.visible:
-        ex = tx + c.tw(f"lasts {p.length} min", line) + 22
-        if ex + 14 + c.tw("visible", line) <= tx + tw:
-            eye(c, ex, y0 + line * 2.9 - line * 0.35, 11)
-            c.text(ex + 18, y0 + line * 2.9, "visible", line, wx.SUN)
-        elif ex <= tx + tw:
-            eye(c, ex, y0 + line * 2.9 - line * 0.35, 11)
+        ex = tx + c.tw(sub, ss) + 20
+        eye(c, ex, y1 - line * 0.35, 10)
+        if three and ex + 18 + c.tw("visible", line) <= tx + tw:
+            c.text(ex + 18, y1, "visible", line, wx.SUN)
 
 
 def passes_picture(m: SM.PassesBox, w: int, h: int) -> Image.Image:
