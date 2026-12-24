@@ -101,6 +101,11 @@ A graphics display draws these widgets as pictures inside an ordinary page; a te
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/planets-box.webp"><img src="images/planets-box.webp" width="300" alt="Planets"></a><br><sub><a href="plugins/sky.md">Planets</a></sub></td>
+<td align="center" valign="top"><a href="images/skycast-hours-box.webp"><img src="images/skycast-hours-box.webp" width="300" alt="Sky forecast, hours"></a><br><sub><a href="plugins/skycast.md">Sky forecast, hours</a></sub></td>
+<td align="center" valign="top"><a href="images/skycast-outlook-box.webp"><img src="images/skycast-outlook-box.webp" width="300" alt="Sky forecast, nights"></a><br><sub><a href="plugins/skycast.md">Sky forecast, nights</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/skycast-now-box.webp"><img src="images/skycast-now-box.webp" width="300" alt="Sky forecast, now"></a><br><sub><a href="plugins/skycast.md">Sky forecast, now</a></sub></td>
 </tr>
 </table>
 

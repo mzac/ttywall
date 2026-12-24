@@ -89,6 +89,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._sbs",
     "ttywall.plugins._series",
     "ttywall.plugins._sigv4",
+    "ttywall.plugins._skycast_box",
     "ttywall.plugins._snapshot",
     "ttywall.plugins._snmp",
     "ttywall.plugins._sntp",

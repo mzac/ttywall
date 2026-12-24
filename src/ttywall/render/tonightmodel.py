@@ -351,7 +351,9 @@ def _arcsec(v: Any) -> str:
     return f"{'<' if lo is None else ''}{hi:.1f}"
 
 
-def conditions(view: Any, now: float, t0: float, t1: float, dark: Any, clock: _Clock) -> Cond:
+def conditions(view: Any, now: float, t0: float, t1: float, dark: Any, clock: _Clock, *, full: bool = False) -> Cond:
+    """``full`` (the ``skycast`` boxes): the jet stream also beside a seeing provider, and every value past a limit is
+    marked, not only the dew margin."""
     if view is None:
         return Cond("missing", "there is no source with this id")
     f = view.facts
@@ -378,10 +380,19 @@ def conditions(view: Any, now: float, t0: float, t1: float, dark: Any, clock: _C
     def whole(v: Any) -> str:
         return f"{v:.0f}"
 
-    rows = [("Cloud", "%", _cells(times, index, _column(hourly, "cloud"), whole, lambda v: _quality(v, 100, 0)))]
+    def over(limit: str) -> Any:
+        lim = _num(limits.get(limit)) if full else None
+        if lim is None:
+            return None
+        if limit == "max_seeing":
+            return lambda v: v[1] is None or v[1] > lim
+        return lambda v: v > lim
+
+    rows = [("Cloud", "%", _cells(times, index, _column(hourly, "cloud"), whole, lambda v: _quality(v, 100, 0),
+                                  over("max_cloud")))]
     if provider == "7timer":
         rows.append(("Seeing", "arcsec, at most", _cells(times, index, _column(hourly, "seeing_arcsec"), _arcsec,
-                     lambda v: _quality(v[1] if v[1] is not None else 3.5, 3.2, 1.0))))
+                     lambda v: _quality(v[1] if v[1] is not None else 3.5, 3.2, 1.0), over("max_seeing"))))
         rows.append(("Transparency", "1-8, 1 = best", _cells(times, index, _column(hourly, "transparency"), whole,
                      lambda v: _quality(v, 8, 1))))
     elif provider == "geomet":
@@ -389,12 +400,12 @@ def conditions(view: Any, now: float, t0: float, t1: float, dark: Any, clock: _C
                      lambda v: _quality(v, 0, 5))))
         rows.append(("Transparency", "0-5, 5 = best", _cells(times, index, _column(hourly, "transparency"), whole,
                      lambda v: _quality(v, 0, 5))))
-    else:       # no seeing provider: the wind high up, said to be that
+    if full or provider not in ("7timer", "geomet"):    # no seeing provider: the wind high up, said to be that
         top = {"m/s": 55.0, "mph": 125.0, "kn": 108.0}.get(wind_unit, 200.0)
         rows.append(("Jet stream", f"{wind_unit} at 250 hPa", _cells(times, index, _column(hourly, "jet"), whole,
                      lambda v: _quality(v, top, 0))))
     rows.append(("Wind", wind_unit, _cells(times, index, _column(hourly, "wind"), whole,
-                 lambda v: _quality(v, 2 * max_wind, 0))))
+                 lambda v: _quality(v, 2 * max_wind, 0), over("max_wind"))))
     rows.append(("Dew margin", f"°{temp_unit}", _cells(times, index, _column(hourly, "margin"), lambda v: f"{v:.1f}",
                  lambda v: _quality(v, 0, dew_scale), None if min_dew is None else lambda v: v < min_dew)))
 

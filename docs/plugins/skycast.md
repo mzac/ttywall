@@ -115,7 +115,8 @@ that often; in between only an hour that is new or failed): about 100 requests f
 
 ## Widgets
 
-All are text and render from 40x8.
+All render as text from 40x8. On a graphics display `now`, `hours` and `outlook` are pictures (below); each takes
+`hour_format` (`inherit`, `24h`, `12h`) and `pixels` (`auto`, `off`).
 
 | Widget | Shows |
 |---|---|
@@ -123,6 +124,29 @@ All are text and render from 40x8.
 | `hours` | the next hours (up to 24) as columns: cloud, seeing, transparency, wind, dew margin; a shade block before each number (more = better), yellow past a limit. The dew margin is cut to whole degrees (`.8` under one degree) unless the box is very wide; in narrow columns 100 % cloud reads 99 |
 | `outlook` | a line per night (18:00 to 06:00): "Wed night: clear until 03, then cloud; seeing 1.5-2.0"; dew after 03" |
 | `problems` | the source's warnings |
+
+### As pictures
+
+`hours`: the running hour and the 23 after it as columns, with the cells of the Tonight page (brighter = better,
+amber past your limit, `?` unknown):
+
+![Hours box](../images/skycast-hours-box.webp)
+
+A low box keeps fewer rows (cloud, wind, dew margin first; then seeing, transparency, jet stream) and a narrow one
+fewer hours, instead of smaller text.
+
+`outlook`: the coming nights side by side (as rows in a box high for its width), 18:00 to 06:00 with the good hours
+in green and the start of the text version's line:
+
+![Outlook box](../images/skycast-outlook-box.webp)
+
+`now`: the running hour as tiles:
+
+![Now box](../images/skycast-now-box.webp)
+
+Every picture shows the credit and the age of the forecast; a forecast older than 12 hours, or of a source that is not
+fresh, is marked `OLD`. A box smaller inside its border than 48x5 characters (`hours`), 52x5 (`outlook`) or 40x5
+(`now`) keeps the text, as do text displays, the mirror and `/view`.
 
 ```yaml
 pages:

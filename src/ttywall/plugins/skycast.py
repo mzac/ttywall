@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from datetime import datetime, timedelta, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Callable, Mapping
 
 import aiohttp
@@ -23,6 +23,7 @@ import ttywall.plugins._openmeteo as om
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_WHITE, C_YELLOW, ProblemsWidget, notice, parse_location,
                                      private_url, zone)
+from ttywall.plugins._skycast_box import PixelHours, PixelNow, PixelOutlook
 
 HOSTS = {**om.HOSTS, "7timer": "https://www.7timer.info", "geomet": "https://geo.weather.gc.ca"}
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
@@ -539,10 +540,14 @@ class _Sky:
     size_hints = SizeHints((40, 8), (80, 20), None, "both")
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "hour_format": {"enum": ["inherit", "24h", "12h"], "default": "inherit", "title": "Hours",
-                        "description": "inherit: the source's hour format"}}}
+                        "description": "inherit: the source's hour format"},
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+                   "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.hour_format = str((options or {}).get("hour_format", "inherit"))
+        px = (options or {}).get("pixels", "auto")
+        self.pixels = "off" if px is False or px == "off" else "auto"     # YAML reads an unquoted ``off`` as false
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         if "hourly" not in view.facts:
@@ -553,13 +558,16 @@ class _Sky:
     def draw(self, view: SourceView, canvas: Canvas) -> None:
         raise NotImplementedError
 
+    def twelve(self, view: SourceView) -> bool:
+        option = self.hour_format if self.hour_format in ("24h", "12h") else view.facts.get("hour_format")
+        return option == "12h"
+
     def local(self, view: SourceView, t: float) -> datetime:
         return datetime.fromtimestamp(t, zone(str(view.facts.get("tz") or view.tz)))
 
     def hour(self, view: SourceView, t: float) -> str:
         dt = self.local(view, t)
-        option = self.hour_format if self.hour_format in ("24h", "12h") else view.facts.get("hour_format")
-        return f"{dt.hour % 12 or 12}{'a' if dt.hour < 12 else 'p'}" if option == "12h" else f"{dt.hour:02d}"
+        return f"{dt.hour % 12 or 12}{'a' if dt.hour < 12 else 'p'}" if self.twelve(view) else f"{dt.hour:02d}"
 
     @staticmethod
     def age(view: SourceView) -> tuple[str, bool]:
@@ -597,7 +605,7 @@ def _span(values: list[Any]) -> str:
     return arcsec_text(lo, hi)
 
 
-class NowWidget(_Sky):
+class NowWidget(PixelNow, _Sky):
     """The current hour: cloud, seeing, transparency, wind, dew margin and jet stream, the age of the forecast."""
 
     def draw(self, view: SourceView, canvas: Canvas) -> None:
@@ -643,7 +651,7 @@ class NowWidget(_Sky):
             self.footer(view, canvas, min(len(lines), canvas.h - 1))
 
 
-class HoursWidget(_Sky):
+class HoursWidget(PixelHours, _Sky):
     """The next 12 to 24 hours as columns; a shade block before each number (more = better), yellow past a limit.
     A column is two characters of number, so the dew margin is cut down to whole degrees (".8" under one degree;
     never rounded up, so a margin under the limit does not look better)."""
@@ -716,10 +724,11 @@ class HoursWidget(_Sky):
             self.footer(view, canvas, y)
 
 
-class OutlookWidget(_Sky):
+class OutlookWidget(PixelOutlook, _Sky):
     """One line (wrapped) per night, 18:00 to 06:00: the cloud, seeing, wind and dew in words."""
 
-    def nights(self, view: SourceView) -> list[tuple[str, str]]:
+    def night_indices(self, view: SourceView) -> list[tuple[date, list[int]]]:
+        """(evening, the hours of its night in ``hourly``) for every night the forecast has something of."""
         f = view.facts
         h = f["hourly"]
         evening = (self.local(view, view.now) - timedelta(hours=6)).date()
@@ -730,9 +739,12 @@ class OutlookWidget(_Sky):
             idx = [i for i, d in enumerate(local)
                    if (d.date() == day and d.hour >= 18) or (d.date() == day + timedelta(days=1) and d.hour < 6)]
             if idx:
-                out.append((f"{('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[day.weekday()]} night",
-                            self.describe(view, idx)))
+                out.append((day, idx))
         return out
+
+    def nights(self, view: SourceView) -> list[tuple[str, str]]:
+        return [(f"{('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[day.weekday()]} night", self.describe(view, idx))
+                for day, idx in self.night_indices(view)]
 
     def describe(self, view: SourceView, idx: list[int]) -> str:
         f = view.facts
