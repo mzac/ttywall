@@ -1901,6 +1901,13 @@ limits `warn_kp`, `crit_kp`, `warn_xray`, `crit_xray` when set. A source without
 reported as not an hfprop source; a source that is not fresh shows the reason and no values; a feed whose `updated` time
 is 12 h old or more is marked "Old feed". The grey line uses the clock only and is drawn again every 5 minutes.
 
+Scene `quakes` (#540: `core/quakeopts.py`, `render/gfx/quakes.py`, model `render/quakemodel.py`, also used by the
+`hazards.region` widget): options `source`, `title`, `region` (a key of `quakeopts.REGIONS`, default `world`), `tz`,
+`hour_format`, `alerts`. It reads only the facts `map_quakes`, `map_period`, `map_min_magnitude` and the item
+`quakes/error`: the quakes of the whole feed, not filtered by the source's location and without distances, so the
+region is the only thing the picture takes from the user. `WorldMap(..., lon0, span=)` draws a region (`span` degrees
+of longitude, default 360; below 360 no coast line along the date line).
+
 A scene may name **companion sources** (#800): `PageScene.companions` in `core/pagescenes.py` lists the options that
 name them. The viewer passes their views with `set_companions({option: SourceView | None})` (only the options the page
 gives), `sources_of(graphics)` is used by hold-on-problem, the reference checks and source renames, and the options

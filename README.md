@@ -111,7 +111,7 @@ Built and tested:
 - **Inbound webhooks:** secret URLs that let Protect, Frigate, Alertmanager, Grafana, Uptime Kuma or a script change what the displays show, with match rules on the JSON body, `for:` to return afterwards, optional HMAC signature and address allow-list ([docs/webhooks.md](docs/webhooks.md)).
 - **Optional graphics pages** (a display setting, text stays the default): on displays with a framebuffer, full-screen
   pictures for weather, energy, a departure board, Starlink, satellites, HF propagation, an observatory, tonight's
-  astronomy, an ADS-B radar, cameras and a studio clock, and picture boxes on ordinary pages (also a time-series graph).
+  astronomy, an earthquake map, an ADS-B radar, cameras and a studio clock, and picture boxes on ordinary pages (also a time-series graph).
   The server renders them and streams changed rectangles with a bandwidth cap per display; the client stays one
   stdlib-only file, and every other viewer shows the page's text layout ([gallery](docs/gallery.md),
   [docs](docs/display-device.md)).

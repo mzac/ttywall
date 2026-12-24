@@ -30,6 +30,28 @@ with a message that does not quote it. Note that the distances of several quakes
 epicentres, narrow your position down to roughly the rounding: if the wall can be seen by people who should not know
 where it is, leave the secret out or keep `radius_km` large.
 
+## Earthquake map (graphics page)
+
+A full-screen page with a map of one region, a mark for each quake and the newest ones listed below
+(`graphics: {scene: quakes, source: <id>, region: europe}`; in the web interface **Displays > New earthquake map**).
+
+![Earthquake map](../images/quakes.webp)
+
+Mark size grows with magnitude, older marks are fainter, and a quake at `warn_magnitude` / `crit_magnitude` is an
+amber triangle / a red octagon. Regions (`region`, default `world`): `world`, `pacific`, `north-america`,
+`south-america`, `europe`, `africa`, `west-asia`, `east-asia`, `southeast-asia`, `oceania`, `alaska`. Other page
+options: `title`, `tz`, `hour_format`, `alerts`. Text displays show the `region` widget with the same region.
+
+The map takes every quake of the USGS feed from `min_magnitude` up (at most 300, the strongest), **whatever
+`radius_km` and your location are**, and shows no distance. The region is what you choose on the page; it is never
+derived from the `location` secret, and nothing marks or centres on it.
+
+What somebody looking at the wall can still infer: the region you chose (which says something about what you care
+about), and, from the page's alert border, that some problem exists. That border and the problem count are the
+display's usual ones: with `warn_magnitude` set and a location secret, they come on only for quakes within
+`radius_km`, so a viewer who sees the border come on for one mark and not for another learns roughly which part of
+the map you are in. Use `alerts: false` on the page, or no thresholds, where that matters.
+
 ## Request rate
 
 Default interval 5 minutes (the USGS feeds update about once a minute). A poll makes one request for quakes and three
@@ -120,12 +142,13 @@ printable ASCII.
 | Widget | Shows |
 |---|---|
 | `quakes` | Magnitude, distance, age and place of the quakes in range, newest first. Renders from 32x4; narrow widths drop the distance and place. Option `max` (1-100) limits the rows |
+| `region` | Magnitude, age and place of the quakes of a map region, newest first, without distances and not limited by `radius_km`: the text version of the map page. Options `region`, `max` |
 | `space` | The Kp index as a 0-9 bar, the G/R/S scales now in force with their text, and the recent SWPC alerts. Renders from 32x4; no options |
 | `disasters` | GDACS events: alert level, type, distance, age and name, highest level first, with the GDACS credit on the last line. Option `max` |
 | `problems` | The warn/crit rows only, worst first |
 
 Facts (for value widgets and rules): `quakes` (count in range), `quake_max_mag`, `quake_latest_mag`, `quake_latest_at`
 (epoch), `quake_nearest_km`, `kp`, `kp_at`, `g`, `r`, `s` (scale levels 0-5), `alerts`, and with `gdacs`: `disasters`,
-`disasters_red`, `disaster_nearest_km`.
-
-Not built yet: a region map of the quakes (waits for the raster helper of #103).
+`disasters_red`, `disaster_nearest_km`. For the map page: `map_quakes` (`[lat, lon, magnitude, epoch, level, place]`,
+epicentres to 0.1 degree), `map_period`, `map_min_magnitude`; they are public feed data and do not depend on your
+location.

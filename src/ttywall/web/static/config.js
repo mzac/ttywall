@@ -3012,6 +3012,7 @@
     $('page-newclock').addEventListener('click', function () { editPage(null, 'clock'); });
     $('page-newtransit').addEventListener('click', function () { editPage(null, 'transit'); });
     $('page-newenergy').addEventListener('click', function () { editPage(null, 'energy'); });
+    $('page-newquakes').addEventListener('click', function () { editPage(null, 'quakes'); });
     $('page-newstarlink').addEventListener('click', function () { editPage(null, 'starlink'); });
     $('page-newhfprop').addEventListener('click', function () { editPage(null, 'hfprop'); });
     $('page-newtonight').addEventListener('click', function () { editPage(null, 'tonight'); });

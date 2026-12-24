@@ -16,7 +16,7 @@ def available() -> bool:
 
 
 def make_scene(name: str, w: int, h: int, **options: Any):
-    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
+    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
     if not available():
         raise RuntimeError("graphics pages need Pillow")
     if name == "radar":
@@ -55,4 +55,7 @@ def make_scene(name: str, w: int, h: int, **options: Any):
     if name == "hfprop":
         from ttywall.render.gfx.hfprop import HfPropScene
         return HfPropScene(w, h, **options)
+    if name == "quakes":
+        from ttywall.render.gfx.quakes import QuakesScene
+        return QuakesScene(w, h, **options)
     raise ValueError(f"unknown graphics scene {name!r}")

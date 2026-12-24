@@ -10,8 +10,9 @@ With ``gdacs: true`` also floods, tropical cyclones and volcanoes from GDACS (on
 content is reused under CC BY 4.0 (European Union), so the widget credits it.
 
 Privacy: the optional ``location`` secret ("lat,lon" or a grid square) is used for the distance only. Quake
-rows carry the distance rounded to 5 km and never a bearing or a coordinate of yours; the feed's own epicentre is not
-published either. A GDACS event's distance is measured to its centre point and rounded to 50 km.
+rows carry the distance rounded to 5 km and never a bearing or a coordinate of yours, and no epicentre. The epicentres
+for the map page are a separate fact, ``map_quakes``, taken from the whole feed before the radius filter and without
+distances, so nothing in it depends on the location. A GDACS event's distance is measured to its centre point and rounded to 50 km.
 """
 
 from __future__ import annotations
@@ -25,11 +26,13 @@ from typing import Any, Callable, Mapping
 from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, LocationError, ProblemsWidget, distance_bearing,
                                      draw_table, fmt_age, meter_row, notice, parse_location, read_capped)
+from ttywall.plugins._hazards_region import RegionWidget
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 FEEDS = ["significant", "4.5", "2.5", "1.0", "all"]
 PERIODS = ["hour", "day", "week"]
 MAX_BYTES = 8_000_000
+MAX_MAP = 300  # points kept for the map page: the strongest, listed newest first
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 SCALES = (("G", "Geomagnetic storm"), ("R", "Radio blackout"), ("S", "Solar radiation storm"))
 PART_TITLES = {"quakes": "Earthquakes (USGS)", "kp": "Kp index (SWPC)", "scales": "NOAA scales (SWPC)",
@@ -95,6 +98,7 @@ class HazardsPlugin(Plugin):
     keywords = ("earthquake", "quake", "usgs", "space weather", "kp", "aurora", "geomagnetic", "noaa", "swpc", "radio",
                 "gdacs", "disaster", "flood", "cyclone", "hurricane", "volcano")
     default_interval = 300.0
+    page_scenes = ("quakes",)
     secrets = {"location": "Your position as 'lat,lon' or a grid square (locator, such as JJ00aa), "
                            "used only to filter quakes (and disasters) by distance and to show the distance "
                            "(never published, logged or shown). Without it quakes are worldwide, without a distance"}
@@ -214,6 +218,7 @@ class HazardsPlugin(Plugin):
         if not isinstance(feats, list):
             raise ValueError("unexpected answer from the USGS feed")
         found: list[dict[str, Any]] = []
+        points: list[list[Any]] = []  # [lat, lon, mag, at, level, place] for the map, whatever the location
         for f in feats:
             try:
                 p, g = f["properties"], f["geometry"]["coordinates"]
@@ -224,6 +229,8 @@ class HazardsPlugin(Plugin):
                     continue
                 if p.get("type", "earthquake") != "earthquake":
                     continue
+                points.append([round(lat, 1), round(lon, 1), round(mag, 1), int(when / 1000.0),
+                               _threshold(mag, warn, crit).label, clean(p.get("place"), 60)])
                 dist = distance_km(home[0], home[1], lat, lon) if home else None
                 if home and radius > 0 and dist > radius:  # type: ignore[operator]
                     continue
@@ -234,6 +241,9 @@ class HazardsPlugin(Plugin):
                               "tsunami": bool(p.get("tsunami")), "pager": clean(p.get("alert"), 8)})
             except (KeyError, TypeError, AttributeError, IndexError):
                 continue
+        points.sort(key=lambda r: (-r[2], -r[3]))
+        facts.update(map_quakes=sorted(points[:MAX_MAP], key=lambda r: -r[3]), map_period=period,
+                     map_min_magnitude=min_mag)
         found.sort(key=lambda q: -q["at"])
         facts["quakes"] = len(found)
         if found:
@@ -580,5 +590,5 @@ class DisastersWidget:
         canvas.text_ellipsis(0, canvas.h - 1, GDACS_CREDIT, canvas.w, C_DIM)
 
 
-HazardsPlugin.widgets = {"quakes": QuakesWidget, "space": SpaceWidget, "disasters": DisastersWidget,
+HazardsPlugin.widgets = {"quakes": QuakesWidget, "region": RegionWidget, "space": SpaceWidget, "disasters": DisastersWidget,
                          "problems": ProblemsWidget}

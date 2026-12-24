@@ -528,6 +528,11 @@ countdown ticks evenly and the map is readable. Options: `docs/plugins/satellite
 conditions, K index, X-ray class, solar figures, VHF phenomena and the grey-line map (same requirement; any other client
 shows the text boxes). Options: `docs/plugins/hfprop.md`.
 
+**Earthquake map (#540).** A page with `graphics: {scene: quakes}` shows the recent earthquakes of a `hazards` source on a
+map of the region chosen on the page (same framebuffer requirement; any other client shows the text box). It is still: a
+new picture at most once a minute. What to check on the device: the small marks and the list are readable from across the
+room. Options: `docs/plugins/hazards.md`.
+
 **Studio clock (#164).** A page with `graphics: {scene: clock}` is a full-screen studio clock in true colour (same
 framebuffer requirement as the camera pages; any other client shows the text version): a face with a ring of 60 radial LED
 ticks for the seconds, twelve hour markers, big slanted seven-segment `HH:MM` with a softly breathing colon, small seconds
@@ -812,7 +817,7 @@ Displays > Control (also on the Overview, for administrators) changes one displa
 The page editor (Displays > Pages > Edit) has **Preview: Text | Graphics**. Text is the default: the cells a text display
 shows. Graphics is the picture a graphics display shows, drawn by the server with the code the display gets: the pixel
 boxes (clock, camera, graphs) over the console font, or the page's scene (radar, cameras, studio clock, weather,
-departure board, energy, Starlink, satellites, HF propagation). A page or box that cannot be drawn in pixels shows as
+departure board, energy, Starlink, satellites, HF propagation, earthquake map). A page or box that cannot be drawn in pixels shows as
 text, as on the display. Choose the screen under **Screen**: a display that reported a framebuffer (its own size, cell
 size and font) or 1920x1080, 1280x720 or 800x480 with the 8x16 font. Choosing a graphics display under **Size** switches
 to Graphics. Boxes are dragged and resized on the picture as on the text preview. The picture is still (no animation,

@@ -303,3 +303,18 @@ async def test_gdacs_empty_answer_and_failure(hz):
 async def test_golden_disasters(hz):
     snap = await poll(hz, quakes=False, space=False, gdacs=True, warn_gdacs_level="orange", crit_gdacs_level="red")
     check_golden("hazards_disasters", HazardsPlugin.widgets["disasters"]({}), view_of(snap, now=NOW))
+
+
+async def test_map_points_do_not_depend_on_the_location(hz):
+    """#540: the map page's facts are the same with and without a location and a radius, and hold no distance."""
+    near = await poll(hz, space=False, radius_km=200)
+    anywhere = await poll(hz, secrets={}, space=False)
+    assert near.facts["map_quakes"] == anywhere.facts["map_quakes"]
+    assert [r[:3] for r in near.facts["map_quakes"]] == [[-30.0, 100.0, 5.5], [10.5, 20.5, 4.6], [11.0, 21.0, 6.1]]
+    assert near.facts["quakes"] == 2 and near.facts["map_period"] == "day" and near.facts["map_min_magnitude"] == 4.0
+
+
+async def test_region_widget(hz):
+    snap = await poll(hz, space=False, warn_magnitude=6)
+    v = view_of(snap, now=NOW)
+    check_golden("hazards_region", HazardsPlugin.widgets["region"]({"region": "world"}), v)

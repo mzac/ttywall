@@ -599,6 +599,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=clock] .pe-boxonly { display:none; }
 #page-form[data-kind=transit] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }
+#page-form[data-kind=quakes] .pe-boxonly { display:none; }
 #page-form[data-kind=starlink] .pe-boxonly { display:none; }
 #page-form[data-kind=satellites] .pe-boxonly { display:none; }
 #page-form[data-kind=observatory] .pe-boxonly { display:none; }
