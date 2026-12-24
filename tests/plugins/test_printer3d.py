@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -13,6 +14,7 @@ from tests.plugins.harness import Harness, check_golden, render, view_of
 from tests.plugins.s2_helpers import Clock, scheduled, wait_state
 from ttywall.core.state import SourceState
 from ttywall.plugin_api import AuthError, Severity
+from ttywall.plugins import printer3d
 from ttywall.plugins.base import validate_options
 from ttywall.plugins.printer3d import Printer3dPlugin
 
@@ -246,3 +248,100 @@ async def test_moonraker_idle_has_no_stale_progress(mr):
     mr.print_stats = {**mr.print_stats, "state": "standby"}
     f = (await poll(mr)).facts
     assert f["state"] == "idle" and f["progress"] is None and f["time_left"] is None
+
+
+# ---- websocket (#540) ------------------------------------------------------------------------------------------------
+
+def live(fake, key=None, interval=0.2, **config):
+    h = Harness(Printer3dPlugin(lambda: NOW), {"url": fake.url, **config}, {"api_key": key} if key else {},
+                interval=interval)
+    h.start()
+    return h
+
+
+async def test_live_subscribes_merges_updates_and_sends_only_reads(mr, monkeypatch):
+    monkeypatch.setattr(printer3d, "LIVE_MIN_GAP", 0.0)
+    mr.websocket = True
+    h = live(mr)
+    try:
+        await h.until(lambda: h.snaps)
+        assert h.last.facts["live"] is True and h.last.facts["progress"] == 25.0
+        await mr.notify("notify_status_update", [{"display_status": {"progress": 0.5}, "toolhead": {"x": 1}}, 2.0])
+        await h.until(lambda: h.last.facts["progress"] == 50.0)
+        assert h.last.facts["nozzle"] == 214.8 and h.last.facts["file"] == "benchy_0.2mm.gcode"  # merged, not replaced
+        await mr.notify("notify_status_update", [{"print_stats": {"state": "paused"}}, 3.0])
+        await h.until(lambda: h.item("printer").severity is Severity.WARN)
+        await mr.notify("notify_gcode_response", ["ok"])   # ignored
+        n = len(h.snaps)
+        await h.until(lambda: len(h.snaps) > n)           # nothing changed: still published each interval
+        assert set(mr.sent) == {"server.info", "printer.objects.subscribe"}
+        assert mr.sent.count("printer.objects.subscribe") == 1
+        assert [p for _, p in mr.requests] == ["/websocket"] and mr.violations == []
+    finally:
+        await h.stop()
+
+
+async def test_live_resubscribes_after_klipper_restarts(mr, monkeypatch):
+    monkeypatch.setattr(printer3d, "LIVE_MIN_GAP", 0.0)
+    mr.websocket = True
+    h = live(mr)
+    try:
+        await h.until(lambda: h.snaps)
+        mr.klippy = "shutdown"
+        await mr.notify("notify_klippy_shutdown")
+        await h.until(lambda: h.last.facts["state"] == "shutdown")
+        mr.klippy = "ready"
+        await mr.notify("notify_klippy_ready")
+        await h.until(lambda: h.last.facts["state"] == "printing")
+        assert mr.sent.count("printer.objects.subscribe") == 2
+    finally:
+        await h.stop()
+
+
+@pytest.mark.parametrize("how", ["no websocket", "dropped", "silent"])
+async def test_live_falls_back_to_polling(mr, monkeypatch, how):
+    monkeypatch.setattr(printer3d, "WS_TIMEOUT", 0.5)
+    mr.websocket = how != "no websocket"
+    mr.silent = how == "silent"
+    h = live(mr)
+    try:
+        if how == "dropped":
+            await h.until(lambda: h.snaps and h.last.facts["live"])
+            await mr.drop()
+        await h.until(lambda: h.snaps and h.last.facts["live"] is False)
+        assert ("GET", "/printer/objects/query") in [(m, p.split("?")[0]) for m, p in mr.requests]
+        n = len(h.snaps)
+        await h.until(lambda: len(h.snaps) > n + 1)
+        assert sum(p == "/websocket" for _, p in mr.requests) == 1  # not retried within LIVE_RETRY
+    finally:
+        await h.stop()
+
+
+async def test_live_off_and_octoprint_open_no_websocket(mr, op):
+    mr.websocket = True
+    for h in (live(mr, live=False), live(op, key=KEY, backend="octoprint")):
+        try:
+            await h.until(lambda: h.snaps)
+            assert h.last.facts["live"] is False
+        finally:
+            await h.stop()
+    assert mr.sent == [] and not any(p == "/websocket" for _, p in mr.requests + op.requests)
+
+
+async def test_live_wrong_key_is_auth_failed():
+    fake = FakeMoonraker(key="synthetic-moonraker-key-0001")
+    await fake.start()
+    fake.websocket = True
+    h = live(fake, key="synthetic-wrong-key-0002")
+    try:
+        with pytest.raises(AuthError):
+            await asyncio.wait_for(h.task, 5)
+    finally:
+        await h.stop()
+        await fake.stop()
+
+
+async def test_only_read_methods_can_be_sent():
+    for method in ("printer.gcode.script", "printer.print.pause", "printer.emergency_stop", "machine.reboot"):
+        with pytest.raises(RuntimeError):
+            await Printer3dPlugin._send(None, 1, method)  # type: ignore[arg-type]

@@ -19,6 +19,7 @@ class PageScene:
 
 
 PAGE_SCENES: dict[str, PageScene] = {
+    "quakes": PageScene("ttywall.core.quakeopts", (("region", 0, 0, 12, 12),)),
     "starlink": PageScene("ttywall.core.starlinkopts",
                           (("status", 0, 0, 12, 7), ("outages", 0, 7, 8, 5), ("problems", 8, 7, 4, 5))),
     "satellites": PageScene("ttywall.core.satopts", (("sky", 0, 0, 5, 12), ("passes", 5, 0, 7, 7),
@@ -43,6 +44,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "clock": ("Studio clock", "A large clock with a seconds ring and status lamps such as NTP lock."),
     "transit": ("Departure board", "The next departures of your stops, with delays and alerts."),
     "energy": ("Energy", "Power flowing between solar, battery, grid and home, with today's curves."),
+    "quakes": ("Earthquake map", "Recent earthquakes on a map of the region you choose."),
     "starlink": ("Starlink", "The dish's link, latency, obstructions and outages."),
     "satellites": ("Satellites", "A sky plot, a world map and the next passes."),
     "hfprop": ("HF propagation", "Band conditions by day and night, and the solar numbers."),

@@ -214,6 +214,8 @@ def test_no_coordinates_anywhere():
             continue                                                   # sunrise (like the suntimes widget), never a source's place
         if f.name in ("worldmap.py", "satellites.py"):   # #744: the world map and the satellites' own sub-points; the page's
             continue                                     # model has no observer at all (test_satellites_scene)
+        if f.name == "quakes.py":   # #540: the public epicentres; the facts it draws never depend on the location
+            continue                # (test_hazards.test_map_points_do_not_depend_on_the_location)
         assert not re.search(r"\b(lat|lon|lng|latitude|longitude)\b", f.read_text(), re.I), f
     sc = scene()
     assert not [a for a in vars(sc) if re.search(r"lat|lon", a)]

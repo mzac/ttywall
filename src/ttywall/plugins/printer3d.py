@@ -1,15 +1,20 @@
 """printer3d plugin: a 3D printer's job and temperatures from Moonraker (Klipper) or OctoPrint (docs/plugins/printer3d.md).
 
-Read-only: only GET. Moonraker: ``/server/info`` and ``/printer/objects/query`` (print_stats, display_status,
-virtual_sdcard, the heaters, webhooks). OctoPrint: ``/api/job`` and ``/api/printer``. It never sends G-code and never
-pauses, resumes, cancels or starts a print.
+Read-only. Moonraker: with ``live`` (default) a websocket (``/websocket``) on which only the two JSON-RPC methods of
+``WS_METHODS`` are ever sent (``server.info``, ``printer.objects.subscribe``; the latter only asks to be told about
+changes), else, and whenever the websocket cannot be used, ``GET /server/info`` and ``GET /printer/objects/query``
+(print_stats, display_status, virtual_sdcard, the heaters, webhooks). OctoPrint: ``GET /api/job`` and
+``/api/printer``. It never sends G-code and never pauses, resumes, cancels or starts a print.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any, Callable, Mapping
+
+import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
@@ -20,7 +25,13 @@ SEVERITY_DEFAULTS = {"paused": "warn", "error": "warn", "shutdown": "crit", "fin
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 BACKENDS = ["moonraker", "octoprint"]
 STATES = ("idle", "printing", "paused", "finished", "cancelled", "error", "shutdown", "offline")
-MAX_ENDPOINT = 1024 * 1024  # bytes read from one answer
+MAX_ENDPOINT = 1024 * 1024  # bytes read from one answer (or one websocket message)
+OBJECTS = ("print_stats", "display_status", "virtual_sdcard", "extruder", "heater_bed", "webhooks")
+# everything that may ever be sent on the websocket: anything else (printer.gcode.script, printer.print.*) is refused
+WS_METHODS = frozenset({"server.info", "printer.objects.subscribe"})
+WS_TIMEOUT = 10.0       # seconds to connect and to answer a request
+LIVE_RETRY = 60.0       # polling this long after the websocket failed, then it is tried again
+LIVE_MIN_GAP = 2.0      # temperature updates are published at most this often; a state change at once
 
 
 class AnswerError(ValueError):
@@ -82,11 +93,14 @@ class Printer3dPlugin(Plugin):
             "show_filename": {"type": "boolean", "default": True, "title": "Show the file name",
                               "description": "Show the name of the file being printed on the widgets",
                               "x-ttywall": {"order": 4}},
+            "live": {"type": "boolean", "default": True, "title": "Live updates (Moonraker)",
+                     "description": "Subscribe to changes over Moonraker's websocket (read-only); polling is used "
+                                    "when that does not work", "x-ttywall": {"order": 5}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each printer state means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k}
                                         for k, d in SEVERITY_DEFAULTS.items()},
-                         "x-ttywall": {"order": 5, "advanced": True}},
+                         "x-ttywall": {"order": 6, "advanced": True}},
         },
     }
 
@@ -129,20 +143,27 @@ class Printer3dPlugin(Plugin):
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from {'OctoPrint' if octo else 'Moonraker'} ({type(e).__name__})") from None
 
-    async def _moonraker(self, ctx: Context) -> dict[str, Any]:
-        _, info = await self._get(ctx, "/server/info", what="Moonraker")
-        res = _obj(_obj(info, "server info").get("result"), "result")
+    @staticmethod
+    def _klippy_down(info: Any) -> dict[str, Any] | None:
+        """None when Klipper is ready, else the data that says why there is nothing to query."""
+        res = _obj(info, "server info")
         kstate = str(res.get("klippy_state") or "ready").lower()
         if not res.get("klippy_connected", True) and kstate == "ready":
             kstate = "disconnected"
-        if kstate != "ready":
-            # Klipper is not up: the object query would fail; say why instead
-            state = "shutdown" if kstate in ("shutdown", "error") else "offline"
-            return {"state": state, "message": f"Klipper {kstate}"}
-        _, body = await self._get(ctx, "/printer/objects/query", what="Moonraker",
-                                  params={"print_stats": "", "display_status": "", "virtual_sdcard": "",
-                                          "extruder": "", "heater_bed": "", "webhooks": ""})
-        st = _obj(_obj(_obj(body, "answer").get("result"), "result").get("status"), "status")
+        if kstate == "ready":
+            return None
+        state = "shutdown" if kstate in ("shutdown", "error") else "offline"
+        return {"state": state, "message": f"Klipper {kstate}"}
+
+    async def _moonraker(self, ctx: Context) -> dict[str, Any]:
+        _, info = await self._get(ctx, "/server/info", what="Moonraker")
+        down = self._klippy_down(_obj(info, "server info").get("result"))
+        if down:  # Klipper is not up: the object query would fail
+            return down
+        _, body = await self._get(ctx, "/printer/objects/query", what="Moonraker", params={k: "" for k in OBJECTS})
+        return self._printer_data(_obj(_obj(_obj(body, "answer").get("result"), "result").get("status"), "status"))
+
+    def _printer_data(self, st: Mapping[str, Any]) -> dict[str, Any]:
         ps = _obj(st.get("print_stats") or {}, "print_stats")
         raw = str(ps.get("state") or "standby").lower()
         web = _obj(st.get("webhooks") or {}, "webhooks")
@@ -176,6 +197,108 @@ class Printer3dPlugin(Plugin):
         return {"state": state, "message": message, "file": _text(ps.get("filename") or ""), "progress": prog,
                 "elapsed": elapsed, "left": left, "layer": layer, "layers": total, "nozzle": nozzle,
                 "nozzle_target": nozzle_t, "bed": bed, "bed_target": bed_t}
+
+    # ---- websocket (Moonraker) ---------------------------------------------------------------------------------
+
+    async def run(self, ctx: Context) -> None:
+        live = ctx.config.get("backend") != "octoprint" and ctx.config.get("live", True)
+        loop = asyncio.get_running_loop()
+        retry_at = 0.0
+        while True:
+            if live and loop.time() >= retry_at:
+                try:
+                    await self._live(ctx)  # returns only by raising
+                except (aiohttp.ClientError, OSError, asyncio.TimeoutError, ValueError, KeyError, TypeError,
+                        AttributeError):
+                    # not reachable, refused or odd: polling says what is wrong (auth failed, failed) or works
+                    retry_at = loop.time() + LIVE_RETRY
+            ctx.publish(await self.poll(ctx))
+            await asyncio.sleep(ctx.interval)
+
+    @staticmethod
+    async def _send(ws: aiohttp.ClientWebSocketResponse, ident: int, method: str, params: Any = None) -> None:
+        if method not in WS_METHODS:
+            raise RuntimeError(f"{method} is not a read method")
+        msg = {"jsonrpc": "2.0", "method": method, "id": ident}
+        if params is not None:
+            msg["params"] = params
+        await ws.send_json(msg)
+
+    async def _live(self, ctx: Context) -> None:
+        sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
+        key = ctx.secret("api_key")
+        url = f"{str(ctx.config['url']).rstrip('/')}/websocket"
+        loop = asyncio.get_running_loop()
+        ws = await asyncio.wait_for(ctx.http().ws_connect(url, headers={"X-Api-Key": key} if key else {},
+                                                          max_msg_size=MAX_ENDPOINT, heartbeat=30.0), WS_TIMEOUT)
+        try:
+            status: dict[str, dict[str, Any]] = {}
+            down: dict[str, Any] | None = None
+            pending: dict[int, tuple[str, float]] = {}  # request id -> (method, when it was sent)
+            ident = 0
+            next_info = 0.0
+            published_at, published_key, dirty = -1e9, None, False
+            subscribed = confirmed = False
+
+            async def call(method: str, params: Any = None) -> None:
+                nonlocal ident
+                ident += 1
+                pending[ident] = (method, loop.time())
+                await self._send(ws, ident, method, params)
+
+            while True:
+                now = loop.time()
+                if any(now - sent > WS_TIMEOUT for _, sent in pending.values()):
+                    raise ConnectionError("Moonraker did not answer on the websocket")
+                if now >= next_info:  # proves the link and Klipper's state; keeps the source fresh
+                    next_info = now + ctx.interval
+                    await call("server.info")
+                wait = min(1.0, max(0.05, next_info - now))
+                try:
+                    msg = await ws.receive(timeout=wait)
+                except asyncio.TimeoutError:
+                    msg = None
+                if msg is not None:
+                    if msg.type != aiohttp.WSMsgType.TEXT:
+                        raise ConnectionError("Moonraker closed the websocket")
+                    doc = _obj(json.loads(msg.data), "message")
+                    method, sent = pending.pop(doc.get("id"), ("", 0.0)) if "id" in doc else ("", 0.0)
+                    if method:
+                        if "error" in doc:
+                            raise ConnectionError(f"Moonraker refused {method}")
+                        result = _obj(doc.get("result"), "result")
+                        if method == "server.info":
+                            down = self._klippy_down(result)
+                            if down:
+                                subscribed, status = False, {}
+                                confirmed = dirty = True
+                            elif not subscribed:
+                                subscribed = True
+                                await call("printer.objects.subscribe", {"objects": {k: None for k in OBJECTS}})
+                            else:
+                                confirmed = dirty = True
+                        else:
+                            status = {k: dict(_obj(v, k)) for k, v in _obj(result.get("status"), "status").items()
+                                      if k in OBJECTS}
+                            confirmed = dirty = True
+                    elif doc.get("method") == "notify_status_update" and status:
+                        diff = _obj((doc.get("params") or [None])[0], "update")
+                        for k in OBJECTS:
+                            if k in diff:
+                                status.setdefault(k, {}).update(_obj(diff[k], k))
+                                dirty = True
+                    elif str(doc.get("method") or "").startswith("notify_klippy_"):
+                        subscribed, status, next_info = False, {}, 0.0  # Klipper restarts drop subscriptions
+                if not dirty or not confirmed or not (down or status):
+                    continue
+                data = down or self._printer_data(status)
+                key_ = (data["state"], data.get("message"), data.get("file"))
+                if key_ != published_key or loop.time() - published_at >= min(LIVE_MIN_GAP, ctx.interval):
+                    snap = self._snapshot(ctx, sev, data, False)
+                    ctx.publish(Snapshot(items=snap.items, facts={**snap.facts, "live": True}))
+                    published_at, published_key, dirty = loop.time(), key_, False
+        finally:
+            await ws.close()
 
     async def _octoprint(self, ctx: Context) -> dict[str, Any]:
         _, job = await self._get(ctx, "/api/job", what="OctoPrint")
@@ -233,7 +356,7 @@ class Printer3dPlugin(Plugin):
             "nozzle": d.get("nozzle"), "nozzle_target": d.get("nozzle_target"),
             "bed": d.get("bed"), "bed_target": d.get("bed_target"),
             "message": d.get("message") or "",
-            "show_filename": bool(ctx.config.get("show_filename", True)),
+            "show_filename": bool(ctx.config.get("show_filename", True)), "live": False,
         }
         parts = [state]
         if state in ("printing", "paused") and prog is not None:

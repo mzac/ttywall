@@ -1,12 +1,20 @@
 # 3D printer plugin (`printer3d`)
 
 Shows a 3D printer's print job: state, file, progress with the time left, layer, and nozzle and bed temperatures.
-Two backends: **Moonraker** (Klipper, with Fluidd or Mainsail) and **OctoPrint**. Read-only: only `GET` requests.
+Two backends: **Moonraker** (Klipper, with Fluidd or Mainsail) and **OctoPrint**. Read-only: `GET` requests, and for Moonraker a
+websocket with two read methods.
 ttywall **never sends G-code and never starts, pauses, resumes or cancels a print**.
 
 Moonraker: `GET /server/info` and `GET /printer/objects/query` (`print_stats`, `display_status`, `virtual_sdcard`,
 `extruder`, `heater_bed`, `webhooks`). OctoPrint: `GET /api/job` and `GET /api/printer`. Not yet verified against
 real printers: if a field differs, Test and the source status say so.
+
+With `live` (default, Moonraker only) ttywall opens `/websocket` and sends exactly two JSON-RPC methods, a closed
+list in the code: `server.info` (once per `interval`, to check the link and Klipper's state) and
+`printer.objects.subscribe` (asks to be told about changes of the objects above; it changes nothing on the printer).
+State changes then show at once, temperatures and progress about every 2 seconds. When the websocket cannot be opened,
+closes or stops answering, ttywall polls with `GET` as above and tries the websocket again after a minute; a restart
+of Klipper is followed by a new subscription. `live: false` only polls.
 
 The time left is estimated from the elapsed print time and the progress (Moonraker) or taken from OctoPrint's
 `printTimeLeft`; it counts down on the display between polls. OctoPrint does not report layers.
@@ -30,6 +38,7 @@ Use `ca_file` or `fingerprint` for an internal certificate authority.
 | `url` * | string (uri) |  | **URL.** Base URL, e.g. http://printer.example.com (Moonraker) or http://octopi.example.com (OctoPrint) |
 | `name` | string |  | **Printer name.** Shown on the widgets and in problems. Empty: 'printer' |
 | `show_filename` | boolean | `true` | **Show the file name.** Show the name of the file being printed on the widgets |
+| `live` | boolean | `true` | **Live updates (Moonraker).** Subscribe to changes over Moonraker's websocket (read-only); polling is used when that does not work |
 | `severity` | group |  | **Severity mapping.** What each printer state means here *Advanced.* |
 | `severity.paused` | `ok` / `info` / `warn` / `crit` | `"warn"` | **paused.** |
 | `severity.error` | `ok` / `info` / `warn` / `crit` | `"warn"` | **error.** |
@@ -67,7 +76,7 @@ state returns to idle or printing. The item key is `printer`, its title the `nam
 
 For value widgets and the core `strip` widget: `state` (`idle`, `printing`, `paused`, `finished`, `cancelled`, `error`,
 `shutdown`, `offline`), `printing`, `progress` (percent), `time_left` and `elapsed` (seconds), `eta` (epoch seconds),
-`file`, `layer`, `layers`, `nozzle`, `nozzle_target`, `bed`, `bed_target` (degrees Celsius), `message`, `strip`
+`live` (true while the websocket is in use), `file`, `layer`, `layers`, `nozzle`, `nozzle_target`, `bed`, `bed_target` (degrees Celsius), `message`, `strip`
 (for example `42% 27m left`).
 
 ## Widgets
@@ -80,4 +89,5 @@ For value widgets and the core `strip` widget: `state` (`idle`, `printing`, `pau
 
 ## Request rate
 
-Two `GET`s per poll (default every 15 seconds); one while Klipper is not ready. An answer larger than 1 MiB is refused.
+Live (Moonraker): one websocket, one `server.info` per `interval`. Polling: two `GET`s per poll (default every 15
+seconds); one while Klipper is not ready. An answer or message larger than 1 MiB is refused.

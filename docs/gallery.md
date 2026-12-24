@@ -18,6 +18,9 @@ Full-screen graphics pages.
 <tr>
 <td align="center" valign="top"><a href="images/satellites.webp"><img src="../src/ttywall/web/static/preview-satellites.webp" width="300" alt="Satellites"></a><br><sub><a href="plugins/satellites.md">Satellites</a></sub></td>
 <td align="center" valign="top"><a href="images/hfprop.webp"><img src="../src/ttywall/web/static/preview-hfprop.webp" width="300" alt="HF propagation"></a><br><sub><a href="plugins/hfprop.md">HF propagation</a></sub></td>
+<td align="center" valign="top"><a href="images/quakes.webp"><img src="../src/ttywall/web/static/preview-quakes.webp" width="300" alt="Earthquake map"></a><br><sub><a href="plugins/hazards.md">Earthquake map</a></sub></td>
+</tr>
+<tr>
 <td align="center" valign="top"><a href="images/observatory.webp"><img src="../src/ttywall/web/static/preview-observatory.webp" width="300" alt="Observatory"></a><br><sub><a href="plugins/observatory.md">Observatory</a></sub></td>
 </tr>
 </table>

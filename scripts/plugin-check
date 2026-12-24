@@ -72,6 +72,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._fr24",
     "ttywall.plugins._grpcweb",
     "ttywall.plugins._gtfsrt",
+    "ttywall.plugins._hazards_region",
     "ttywall.plugins._hfprop_box",
     "ttywall.plugins._ical",
     "ttywall.plugins._icmp",

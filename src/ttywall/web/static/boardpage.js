@@ -5,6 +5,7 @@
   'use strict';
   // one entry per scene: the widgets a source must have, the title a page gets without one, extra fields
   var SCENES = {
+    quakes: { name: 'earthquake map', widgets: ['quakes'], title: 'Earthquakes', select: ['region', 'Region on the map', [['world', 'World'], ['pacific', 'World, Pacific in the middle'], ['north-america', 'North America'], ['south-america', 'South America'], ['europe', 'Europe'], ['africa', 'Africa'], ['west-asia', 'Western Asia'], ['east-asia', 'East Asia'], ['southeast-asia', 'Southeast Asia'], ['oceania', 'Oceania'], ['alaska', 'Alaska and Aleutians']]] },
     starlink: { name: 'Starlink page', widgets: ['status', 'outages'], title: 'Starlink' },
     hfprop: { name: 'HF propagation page', widgets: ['bands', 'solar'], title: 'HF propagation' },
     satellites: { name: 'satellites page', widgets: ['sky', 'passes', 'tiles'], title: 'Satellites', check: ['show_position', 'show your position on the world map (anybody who sees the display then sees roughly where you are)'] },

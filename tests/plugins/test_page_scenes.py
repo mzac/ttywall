@@ -31,6 +31,7 @@ def test_a_source_page_scene_is_named_by_the_types_that_feed_it():
     d = declared()
     for scene in ("transit", "starlink", "satellites", "hfprop", "observatory"):
         assert d[scene] == (scene,)
+    assert d["hazards"] == ("quakes",)
     assert d["adsb"] == ("radar",) and d["ntp"] == ("clock",)
     assert {n for n, s in d.items() if "energy" in s} == {"energy", "enphase", "fronius", "p1", "shelly_em", "solaredge", "victron"}
     assert {n for n, s in d.items() if "tonight" in s} == {"sky", "skycast"}  # the night and its forecast
