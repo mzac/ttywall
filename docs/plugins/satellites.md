@@ -114,7 +114,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Widget | Shows |
 |---|---|
-| `passes` | Table of the next passes, soonest first: satellite, rise time (local), countdown, peak elevation (degrees), duration, where it rises (compass) and `vis` for a visible pass; a pass in progress is highlighted and says `NOW`. Options `max` (rows), `visible_only`. Renders from 32x4 |
+| `passes` | Table of the next passes, soonest first: satellite, rise time (local), countdown, peak elevation (degrees), duration, where it rises (compass) and `vis` for a visible pass; a pass in progress is highlighted and says `NOW`. Options `max` (rows), `visible_only`, and for the [picture](#graphics-page-and-picture-box) `pixels`. Renders from 32x4 |
 | `tiles` | One tile per satellite: position now (latitude, longitude rounded to a degree) and a note: overhead with its elevation, else the countdown to the next pass, else altitude and speed. Options `max`, `name` (one satellite). Renders from 24x4 |
 | `sky` | Polar sky plot, north up: horizon, rings at 30 and 60 degrees, N/E/S/W, the satellites above the horizon with their names (a grey mark: in Earth's shadow), and the path of the pass in progress or of the next one. Drawn with half blocks where the font has them, dotted on the stock console font; below 24x11 it lists the satellites above the horizon instead. Options `labels`, and for the [picture](#graphics-page-and-picture-box) `pixels`, `hour_format` |
 | `problems` | The warn/crit rows only, worst first |
@@ -172,3 +172,12 @@ A `satellites.sky` box on a mixed page is drawn as a picture too (option `pixels
 countdown and the passes that follow.
 
 ![Satellites box](../images/satellites-box.webp)
+
+A `satellites.passes` box is a picture as well (option `pixels: off` keeps the text): one card for every pass that fits
+(at most `max`; `visible_only` applies) with a large countdown, the rise time in the source's `time_format`, the length,
+and the pass seen from the side: its peak elevation and the directions where it rises and sets. An eye marks a visible
+pass; a pass in progress is highlighted, counts down to its end and shows how far it has got. Countdowns are counted from
+the full minute, so the picture changes once a minute. It says when there are no passes, no location or old element sets.
+A box smaller than 30x6 characters inside its border keeps the text.
+
+![Passes box](../images/passes-box.webp)

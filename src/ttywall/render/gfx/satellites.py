@@ -833,3 +833,121 @@ def box_picture(m: SM.Model, w: int, h: int) -> Image.Image:
             if p.visible:
                 eye(c, tx - 11, yy - 8, 11)
     return c.done(w, h)
+
+
+# ---- the passes box ---------------------------------------------------------------------------------------------------
+
+PASS_ROW, PASS_ROW_MAX, PASS_GAP = 76, 140, 8        # reference units: a card's least and most height, between two
+
+
+def _dome(c: wx.C, x: float, y: float, w: float, h: float, p: SM.BoxPass, card: tuple) -> None:
+    """The pass seen from the side: it rises at the left foot, peaks at its elevation (the faint dome is the zenith),
+    sets at the right foot. The feet carry the compass directions."""
+    size = max(14.0, min(18.0, h * 0.22))
+    foot = y + h - size - 6
+    top = y + 6 + size
+    rise = foot - top
+    col = PATH if p.live else wx.SUN if p.visible else wx.SOFT
+
+    def at(f: float, peak: float) -> tuple[float, float]:
+        return x + w * f, foot - rise * peak * math.sin(math.pi * f)
+
+    P.dashed(c, [at(i / 24, 1.0) for i in range(25)], wx.mix(wx.LABEL, card, 0.5), 1.2, 4, 5)
+    c.line([(x - 4, foot), (x + w + 4, foot)], wx.LABEL, width=1.5, round_cap=False)
+    el = max(0.0, min(90.0, p.max_el)) / 90
+    c.line([at(i / 32, el) for i in range(33)], col, width=3.5)
+    if p.live:
+        c.circle(*at(p.done / 100, el), 6, fill=wx.TXT, outline=card, width=2)
+    c.text(x + w / 2, foot - rise * el - 6, f"{p.max_el}°", size + 3, wx.TXT, anchor="ms", bold=True)
+    c.text(x, foot + size + 3, compass(p.rise_az), size, wx.SOFT, anchor="ms")
+    c.text(x + w, foot + size + 3, compass(p.set_az), size, wx.SOFT, anchor="ms")
+
+
+def _countdown(c: wx.C, p: SM.BoxPass, h: float) -> tuple[str, str, float, float]:
+    """(number, unit, size, width) of a card's countdown in a card ``h`` high."""
+    big = max(30.0, min(56.0, h * 0.45))
+    number = "<1" if p.mins < 1 else str(p.mins) if p.mins < 60 else f"{p.mins // 60}:{p.mins % 60:02d}"
+    unit = "min" if p.mins < 60 else "h"
+    return number, unit, big, c.tw(number, big, True) + 6 + c.tw(unit, big * 0.42)
+
+
+def _pass_card(c: wx.C, x: float, y: float, w: float, h: float, p: SM.BoxPass, first: bool, tilde: str,
+               room: float) -> None:
+    """``room``: the width kept for the countdown, the same on every card so that the arcs line up."""
+    card = wx.mix(PATH, wx.CARD, 0.82) if p.live else ROW_BAND if not first else wx.mix(PATH, wx.CARD, 0.94)
+    c.rect(x, y, w, h, card, r=10, outline=PATH if p.live else None, width=2)
+    # the countdown, at the right
+    number, unit, big, _width = _countdown(c, p, h)
+    right = x + w - 14
+    uw = c.tw(unit, big * 0.42)
+    mid = y + h / 2
+    word = "NOW · sets in" if p.live else "rises in"
+    c.text(right, mid - big * 0.42, word, 15, PATH if p.live else wx.LABEL, anchor="rs", bold=p.live)
+    c.text(right, mid + big * 0.50, unit, big * 0.42, wx.LABEL, anchor="rs")
+    c.text(right - uw - 6, mid + big * 0.50, number, big, wx.TXT, anchor="rs", bold=True)
+    # the arc, left of the countdown
+    dw = max(100.0, min(w * 0.24, 300.0))
+    dx = right - room - dw - 16
+    _dome(c, dx, y + 2, dw, h - 6, p, card)
+    # name, time, duration at the left
+    tx = x + 14
+    tw = dx - 16 - tx
+    line = max(17.0, min(22.0, h * 0.21))
+    name, size = fit_size(c, p.name, max(19.0, min(28.0, h * 0.27)), tw, True, 0.7)
+    three = h >= 100
+    y0 = mid - (line * 1.5 if three else line * 0.55)
+    c.text(tx, y0 + 4, name, size, wx.TXT, bold=True)
+    when = f"{tilde}{p.rise}"
+    if not three:
+        sub, ss = fit_size(c, f"{when}  ·  {p.length} min", line, tw - (30 if p.visible else 0))
+        c.text(tx, y0 + line * 1.5, sub, ss, wx.SOFT)
+        if p.visible:
+            eye(c, tx + c.tw(sub, ss) + 20, y0 + line * 1.5 - line * 0.35, 10)
+        return
+    text = f"{when}  from {compass(p.rise_az)}"
+    if c.tw(text, (line + 2) * 0.7) > tw:          # the foot of the arc names the direction too
+        text = when
+    sub, ss = fit_size(c, text, line + 2, tw)
+    c.text(tx, y0 + line * 1.6, sub, ss, wx.TXT)
+    c.text(tx, y0 + line * 2.9, P.fit(c, f"lasts {p.length} min", line, tw), line, wx.SOFT)
+    if p.visible:
+        ex = tx + c.tw(f"lasts {p.length} min", line) + 22
+        if ex + 14 + c.tw("visible", line) <= tx + tw:
+            eye(c, ex, y0 + line * 2.9 - line * 0.35, 11)
+            c.text(ex + 18, y0 + line * 2.9, "visible", line, wx.SUN)
+        elif ex <= tx + tw:
+            eye(c, ex, y0 + line * 2.9 - line * 0.35, 11)
+
+
+def passes_picture(m: SM.PassesBox, w: int, h: int) -> Image.Image:
+    """The picture of a ``satellites.passes`` box of ``w`` x ``h`` pixels: one card for every pass that fits."""
+    w, h = max(1, w), max(1, h)
+    scale = max(0.75, min(2.0, w / 620, h / 400))
+    c = P.canvas(w, h, scale)
+    rw, rh = w / scale, h / scale
+    size = min(24.0, rw / 24)
+    if m.state or m.no_location or not m.passes:
+        if m.state:
+            level, title, detail = "unknown", "Passes unknown", _sentence(m.state)
+        elif m.no_location:
+            level, title, detail = "info", "No passes without a location", "Set the location secret of the source."
+        else:
+            level, title = "info", "No visible passes ahead" if m.visible_only else "No passes ahead"
+            detail = f"none with a peak of {m.min_el}° or more in the next {m.hours} h"
+        _no_data(c, rw / 2, rh / 2, level, title, detail, rw - 16, min(size, rh / 6))
+        return c.done(w, h)
+    top = 4.0
+    if m.stale is not None:
+        P.sev_glyph(c, 18, 17, 20, "warn")
+        c.text(36, 24, P.fit(c, f"Element sets are {m.stale:.1f} days old: times drift", 18, rw - 44, True), 18,
+               wx.AMBER, bold=True)
+        top = 36.0
+    room = rh - top - 4
+    n = max(1, min(len(m.passes), int((room + PASS_GAP) // (PASS_ROW + PASS_GAP))))
+    each = min(PASS_ROW_MAX, (room - (n - 1) * PASS_GAP) / n)
+    top += max(0.0, (room - n * each - (n - 1) * PASS_GAP) / 2)
+    room = max(110.0, *(_countdown(c, p, each)[3] for p in m.passes[:n]),
+               *(c.tw("NOW · sets in", 15, True) for p in m.passes[:n] if p.live))
+    for i, p in enumerate(m.passes[:n]):
+        _pass_card(c, 4, top + i * (each + PASS_GAP), rw - 8, each, p, i == 0, "~" if m.stale is not None else "", room)
+    return c.done(w, h)

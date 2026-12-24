@@ -33,14 +33,29 @@ None. The default interval of 1 minute only updates "where is it now"; the night
 |---|---|
 | `sky.night` | Time to darkness, dark from/to, moon-free hours, the moon, and the night as a one-row bar |
 | `sky.targets` | Object, best time, altitude then, hours dark and above `min_altitude`, degrees from the Moon |
-| `sky.planets` | Best time, altitude, rise and set; Jupiter's moons as `1`-`4` (Io to Callisto) around `O`, east left |
+| `sky.planets` | Best time, altitude, rise and set; Jupiter's moons as `1`-`4` (Io to Callisto) around `O`, east left. On graphics displays a [picture](#planets-picture) with a bar over the night for every planet; `pixels: off` keeps the text |
 | `sky.altitude` | Altitude curves over the night for your targets, the `min_altitude` line and now. On graphics displays a picture with the twilight steps and the Moon; `pixels: off` keeps the text |
 | `sky.problems` | The source's items (only the darkness notice) |
 | `sky.tonight` | The night in brief: on graphics displays a picture (time to darkness, Moon, the night as a bar, up to six targets), else the text of `sky.night`; `pixels: off` keeps the text |
 
 All draw from 40x8. Each takes `hour_format` (`inherit`, `24h`, `12h`); `sky.altitude` also `max` (curves, 1 to 6);
-`sky.altitude` and `sky.tonight` take `pixels` (`auto`, `off`).
+`sky.planets`, `sky.altitude` and `sky.tonight` take `pixels` (`auto`, `off`).
 
+
+### Planets picture
+
+The `sky.planets` box as a picture:
+
+![Planets box](../images/planets-box.webp)
+
+Each row has the planet's best time and altitude, its rise and set, and a bar over the night: a thin line while it is
+above the horizon, a thick bar while it is above `min_altitude`, bright where it is dark as well, and a dot at the best
+time. A planet that is never high enough in the dark is dimmed. The axis, the twilight steps and the line for now are
+those of the altitude picture below: the line shows from an hour before sunset to an hour after sunrise. Where there is
+room, a strip shows Jupiter's moons as they stand now, east on the left. A box smaller than 36x8 characters inside its
+border keeps the text.
+
+### Altitude picture
 
 The `sky.altitude` box as a picture:
 

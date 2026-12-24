@@ -23,7 +23,7 @@ from ttywall.plugin_api import (Canvas, Column, Context, Item, Plugin, Severity,
                                 TermProfile)
 from ttywall.plugins._common import (C_BLUE, C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell,
                                      ProblemsWidget, draw_table, notice, parse_location, zone)
-from ttywall.plugins._tonight_box import PixelAltitude, PixelTonight
+from ttywall.plugins._tonight_box import PixelAltitude, PixelPlanets, PixelTonight
 
 DARK_LIMITS = {"astronomical": astro.ASTRONOMICAL_ALT, "nautical": astro.NAUTICAL_ALT}
 PLACE_STEP = 0.1           # degrees
@@ -576,8 +576,16 @@ def moons_row(moons: Any, width: int) -> str:
     return "".join(cells)
 
 
-class PlanetsWidget(_SkyWidget):
-    """What the planets do tonight, and where Jupiter's moons stand now."""
+class PlanetsWidget(PixelPlanets, _SkyWidget):
+    """What the planets do tonight, and where Jupiter's moons stand now. On a graphics display it is a picture with a
+    bar over the night for every planet (``plugins/_tonight_box.py``); option ``pixels``: auto or off."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "hour_format": _HOURS_SCHEMA, "pixels": _PIXELS_SCHEMA}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        super().__init__(options)
+        self.init_pixels(options or {})
 
     def draw(self, view: SourceView, canvas: Canvas, clock: _Times) -> None:
         planets = view.facts.get("planets") or []

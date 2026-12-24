@@ -50,6 +50,8 @@ class Pass:
     set_az: int
     visible: bool
     arc: tuple[tuple[int, int], ...]        # (azimuth, elevation)
+    rise_t: float = 0.0             # epoch seconds
+    set_t: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -170,7 +172,7 @@ def _pass(r: Any, now: float, tz: Any, hour_format: str) -> Pass | None:
     return Pass(_int(r.get("norad")), clean(r.get("name"), 24), live, texts[0], texts[1], texts[2],
                 int((rise - now) // 60), int((setting - now) // 60), 0 if live else int((rise - now) // 60),
                 max(1, round((setting - rise) / 60)), _int(r.get("max_el")), _int(r.get("rise_az")),
-                _int(r.get("set_az")), bool(r.get("visible")), arc)
+                _int(r.get("set_az")), bool(r.get("visible")), arc, rise, setting)
 
 
 def _track(facts: Any, sat: Sat | None, now: float) -> Track | None:
@@ -260,3 +262,51 @@ def boxed(m: Model) -> Model:
     hero = m.cur or m.nxt
     keep = tuple(s for s in m.sats if s.above or hero is not None and s.norad == hero.norad)
     return replace(m, sats=keep, track=None, utc=0, utc_text="", interval=0, age=None, error_ago=None, retry_in=None)
+
+
+# ---- the ``satellites.passes`` pixel box -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BoxPass:
+    name: str
+    live: bool
+    rise: str
+    mins: int                       # until the rise; while in progress until the set
+    length: int
+    max_el: int
+    rise_az: int
+    set_az: int
+    visible: bool
+    done: int = 0                   # per cent of a pass in progress that is over
+
+
+@dataclass(frozen=True)
+class PassesBox:
+    """What the passes box shows. Countdowns are counted from the full minute, so the picture is drawn again once a
+    minute (and when a pass begins or ends), not once for every pass at its own second."""
+
+    state: str = ""
+    no_location: bool = False
+    passes: tuple[BoxPass, ...] = ()
+    visible_only: bool = False
+    stale: float | None = None      # days: the element sets are older than the source allows
+    min_el: int = 10
+    hours: int = 24
+
+
+def passes_box(view: Any, now: float, *, tz: str = "UTC", hour_format: str = "24h", most: int | None = None,
+               visible_only: bool = False) -> PassesBox:
+    m = model(view, now, tz=tz, hour_format=hour_format)
+    if m.state or m.no_location:
+        return PassesBox(state=m.state, no_location=m.no_location)
+    minute = int(now // 60) * 60
+    out = []
+    for p in [p for p in m.passes if p.visible or not visible_only][:most]:
+        total = max(1.0, p.set_t - p.rise_t)
+        out.append(BoxPass(
+            p.name, p.live, p.rise, max(0, int(((p.set_t if p.live else p.rise_t) - minute) // 60)), p.length,
+            p.max_el, p.rise_az, p.set_az, p.visible,
+            max(0, min(100, int((minute - p.rise_t) / total * 100))) if p.live else 0))
+    return PassesBox(passes=tuple(out), visible_only=visible_only,
+                     stale=None if m.stale is None else round(m.stale, 1), min_el=m.min_el, hours=m.hours)

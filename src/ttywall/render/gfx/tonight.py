@@ -1,7 +1,8 @@
 """The Tonight page (#800): the graphics page ``graphics: {scene: tonight}``, and the picture of the ``sky.tonight``
 box. Time to darkness and the Moon, the night chart (twilight steps, the Moon, the brightest planet and up to five
 targets), the sky conditions on the same time axis, and the targets. All values come from ``render/tonightmodel.py``.
-``altitude_picture`` is the same chart as the ``sky.altitude`` box. Pillow only, no I/O."""
+``altitude_picture`` is the same chart as the ``sky.altitude`` box; ``planets_picture`` the ``sky.planets`` box, on the
+same axis and twilight steps. Pillow only, no I/O."""
 from __future__ import annotations
 
 from typing import Any, Callable, Hashable, Iterable, Mapping, Sequence
@@ -602,4 +603,128 @@ def altitude_picture(m: M.Model, w: int, h: int, note: str = "") -> Image.Image:
     for x, centre, text in _tick_labels(c, m, x0, x1, rw):
         c.line([(x, bot), (x, bot + 5)], wx.LABEL, width=1.5, round_cap=False)
         c.text(centre, bot + 23, text, 17, wx.LABEL, anchor="ms")
+    return c.done(w, h)
+
+
+# ---- the planets box --------------------------------------------------------------------------------------------------
+
+PLANET_ROW_MAX, MOON_STRIP, PLANET_AXIS = 78, 88, 30        # reference units
+PLANET_DIM = (104, 114, 132)
+
+
+def _planet_row(c: wx.C, m: M.Model, p: M.Planet, y: float, h: float, x0: float, x1: float, rw: float,
+                side: float) -> None:
+    tall = h >= 40
+    name_c = wx.TXT if p.observable else PLANET_DIM
+    sub_c = wx.SOFT if p.observable else PLANET_DIM
+    size = max(16.0, min(23.0, h * (0.36 if tall else 0.62)))
+    sub = max(15.0, min(18.0, h * 0.29))
+    mid = y + h / 2
+    best = f"{p.best_text}  {p.alt}°" if p.best is not None else "not up"
+    if tall:
+        c.text(8, mid - 3, P.fit(c, p.name, size, x0 - 20, True), size, name_c, bold=True)
+        text, ss = _fitted(c, f"best {best}" if p.best is not None else best, sub, x0 - 16)
+        c.text(8, mid + sub + 1, text, ss, sub_c)
+        for i, (word, value) in enumerate((("rise", p.rise_text), ("set", p.set_text))):
+            yy = mid - 3 if not i else mid + sub + 1
+            c.text(rw - 8, yy, value, sub, sub_c, anchor="rs")
+            c.text(rw - side + 6, yy, word, 14, wx.LABEL if p.observable else PLANET_DIM)
+    else:           # one line: name, best time and altitude
+        c.text(8, mid + size * 0.36, P.fit(c, p.name, size, x0 * 0.42, True), size, name_c, bold=True)
+        text, ss = _fitted(c, best, sub, x0 * 0.58 - 14)
+        c.text(x0 - 10, mid + ss * 0.36, text, ss, sub_c, anchor="rs")
+        text, ss = _fitted(c, f"{p.rise_text} - {p.set_text}", sub, side - 10)
+        c.text(rw - 8, mid + ss * 0.36, text, ss, sub_c, anchor="rs")
+    bar = max(8.0, min(24.0, h * 0.4))
+    top = mid - bar / 2
+    colour = PLANET_C if p.observable else PLANET_DIM
+    for a, b in p.up:
+        xa, xb = _x(a, m.t0, m.t1, x0, x1), _x(b, m.t0, m.t1, x0, x1)
+        c.rect(xa, mid - 2, xb - xa, 4, wx.mix(colour, BANDS[4], 0.35), r=2)
+    for a, b in p.high:
+        xa, xb = _x(a, m.t0, m.t1, x0, x1), _x(b, m.t0, m.t1, x0, x1)
+        c.rect(xa, top, xb - xa, bar, wx.mix(colour, BANDS[4], 0.55), r=4)
+        for da, db in m.dark:       # bright where it is dark too: that is when to look
+            a2, b2 = max(a, da), min(b, db)
+            if b2 > a2 and p.observable:
+                xa2, xb2 = _x(a2, m.t0, m.t1, x0, x1), _x(b2, m.t0, m.t1, x0, x1)
+                c.rect(xa2, top, xb2 - xa2, bar, colour, r=4)
+    if p.best is not None and m.t0 <= p.best <= m.t1:
+        bx = _x(p.best, m.t0, m.t1, x0, x1)
+        c.circle(bx, mid, max(4.5, bar * 0.32), fill=wx.TXT if p.observable else PLANET_DIM, outline=BANDS[4], width=2)
+
+
+def _moon_strip(c: wx.C, moons: Sequence[tuple[str, float, bool]], y: float, rw: float) -> None:
+    """Jupiter and its moons as they stand now, seen from the north: east on the left."""
+    c.rect(8, y + 4, rw - 16, 1, wx.CARD_EDGE)
+    mid, cy = rw / 2, y + 54
+    half = min(rw / 2 - 52, 420.0)
+    hidden = [n for n, _x_, h in moons if h]
+    c.caps(8, y + 24, "Jupiter now", 13, wx.LABEL)
+    if hidden:
+        c.text(rw - 8, y + 24, P.fit(c, f"{', '.join(hidden)} behind Jupiter", 15, rw - 170), 15, wx.LABEL,
+               anchor="rs")
+    c.text(16, cy + 7, "E", 20, wx.SOFT, anchor="ms", bold=True)
+    c.text(rw - 16, cy + 7, "W", 20, wx.SOFT, anchor="ms", bold=True)
+    c.line([(mid - half, cy), (mid + half, cy)], wx.TRACK, width=1.5, round_cap=False)
+    c.circle(mid, cy, 10, fill=PLANET_C)
+    c.line([(mid - 9, cy - 3), (mid + 9, cy - 3)], wx.mix(PLANET_C, BANDS[4], 0.4), width=2, round_cap=False)
+    c.line([(mid - 9, cy + 4), (mid + 9, cy + 4)], wx.mix(PLANET_C, BANDS[4], 0.4), width=2, round_cap=False)
+    taken: list[list[Box]] = [[], []]           # names below the line, names above it
+    for name, mx, behind in sorted(moons, key=lambda v: abs(v[1])):
+        if behind:
+            continue
+        x = mid + max(-1.0, min(1.0, mx / 27.0)) * half        # Callisto reaches 26.4 radii
+        if abs(x - mid) < 14 and mx:
+            x = mid + (14 if mx > 0 else -14)
+        c.circle(x, cy, 4.5, fill=wx.TXT)
+        width = c.tw(name, 15) + 6
+        for row, base in ((0, cy + 25), (1, cy - 11)):
+            box = (x - width / 2, base - 13, x + width / 2, base + 3)
+            if not _hits(box, taken[row]):
+                taken[row].append(box)
+                c.text(x, base, name, 15, wx.SOFT, anchor="ms")
+                break
+
+
+def planets_picture(m: M.Model, planets: Sequence[M.Planet], moons: Sequence[tuple[str, float, bool]], w: int, h: int,
+                    note: str = "") -> Image.Image:
+    """The picture of a ``sky.planets`` box of ``w`` x ``h`` pixels: a bar over the night for every planet (thin: above
+    the horizon, thick: above the limit, bright: dark as well), and Jupiter's moons where there is room."""
+    w, h = max(1, w), max(1, h)
+    scale = max(0.75, min(2.0, w / 620, h / 400))
+    c = P.canvas(w, h, scale)
+    rw, rh = w / scale, h / scale
+    if m.reason:
+        P.sev_glyph(c, rw / 2, rh / 2 - 24, min(56, rh / 3), "unknown")
+        c.text(rw / 2, rh / 2 + 34, P.fit(c, "No sky data: " + m.reason, 20, rw - 16), 20, wx.LABEL, anchor="ms")
+        return c.done(w, h)
+    top = 4.0
+    if note:
+        c.text(8, 19, P.fit(c, note, 17, rw - 16, True), 17, wx.AMBER, bold=True)
+        top = 26.0
+    n = max(1, len(planets))
+    strip = MOON_STRIP if moons and (rh - top - PLANET_AXIS - MOON_STRIP) / n >= 34 else 0
+    row = min(PLANET_ROW_MAX, (rh - top - PLANET_AXIS - strip) / n)
+    side = 130.0 if row >= 40 else 150.0 if not m.twelve else 190.0
+    x0 = max(150.0 if not m.twelve else 200.0, min(230.0, rw * 0.26))
+    x1 = rw - side
+    top += max(0.0, (rh - top - PLANET_AXIS - strip - row * n) / 2)
+    bot = top + row * n
+    bands(c, m, x0, x1, top, bot - top)
+    now_on = m.t0 <= m.now <= m.t1
+    for i, p in enumerate(planets):
+        if i:
+            c.line([(8, top + i * row), (rw - 8, top + i * row)], wx.CARD_EDGE, width=1, round_cap=False)
+        _planet_row(c, m, p, top + i * row, row, x0, x1, rw, side)
+    if now_on:
+        nx = _x(m.now, m.t0, m.t1, x0, x1)
+        c.line([(nx, top - 3), (nx, bot + 3)], wx.TXT, width=2, round_cap=False)
+    for x, centre, text in _tick_labels(c, m, x0, x1, rw - side):
+        c.line([(x, bot), (x, bot + 5)], wx.LABEL, width=1.5, round_cap=False)
+        c.text(centre, bot + 23, text, 17, wx.LABEL, anchor="ms")
+    c.rect(8, bot + 11, 22, 10, PLANET_C, r=3)
+    c.text(36, bot + 21, P.fit(c, f"above {m.min_alt:.0f}°", 14, x0 - 44), 14, wx.LABEL)
+    if strip:
+        _moon_strip(c, moons, bot + PLANET_AXIS, rw)
     return c.done(w, h)
