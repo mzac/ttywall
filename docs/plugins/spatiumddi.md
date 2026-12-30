@@ -67,10 +67,11 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Token rejected | `auth failed`, not retried quickly |
 
 A server in maintenance mode or disabled is not a problem. What was never reported is **unknown** (grey, not a
-problem and not "fine"): an agent that was never seen, one that never reported its configuration result, or a status
+problem and not "fine"): an agent that was never seen, one that never reported its daemon
+state or its configuration result, or a status
 that says neither (`pending`, for example).
 
-Items: `platform`, one per DNS server and per DHCP server, one per open alert (the 100 most severe), one per pool and
+Items: `platform`, one per DNS server and per DHCP server (at most 200, the worst first), one per open alert (the 100 most severe), one per pool and
 per subnet at or above the warning level. Only the five fullest pools are known (the summary lists no more), and at
 most 100 subnets are listed in the widget.
 

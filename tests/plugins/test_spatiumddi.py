@@ -14,7 +14,7 @@ from tests.plugins.s2_helpers import Clock, scheduled, wait_state
 from ttywall.core.state import Snapshot, SourceState
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.spatiumddi import ALLOWED, SpatiumDdiPlugin
+from ttywall.plugins.spatiumddi import ALLOWED, SpatiumDdiPlugin, _fit
 from ttywall.render.term import LINUX
 
 TOKEN = "sddi_synthetic-token-0001"
@@ -116,6 +116,7 @@ async def test_healthy(ddi):
     ({"status": "disabled", "is_enabled": False}, Severity.OK, "disabled"),
     ({"last_seen_at": None}, Severity.UNKNOWN, "unknown"),
     ({"config_apply_status": None}, Severity.UNKNOWN, "unknown"),
+    ({"daemon_not_serving": None}, Severity.UNKNOWN, "unknown"),
     ({"status": "pending"}, Severity.UNKNOWN, "unknown"),
     ({"is_agentless": True, "last_seen_at": None, "config_apply_status": None}, Severity.OK, "ok"),
 ])
@@ -199,7 +200,24 @@ async def test_a_refused_part_does_not_fail_the_source(ddi):
     assert "subnet: not permitted" in text("subnets", snap) and "DHCP: switched off" in text("servers", snap)
 
 
+async def test_a_group_deleted_since_the_summary_is_skipped(ddi):
+    ddi.denied = {f"/api/v1/dns/groups/{DNS_GROUP}": 404}
+    snap = await poll(ddi)
+    assert snap.facts["withheld"] == {} and [s["name"] for s in snap.facts["servers"]] == ["kea1"]
+    ddi.denied = {f"/api/v1/dns/groups/{DNS_GROUP}": 403}
+    assert (await poll(ddi)).facts["withheld"] == {"dns.servers": "permission"}
+
+
+async def test_a_server_that_is_down_is_never_cut_off(ddi):
+    ddi.dns_servers = [server(1000 + n, f"node{n:03d}", "dns", host="192.0.2.1") for n in range(250)]
+    ddi.dns_servers[-1]["status"] = "unreachable"
+    snap = await poll(ddi)
+    assert len(snap.facts["servers"]) == 200 and snap.facts["servers"][0]["name"] == "node249"
+    assert by_key(snap)[f"dns_server/{uid(1249)}"].severity is Severity.CRIT
+
+
 async def test_hide_subnets(ddi):
+    ddi.dns_servers[0].update(daemon_not_serving=True, daemon_reason="cannot bind 192.0.2.11")
     ddi.events.append(alert(32, "critical", "dns_server", "node2", "node2 at 192.0.2.12 and 2001:db8::12 is down"))
     snap = await poll(ddi, hide_subnets=True)
     blob = json.dumps([[i.title, i.detail] for i in snap.items]) + json.dumps(dict(snap.facts), default=str)
@@ -216,6 +234,16 @@ async def test_graphs(ddi):
     assert series["dns.queries"].unit == "q/s" and series["dns.queries"].points[-1][1] == 8.0
     assert series["dhcp.acks"].points[-1][1] == 480.0
     assert "peak 8 q/s" in text("traffic", snap)
+
+
+async def test_graphs_cover_the_whole_day_in_a_narrow_box_and_never_fail_the_source(ddi):
+    assert _fit([1.0] * 144 + [9.0] * 144, 40) == [1.0] * 20 + [9.0] * 20
+    assert _fit([1.0, 2.0], 40) == [1.0, 2.0] and len(_fit([1.0] * 41, 40)) == 40
+    ddi.denied = {"/api/v1/metrics": 502}
+    snap = await poll(ddi, graphs=True)
+    assert not snap.series and "platform" in by_key(snap)
+    assert "no history" in text("traffic", snap) and "option graphs" not in text("traffic", snap)
+    assert "option graphs" in text("traffic", await poll(ddi))
 
 
 async def test_wrong_token_is_an_auth_error_without_the_secret(ddi, caplog):

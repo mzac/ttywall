@@ -259,8 +259,10 @@ class SpatiumDdiPlugin(Plugin):
         if doc["dns"] is not None:
             for g in _rows(doc["dns"].get("groups"))[:MAX_GROUPS]:
                 rows, why = await self._get(ctx, f"/dns/groups/{_id(g.get('id'))}/servers", part=True)
-                if why:
+                if why == "permission":
                     withheld["dns.servers"] = why
+                    break
+                if why:  # 404: the group was deleted since the summary (a switched-off module is withheld there)
                     continue
                 found += [("dns", _text(g.get("name"), 40), s) for s in _rows(rows)]
         if doc["dhcp"] is not None:
@@ -270,15 +272,19 @@ class SpatiumDdiPlugin(Plugin):
             else:
                 names = {str(g.get("id")): _text(g.get("name"), 40) for g in _rows(doc["dhcp"].get("groups"))}
                 found += [("dhcp", names.get(str(s.get("server_group_id")), ""), s) for s in _rows(rows)]
+        hide = bool(ctx.config.get("hide_subnets", False))
         out = []
-        for service, group, s in found[:MAX_SERVERS]:
+        for service, group, s in found:
             sid, name = _id(s.get("id")), _text(s.get("name"), 60) or "server"
             level, state, detail = self._server_state(service, s, sev)
-            out.append({"name": name, "service": service.upper(), "group": group, "state": state,
+            if hide:
+                detail = ADDRESS.sub("[address]", detail)
+            out.append({"key": f"{service}_server/{sid}", "name": name, "service": service.upper(), "group": group, "state": state,
                         "level": level.name.lower(), "detail": detail})
-            items.append(Item(f"{service}_server/{sid}", f"{service.upper()} {name}", level, detail,
-                              labels={"kind": "server", "service": service}))
         out.sort(key=lambda r: (-int(Severity.parse(r["level"])), r["service"], r["name"]))
+        del out[MAX_SERVERS:]  # after sorting: a server that is down is never the one left out
+        items += [Item(r["key"], f"{r['service']} {r['name']}", Severity.parse(r["level"]), r["detail"],
+                       labels={"kind": "server", "service": r["service"].lower()}) for r in out]
         asked = any(doc[k] is not None and f"{k}.servers" not in withheld for k in ("dns", "dhcp"))
         if asked or found:
             facts["servers"] = out
@@ -313,6 +319,8 @@ class SpatiumDdiPlugin(Plugin):
             return Severity.UNKNOWN, "unknown", f"state {status or 'not reported'}"
         if not agentless and not seen:
             return Severity.UNKNOWN, "unknown", "the agent never reported"
+        if not agentless and "daemon_not_serving" in s and s["daemon_not_serving"] is None:
+            return Severity.UNKNOWN, "unknown", "daemon state never reported"
         if not agentless and not verdict:
             return Severity.UNKNOWN, "unknown", "configuration result never reported"
         return Severity.OK, status if status == "syncing" else "ok", status + (f", HA {ha}" if ha else "") + tail
@@ -384,11 +392,15 @@ class SpatiumDdiPlugin(Plugin):
     async def _graphs(self, ctx: Context, doc: Mapping[str, Any], facts: dict[str, Any]) -> tuple[Series, ...]:
         """Optional history; a part that is missing or changed is left out and does not fail the source."""
         series: list[Series] = []
+        facts["graphs"] = True
         for service, field, name, unit, scale in (("dns", "queries_total", "dns.queries", "q/s", 1.0),
                                                   ("dhcp", "ack", "dhcp.acks", "ack/min", 60.0)):
             if doc[service] is None:
                 continue
-            body, why = await self._get(ctx, f"/metrics/{service}/timeseries", {"window": "24h"}, part=True)
+            try:
+                body, why = await self._get(ctx, f"/metrics/{service}/timeseries", {"window": "24h"}, part=True)
+            except (ConnectionError, TimeoutError, ValueError):  # an HTTP 5xx or an answer that is not JSON
+                continue
             if why or not isinstance(body, dict) or not isinstance(body.get("points"), list):
                 continue
             points = []
@@ -597,6 +609,15 @@ class AlertsWidget:
                             Column("MESSAGE", 12, 3)), rows)
 
 
+def _fit(values: list[float], w: int) -> list[float]:
+    """At most ``w`` values for the whole period (the mean of each slice), so a narrow box still shows all of it."""
+    n = len(values)
+    if w <= 0 or n <= w:
+        return values
+    parts = [values[i * n // w:(i + 1) * n // w] for i in range(w)]
+    return [sum(p) / len(p) for p in parts]
+
+
 class TrafficWidget:
     """DNS queries per second and DHCP acknowledgements per minute of the last 24 hours (option ``graphs``)."""
 
@@ -615,11 +636,11 @@ class TrafficWidget:
             values = view.facts.get(f"{key}_history")
             why = _why(view, key)
             text = why or (f"{fmt_num(values[-1])} {unit}, peak {fmt_num(max(values))} {unit}" if values
-                           else "no history (option graphs)")
+                           else "no history" if view.facts.get("graphs") else "no history (option graphs)")
             canvas.text_ellipsis(0, y, label, 13, C_DIM)
             canvas.text_ellipsis(14, y, text, canvas.w - 14, C_GREY if why or not values else C_WHITE)
             if values and not why and y + 1 < canvas.h:
-                spark(canvas, 0, y + 1, canvas.w, values, unit=unit)
+                spark(canvas, 0, y + 1, canvas.w, _fit(values, canvas.w), unit=unit)
             y += 3
 
 
