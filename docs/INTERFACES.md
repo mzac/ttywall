@@ -2094,7 +2094,8 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
 
 - **Plugin API 1.18** (`plugins/base.py`, exported by `ttywall.plugin_api`): `Photo`, `Plugin.photos(ctx)` (the list,
   no I/O, None = not listed), `Plugin.picture(ctx, id) -> bytes`, `has_photos()`. `Scheduler.photo_source(sid)` ->
-  `PhotoSource(plugin, ctx, token)`; `token` is the instance's configuration: another one forgets the pictures.
+  `PhotoSource(plugin, ctx, token)`; `token` is the instance's configuration and secret revisions: another one
+  forgets the pictures.
 - **`core/photos.py` `PhotoHub`** (`app.py`: `registry.photos`, `store.photos`): one slideshow per
   `(source, order, duration)`. `want(...)` -> shared `PhotoState(frame, count, position, error)`; never blocks; a show
   not wanted for 5 s stands still, after 30 s its pictures and list are dropped (ids and position stay in memory).
@@ -2104,7 +2105,7 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   (`auth|timeout|unreachable|decode|http|other`); logs hold the source id and that word only.
 - **Scene `photos`** (`core/photoopts.py`, `render/gfx/photos.py`): a `PAGE_SCENES` entry (section 30) with `source`,
   `title`, `layout`, `background`, `duration`, `order`, `caption`, `tz`, `alerts`. The viewer calls `want` while the
-  screen is on (`peek` else) and passes the state with `set_photos`; `compose(image, w, h, layout, background)` is the
+  screen is on and passes the state with `set_photos`; when the screen goes off the pump is dropped with its
+  composed picture (a wall: when all its screens are off); `compose(image, w, h, layout, background)` is the
   shared fit/fill step for further picture pages (#815, #816). The text version is `render/phototext.py`
   (`[photos] 12 of 348`). The page editor preview uses a drawn placeholder hub (`web/gfxpreview.py`).
-

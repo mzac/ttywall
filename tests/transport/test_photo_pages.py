@@ -72,3 +72,20 @@ async def test_no_truecolour_or_screen_off_means_no_fetch(clock):
     rig.v.screen_on = False
     rig.reg.render_pass()
     assert rig.plugin.fetched == []
+
+
+@pytest.mark.asyncio
+async def test_screen_off_drops_the_composed_picture_and_on_starts_again(clock):
+    rig = Rig(clock)
+    rig.v.framed = True
+    rig.reg.render_pass()
+    assert rig.v.gfx_pump is rig.pumps[0]
+    stopped = []
+    rig.v.gfx_stop = lambda: stopped.append(1)
+    rig.reg.command_screen("d1", False)
+    rig.reg.render_pass()
+    rig.reg.render_pass()
+    assert rig.v.gfx_pump is None and stopped == [1]      # scene, encoder and their pictures are gone
+    rig.reg.command_screen("d1", True)
+    rig.reg.render_pass()
+    assert len(rig.pumps) == 2 and rig.v.gfx_pump is rig.pumps[1]

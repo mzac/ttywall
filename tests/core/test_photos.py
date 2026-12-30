@@ -182,6 +182,27 @@ async def test_nothing_is_fetched_unwanted_and_all_is_forgotten_after_30_s():
 
 
 @pytest.mark.asyncio
+async def test_back_after_a_pause_starts_with_the_photo_that_is_due():
+    hub, clock = make(FakePhotos(range(4)))
+    key = ("album1", "chronological", 30.0)
+    st = await step(hub, clock, key)
+    clock.t += 3
+    assert hub.want(*key).frame.photo.id == photo(0).id
+    clock.t += 28                               # another page of the rotation was shown
+    assert hub.want(*key) is st and st.frame.photo.id == photo(1).id
+
+
+@pytest.mark.asyncio
+async def test_a_list_that_fails_is_logged_once(caplog):
+    plugin = FakePhotos(range(4))
+    plugin.photos = lambda ctx: 1 / 0
+    hub, clock = make(plugin)
+    for _ in range(5):
+        await step(hub, clock, KEY, 1)
+    assert caplog.text.count("could not be listed") == 1
+
+
+@pytest.mark.asyncio
 async def test_peek_never_fetches():
     plugin = FakePhotos(range(6))
     hub, _clock = make(plugin)

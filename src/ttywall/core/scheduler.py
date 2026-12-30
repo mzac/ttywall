@@ -231,7 +231,7 @@ class Scheduler:
         inst = self._instances.get(sid)
         if inst is None or inst.plugin is None or inst.ctx is None or not inst.plugin.has_photos():
             return None
-        return PhotoSource(inst.plugin, inst.ctx, inst.cfg.raw)
+        return PhotoSource(inst.plugin, inst.ctx, (inst.cfg.raw, inst.cfg.secret_rev))   # another key: another library
 
     def _lookup(self, sid: str) -> Callable[..., Any] | None:
         return self.secret_factory("plugins", sid) if self.secret_factory else None

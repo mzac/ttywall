@@ -526,3 +526,36 @@ async def test_every_kind_of_graphics_page_spans_the_wall(scene):
     r.reg.want_mirror(r.v["d2"])
     r.pass_()
     assert r.v["d2"].mirror_grid is not None and r.v["d2"].gfx_pump is r.pumps["d2"]
+
+
+async def test_a_photo_page_on_a_wall_keeps_its_picture_until_every_screen_is_off():
+    from tests.photofakes import FakePhotos, source
+    from ttywall.core.photos import PhotoHub
+
+    c = build_config({
+        "plugins": [{"id": "album1", "type": "selftest"}],
+        "pages": {"p": {"boxes": [], "graphics": {"scene": "photos", "source": "album1"}}},
+        "displays": {"d1": {"mode": "graphics"}, "d2": {"mode": "graphics"}}, "walls": {"w": {"grid": [["d1", "d2"]]}}})
+    plugin = FakePhotos(range(3))
+
+    class R(GfxRig):
+        def join(self, i, size=(40, 12)):
+            self.reg.photos = PhotoHub(lambda sid: source(plugin), autorun=False)
+            if "album1" not in self.store.source_ids():
+                self.store.register_source("album1", 60.0)
+            super().join(i, size)
+            self.v[i].framed = True
+
+    r = R(c)
+    r.pass_()
+    first = r.pumps["d1"]
+    assert await first.tick() and r.v["d2"].gfx_pump is r.pumps["d2"]
+    r.reg.command_screen("d1", False)
+    r.pass_()
+    assert r.v["d1"].gfx_pump is first
+    r.reg.command_screen("d2", False)
+    r.pass_()
+    assert r.v["d1"].gfx_pump is None and r.v["d2"].gfx_pump is None
+    r.reg.command_screen("d1", True)
+    r.pass_()
+    assert r.v["d1"].gfx_pump is r.pumps["d1"] is not first and await r.pumps["d1"].tick()

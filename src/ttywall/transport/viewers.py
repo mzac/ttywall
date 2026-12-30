@@ -1041,6 +1041,7 @@ class ViewerRegistry:
             if not v.screen_on and v.framed:
                 if v.saver_pixels is not None:  # the client dropped its saver when it blanked (#793)
                     self._saver_end(v)
+                self._photos_dark(v)
                 continue  # the client blanks its own screen; nothing to draw
             if now < v.font_wait_until:
                 continue  # a console font is being loaded (sync_font)
@@ -2383,6 +2384,25 @@ class ViewerRegistry:
         self._feed_scene(v, apply)
         self._gfx_export(v)
         return True
+
+    def _photos_dark(self, v: Viewer) -> None:
+        """The screen is off: a photo page's pump goes, and with it the composed picture in its scene and encoder (#905:
+        photos are kept only while a display shows them). A wall's pumps go when all its screens are off."""
+        if v.gfx_pump is None or not v.gfx_key or v.gfx_key[:2] != ("page", "photos"):
+            return
+        wall = self.wall_for(v.display_id)
+        if wall is not None:
+            members = [m for d in wall.members() if (m := self._viewers.get(d)) is not None]
+            if any(m.screen_on for m in members):
+                return
+            wv = self._wall_views.get(wall.id)
+            if wv is not None:
+                wv.gfx_pump = wv.gfx_key = None
+        else:
+            members = [v]
+        for m in members:
+            if m.gfx_pump is not None:
+                self._gfx_stop(m)
 
     def _gfx_feed_cameras(self, v: Viewer, states: list[Any], now: float, no_flash: bool, sel: int | None = None,
                           full: bool = False) -> None:

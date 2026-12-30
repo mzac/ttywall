@@ -1,4 +1,4 @@
-"""Photos for graphics pages (scene ``photos``, docs/photos.md, docs/INTERFACES.md section 34): the ``PhotoHub`` beside
+"""Photos for graphics pages (scene ``photos``, docs/photos.md, docs/INTERFACES.md section 36): the ``PhotoHub`` beside
 the ``CameraHub``. A source offers a list of photos (``Plugin.photos``, no I/O) and one picture on demand
 (``Plugin.picture``, plugin API 1.18); the hub runs one slideshow per (source, order, duration), so displays with the
 same settings show the same photo and it is fetched once.
@@ -251,10 +251,14 @@ class PhotoHub:
                 return PhotoState(error="too many slideshows")
             token, seq = self._memory.pop(key, (None, None))
             s = self._shows[key] = _Show(source, order, float(duration), seq or Sequence(order, self._rnd), token=token)
-            s.since = now
+            s.since = s.last_want = now
             if self.autorun:
                 loop = asyncio.get_running_loop()
                 s.task = loop.create_task(self._run(key), name=f"photos:{source}")
+        if now - s.last_want > ACTIVE and s.next is not None and now - s.since >= s.duration:
+            frame, pick = s.next                 # back after a pause (a page rotation): start with the photo that is
+            s.next = None                        # due, not with the old one for half a second
+            self._show(s, frame, pick.position)
         s.last_want = now
         if self.autorun and (self._reaper is None or self._reaper.done()):
             self._reaper = asyncio.get_running_loop().create_task(self._reap_loop(), name="photo-reaper")
@@ -282,12 +286,13 @@ class PhotoHub:
 
     # ---- the list ----------------------------------------------------------------------------------------
 
-    @staticmethod
-    def _listing(src: Any) -> Any:
+    def _listing(self, src: Any) -> Any:
         try:
             return src.plugin.photos(src.ctx)
         except Exception:  # noqa: BLE001 a plugin bug is "no list", never a broken page
-            log.warning("photos of source %s could not be listed", src.ctx.source_id)
+            if (src.ctx.source_id, "list") not in self._logged:       # asked twice a second: said once
+                self._logged.add((src.ctx.source_id, "list"))
+                log.warning("photos of source %s could not be listed", src.ctx.source_id)
             return None
 
     def _sync(self, s: _Show) -> None:
@@ -378,7 +383,7 @@ class PhotoHub:
                 self._seq += 1
                 frame = PhotoFrame(img, photo, self._seq)
                 self._make_room(frame.nbytes)
-                self._logged = {k for k in self._logged if k[0] != s.source}
+                self._logged = {k for k in self._logged if k[0] != s.source or k[1] == "list"}
             frame = PhotoFrame(frame.image, photo, frame.seq, pick.new) if frame.new != pick.new else frame
             s.state.error, s.backoff = "", BACKOFF_START
             return frame, pick
