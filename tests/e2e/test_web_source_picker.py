@@ -50,11 +50,11 @@ def test_picker(base, size, request):  # noqa: F811
             if phone:
                 assert pg.is_hidden(".sp-cats") and pg.is_visible(".sp-catsel")
                 assert pg.eval_on_selector_all(".sp-catsel optgroup", "e => e.map(x => x.label)") == headings
-                assert "DNS and domains (5)" in pg.inner_text(".sp-catsel")
+                assert "DNS and domains (6)" in pg.inner_text(".sp-catsel")
             else:
                 assert pg.is_hidden(".sp-catsel")
                 assert pg.eval_on_selector_all(".sp-cats .sidegrp", "e => e.map(x => x.textContent)") == headings
-                assert pg.inner_text(".sp-cat[data-cat=dns] .count") == "5"
+                assert pg.inner_text(".sp-cat[data-cat=dns] .count") == "6"
                 assert pg.eval_on_selector(".sp-side", "e => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY") == "auto"
             assert "added: 8" in pg.inner_text(".sp-tile[data-type=clock]")
             assert "added: 1" in pg.inner_text(".sp-tile[data-type=selftest]")
@@ -69,7 +69,7 @@ def test_picker(base, size, request):  # noqa: F811
             # a category filter
             pg.fill(".sp-search", "")
             pick_cat(pg, phone, "dns")
-            assert set(shown(pg)) == {"adguard", "dns", "domains", "pihole", "technitium"}
+            assert set(shown(pg)) == {"adguard", "dns", "domains", "pihole", "spatiumddi", "technitium"}
             assert pg.get_attribute(".sp-cat[data-cat=dns]", "aria-pressed") == "true"
             assert pg.input_value(".sp-catsel") == "dns"
             shot(pg, f"picker-dns-{tag}")
