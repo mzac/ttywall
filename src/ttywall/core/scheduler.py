@@ -84,6 +84,14 @@ class FrameSource:
         return redact(text, self._secrets())
 
 
+class PhotoSource:
+    """What the photo hub needs of a running instance: its plugin, its context and its configuration (``token``: after
+    a change of the source's options the old pictures are forgotten)."""
+
+    def __init__(self, plugin: Plugin, ctx: Context, token: Any) -> None:
+        self.plugin, self.ctx, self.token = plugin, ctx, token
+
+
 class Scheduler:
     def __init__(
         self,
@@ -217,6 +225,13 @@ class Scheduler:
         if inst is None or inst.plugin is None or inst.ctx is None or not inst.plugin.has_frames():
             return None
         return FrameSource(inst.plugin, inst.ctx, lambda: _secret_values(inst.plugin, inst.cfg.raw, self._lookup(sid)))
+
+    def photo_source(self, sid: str) -> PhotoSource | None:
+        """The running instance ``sid`` when its plugin has photos (``Plugin.picture``), else None."""
+        inst = self._instances.get(sid)
+        if inst is None or inst.plugin is None or inst.ctx is None or not inst.plugin.has_photos():
+            return None
+        return PhotoSource(inst.plugin, inst.ctx, inst.cfg.raw)
 
     def _lookup(self, sid: str) -> Callable[..., Any] | None:
         return self.secret_factory("plugins", sid) if self.secret_factory else None

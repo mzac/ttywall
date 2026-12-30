@@ -561,7 +561,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
@@ -597,7 +597,11 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             # an entry is "<source>/<camera>" or a mapping (per-camera settings, core/camentry.py)
                             "cameras": {"type": "array", "minItems": 1, "maxItems": 9,
                                         "items": {"type": ["string", "object"]}},
-                            "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3", "custom"]},
+                            "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3", "custom", "fit", "fill"]},  # fit, fill: scene photos
+                            # #905: scene photos (core/photoopts.py)
+                            "duration": {"type": "number", "minimum": 10, "maximum": 3600},
+                            "order": {"enum": ["shuffle", "newest", "oldest", "chronological"]},
+                            "caption": {"enum": ["none", "date"]},
                             # layout custom: the grid [columns, rows] the entries' ``at`` [x, y, w, h] are in cells of
                             "grid": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}},
                             "fit": {"enum": ["fit", "fill"]},
@@ -660,7 +664,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         },
                         "required": ["scene"],
                         "if": {"properties": {"scene": {"const": "cameras"}}},
-                        "then": {"required": ["cameras"]},
+                        "then": {"required": ["cameras"],
+                                 "properties": {"layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3", "custom"]}}},
                     },
                     "grid": {
                         "type": "object",

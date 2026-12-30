@@ -2089,3 +2089,22 @@ takes `screen`, `page`, `next_page`, `prev_page`, `rotate`, `identify`. Graphics
 of one display runs on a stand-in `Viewer` of the combined pixel size whose "pump" is `WallPumps`, one `GfxPump` per
 member over one `SharedScene` (one lock, rendered once per frame period at the slowest member's rate), each pump's scene
 a `SliceScene`. The wire protocol and the client are unchanged. Rules for users: docs/video-wall.md.
+
+## 36. Photos (#905; user documentation in `docs/photos.md`)
+
+- **Plugin API 1.18** (`plugins/base.py`, exported by `ttywall.plugin_api`): `Photo`, `Plugin.photos(ctx)` (the list,
+  no I/O, None = not listed), `Plugin.picture(ctx, id) -> bytes`, `has_photos()`. `Scheduler.photo_source(sid)` ->
+  `PhotoSource(plugin, ctx, token)`; `token` is the instance's configuration: another one forgets the pictures.
+- **`core/photos.py` `PhotoHub`** (`app.py`: `registry.photos`, `store.photos`): one slideshow per
+  `(source, order, duration)`. `want(...)` -> shared `PhotoState(frame, count, position, error)`; never blocks; a show
+  not wanted for 5 s stands still, after 30 s its pictures and list are dropped (ids and position stay in memory).
+  `peek(...)` never fetches. `decode` runs in one worker thread: JPEG/PNG/WebP, 16 MiB, 40 megapixels, EXIF
+  orientation, at most 1920x1920, no metadata. At most 6 shows, 192 MiB of decoded pictures (current, next, then up to
+  3 earlier ones per show, which are shown again while the source cannot deliver). `error` is a kind word
+  (`auth|timeout|unreachable|decode|http|other`); logs hold the source id and that word only.
+- **Scene `photos`** (`core/photoopts.py`, `render/gfx/photos.py`): a `PAGE_SCENES` entry (section 30) with `source`,
+  `title`, `layout`, `background`, `duration`, `order`, `caption`, `tz`, `alerts`. The viewer calls `want` while the
+  screen is on (`peek` else) and passes the state with `set_photos`; `compose(image, w, h, layout, background)` is the
+  shared fit/fill step for further picture pages (#815, #816). The text version is `render/phototext.py`
+  (`[photos] 12 of 348`). The page editor preview uses a drawn placeholder hub (`web/gfxpreview.py`).
+

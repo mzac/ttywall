@@ -1,0 +1,74 @@
+"""A photo page on a display (#905): the scene and the demand for pictures; text otherwise."""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PIL")
+
+from tests.photofakes import FakePhotos, source  # noqa: E402
+from tests.transport.conftest import fake_diff, fake_render  # noqa: E402
+from ttywall.config import build_config  # noqa: E402
+from ttywall.core.photos import PhotoHub  # noqa: E402
+from ttywall.core.state import Snapshot, Store  # noqa: E402
+from ttywall.render.term import XTERM  # noqa: E402
+from ttywall.transport.viewers import Viewer, ViewerRegistry  # noqa: E402
+
+PAGE = {"scene": "photos", "source": "album1", "duration": 60, "layout": "fill"}
+
+
+class Pump:
+    running = True
+
+    def __init__(self, scene):
+        self.scene = scene
+
+    def with_scene(self, fn):
+        return fn(self.scene)
+
+    def stats(self):
+        return {"fps": 15.0, "frames": 0, "skipped": 0, "bytes": 0, "render_seconds": 0.0}
+
+
+class Rig:
+    def __init__(self, clock, enc=("idx8z", "rgb565z")):
+        cfg = build_config({"plugins": [{"id": "album1", "type": "adsb", "url": "http://192.0.2.10/x"}],
+                            "pages": {"family": {"boxes": [], "graphics": PAGE}},
+                            "displays": {"d1": {"pages": ["family"], "mode": "graphics"}}})
+        self.store = Store(clock=clock)
+        self.store.register_source("album1", 300.0)
+        self.store.publish("album1", Snapshot())
+        self.plugin = FakePhotos(range(3))
+        self.hub = PhotoHub(lambda sid: source(self.plugin), autorun=False, clock=clock)
+        self.reg = ViewerRegistry(self.store, cfg, clock=clock, render=fake_render, differ=fake_diff,
+                                  attach=lambda p: b"A")
+        self.reg.photos = self.store.photos = self.hub
+        self.pumps = []
+        self.v = Viewer("d1", 100, 40, XTERM, "", lambda b: None, lambda o: None)
+        self.v.gfx = {"w": 256, "h": 160, "bpp": 16, "fmt": "rgb565", "scale": [1], "fps": 20, "enc": list(enc)}
+        self.v.gfx_start = lambda make, **kw: self.pumps.append(Pump(make(640, 360, "rgb565"))) or self.pumps[-1]
+        self.v.gfx_stop = lambda: None
+        self.reg.add(self.v)
+
+
+@pytest.mark.asyncio
+async def test_the_display_asks_for_the_photos_and_gets_the_scene(clock):
+    rig = Rig(clock)
+    rig.reg.render_pass()
+    scene = rig.pumps[0].scene
+    assert type(scene).__name__ == "PhotosScene" and scene.layout == "fill"
+    key = ("album1", "shuffle", 60.0)
+    await rig.hub.tick(key)
+    rig.reg.render_pass()
+    assert scene.state.frame is not None and len(rig.pumps) == 1
+    assert scene.render(clock()).size == (640, 360)
+
+
+@pytest.mark.asyncio
+async def test_no_truecolour_or_screen_off_means_no_fetch(clock):
+    rig = Rig(clock, enc=("idx8z",))
+    rig.reg.render_pass()
+    assert rig.pumps == [] and rig.hub._shows == {}
+    rig = Rig(clock)
+    rig.v.screen_on = False
+    rig.reg.render_pass()
+    assert rig.plugin.fetched == []

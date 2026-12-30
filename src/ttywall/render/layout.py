@@ -954,6 +954,11 @@ def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: Te
 
         draw_weather_text(store, area, gfx, header_info.timezone, page_name)
         return
+    if not page.boxes and gfx.get("scene") == "photos":      # #905: one line, never a picture (render/phototext.py)
+        from ttywall.render.phototext import draw_photos_text
+
+        draw_photos_text(store, area, gfx, header_info.timezone, page_name)
+        return
     if not page.boxes and gfx.get("scene") in pagescenes.PAGE_SCENES:   # #742: the source's own text widgets
         page = parse_page(page_name, {"boxes": pagescenes.text_boxes(gfx)}, profile.look)
     if not page.boxes:

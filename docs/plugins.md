@@ -266,11 +266,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 17)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 18)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 17)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 18)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring and metrics', 'servers': 'Servers and virtual machines', 'storage': 'Storage and backup', 'containers': 'Containers and Kubernetes', 'network': 'Network', 'dns': 'DNS and domains', 'security': 'Security and updates', 'cloud': 'Cloud and status pages', 'ticketing': 'Tickets and on-call', 'code': 'Code and builds', 'chat': 'Chat', 'time': 'Calendar and time', 'home': 'Smart home and sensors', 'energy': 'Energy and power', 'cameras': 'Cameras', 'media': 'Media', 'weather': 'Weather and nature', 'transport': 'Transport', 'space': 'Space and radio', 'generic': 'Generic and scripts', 'builtin': 'Built in'}`: the source type groups: key to label |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -278,6 +278,7 @@ internal and changes without notice.
 | `Context` | class | What the scheduler hands to `Plugin.run`. |
 | `GraphWidget` | class |  |
 | `Item` | class | One thing that can be a problem: key, title, severity, detail, since, upstream_ack, labels. |
+| `Photo` | class | One photo of a source (plugin API 1.18, `Plugin.photos`). |
 | `PixelBox` | class | A widget that can draw itself as pixels as well as text (plugin API 1.4, docs/plugins.md). |
 | `PixelCanvas` | class | `w` x `h` cells of pixels: `w` x `2h` on half-block profiles, `w` x `h` otherwise. |
 | `PixelEnv` | class | What a pixel box (`PixelBox`) is told about where it is drawn (plugin API 1.4). |
@@ -306,6 +307,9 @@ class Plugin:
     def contexts(text: 'str') -> 'tuple[list[str], str | None]'
     def frames(self, ctx: Context, camera: 'str', *, interval: 'float') -> 'AsyncIterator[bytes]'
     def has_frames() -> 'bool'
+    def has_photos() -> 'bool'
+    def photos(self, ctx: Context) -> 'Sequence[Photo] | None'
+    async def picture(self, ctx: Context, photo_id: 'str') -> 'bytes'
     async def poll(self, ctx: Context) -> 'Snapshot'
     async def run(self, ctx: Context) -> 'None'
     async def test(self, ctx: Context) -> 'str'
@@ -922,6 +926,22 @@ text displays show the page's text version.
 A new scene needs its entry in `SCENE_INFO`, the attribute in the plugins that feed it and a picture:
 `scripts/gfx-screenshots.py --previews-only` draws `web/static/preview-<scene>.webp` from synthetic data (run it
 again when a page changes). `tests/plugins/test_page_scenes.py` fails when one of the three is missing.
+
+### Photos (API 1.18)
+
+A source with photos is shown by the [photo page](photos.md) (`page_scenes = ("photos",)`). Two methods:
+
+- `photos(ctx) -> Sequence[Photo] | None`: the photos the source offers now, from what `run`/`poll` already fetched.
+  No I/O (it is called often, on the event loop). `None` = not listed yet, the page keeps the last list; `[]` = there
+  are none. Return the same object while nothing changed.
+- `async picture(ctx, photo_id) -> bytes`: one of them as JPEG, PNG or WebP, at most 16 MiB and 40 megapixels (stop
+  reading at that size). Called only while a display shows the photos; ttywall turns it as its EXIF says, shrinks it
+  to 1920 pixels and drops all metadata. Raise `AuthError` for refused credentials, anything else for a failure.
+
+`Photo(id, width=0, height=0, taken=0.0, added=0.0, place="", people=())`: `id` is stable and says nothing (the
+service's random id, never a file name); `taken` and `added` are epoch seconds; `place` and `people` are caption parts
+a source fills only when the user switched on its own option for them (the page shows the date only, so far). The list,
+the ids and the captions live in memory: never put them into items, facts, saved state or a log (facts: counts only).
 
 ### Required programs (API 1.6)
 

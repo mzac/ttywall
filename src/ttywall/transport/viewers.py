@@ -1947,6 +1947,7 @@ class ViewerRegistry:
 
     # ---- camera pages (#150, docs/design/cameras.md) ---------------------------------------------------------------
 
+    photos: Any = None    # the PhotoHub (set by app.py); without it a photo page is a text page
     cameras: Any = None   # the CameraHub (set by app.py); without it a camera page is a text page
 
     def camera_spec(self, v: Viewer) -> dict[str, Any] | None:
@@ -2295,6 +2296,8 @@ class ViewerRegistry:
         name = truecolour_format(v.gfx["fmt"])
         if name is None or name not in v.gfx.get("enc", ()):
             return None
+        if g["scene"] == "photos" and self.photos is None:
+            return None
         try:
             o = pagescenes.normalise(g, self.config.timezone)
         except ValueError:
@@ -2358,6 +2361,10 @@ class ViewerRegistry:
         hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
         help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
         view = self.store.view(src) if src in self.store.source_ids() else None
+        photos = None
+        if scene_name == "photos" and view is not None:   # asked only while the screen is on: that is the demand
+            ask = self.photos.want if v.screen_on else self.photos.peek
+            photos = ask(src, opts["order"], opts["duration"])
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
@@ -2365,6 +2372,8 @@ class ViewerRegistry:
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
             scene.set_data(view)
+            if scene_name == "photos":
+                scene.set_photos(photos)
             if companions:
                 scene.set_companions({k: self.store.view(opts[k]) if opts[k] in self.store.source_ids() else None
                                       for k in companions if opts[k]})

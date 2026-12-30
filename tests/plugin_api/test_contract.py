@@ -12,12 +12,12 @@ import pytest
 
 import ttywall.plugin_api as api
 
-PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "Context", "GraphWidget", "Item", "PixelBox", "PixelCanvas", "PixelEnv", "Plugin", "SaverContext", "Screensaver", "Series", "Severity",
+PUBLIC_NAMES = ["API_VERSION", "AuthError", "CATEGORIES", "Canvas", "Column", "Context", "GraphWidget", "Item", "Photo", "PixelBox", "PixelCanvas", "PixelEnv", "Plugin", "SaverContext", "Screensaver", "Series", "Severity",
                 "SizeHints", "Snapshot", "SourceHealth", "SourceView", "TermProfile", "big_number", "big_size", "fit_scale"]
 
 
 def test_version_and_names():
-    assert api.API_VERSION == (1, 17)
+    assert api.API_VERSION == (1, 18)
     assert sorted(api.__all__) == PUBLIC_NAMES
     for n in PUBLIC_NAMES:
         assert hasattr(api, n)
@@ -35,6 +35,16 @@ def test_plugin_attributes_and_methods():
         "poll": "(self, ctx: 'Context') -> 'Snapshot'",
         "test": "(self, ctx: 'Context') -> 'str'",
     }
+
+
+def test_photo_surface():
+    from dataclasses import fields
+
+    assert [f.name for f in fields(api.Photo)] == ["id", "width", "height", "taken", "added", "place", "people"]
+    P = api.Plugin
+    assert str(inspect.signature(P.photos)) == "(self, ctx: 'Context') -> 'Sequence[Photo] | None'"
+    assert str(inspect.signature(P.picture)) == "(self, ctx: 'Context', photo_id: 'str') -> 'bytes'"
+    assert P().photos(None) is None and not P.has_photos()
 
 
 def test_screensaver_surface():

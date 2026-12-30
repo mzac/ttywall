@@ -22,7 +22,8 @@ def declared() -> dict[str, tuple[str, ...]]:
 
 def test_every_scene_is_named_by_a_plugin_and_described():
     named = {s for scenes in declared().values() for s in scenes}
-    assert named == SCENES  # a new scene cannot be forgotten, and no plugin names one that does not exist
+    # photos: its first built-in source is immich (#905 step 2); any plugin with ``Plugin.picture`` can feed it
+    assert named | {"photos"} == SCENES  # a new scene cannot be forgotten, and no plugin names one that does not exist
     assert set(SCENE_INFO) == SCENES and set(PAGE_SCENES) <= SCENES
     assert all(name and text and len(text) <= 100 for name, text in SCENE_INFO.values())
 

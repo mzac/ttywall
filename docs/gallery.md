@@ -31,6 +31,9 @@ Full-screen graphics pages.
 <tr>
 <td align="center" valign="top"><a href="images/energy.webp"><img src="../src/ttywall/web/static/preview-energy.webp" width="300" alt="Energy"></a><br><sub><a href="plugins/energy.md">Energy</a></sub></td>
 <td align="center" valign="top"><a href="images/cameras.webp"><img src="../src/ttywall/web/static/preview-cameras.webp" width="300" alt="Cameras"></a><br><sub><a href="plugins/camera.md">Cameras</a></sub></td>
+<td align="center" valign="top"><a href="images/photos.webp"><img src="../src/ttywall/web/static/preview-photos.webp" width="300" alt="Photos"></a><br><sub><a href="photos.md">Photos</a></sub></td>
+</tr>
+<tr>
 <td align="center" valign="top"><a href="images/night-red.webp"><img src="images/night-red.webp" width="300" alt="Red night look"></a><br><sub><a href="display-device.md">Red night look</a></sub></td>
 </tr>
 </table>

@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, AsyncIterator, Callable, Mapping, Protocol, runtime_checkable
+from typing import Any, AsyncIterator, Callable, Mapping, Protocol, Sequence, runtime_checkable
 
 from ttywall.config import ConfigError, get_secret, get_value
 from ttywall.settings.secrets import NeedsReentry
@@ -21,7 +21,7 @@ from ttywall.render.term import TermProfile
 
 ENTRY_POINT_GROUP = "ttywall.plugins"
 
-API_VERSION: tuple[int, int] = (1, 17)
+API_VERSION: tuple[int, int] = (1, 18)
 """(major, minor) of the plugin contract (``ttywall.plugin_api``). Minor
 versions only add; a plugin declares the major it was written for (``api = 1``)."""
 API_MAJOR = API_VERSION[0]
@@ -571,6 +571,23 @@ CATEGORY_HEADINGS: dict[str, tuple[str, ...]] = {
 ``CATEGORIES`` stands under exactly one."""
 
 
+@dataclass(frozen=True)
+class Photo:
+    """One photo of a source (plugin API 1.18, ``Plugin.photos``). ``id`` names it for ``Plugin.picture``: stable, at
+    most 128 characters and saying nothing (a random id of the service, never a file name or path). Times are epoch
+    seconds, 0 = not known: ``taken`` when the picture was made, ``added`` when it came into the source (upload).
+    ``place`` and ``people`` are caption parts for a source's own opt-in options: leave them empty unless the user
+    switched them on. ``width``/``height`` are hints (0 = not known); the picture itself decides."""
+
+    id: str
+    width: int = 0
+    height: int = 0
+    taken: float = 0.0
+    added: float = 0.0
+    place: str = ""
+    people: tuple[str, ...] = ()
+
+
 class Plugin:
     """Base class for source plugins. One instance per configured entry."""
 
@@ -647,6 +664,24 @@ class Plugin:
         ``interval`` option, else ``default_interval``), so a request budget can be checked at save time; a
         ``check_config(cls, options)`` without it keeps working. Secrets are not available here."""
         return None
+
+    def photos(self, ctx: Context) -> Sequence[Photo] | None:
+        """Optional (plugin API 1.18): the photos this source offers now, from what ``run``/``poll`` already fetched
+        (no I/O: it is called often, on the event loop). None = not listed yet (the pages keep the last list); an
+        empty list = there are none. Return the same object while nothing changed. The list is kept in memory only:
+        never put it, an id or a caption into items, facts, saved state or a log."""
+        return None
+
+    async def picture(self, ctx: Context, photo_id: str) -> bytes:
+        """Optional (plugin API 1.18): one photo of ``photos()`` as JPEG, PNG or WebP bytes (at most 16 MiB and 40
+        megapixels; a preview of about screen size is best). Read-only. Called only while a display shows the photos.
+        Raise ``AuthError`` for rejected credentials, anything else for a failure (the photo is skipped). The picture
+        is kept in memory only and forgotten 30 seconds after the last display stopped showing it."""
+        raise NotImplementedError(f"plugin {self.name!r} has no photos")
+
+    @classmethod
+    def has_photos(cls) -> bool:
+        return cls.picture is not Plugin.picture
 
     @classmethod
     def has_frames(cls) -> bool:
