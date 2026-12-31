@@ -52,7 +52,7 @@ try (`Retry-After` is honoured), and it sends at most 30 requests an hour.
 ## Text from the feed
 
 It is untrusted: markup and unprintable characters are removed and each entry is cut to `max_chars`, after a sentence
-where one ends. No picture is fetched (their licences are mixed).
+where one ends. No picture is fetched (their licences are mixed), and "(pictured)" remarks are removed.
 
 ## Options
 

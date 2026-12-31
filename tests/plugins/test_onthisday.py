@@ -96,6 +96,8 @@ def test_untrusted_text():
     assert clean("<b>Bold</b> \x1b[31mred\x07 text\u202e", 100) == "Bold [31mred text"
     assert clean("A first sentence here. " + "x" * 80, 40) == "A first sentence here."
     assert clean("word " * 100, 60).endswith("…") and len(clean("word " * 100, 60)) <= 60
+    assert clean("An old coin (example pictured) is retired (pictured), says the mint (in 1960).", 100) == \
+        "An old coin is retired, says the mint (in 1960)."
     assert clean(None, 100) == "" and clean("3 < 4 and 5 > 2", 40) == "3 < 4 and 5 > 2"
     assert spread(list(range(10)), 4) == [1, 3, 6, 8]
 

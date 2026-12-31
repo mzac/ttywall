@@ -34,6 +34,8 @@ CALM = re.compile(
     r"hurricane|cyclone|typhoon|tornado|flood(?:s|ed|ing)?|famine|epidemic|pandemic|fire|explo(?:de|des|ded|sion|"
     r"sions)|sank|sunk|sinks|sinking|collapse[sd]?|perish\w*|casualt\w*|victims?)\b", re.IGNORECASE)
 _TAG = re.compile(r"<[/!a-zA-Z][^<>]{0,200}>")
+# "(pictured)", "(example pictured)": points at a picture of the feed, which is never shown
+_PICTURED = re.compile(r"\s*\([^()]{0,60}\bpictured\b[^()]{0,60}\)", re.IGNORECASE)
 
 
 def clean(text: Any, limit: int) -> str:
@@ -41,7 +43,7 @@ def clean(text: Any, limit: int) -> str:
     in the second half, else at a word with an ellipsis."""
     if not isinstance(text, str):
         return ""
-    s = _TAG.sub("", text[:4000])
+    s = _PICTURED.sub("", _TAG.sub("", text[:4000]))
     s = s.strip().replace(":\n", ": ").replace("\n", " · ")
     s = " ".join(sanitize(s).split())
     if len(s) <= limit:
