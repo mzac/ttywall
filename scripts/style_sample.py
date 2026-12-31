@@ -4,6 +4,7 @@ a page of the product: ``scripts/gfx-screenshots.py`` renders it to ``docs/image
 ``tests/render/gfx/test_style.py`` checks it. Synthetic data only. Copy it as the start of a new page."""
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from ttywall.render.gfx import pagekit as P
@@ -34,12 +35,24 @@ def _swatches(c: wx.C, x: float, y: float, title: str, items: tuple) -> None:
         c.text(sx, y + 70, "#%02x%02x%02x" % col, 13, wx.DIM)
 
 
+def _curve() -> P.Curve:
+    """A synthetic day of solar on wind: measured until 14:00, the forecast after it, one hole in the data."""
+    day = 1781308800.0                                      # 2026-06-13 00:00 UTC
+    solar = [(day + h * 3600, round(max(0.0, 9.0 * math.sin(math.pi * (h - 5) / 15)), 2) if 5 < h < 20 else 0.0)
+             for h in range(25)]
+    wind = [(day + h * 3600, None if h == 5 else round(5.0 + 1.5 * math.sin(h / 3.0), 2)) for h in range(25)]
+    return P.Curve((P.Series(tuple(wind[:15]), wx.COLD, "Wind", tuple(wind[14:])),
+                    P.Series(tuple(solar[:15]), wx.SUN, "Solar", tuple(solar[14:]))),
+                   day, day + 86400, unit="GW", now=day + 14 * 3600, stacked=True)
+
+
 def _empty_card(c: wx.C, x: float, y: float, w: float, h: float, label: str, level: str, title: str, how: str) -> None:
     """A card with nothing to show: the mark, what is wrong in words and what to do. Never a zero."""
     P.card(c, x, y, w, h, label, level=level)
-    P.sev_glyph(c, x + 44, y + 76, 36, level)
-    c.text(x + 74, y + 86, P.fit(c, title, 26, w - 96), 26, wx.TXT)
-    c.text(x + 24, y + 122, P.fit(c, how, 18, w - 48), 18, wx.LABEL)
+    up = (152 - h) / 2                                      # a low card moves the mark and the words up
+    P.sev_glyph(c, x + 44, y + 76 - up, 36, level)
+    c.text(x + 74, y + 86 - up, P.fit(c, title, 26, w - 96), 26, wx.TXT)
+    c.text(x + 24, y + 122 - up * 1.3, P.fit(c, how, 18, w - 48), 18, wx.LABEL)
 
 
 class SampleScene(P.PageScene):
@@ -86,32 +99,35 @@ class SampleScene(P.PageScene):
         c.text(1196, 628, "est.", 18, wx.LABEL)
 
         # states of a card
-        _empty_card(c, 1284, 124, 604, 152, "Old data", "unknown", "Stale: last update 3 h ago",
+        _empty_card(c, 1284, 124, 604, 128, "Old data", "unknown", "Stale: last update 3 h ago",
                     "Old values are blanked or marked, never shown as current.")
-        _empty_card(c, 1284, 292, 604, 152, "Failed", "unknown", "The feed cannot be read",
+        _empty_card(c, 1284, 264, 604, 128, "Failed", "unknown", "The feed cannot be read",
                     "The same words in the header, the strip and the card.")
-        _empty_card(c, 1284, 460, 604, 152, "Nothing to show", "info", "No departures in the next hour",
+        _empty_card(c, 1284, 404, 604, 128, "Nothing to show", "info", "No departures in the next hour",
                     "Nothing wrong: say what there is none of.")
-        c.circle(1300, 640, 7, fill=wx.LIVE)
-        lw = c.caps(1316, 647, "Live", 16, wx.LIVE)
-        x = 1316 + lw + 40
-        c.circle(x, 640, 7, fill=wx.UNKNOWN)
-        c.circle(x, 640, 3.5, fill=wx.BG)
-        c.caps(x + 15, 647, "Stale / no data", 16, wx.UNKNOWN)
+        c.circle(62, 626, 7, fill=wx.LIVE)
+        lw = c.caps(78, 633, "Live", 16, wx.LIVE)
+        x = 78 + lw + 40
+        c.circle(x, 626, 7, fill=wx.UNKNOWN)
+        c.circle(x, 626, 3.5, fill=wx.BG)
+        c.caps(x + 15, 633, "Stale / no data", 16, wx.UNKNOWN)
+
+        # the curve card (#806)
+        P.curve_card(c, 1284, 544, 604, 248, "Curve card", _curve(), note="stacked · forecast")
 
         # card edges by level
         for i, level in enumerate(("ok", "warn", "crit", "unknown")):
-            x = 32 + i * 314
-            P.card(c, x, 672, 298, 120, f"card {level}", level=level)
+            x = 32 + i * 222
+            P.card(c, x, 672, 206, 120, f"card {level}", level=level)
             c.value(x + 22, 768, "–" if level == "unknown" else str((42, 88, 97)[min(i, 2)]), "%", 46,
                     fill=wx.DIM if level == "unknown" else wx.TXT)
 
         # problem on the page
         level = P.worst(("warn", "crit"))                       # a card takes the worst level in it
-        P.card(c, 1288, 672, 600, 120, "Problem on the page", level=level)
-        c.line([(1310, 782), (1420, 782)], P.level_colour(level), width=4)
-        P.badge(c, 1310, 744, "crit", "UPS on battery", 16)
-        c.text(1310 + P.badge_width(c, "UPS on battery", 16) + 14, 750, "header pill, card edge, mark", 18, wx.LABEL)
+        P.card(c, 920, 672, 348, 120, "Problem on the page", level=level)
+        c.line([(942, 782), (1052, 782)], P.level_colour(level), width=4)
+        P.badge(c, 942, 732, "crit", "UPS on battery", 16)
+        c.text(942, 766, "header pill, card edge, mark", 16, wx.LABEL)
 
         # colours
         P.card(c, 32, 808, 1856, 232, "Colours", "from wxcanvas and pagekit only")
