@@ -1898,8 +1898,8 @@ same card as parts, cut beside the "now" line, so that new values redraw only th
 `draw` has `overlap = True` is drawn with a margin and cut, without a seam). `Curve(series, t0, t1, ...)` and
 `Series(points, colour, name, forecast, line)` are hashable, so they can be part of a page's model. `points` are
 `(epoch, value)` in time order; a value `None` or a hole longer than `max_gap` (2.5 usual steps) is a gap, never zero.
-Modes: `stacked` (first series at the bottom; `line` series stay on top; a gap in a series is a gap in all above it, a
-negative value adds nothing; the forecast stack has only the series that have a forecast), `band` (typical low and
+Modes: `stacked` (first series at the bottom; `line` series stay on top; a gap in a series is a gap in all above it, series
+of a different step still add up, a negative value adds nothing; the forecast stack has only the series that have a forecast), `band` (typical low and
 high), forecast (dashed), `dense` (the range of each pixel column); also `fill`, `daylight`, `peak`, `low`, `head`,
 `vmin`, `vmax`. The time axis is local time in `tz` (23 and 25 hour days as they are), by day beyond 54 hours. The
 energy page keeps its own two-lane day card: its picture stays as approved.

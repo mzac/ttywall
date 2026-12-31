@@ -62,6 +62,45 @@ def test_a_stack_has_a_gap_where_a_lower_series_is_missing():
     assert high == ((0, 3.0), (1, None), (2, 1.0)) and base[1][1] is None       # never counted as zero
 
 
+def test_series_of_a_different_step_still_stack():
+    fine = tuple((float(t), 1.0) for t in range(0, 7201, 300))
+    hourly = ((0.0, 2.0), (3600.0, 4.0), (7200.0, 2.0))
+    _, (_, top) = P._stack([fine, hourly])
+    assert len(top) == len(fine) and dict(top)[1800.0] == 4.0 and dict(top)[3600.0] == 5.0
+
+
+def test_a_value_that_is_no_number_is_a_gap_too():
+    nan = float("nan")
+    pts = tuple((D.NOW - 3600 + i * 600, nan if i in (3, 6) else 2.0) for i in range(7))
+    for stacked in (True, False):
+        curve = P.Curve((P.Series(pts, wx.COLD),), D.NOW - 3600, D.NOW, now=D.NOW, stacked=stacked, peak=True)
+        assert "now" in words(curve) and not any("nan" in w for w in words(curve))
+        assert len([op for op in ops(curve) if op[0] == ("poly" if stacked else "line")
+                    and (stacked or op[2] == wx.COLD)]) == 2
+
+
+@pytest.mark.parametrize("limits", [{"vmin": 5.0}, {"vmax": -5.0}, {"vmin": 0.0, "vmax": 0.0}])
+def test_a_fixed_limit_beyond_every_value_still_draws(limits):
+    pts = tuple((D.NOW - 600 + i * 60, -0.3 + i / 100) for i in range(11))
+    assert words(P.Curve((P.Series(pts, wx.COLD),), D.NOW - 600, D.NOW, now=D.NOW, **limits))
+
+
+def test_value_labels_do_not_run_into_each_other_on_a_low_card():
+    at = [op[2] for op in P._curve_ops(0, 0, 900, 200, "x", D.stacked(), None, "ok", False)
+          if op[0] == "text" and op[6] == "rs" and op[3] != "GW"]
+    assert len(at) >= 2 and all(a - b >= P.CURVE_TEXT for a, b in zip(at, at[1:]))
+
+
+def test_the_now_line_does_not_strike_through_the_peak_and_the_day_is_named():
+    for make in (D.banded, D.forecast):
+        got = ops(make())
+        now = next(op[1][0][0] for op in got if op[0] == "line" and op[2] == wx.TXT and op[3] == 2)
+        for op in got:
+            if op[0] == "text" and op[3].startswith(("peak", "low")):
+                assert abs(op[1] - now) > P._text_width(op[3], op[4], True) / 2
+    assert any(w.startswith("peak") and "Sat 13:15" in w for w in words(D.banded()))
+
+
 @pytest.mark.parametrize("month,day,hours,twice", [(3, 29, 23, []), (10, 25, 25, ["02:00"])])
 def test_days_of_a_clock_change(month, day, hours, twice):
     t0, t1 = D.clock_change(month, day)

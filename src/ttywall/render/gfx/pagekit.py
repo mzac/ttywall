@@ -1,6 +1,6 @@
 """Shared parts of the full-screen source pages (#742-#746, docs/design/new-graphics.md): the state marks (colour +
-shape + word), badges, cards, the curve card (#806), the page header and footer, and ``PageScene``, the base of such a scene. Drawn with the
-weather pages' canvas (``wxcanvas``) so the pages are one family. Coordinates are reference units (a full page is
+shape + word), badges, cards, the curve card (#806), the page header and footer, and ``PageScene``, the base of such a
+scene. Drawn with the weather pages' canvas (``wxcanvas``) so the pages are one family. Coordinates are reference units (a full page is
 1920 x 1080). Pillow only, no I/O.
 
 The rules for a page (sizes, colours, states, words): docs/design/style-guide.md.
@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from typing import Any, Callable, Hashable, Iterable, Sequence
 from zoneinfo import ZoneInfo
@@ -380,18 +381,38 @@ def _runs(points: Points, max_gap: float | None) -> list[list[tuple[float, float
     return [r for r in out if r]
 
 
-def _stack(parts: list[Points]) -> list[tuple[Points, Points]]:
-    """``(base, top)`` of each series of a stack. Where a series has no value, it and everything on it has a gap;
-    a negative value adds nothing."""
-    times = sorted({t for p in parts for t, _ in p})
-    base: list[float | None] = [0.0] * len(times)
+def _stack(parts: list[Points], max_gap: float | None = None) -> list[tuple[Points, Points]]:
+    """``(base, top)`` of each series of a stack, on the times of all of them: between its own values a series is read
+    from its line, so series of a different step still add up. Where a series has a gap, it and everything on it has one
+    (a ``None`` between the values); a negative value adds nothing."""
+    cut = [_runs(p, max_gap) for p in parts]
+    times = {t for runs in cut for run in runs for t, _ in run}
+    for runs in cut:
+        times.update((a[-1][0] + b[0][0]) / 2 for a, b in zip(runs, runs[1:]))
+    grid = sorted(times)
+    base: list[float | None] = [0.0] * len(grid)
     out = []
-    for p in parts:
-        have = dict(p)
-        top = [None if b is None or have.get(t) is None else b + max(0.0, have[t]) for t, b in zip(times, base)]
-        out.append((tuple(zip(times, (None if t is None else b for b, t in zip(base, top)))), tuple(zip(times, top))))
+    for runs in cut:
+        have: list[float | None] = [None] * len(grid)
+        for run in runs:
+            k = 0
+            for n in range(bisect_left(grid, run[0][0]), bisect_right(grid, run[-1][0])):
+                while k + 1 < len(run) and run[k + 1][0] <= grid[n]:
+                    k += 1
+                t0, v0 = run[k]
+                if grid[n] == t0 or k + 1 == len(run):
+                    have[n] = v0
+                else:
+                    t1, v1 = run[k + 1]
+                    have[n] = v0 + (v1 - v0) * (grid[n] - t0) / (t1 - t0)
+        top = [None if b is None or v is None else b + max(0.0, v) for v, b in zip(have, base)]
+        out.append((tuple(zip(grid, (None if t is None else b for b, t in zip(base, top)))), tuple(zip(grid, top))))
         base = top
     return out
+
+
+def _finite(points: Points) -> Points:
+    return tuple((t, v if v is not None and math.isfinite(v) else None) for t, v in points)
 
 
 def _dashes(pts: list[tuple[float, float]], dash: float, gap: float) -> list[tuple[tuple[float, float], ...]]:
@@ -466,13 +487,15 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
             for piece in _dashes(pts, *dash):
                 line(piece, col, width)
 
+    curve = replace(curve, series=tuple(
+        replace(s, points=_finite(s.points), forecast=_finite(s.forecast)) for s in curve.series))
     past = [s.points for s in curve.series]
     ahead = [_joined(s, curve.max_gap) for s in curve.series]
     stacked = [i for i, s in enumerate(curve.series) if curve.stacked and not s.line]
     layers: dict[int, list[tuple[Points, Points, bool]]] = {i: [] for i in stacked}
     for source, is_forecast in ((past, False), (ahead, True)):
         members = [i for i in stacked if source[i]]      # a series without a forecast is not part of that stack
-        for i, (base, top) in zip(members, _stack([source[i] for i in members])):
+        for i, (base, top) in zip(members, _stack([source[i] for i in members], curve.max_gap)):
             layers[i].append((base, top, is_forecast))
 
     inside = lambda t: curve.t0 <= t <= curve.t1        # noqa: E731
@@ -496,7 +519,12 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
     bot_v = curve.vmin if curve.vmin is not None else lo if curve.stacked else lo - span * (0.16 if curve.low else 0.04)
     if lo >= 0 and bot_v < 0 and curve.vmin is None:
         bot_v = 0.0
-    step = _nice_step(((top_v - bot_v) or 1.0) / 4)
+    if top_v <= bot_v:                                   # a fixed limit on the wrong side of every value
+        if curve.vmax is not None and curve.vmin is None:
+            bot_v = top_v - span
+        else:
+            top_v = bot_v + span
+    step = _nice_step((top_v - bot_v) / 4)
     if curve.vmin is None:
         bot_v = math.floor(bot_v / step + 1e-9) * step
     if curve.vmax is None:
@@ -561,9 +589,12 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
         lows = [(X(t), Y(a)) for t, a, _ in band]
         highs = [(X(t), Y(b)) for t, _, b in band]
         ops.append(("poly", tuple(highs + lows[::-1]), wx.mix(wx.LABEL, wx.CARD, 0.84)))
-    for v, s in zip(ticks, labels):
+    apart = (gy1 - gy0) * step / (top_v - bot_v)
+    every = max(1, math.ceil((size + 2) / apart)) if apart > 0 else 1      # a low card names fewer values
+    for n, (v, s) in enumerate(zip(ticks, labels)):
         line([(gx0, Y(v)), (gx1, Y(v))], wx.GRID, 1)
-        text(gx0 - 12, Y(v) + 7, s, wx.LABEL, "rs")
+        if n % every == 0:
+            text(gx0 - 12, Y(v) + 7, s, wx.LABEL, "rs")
     if curve.unit:
         text(gx0 - 12, gy0 - 14, curve.unit, wx.LABEL, "rs")
     right = -math.inf
@@ -584,7 +615,7 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
         for base, top, is_forecast in layers[i]:
             fill = wx.mix(s.colour, wx.CARD, 0.62) if is_forecast else s.colour
             floor = dict(base)
-            for run in _runs(top, curve.max_gap):
+            for run in _runs(top, math.inf):          # its gaps are None already
                 seen = [(t, v) for t, v in run if inside(t)]
                 if len(seen) < 2:
                     continue
@@ -673,7 +704,11 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
             continue
         t, v = pick(shown, key=lambda p: p[1])
         px, py = X(t), Y(v)
-        s = f"{word} {_value_text(v, curve.unit, step)}  ·  {_clock(datetime.fromtimestamp(t, tz), curve.hour_format)}"
+        at_t = datetime.fromtimestamp(t, tz)
+        when = _clock(at_t, curve.hour_format)
+        if by_day:
+            when = f"{at_t:%a} {when}"
+        s = f"{word} {_value_text(v, curve.unit, step)}  ·  {when}"
         half = _text_width(s, size, True) / 2
         ty = py - 14 if up else py + 28
         if ty > gy1 - 6:
@@ -681,7 +716,13 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
         if ty < gy0 + 18:
             ty = py + 28
         ops.append(("circle", px, py, 5, wx.TXT))
-        text(max(gx0 + half + 4, min(gx1 - half - 4, px)), ty, s, wx.TXT, "ms", True)
+        cx = max(gx0 + half + 4, min(gx1 - half - 4, px))
+        if xn is not None and abs(cx - xn) < half + 10:   # beside the "now" line, never struck through by it
+            sides = [xn - half - 12, xn + half + 12]
+            if px > xn:
+                sides.reverse()
+            cx = next((v for v in sides if gx0 + half + 4 <= v <= gx1 - half - 4), cx)
+        text(cx, ty, s, wx.TXT, "ms", True)
     return ops
 
 
@@ -752,7 +793,7 @@ def _ops_between(ops: Sequence[tuple], a: float, b: float) -> tuple:
 
 def curve_card(c: wx.C, x: float, y: float, w: float, h: float, label: str | None, curve: Curve,
                note: str | None = None, level: str = "ok", night: bool = False) -> None:
-    """A card with a curve over time: see ``Curve``. ``night`` (the red look) gives the lines different dashes."""
+    """A card with a curve over time: see ``Curve``; from about 200 units high. ``night`` (the red look) gives the lines different dashes."""
     _draw_ops(c, _curve_ops(x, y, w, h, label, curve, note, level, night))
 
 
