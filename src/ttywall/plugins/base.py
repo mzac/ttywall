@@ -140,6 +140,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "tailscale": "ttywall.plugins.tailscale:TailscalePlugin",
     "talos": "ttywall.plugins.talos:TalosPlugin",
     "technitium": "ttywall.plugins.technitium:TechnitiumPlugin",
+    "tides": "ttywall.plugins.tides:TidesPlugin",
     "timer": "ttywall.plugins.timer:TimerPlugin",
     "traefik": "ttywall.plugins.traefik:TraefikPlugin",
     "transit": "ttywall.plugins.transit:TransitPlugin",
