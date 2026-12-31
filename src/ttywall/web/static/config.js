@@ -2794,7 +2794,7 @@
       mp.hidden = !m;
       if (m) mp.textContent = visible(m + ' box' + (m > 1 ? 'es' : '') + ' point' + (m > 1 ? '' : 's') + ' at a source that was deleted (red, dashed): choose another widget or remove ' + (m > 1 ? 'them' : 'it'));
     }
-    var pgfx = null, pkind = 'boxes', camUi = null, camSay = null, clockUi = null, boardUi = null;
+    var pgfx = null, pkind = 'boxes', camUi = null, camSay = null, clockUi = null, boardUi = null, wxUi = null;
     function clockForm() {
       if (!clockUi) clockUi = window.TTYClockPage.create({ root: $('pe-clockform'), el: el, api: api, onChange: schedulePreview });
       return clockUi;
@@ -2804,7 +2804,12 @@
       if (!boardUi) boardUi = window.TTYBoardPage.create({ root: $('pe-boardform'), el: el, api: api, onChange: schedulePreview });
       return boardUi;
     }
-    function otherScene() { return !!(pgfx && pgfx.scene !== 'cameras' && pgfx.scene !== 'clock' && !isBoard(pgfx.scene)); }  // radar: kept as it is
+    function wxForm() {  // the weather page form (weatherpage.js)
+      if (!wxUi) wxUi = window.TTYWeatherPage.create({ root: $('pe-wxform'), el: el, onChange: schedulePreview });
+      return wxUi;
+    }
+    function hasForm(k) { return k === 'cameras' || k === 'clock' || k === 'weather' || isBoard(k); }
+    function otherScene() { return !!(pgfx && !hasForm(pgfx.scene)); }  // radar: kept as it is
     function camForm() {
       if (!camUi) camUi = window.TTYCamPage.create({
         root: $('pe-camform'), stage: $('pe-stage'), el: el, visible: visible, api: api,
@@ -2837,10 +2842,12 @@
       if (k === 'clock') clockForm().show(pgfx && pgfx.scene === 'clock' ? pgfx : null, pageLocked);
       $('pe-boardform').hidden = !isBoard(k);
       if (isBoard(k)) boardForm().show(k, pgfx && pgfx.scene === k ? pgfx : null, layout.widgets, pageLocked);
+      $('pe-wxform').hidden = k !== 'weather';
+      if (k === 'weather') wxForm().show(pgfx && pgfx.scene === 'weather' ? pgfx : null, layout.weather, pageLocked);
     }
     $('page-kind').addEventListener('change', function () {
       var k = $('page-kind').value;
-      if (k === 'cameras' || k === 'clock' || isBoard(k)) { if (pgfx && pgfx.scene !== k) { $('page-kind').value = pkind; return; } setKind(k); }
+      if (hasForm(k)) { if (pgfx && pgfx.scene !== k) { $('page-kind').value = pkind; return; } setKind(k); }
       else setKind('boxes');  // pgfx stays: switching back shows the saved cameras again; only Save drops them
       schedulePreview();
     });
@@ -2854,6 +2861,7 @@
       if (pkind === 'cameras') doc.graphics = camForm().collect();  // the camera form (camerapage.js) keeps keys it does not know
       else if (pkind === 'clock') doc.graphics = clockForm().collect();  // the clock form (clockpage.js) keeps zones, lamps, countdown
       else if (isBoard(pkind)) doc.graphics = boardForm().collect();
+      else if (pkind === 'weather') doc.graphics = wxForm().collect();  // keeps keys and values that were not changed
       else if (otherScene()) doc.graphics = pgfx;  // other graphics options (radar, D26) are edited in the YAML/API, kept as they are
       pbox.forEach(function (b) {
         var box = { widget: b.widget, at: b.at.slice() };
@@ -2963,7 +2971,7 @@
     window.addEventListener('resize', fit);
 
     function editPage(o, kind) {
-      var d = o ? o.doc : kind === 'cameras' || kind === 'clock' || isBoard(kind) ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
+      var d = o ? o.doc : hasForm(kind) ? { grid: { cols: 12, rows: 12 }, boxes: [] } : { grid: { cols: 12, rows: 12 }, boxes: [{ widget: 'problems', at: [0, 0, 12, 12] }] };
       pageLocked = !!(o && o.locked) || ro; pageStored = !!o; pwPageId = '';
       // a file-managed page opened before left the form's controls disabled (lockAll): start from enabled, the code
       // below disables what this page needs
@@ -2993,7 +3001,7 @@
       undoButtons();
       $('page-form').dataset.locked = pageLocked ? 'yes' : 'no';
       var scene = (pgfx && pgfx.scene) || kind;
-      setKind(scene === 'cameras' || scene === 'clock' || isBoard(scene) ? scene : 'boxes');
+      setKind(hasForm(scene) ? scene : 'boxes');
       lockAll($('page-form'));
       M.openBox($('page-box'), { wide: true, cls: 'modal-editor', onClose: function () { if (pageTimer) clearTimeout(pageTimer); pdrag = null; moveSeq++; },
         focus: function () { return $('page-id'); }, onEscape: escDeselect });

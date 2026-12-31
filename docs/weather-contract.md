@@ -7,8 +7,8 @@ Every weather source publishes the same fact names, so a weather page works with
 Rules:
 
 - A source declares `provides = ("weather",)` and `weather_fields` (a set of the fields below that it fills).
-  `scripts/plugin-check <name>` rejects unknown field names. The page editor can use `weather_fields` to grey out
-  widgets a source cannot feed.
+  `scripts/plugin-check <name>` rejects unknown field names. The weather page form of the page editor uses
+  `weather_fields` to grey out the cards a source cannot feed ([weather.md](weather.md#the-form-in-the-page-editor)).
 - Every field is optional. A widget shows what exists and `---` for the rest; it never guesses.
 - Values are in the source's own units with the unit in a companion fact: `temp_unit`, `wind_unit`, `pressure_unit`,
   `rain_unit`, `dist_unit`. Converting for display happens in the widgets (a page or display option), never in a source.
@@ -85,6 +85,5 @@ for the Tempest, for Open-Meteo from the hourly sea-level pressure of the last 3
 3 hour history of the pressure sensor mapped in `weather_sensors` (`_weather.tendency_from_series`). A source without
 pressure history leaves them blank (a `weather.*` entity alone, met.no; `mqtt_topic` only shows what a topic sends).
 
-Not done yet: the page editor greying out widgets a source cannot feed (`weather_fields` is declared; only the
-professional panels use it, through `widgets_for`; the weather scene has no editor form), adapters for the Ambient Weather
+Not done yet: adapters for the Ambient Weather
 and Netatmo clouds (on request: they need an account there; both work today through Home Assistant).

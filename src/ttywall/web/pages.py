@@ -21,6 +21,7 @@ from ttywall import __version__
 from ttywall.core import screensaver as ss
 from ttywall.core.screensaver import installed as external_savers, option_schemas as external_saver_options
 from ttywall.config import builtin_self_wanted, fallback_timezone
+from ttywall.core.weatherpanels import PANELS, source_fields
 from ttywall.core.keyboard import key_rules
 from ttywall.web.api_config import (builtin_source_doc, page_docs, plugin_type_docs, source_docs, system_doc,
                                     tls_expiry, tls_info, tls_next_doc)
@@ -432,6 +433,21 @@ def clock_warn_seconds(cfg) -> float:
     return min(on) if on else (0.0 if vals else 60.0)
 
 
+def _weather_sources(ctx) -> list[dict[str, Any]]:
+    """The configured sources that provide weather, with the contract fields each can feed."""
+    reg = ctx.plugin_registry
+    out = []
+    for p in ctx.config_getter().plugins:
+        try:
+            cls = reg.get(p.type) if reg is not None else None
+        except KeyError:
+            cls = None
+        if "weather" in (getattr(cls, "provides", ()) or ()):
+            out.append({"id": p.id, "type": p.type, "fields": source_fields(
+                p.type, getattr(cls, "weather_fields", ()), p.raw, getattr(cls, "widgets", ()) or ())})
+    return sorted(out, key=lambda s: s["id"].lower())
+
+
 def _layout(ctx) -> dict[str, Any]:
     """What the scripts of the Pages page and of a display's settings work with (config.js ``layout-data``)."""
     cfg = ctx.config_getter()
@@ -439,6 +455,7 @@ def _layout(ctx) -> dict[str, Any]:
             "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
             "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules(),
             "sources": [r.id for r in ctx.settings.list_objects("plugins")],
+            "weather": {"sources": _weather_sources(ctx), "panels": PANELS},   # the weather page form (#587)
             "appearance_schema": APPEARANCE_SCHEMA, "defaults_schema": DEFAULTS_SCHEMA,  # the box look form of the page editor (#92)
             "timezone": cfg.timezone}  # the schedule timeline shows times in the server's zone (issue #359)
 
