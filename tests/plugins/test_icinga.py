@@ -566,3 +566,25 @@ async def test_the_history_survives_a_restart_and_marks_what_began_and_recovered
         assert h2.last.facts["last_recovered"][0] == f"{WEB} / http"
     finally:
         await h2.stop()
+
+
+def test_a_problem_that_begins_in_a_downtime_is_not_marked():
+    from ttywall.plugins._problem_day import ProblemDay
+
+    day = ProblemDay()
+    day.sample(3000.0, {})
+    day.sample(3001.0, {"a": ("crit", True, "a", "CRITICAL", 3000.0)})
+    assert day.rows() == ((3000, 0, 0, 1, 0, 0),)
+    day.sample(3002.0, {"b": ("warn", False, "b", "WARNING", 3000.0)})
+    assert day.rows() == ((3000, 0, 1, 1, 2, 1),)
+
+
+async def test_polling_does_not_read_the_dependencies_every_time(ic):
+    ic.depends((NAS, None), (CORE, None))
+    ic.set_state(CORE, None, 1, event=False)
+    async with Run(ic, stream=False) as r:
+        count = lambda path: sum(p.startswith(path) for _, p in ic.requests)  # noqa: E731
+        await r.h.until(lambda: count("/v1/status/CIB") >= 4)
+        assert count("/v1/objects/dependencies") == 1
+        ic.set_state(NAS, None, 1, event=False)
+        await r.h.until(lambda: f"host/{NAS}" in {i.key for i in r.h.last.items} and "parent" in labels(r, f"host/{NAS}"))

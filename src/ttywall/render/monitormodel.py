@@ -147,7 +147,7 @@ def _float(x: Any) -> float:
 
 def _natural(s: str) -> list:
     """Sort key: node2 before node10."""
-    return [(int(t), "") if t.isdigit() else (-1, t) for t in re.split(r"(\d+)", s) if t]
+    return [(int(t), "") if t.isdecimal() else (-1, t) for t in re.split(r"(\d+)", s) if t]
 
 
 def state_reason(view: Any) -> str:
@@ -208,9 +208,10 @@ def causes(probs: Sequence[Problem], now: float, group_checks: int = 3, big: int
         if p.handled:
             continue
         at = p.parent if p.parent in by_key else ""
-        if not at and p.host in down:
-            at = down[p.host].key
-            at = down[p.host].parent if down[p.host].parent in by_key else at
+        up = by_key.get(at, p)      # the host of p, or of the check that p is behind, may be down itself
+        if up.service and up.host in down:
+            host = down[up.host]
+            at = host.parent if host.parent in by_key else host.key
         if not at and p.service:
             rest.append(p)
         else:
@@ -219,7 +220,7 @@ def causes(probs: Sequence[Problem], now: float, group_checks: int = 3, big: int
     for key, members in groups.items():
         root = by_key.get(key, members[0])
         others = [p for p in members if p.key != root.key]
-        hosts = len({p.host for p in others if p.host != root.host})
+        hosts = sum(1 for p in others if not p.service)
         services = sum(1 for p in others if p.service)
         behind = " and ".join(plural(n, w) for n, w in ((hosts, "host"), (services, "service")) if n)
         if root.service:        # a failed check that others depend on

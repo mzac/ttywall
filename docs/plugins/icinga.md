@@ -122,7 +122,7 @@ pages:
 | Causes | The problems folded into causes, critical first, then warning, then unknown, the newest first inside a level (a cause of `outage_problems` or more goes before the others of its level). NEW marks what is younger than 30 minutes. What does not fit is one line |
 | Newest | The newest cause, large; in an outage the biggest one |
 | Handled | Acknowledged and in-downtime problems, drawn as outlines: when, until when, and the comment |
-| Last 12 hours | Open problems in 5-minute steps, where a problem began and where one recovered |
+| Last 12 hours | Open problems in 5-minute steps, where a problem began (not one that is in a downtime from the start) and where one recovered |
 | Icinga itself | Last event, check latency, late checks, notifications, flapping, cluster endpoints |
 
 A **cause** is a host that is down together with its services (and, with `objects/query/Dependency`, the hosts behind
@@ -159,7 +159,8 @@ Limits:
 ## Request rate and liveness
 
 One long-lived HTTP connection for the event stream (one of the four `ctx.http` allows), and at most ten `GET`s (above) at start and every `resync` seconds (300),
-one after another; a list of dependencies is also read when a host goes down in between. A resync replaces the stream (new subscription first, then
+one after another. The dependencies are read when a host goes down and then at most every four minutes while one is
+down, also when polling. A resync replaces the stream (new subscription first, then
 the read, so nothing that happens during the read is lost) and therefore a half-open connection cannot stay silent for
 more than five minutes (Icinga sends nothing when nothing changes, so silence alone proves nothing). Events are applied to the
 picture immediately and published at most four times a second; `set_status("fresh")` is the keep-alive while the

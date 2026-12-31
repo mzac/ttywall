@@ -36,6 +36,12 @@ def test_a_host_with_its_services_and_the_hosts_behind_it_is_one_cause():
     assert found[1].tag == "host down · 1 host and 2 services behind it" and found[1].detail == "PING CRITICAL"
 
 
+def test_what_is_behind_a_check_of_a_down_host_belongs_to_the_host():
+    found = causes(item("gw", None, "DOWN", 9, "x"), item("gw", "vpn", "CRITICAL", 9, "x"),
+                   item("far", "http", "CRITICAL", 8, "x", parent="service/gw!vpn"))
+    assert [(c.title, c.n, c.tag) for c in found] == [("gw", 3, "host down · 2 services behind it")]
+
+
 def test_the_same_check_on_enough_hosts_is_one_cause():
     two = [item(f"node{n}", "ntp", "WARNING", 10 + n, "no answer") for n in (1, 2)]
     assert [c.title for c in causes(*two)] == ["node1 / ntp", "node2 / ntp"]

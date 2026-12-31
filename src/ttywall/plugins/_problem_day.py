@@ -1,5 +1,5 @@
 """The history a monitoring source keeps of its own problems (#832): Icinga's API has none. Per 5-minute bucket the
-largest open counts (critical; warning and unknown; handled), the worst level of a problem that began and how many
+largest open counts (critical; warning and unknown; handled), the worst level of an unhandled problem that began and how many
 recovered; plus the last recovered problem. 24 hours, saved with the plugin state (at most once a minute and on a new
 bucket). Nothing here is specific to one source."""
 from __future__ import annotations
@@ -40,7 +40,7 @@ class ProblemDay:
         row[:3] = max(row[0], crit), max(row[1], warn), max(row[2], handled)
         if self._open is not None:
             for k, p in problems.items():
-                if k not in self._open:
+                if k not in self._open and not p[1]:        # in a downtime from the start: nothing to mark
                     row[3] = max(row[3], RANK.get(p[0], 1))
             for k, (title, word, since) in self._open.items():
                 if k not in problems:

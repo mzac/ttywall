@@ -40,6 +40,7 @@ HOST_ATTRS = ["name", "display_name", "state", "state_type", "last_state_change"
 SERVICE_ATTRS = HOST_ATTRS + ["host_name"]
 LATE_AFTER = 60.0       # a check is late when its next result is this many seconds overdue
 COMMENT_MAX = 80
+DEPS_EVERY = 240.0      # seconds a list of dependencies is good for
 
 
 class _Denied(AuthError):
@@ -157,7 +158,8 @@ class IcingaPlugin(Plugin):
 
     def _reset(self) -> None:
         self.health: dict[str, Any] = {}
-        self.deps: dict[str, set[str]] | None = None    # child key -> parent keys; None: not read since the last resync
+        self.deps: dict[str, set[str]] | None = None    # child key -> parent keys; None: to be read when a host is down
+        self._deps_at = -1e18
         self.last_event = 0.0
         self.day = ProblemDay()
         self._refused: set[str] = set()
@@ -248,7 +250,8 @@ class IcingaPlugin(Plugin):
         self.health = h
         if any(o.ack or o.downtimes for o in self.objs.values()):
             await self._handled_details(ctx)
-        self.deps = None
+        if self._mono() - self._deps_at >= DEPS_EVERY:      # not at every read when polling: it is the one unfiltered list
+            self.deps = None
         await self._dependencies(ctx)
 
     async def _handled_details(self, ctx: Context) -> None:
@@ -276,7 +279,7 @@ class IcingaPlugin(Plugin):
                 o.down_author = _oneline(a.get("author"), 30)
 
     async def _dependencies(self, ctx: Context) -> None:
-        """Read once per resync, and only while a host is down (the one list that is not filtered)."""
+        """Read while a host is down, at most every ``DEPS_EVERY`` seconds."""
         if self.deps is not None or not any(o.service is None for o in self.objs.values()):
             return
         rows = await self._optional(ctx, "/v1/objects/dependencies", [
@@ -289,7 +292,7 @@ class IcingaPlugin(Plugin):
             child, parent = (Obj(str(a[f"{w}_host_name"]), a.get(f"{w}_service_name") or None, 0, True, 0).key
                              for w in ("child", "parent"))
             deps.setdefault(child, set()).add(parent)
-        self.deps = deps
+        self.deps, self._deps_at = deps, self._mono()
 
     def _of(self, host: Any, service: Any) -> Obj | None:
         return self.objs.get(f"service/{host}!{service}" if service else f"host/{host}")
