@@ -1,9 +1,9 @@
 # Photo pages
 
 A page with `graphics: {scene: photos}` shows the photos of one source, one at a time, full screen, on displays in
-[graphics mode](display-device.md). The first source for it, `immich` (albums of an [Immich](https://immich.app)
-server), is the next step of [#905](https://github.com/mzac/ttywall/issues/905); until then only an external plugin
-with photos can feed the page ([plugin API 1.18](plugins.md#photos-api-118)).
+[graphics mode](display-device.md). The built-in source for it is [`immich`](plugins/immich.md) (albums of an
+[Immich](https://immich.app) server); a plugin of your own can feed it too
+([plugin API 1.18](plugins.md#photos-api-118)).
 
 ![The photo page: a photo on a blurred copy of itself](images/photos.webp)
 
