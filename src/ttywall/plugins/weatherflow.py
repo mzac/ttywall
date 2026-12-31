@@ -54,6 +54,8 @@ RAIN_NOW_S = 15 * 60            # a rain-start event keeps the "raining" item th
 WIND_WINDOW = 600.0             # seconds of rapid wind kept for the compass and the gust sparkline
 WIND_BUCKET = 30.0
 SAVE_EVERY = 60.0               # seconds between saves of the plugin state (rain changes are saved at once)
+ZONE_WAIT = 60.0                # seconds a start waits for the cloud station's zone before the server's zone is used
+HELD_MAX = 500                  # packets kept back meanwhile (a hub sends about one every 3 s)
 COARSE_STEP = 600.0             # one temperature/pressure point every 10 minutes is kept in the state
 COARSE_KEPT = 310               # 51 hours of them: the 3 h tendency, the 24 h change and the 48 h graphs survive a restart
 HOUR_ROWS = 48                  # hourly observation rows kept
@@ -227,6 +229,8 @@ class WeatherFlowPlugin(Plugin):
         self.units, self.wind_key, self.elevation, self.tzname = "metric", "kmh", None, ""
         self.tz_opt = ""                 # the timezone option
         self.tz_station = ""             # the cloud station's zone (api/both), used when the option is empty
+        # packets kept back while that zone is still unknown (no day is rolled over meanwhile); None = not waiting
+        self.held: deque[tuple[Mapping[str, Any], float]] | None = None
         self.wind_unit, self.wind_k, self.stale_s, self.hours, self.name_ = "km/h", 3.6, 300.0, 6, ""
         self.sev = dict(SEVERITY_DEFAULTS)
         self.port, self.low_v, self.light_km, self.light_min = 50222, 2.4, 10.0, 30
@@ -296,6 +300,17 @@ class WeatherFlowPlugin(Plugin):
             self.rain["day"] = self._day(now)
         self.dirty = True
 
+    def _zone_known(self) -> None:
+        """Stop waiting for the station's zone (it is known, or the cloud failed to answer): take the held packets as
+        of the time each arrived, then roll over to today."""
+        if self.held is None:
+            return
+        held, self.held = self.held, None
+        for pkt, at in held:
+            self.feed(pkt, at)
+        self._roll_rain(self.now())
+        self.dirty = True
+
     def _tz(self) -> tzinfo | None:
         return zone(self.tzname) if self.tzname else None
 
@@ -305,6 +320,8 @@ class WeatherFlowPlugin(Plugin):
     def _roll_rain(self, now: float) -> bool:
         """A new local day: the day's rain becomes yesterday's, the month and year totals take it in, and the day's
         high, low, strike count and sun energy start again."""
+        if self.held is not None:      # the zone is not known yet: the day in the server's zone may be another one
+            return False
         day = self._day(now)
         if self.rain["day"] == day:
             return False
@@ -330,6 +347,8 @@ class WeatherFlowPlugin(Plugin):
         hours = [self.hourly[k] for k in sorted(self.hourly)][-HOUR_ROWS:]
         out = {"v": 2, "rain": dict(self.rain), "acc": dict(self.acc), "hours": hours,
                "coarse": [list(c) for c in self.coarse]}
+        if self.tz_station:
+            out["tz"] = self.tz_station      # for the next start, before the cloud has answered
         while hours and len(json.dumps(out)) > STATE_MAX:      # the state is size-capped: the oldest hours go first
             hours.pop(0)
         return out
@@ -340,7 +359,8 @@ class WeatherFlowPlugin(Plugin):
         payload = self._payload()
         if payload == self.saved_state:
             return
-        if not force and payload["rain"] == self.saved_state.get("rain") and now - self.last_save < SAVE_EVERY:
+        same = all(payload.get(k) == self.saved_state.get(k) for k in ("rain", "tz"))
+        if not force and same and now - self.last_save < SAVE_EVERY:
             return
         self.saved_state, self.last_save = payload, now
         self.rain_saved = dict(self.rain)
@@ -351,6 +371,9 @@ class WeatherFlowPlugin(Plugin):
         if not isinstance(saved, dict):
             return
         num = (int, float)
+        if self.mode != "udp":            # udp only: the server's zone, also after an earlier cloud mode
+            self.tz_station = tapi.zone_name(saved.get("tz"))
+            self.tzname = self.tz_opt or self.tz_station
         r = saved.get("rain")
         if isinstance(r, dict) and isinstance(r.get("day"), str) and isinstance(r.get("mm"), num):
             rts = r.get("ts")
@@ -396,6 +419,8 @@ class WeatherFlowPlugin(Plugin):
             return serial in self.accept_serials or (hub is not None and hub in self.accept_serials)
         if self.hub is None:
             self.hub = hub or serial
+            if self.api_wake is not None and not self.station:
+                self.api_wake.set()       # the hub may tell which of the token's stations this is: ask again now
         return hub == self.hub or serial == self.hub
 
     def on_datagram(self, data: bytes, addr: Any = None) -> None:
@@ -412,6 +437,9 @@ class WeatherFlowPlugin(Plugin):
 
     def feed(self, pkt: Mapping[str, Any], now: float) -> None:
         """Take one parsed, accepted packet."""
+        if self.held is not None:
+            self.held.append((pkt, now))
+            return
         self.packets += 1
         self.last_packet = now
         kind = pkt["type"]
@@ -1043,7 +1071,11 @@ class WeatherFlowPlugin(Plugin):
         if tzs and tzs != self.tz_station:
             self.tz_station = tzs
             if not self.tz_opt:
-                self._switch_zone(tzs, self.now())
+                if self.held is not None:      # nothing was rolled or counted yet: no running day to relabel
+                    self.tzname = tzs
+                else:
+                    self._switch_zone(tzs, self.now())
+        self._zone_known()
         if self.station_ev is not None:
             self.station_ev.set()
 
@@ -1051,7 +1083,8 @@ class WeatherFlowPlugin(Plugin):
         """Observations from ``frm`` (default: the saved state's last rain row, at most 24 h back) to now, through the
         normal path as historic rows (no events, no problems; rows already taken are skipped)."""
         assert self.api is not None
-        start = max(now - BACKFILL_S, frm + 1 if frm is not None else (self.rain["ts"] + 1 if self.rain["ts"] else 0))
+        since = frm if frm is not None else self.restored_ts or None
+        start = max(now - BACKFILL_S, since + 1 if since is not None else 0)
         # hour rows missing in the last 24 h (a state from before the hourly rows, a long outage): ask for the whole window
         want = {self._hour_key(t) for t in range(int(now - BACKFILL_S), int(now) + 1, 3600)}
         self.fillable = want - set(self.hourly)
@@ -1115,6 +1148,10 @@ class WeatherFlowPlugin(Plugin):
             except Exception as e:
                 msg = self.api.clean(str(e) or type(e).__name__)[:120]
                 log.warning("tempest cloud API: %s", msg)
+                # no answer: the server's zone has to do. Several stations and no hub heard yet is no failure: the
+                # first packet picks the station (at most ZONE_WAIT, see run)
+                if not (self.mode == "both" and self.hub is None and isinstance(e, ValueError)):
+                    self._zone_known()
                 self._api_note(msg)
                 delay = min(delay * 2, 300.0)
             try:
@@ -1188,6 +1225,8 @@ class WeatherFlowPlugin(Plugin):
         now = self.now()
         self.started = now
         self._restore(ctx.load_state(), now)
+        if self.api is not None and not self.tzname:      # the station's zone first, then the day (#916)
+            self.held = deque(maxlen=HELD_MAX)
         self._roll_rain(now)
         self.saved_state = {}
         self.rain_saved = dict(self.rain)
@@ -1213,6 +1252,8 @@ class WeatherFlowPlugin(Plugin):
                     if t.done():
                         t.result()             # an AuthError (or a bug) ends the source: the runtime restarts it
                 now = self.now()
+                if self.held is not None and now - self.started > ZONE_WAIT:
+                    self._zone_known()
                 if self._roll_rain(now):
                     self.dirty = True
                 off = self.offline(now)

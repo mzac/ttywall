@@ -58,6 +58,7 @@ class FakeTempestCloud(FakeBase):
         self.ws_connects = 0
         self.ws_drop_after_script = False
         self.ws_queries: list[str] = []
+        self.gate: Any = None                        # an asyncio.Event: /stations answers only once it is set
 
     def allowed(self, method: str, path: str) -> bool:
         if path == "/swd/data":
@@ -77,6 +78,8 @@ class FakeTempestCloud(FakeBase):
                 return web.json_response({"status": {"status_code": status}}, status=status)
         status = {"status_code": self.status_code, "status_message": "SUCCESS" if not self.status_code else "DATA_ERROR - null"}
         if request.path == "/swd/rest/stations":
+            if self.gate is not None:
+                await self.gate.wait()
             return web.json_response({**stations(self.n_stations, getattr(self, 'position', None), getattr(self, 'tz', 'UTC')), "status": status})
         if request.path.startswith("/swd/rest/observations/device/"):
             t0, t1 = int(request.query.get("time_start", 0)), int(request.query.get("time_end", 1 << 40))

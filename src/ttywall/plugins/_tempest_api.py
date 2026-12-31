@@ -111,9 +111,8 @@ def _position(st: dict[str, Any]) -> tuple[float, float] | None:
     return (float(la), float(lo)) if ok and -90 <= la <= 90 and -180 <= lo <= 180 else None
 
 
-def _zone_name(st: dict[str, Any]) -> str:
-    """The station's IANA time zone when it is one this host knows, else ``""``."""
-    name = st.get("timezone")
+def zone_name(name: Any) -> str:
+    """``name`` when it is an IANA time zone this host knows, else ``""``."""
     if not isinstance(name, str) or not name or len(name) > 64:
         return ""
     try:
@@ -155,7 +154,7 @@ def pick_station(body: Any, want: str, serials: tuple[str, ...]) -> dict[str, An
     if st is None:
         raise ValueError("the station has no Tempest (ST) device")
     return {"id": int(chosen["station_id"]), "name": str(chosen.get("name") or "")[:40], "device_id": st["device_id"],
-            "serial": str(st.get("serial_number") or ""), "pos": _position(chosen), "tz": _zone_name(chosen)}
+            "serial": str(st.get("serial_number") or ""), "pos": _position(chosen), "tz": zone_name(chosen.get("timezone"))}
 
 
 # ---- forecast ------------------------------------------------------------------------------------------------------
