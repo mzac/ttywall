@@ -117,7 +117,7 @@ class AdvisoriesPlugin(Plugin):
                      "description": "An advisory is shown for this long after it was added to KEV or published",
                      "x-ttywall": {"order": 3, "unit": "days"}},
             "min_severity": {"enum": GHSA_LEVELS, "default": "high", "title": "Lowest severity",
-                             "description": "GitHub advisories and NVD CVEs below this level are left out",
+                             "description": "GitHub advisories and NVD CVEs below this level are left out (not those known to be exploited)",
                              "x-ttywall": {"order": 4}},
             "kev": {"type": "boolean", "default": True, "title": "CISA KEV catalog",
                     "description": "Watch the CISA catalog of known exploited vulnerabilities (needs vendors / products)",
@@ -261,18 +261,19 @@ class AdvisoriesPlugin(Plugin):
     # ---- NVD ---------------------------------------------------------------------------------------------------
     @staticmethod
     def _version(ctx: Context, ref: tuple[str, str]) -> str:
-        """The version another source states, or "" when it is missing, not fresh or not a version."""
+        """The version another source states, or "" when it is missing, not fresh or not a version. A number with a
+        fraction is refused: 1.30 arrives as 1.3, which is another version."""
         state = ctx.source_state(ref[0])
         if state is not None and str(getattr(state.state, "value", state.state)) != "fresh":
             return ""
         v = ctx.fact(ref[0], ref[1])
-        if not isinstance(v, (str, int, float)) or isinstance(v, bool):
+        if not isinstance(v, (str, int)) or isinstance(v, bool):
             return ""
         v = clean(v, 40)
         return v if split_version(v) is not None else ""
 
     def _nvd_items(self, items: dict[str, Item], entry: Entry, rows: list[dict[str, Any]], cut: bool,
-                   version: str, sev: Mapping[str, str], floor: int, days: int, today: date) -> None:
+                   version: str, sev: Mapping[str, str], days: int, today: date) -> None:
         name = f"{entry.vendor}:{entry.product}"
         recent = [(r, p) for r in rows if (p := _day(r.get("published"))) is not None and 0 <= (today - p).days <= days]
         if entry.ref and not version:
@@ -290,12 +291,17 @@ class AdvisoriesPlugin(Plugin):
             items[key] = Item(key, name, Severity.UNKNOWN, "too many CVEs: the older ones were not checked",
                               labels={"kind": "incomplete", "id": "", "cve": "", "product": entry.product, "kev": "",
                                       "score": "", "published": "", "level": "", "version": version})
-        seen = {i.labels.get("cve") for i in items.values() if i.labels["kind"] in ("kev", "ghsa")}
+        seen = {i.labels.get("cve"): i for i in items.values() if i.labels["kind"] in ("kev", "ghsa")}
         for r, pub in recent:
             hit = affected(version, r)
             level = r.get("level") if r.get("level") in GHSA_LEVELS else ""
-            if hit is False or r["id"] in seen or (level and GHSA_LEVELS.index(level) < floor):
+            if hit is False:
                 continue
+            other = seen.get(r["id"])
+            if other is not None:
+                if other.labels["kind"] == "kev" or not (hit and r.get("kev")):
+                    continue
+                items.pop(other.key, None)  # NVD knows it is exploited: that row says more than GitHub's
             score = r.get("score") if isinstance(r.get("score"), float) else None
             key = f"nvd/{r['id']}"
             what = f"{name} {version}" if version else name
@@ -420,26 +426,24 @@ class AdvisoriesPlugin(Plugin):
             del self._cache[k]  # package removed from the list
             self._dirty = True
 
-        self._nvd.keep({self._nvd.key(e, days) for e in entries})
+        self._nvd.keep({self._nvd.key(e, days, floor) for e in entries})
         self._versions = {}
         asked: set[str] = set()
-        skipped = 0
         for e in entries:
             version = e.version
             if e.ref:
                 version = self._version(ctx, e.ref)
                 self._versions[e.ref] = version
-            key = self._nvd.key(e, days)
-            if key not in asked and not self._nvd.fresh(e, days, self._now()):
+            key = self._nvd.key(e, days, floor)
+            if key not in asked and not self._nvd.fresh(e, days, self._now(), floor):
                 if len(asked) >= self._nvd_queries:
-                    skipped += 1
                     continue
                 asked.add(key)
             sources += 1
             try:
-                rows, cut, was = await self._nvd.query(ctx, e, days, self._now())
+                rows, cut, was = await self._nvd.query(ctx, e, days, self._now(), floor)
                 stale += was
-                self._nvd_items(items, e, rows, cut, version, sev, floor, days, today)
+                self._nvd_items(items, e, rows, cut, version, sev, days, today)
             except AuthError:
                 raise
             except Exception as exc:
@@ -461,7 +465,10 @@ class AdvisoriesPlugin(Plugin):
     async def test(self, ctx: Context) -> str:
         self._nvd_queries = TEST_NVD_QUERIES
         snap = await self.poll(ctx)
-        return f"connected; {snap.facts['advisories']} advisories in the last {int(ctx.config.get('days') or 14)} days"
+        few = (f" (the test asks NVD for at most {TEST_NVD_QUERIES} products)"
+               if len(ctx.config.get("cpes") or []) > TEST_NVD_QUERIES else "")
+        return (f"connected; {snap.facts['advisories']} advisories in the last {int(ctx.config.get('days') or 14)} "
+                f"days{few}")
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------

@@ -53,7 +53,7 @@ restart; the cached rows stay. The connection test asks NVD for at most two prod
 | `cpes` | list of text |  | **NVD products.** One per line, as in NVD's CPE names: 'vendor:product' (any version), 'vendor:product:version' or 'vendor:product:fact:<source id>.<fact key>' (the running version from another source's fact); 'cpe:2.3:o:vendor:product' for an operating system. NVD looks back at most 120 days |
 | `packages` | list of text |  | **Packages.** One per line: 'ecosystem:package' (pip:django, npm:lodash, go:github.com/example/lib) for GitHub security advisories; ecosystems: actions, composer, erlang, go, maven, npm, nuget, other, pip, pub, rubygems, rust, swift |
 | `days` | integer | `14` | **Show new for.** An advisory is shown for this long after it was added to KEV or published (days) |
-| `min_severity` | `low` / `medium` / `high` / `critical` | `"high"` | **Lowest severity.** GitHub advisories and NVD CVEs below this level are left out |
+| `min_severity` | `low` / `medium` / `high` / `critical` | `"high"` | **Lowest severity.** GitHub advisories and NVD CVEs below this level are left out (not those known to be exploited) |
 | `kev` | boolean | `true` | **CISA KEV catalog.** Watch the CISA catalog of known exploited vulnerabilities (needs vendors / products) |
 | `kev_url` | string (uri) | `"https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"` | **KEV feed URL.** Change it only for a mirror or a test server *Advanced.* |
 | `github_url` | string (uri) | `"https://api.github.com"` | **GitHub API URL.** Change it only for GitHub Enterprise or a test server *Advanced.* |
@@ -78,7 +78,7 @@ match more than you mean. Saving checks the lists: at least one vendor/product (
 package is needed. Packages are
 `ecosystem:package`, for example `pip:django`, `npm:lodash`, `go:github.com/example/lib`. Changing the vendor list
 discards the cached KEV rows. An advisory that is in KEV and in GitHub or NVD with the same CVE shows once, as KEV;
-one in GitHub and NVD shows as the GitHub row.
+one in GitHub and NVD shows as the GitHub row, unless NVD marks it as known exploited.
 Text from the feeds is untrusted: only printable characters are kept and it is truncated.
 
 ## NVD products and versions
@@ -96,7 +96,7 @@ spelling), at most 10:
 Versions are compared by their dotted numbers (`1.10` is after `1.9`, a leading `v` and `+build` metadata are
 ignored). **A version that cannot be told is never counted as safe or as affected:**
 
-- A fact that is missing, is not a version, or comes from a source that is not fresh: one `unknown` row for the product
+- A fact that is missing, is not a version (a number such as 1.3 is refused: it may have been 1.30; text is needed), or comes from a source that is not fresh: one `unknown` row for the product
   ("version not known", with the number of recent CVEs not checked) instead of CVE rows. The fact is looked at again
   every minute, without a request. Which sources publish a version fact is listed on their own docs pages.
 - A CVE that cannot be decided (equal numbers with a different suffix such as `2.0.0-rc1` against `2.0.0`, a patch level
@@ -113,7 +113,8 @@ Limits to know:
 - Only vulnerabilities published within `days` are listed, not every old one your version still has.
 - CPE applicability that depends on a platform ("this application on that operating system") is judged by the
   product alone.
-- More than 100 CVEs of one product in the window: the newest 100 are checked and an `unknown` row says so.
+- More than 100 CVEs of one product in the window at or above `min_severity`: the newest 100 are checked and an
+  `unknown` row says so (a browser can reach that in a month: use a shorter `days` or a higher `min_severity`).
 
 The data comes from the NVD, so the wall says "This product uses the NVD API but is not endorsed or certified by the
 NVD." on the bottom border of an advisories box where it fits, and always in its details view (`i`).
@@ -125,7 +126,7 @@ NVD." on the bottom border of an advisories box where it fits, and always in its
 | A matching CVE was added to KEV within `days` | crit (`kev`) |
 | A GitHub advisory for a listed package, published within `days`, severity critical or CVSS 9+ | warn (`critical`) |
 | Another GitHub advisory at or above `min_severity` | info (`advisory`) |
-| An NVD CVE that affects your product (version), at or above `min_severity` (or without a score yet) | warn (`critical`) if CRITICAL or CVSS 9+, else info (`advisory`); crit (`kev`) if NVD marks it as known exploited |
+| An NVD CVE that affects your product (version), at or above `min_severity` (or without a score yet, or known exploited) | warn (`critical`) if CRITICAL or CVSS 9+, else info (`advisory`); crit (`kev`) if NVD marks it as known exploited |
 | NVD cannot be decided for your version, or the version is not known | unknown (not configurable) |
 | A feed cannot be fetched and nothing is cached (the other feed could) | the source stays fresh; if all fail it is `failed` |
 

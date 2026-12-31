@@ -115,10 +115,30 @@ async def test_too_many_is_said(fake):
     assert k["nvd/incomplete/example:server"].severity is Severity.UNKNOWN and len(k) == _nvd.MAX_ROWS + 1
 
 
+async def test_rows_that_do_not_count_take_no_room(fake):
+    """Platform-only and low CVEs, however many and new, never push out one that matters."""
+    fake.nvd["cpe:2.3:a:example:server"] = [
+        *(cve(f"CVE-2026-{4000 + n}", [cpe("example:server", vulnerable=False)]) for n in range(120)),
+        *(cve(f"CVE-2026-{5000 + n}", [cpe("example:server")], 2.0, "LOW") for n in range(120)),
+        cve("CVE-2026-6000", [cpe("example:server")], published="2026-12-10T00:00:00.000")]
+    assert set(by_key(await poll(fake, min_severity="high"))) == {"nvd/CVE-2026-6000"}
+
+
+async def test_known_exploited_is_never_hidden(fake):
+    """Not by the lowest severity, and not by a quieter GitHub row of the same CVE."""
+    fake.nvd["cpe:2.3:a:example:server"] = [
+        cve("CVE-2026-2001", [cpe("example:server")], 5.0, "MEDIUM", cisaExploitAdd="2026-12-16"),
+        cve("CVE-2026-1001", [cpe("example:server")])]
+    k = by_key(await poll(fake, min_severity="high", packages=["pip:exampledjango"]))
+    assert k["nvd/CVE-2026-2001"].severity is Severity.CRIT and k["nvd/CVE-2026-2001"].labels["kev"] == "yes"
+    assert "ghsa/GHSA-aaaa-bbbb-cccc" not in k
+    assert "ghsa/GHSA-mmmm-nnnn-oooo" in k and "nvd/CVE-2026-1001" not in k
+
+
 async def test_version_from_a_fact(fake):
     ref = "example:server:fact:app1.version"
     fresh = {"app1": SourceHealth("fresh", 0.0)}
-    for facts, health in (({}, fresh), ({("app1", "version"): "latest"}, fresh),
+    for facts, health in (({}, fresh), ({("app1", "version"): "latest"}, fresh), ({("app1", "version"): 2.4}, fresh),
                           ({("app1", "version"): "2.4.1"}, {"app1": SourceHealth("stale", 99.0)})):
         k = by_key(await poll(fake, cpes=[ref], facts=facts, health=health))
         assert set(k) == {"nvd/version/example:server/app1.version"}
@@ -213,7 +233,7 @@ async def test_dedup_with_kev_and_a_test_asks_little(fake):
     assert "kev/CVE-2026-3001" in k and "nvd/CVE-2026-3001" not in k
     fake.nvd_queries.clear()
     h = make(fake, cpes=[f"example:p{n}" for n in range(5)])
-    await h.plugin.test(h.ctx)
+    assert "at most 2 products" in await h.plugin.test(h.ctx)
     await h.sessions.close()
     assert len(fake.nvd_queries) == 2
 

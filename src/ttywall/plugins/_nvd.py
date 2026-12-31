@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
+from aiohttp import ClientTimeout
 from yarl import URL
 
 from ttywall.plugin_api import AuthError, Context
@@ -32,6 +33,8 @@ MAX_PAGES = 4
 MAX_ROWS = 100  # newest CVEs kept per query
 MAX_MATCHES = 30  # CPE match entries of the product kept per CVE
 MAX_BYTES = 20 * 1024 * 1024
+REQUEST_TIMEOUT = 60.0  # a page of 500 CVEs can take NVD longer than the usual 10 seconds
+LEVELS = ("low", "medium", "high", "critical")
 # the public limits are 5 requests (50 with a key) in a rolling 30 seconds
 PAUSE_PUBLIC = 6.5
 PAUSE_KEY = 1.0
@@ -165,7 +168,7 @@ def _score(metrics: Any) -> tuple[float | None, str]:
         score = r["cvssData"].get("baseScore")
         level = str(r["cvssData"].get("baseSeverity") or r.get("baseSeverity") or "").lower()
         return (float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None,
-                level if level in ("low", "medium", "high", "critical") else "")
+                level if level in LEVELS else "")
     return None, ""
 
 
@@ -189,6 +192,8 @@ def _cve_row(cve: dict[str, Any], want: tuple[str, str, str]) -> dict[str, Any] 
                     ("versionStartIncluding", "versionStartExcluding", "versionEndIncluding", "versionEndExcluding")]
                 if m not in matches:
                     matches.append(m)
+    if not matches and not unsure:
+        return None  # the product is only the platform of another product's flaw
     english = next((d.get("value", "") for d in cve.get("descriptions") or [] if d.get("lang") == "en"), "")
     score, level = _score(cve.get("metrics"))
     return {"id": cid, "summary": _clean(english, 100), "score": score, "level": level,
@@ -212,7 +217,7 @@ class NvdClient:
     def __init__(self, url: str = NVD_URL, pause: float | None = None) -> None:
         self.url = url
         self.pause = pause  # None: by whether there is a key
-        self.cache: dict[str, dict[str, Any]] = {}  # "<days>:<criteria>" -> {at, rows, cut}
+        self.cache: dict[str, dict[str, Any]] = {}  # "<days>:<lowest level>:<criteria>" -> {at, rows, cut}
         self.until = 0.0
         self.strikes = 0
         self.dirty = False
@@ -252,21 +257,23 @@ class NvdClient:
 
     # ---- requests ----------------------------------------------------------------------------------------------
     @staticmethod
-    def key(entry: Entry, days: int) -> str:
-        return f"{min(days, MAX_DAYS)}:{entry.criteria}"
+    def key(entry: Entry, days: int, floor: int = 0) -> str:
+        return f"{min(days, MAX_DAYS)}:{floor}:{entry.criteria}"
 
-    def fresh(self, entry: Entry, days: int, now: float) -> bool:
-        hit = self.cache.get(self.key(entry, days))
+    def fresh(self, entry: Entry, days: int, now: float, floor: int = 0) -> bool:
+        hit = self.cache.get(self.key(entry, days, floor))
         return bool(hit) and 0 <= now - hit["at"] < CACHE_SECONDS
 
-    async def query(self, ctx: Context, entry: Entry, days: int, now: float) -> tuple[list[dict[str, Any]], bool, bool]:
-        """(rows, incomplete, stale) for one product; the cache when it is recent or NVD cannot be asked."""
-        key = self.key(entry, days)
+    async def query(self, ctx: Context, entry: Entry, days: int, now: float,
+                    floor: int = 0) -> tuple[list[dict[str, Any]], bool, bool]:
+        """(rows, incomplete, stale) for one product; the cache when it is recent or NVD cannot be asked. CVEs below
+        ``LEVELS[floor]`` are left out before the newest ``MAX_ROWS`` are kept, unless known to be exploited."""
+        key = self.key(entry, days, floor)
         hit = self.cache.get(key)
-        if hit and self.fresh(entry, days, now):
+        if hit and self.fresh(entry, days, now, floor):
             return hit["rows"], hit["cut"], False
         try:
-            rows, cut = await self._fetch(ctx, entry, min(days, MAX_DAYS), now)
+            rows, cut = await self._fetch(ctx, entry, min(days, MAX_DAYS), now, floor)
         except AuthError:
             raise
         except Exception as e:
@@ -279,7 +286,8 @@ class NvdClient:
         self.dirty = True
         return rows, cut, False
 
-    async def _fetch(self, ctx: Context, entry: Entry, days: int, now: float) -> tuple[list[dict[str, Any]], bool]:
+    async def _fetch(self, ctx: Context, entry: Entry, days: int, now: float,
+                     floor: int) -> tuple[list[dict[str, Any]], bool]:
         if now < self.until:
             raise Waiting(f"waiting {int(self.until - now)} s before the next request to NVD")
         end = datetime.fromtimestamp(now, timezone.utc)
@@ -301,7 +309,7 @@ class NvdClient:
             await asyncio.sleep(max(0.0, slot - time.monotonic()))
             # redirects are not followed: the key goes to this host only
             async with ctx.http().get(URL(f"{base}&startIndex={start}", encoded=True), headers=headers,
-                                      allow_redirects=False) as r:
+                                      allow_redirects=False, timeout=ClientTimeout(total=REQUEST_TIMEOUT)) as r:
                 message = r.headers.get("message", "")
                 if r.status != 200 and "apikey" in message.replace(" ", "").lower():
                     raise AuthError("NVD rejected the API key")
@@ -321,7 +329,8 @@ class NvdClient:
             total, got = int(body["totalResults"]), body["vulnerabilities"]
             if not isinstance(got, list):
                 raise ValueError("vulnerabilities")
-            rows += [row for row in (_cve_row(v["cve"], want) for v in got) if row]
+            rows += [row for row in (_cve_row(v["cve"], want) for v in got)
+                     if row and (row["kev"] or not row["level"] or LEVELS.index(row["level"]) >= floor)]
             start += len(got)
             if start >= total or not got:
                 break
