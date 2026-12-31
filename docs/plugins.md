@@ -105,6 +105,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `dns` | [DNS resolvers](plugins/dns.md) | Resolve names against chosen DNS servers and check answers. |
 | `domains` | [Domain registration](plugins/domains.md) | Registration expiry of your domain names, read over RDAP. |
 | `pihole` | [Pi-hole](plugins/pihole.md) | Pi-hole status, queries and blocked share. |
+| `spatiumddi` | [SpatiumDDI](plugins/spatiumddi.md) | DNS and DHCP servers, pool and subnet usage and open alerts from SpatiumDDI. |
 | `technitium` | [Technitium DNS](plugins/technitium.md) | Technitium DNS Server blocking, queries, blocked share and zone health. |
 
 **Security and updates**
