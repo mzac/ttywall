@@ -20,6 +20,7 @@
     observatory: { name: 'observatory page', widgets: ['status', 'guiding', 'equipment'], title: 'Observatory', check: ['stars', 'bright stars on the sky chart', true], select: ['east', 'East on the chart', [['left', 'left (the sky as you look up)'], ['right', 'right (as a map)']]] },
     tonight: { name: 'Tonight page', widgets: ['night', 'targets', 'altitude'], title: 'Tonight', pinned: true,
       companions: [['conditions', 'Sky forecast (skycast), optional', ['hours']], ['satellites', 'Satellites, optional', ['passes']], ['space', 'Hazards (Kp index), optional', ['space']]] },
+    onthisday: { name: 'on this day page', widgets: ['today', 'one'], title: 'On this day' },
     icinga: { name: 'Icinga page', widgets: ['status', 'summary'], title: 'Icinga', check: ['comments', 'show the comments of acknowledgements and downtimes', true],
       selects: [['hours', 'Chart', [['12', 'last 12 hours'], ['6', 'last 6 hours'], ['24', 'last 24 hours']], true]] },
     energy: { name: 'energy', widgets: ['flow', 'today', 'power'], title: 'Energy', number: ['px_per_kw', 'Ribbon width in pixels per kW (empty: fitted to the installation)', 1, 200] },

@@ -2006,6 +2006,19 @@ the `starlink.status` pixel box in `plugins/_starlink_box.py`): options `source`
 history facts are parallel lists, one entry per poll (failed polls included), placed by `history_at`; a step of more
 than 2.5 `interval`s or a `null` breaks the line.
 
+Scene `onthisday` (#807: `core/onthisdayopts.py`, `render/gfx/onthisday.py`, model `render/onthisdaymodel.py`, also
+used by the `onthisday` text widgets): options `source`, `title`, `tz`, `hour_format`, `alerts`; what is shown belongs
+to the source. It reads the facts `onthisday_date` (the date the set is for), `tz` (whose date that is), `language`,
+`entries` (`[{year, kind, text}]`, `year` null for a holiday, negative for BC), `filtered`, `fetched`,
+`rotate_seconds`. The entry that is up follows from the clock (`epoch // rotate_seconds`), so page and text agree. A set
+that is not today's, or of a source that is not fresh, is shown under its own date as old.
+
+`plugins/_common.PoliteFetch` (#807, internal to the built-ins; for keyless public services with a usage policy, #820
+and #821 next): one instance per plugin instance; `await get(ctx.http(), url, headers=..., what=...) -> bytes`. It
+sends `PROJECT_USER_AGENT`, honours `Cache-Control: max-age`, revalidates with `ETag`/`Last-Modified`, caps the answer
+size, sends at most `per_hour` requests in any hour and backs off after 403, 429 and 5xx (`Retry-After` honoured).
+`PoliteError` (a `ConnectionError`, `status` 0 when nothing was sent) on anything but 200 and 304.
+
 ### 30.1 Credit and licence of a source (#805; `core/credit.py`, `render/creditline.py`)
 
 A source names its data provider with three facts, cleaned like every text from a source:
@@ -2035,7 +2048,7 @@ The line is `credit, licence`, or `credit` alone when it already names the licen
   credited data returns None (`quakes`). Companion sources and the scenes that are not `PageScene`s (`weather`,
   `radar`, `cameras`, `clock`) do not print it from these facts.
 
-Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `hazards` (with `gdacs`), `adsb`
+Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `onthisday`, `hazards` (with `gdacs`), `adsb`
 (public feeds), `advisories` (with NVD products).
 
 ## 31. Sun and moon (`core/astro.py`, #783)

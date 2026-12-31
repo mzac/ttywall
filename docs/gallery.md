@@ -24,6 +24,10 @@ Full-screen graphics pages.
 <td align="center" valign="top"><a href="images/icinga.webp"><img src="../src/ttywall/web/static/preview-icinga.webp" width="300" alt="Icinga"></a><br><sub><a href="plugins/icinga.md">Icinga</a></sub></td>
 <td align="center" valign="top"><a href="images/observatory.webp"><img src="../src/ttywall/web/static/preview-observatory.webp" width="300" alt="Observatory"></a><br><sub><a href="plugins/observatory.md">Observatory</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="images/onthisday.webp"><img src="../src/ttywall/web/static/preview-onthisday.webp" width="300" alt="On this day"></a><br><sub><a href="plugins/onthisday.md">On this day</a></sub></td>
+<td></td>
+</tr>
 </table>
 
 ## Energy and home

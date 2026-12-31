@@ -30,6 +30,7 @@ PAGE_SCENES: dict[str, PageScene] = {
     "transit": PageScene("ttywall.core.transitopts", (("board", 0, 0, 12, 9), ("alerts", 0, 9, 12, 3))),
     "observatory": PageScene("ttywall.core.obsopts", (("status", 0, 0, 5, 7), ("guiding", 5, 0, 7, 7),
                                                         ("equipment", 0, 7, 12, 5))),
+    "onthisday": PageScene("ttywall.core.onthisdayopts", (("one", 0, 0, 12, 5), ("today", 0, 5, 12, 7))),
     "tonight": PageScene("ttywall.core.tonightopts", (), ("conditions", "satellites", "space")),
     "icinga": PageScene("ttywall.core.icingaopts", (("status", 0, 0, 12, 8), ("summary", 0, 8, 12, 4))),
     "energy": PageScene("ttywall.core.energyopts", (("flow", 0, 0, 12, 6), ("today", 0, 6, 12, 3), ("power", 0, 9, 12, 3))),
@@ -53,6 +54,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "satellites": ("Satellites", "A sky plot, a world map and the next passes."),
     "hfprop": ("HF propagation", "Band conditions by day and night, and the solar numbers."),
     "observatory": ("Observatory", "Where the telescope points, guiding and the equipment."),
+    "onthisday": ("On this day", "What happened on today's date, one event large and the others around it."),
     "tonight": ("Tonight", "When it is dark, the forecast hour by hour and the targets that are well placed."),
 }
 
