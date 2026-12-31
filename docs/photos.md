@@ -63,23 +63,6 @@ A photo is never cut by more than 18 % to fill a place; if more would be lost, i
 
 ![Filmstrip: one large photo and the next five](images/photos-filmstrip.webp)
 
-### Several photos at once
-
-- **Collage.** All orders of the photos are tried in a fixed set of arrangements and the one that cuts least wins. A
-  new photo takes the oldest tile it fits (at most 18 % cut), so only that tile is sent. All tiles move only when it
-  fits none, or when a tile has stayed much longer than the others. If five would cut more than 18 %, four or three are
-  shown; if even three would, a photo that does not suit its tile is whole in it, on its own blur.
-- **Panoramas** have no tile and no print. In a filmstrip they are small ones only. Photos too small for their place
-  (under 600 pixels on the long side for a tile, under 280 on the short side for a print) are left out too. An album
-  with nothing else is shown one at a time, whole.
-- **Few photos.** None: "No photos". One photo: a collage or filmstrip shows it on the whole screen, polaroids lay one
-  print in the middle. Two: two tiles, two prints, or a large one and one small one. Prints are centred until there
-  are four. A short filmstrip leaves its last places dark and repeats nothing. When everything is on the screen,
-  nothing changes (a filmstrip still goes round).
-- A newly added photo comes at the next change, with the "NEW" mark on its own tile or print. `background` applies only
-  where one photo is shown whole. A removed photo goes at once.
-- Displays of the same shape with the same source, order, duration and layout show the same.
-
 - A pair takes half the screen each when neither photo loses more than 18 % that way (3:4 phone photos do), else both
   are shown whole, at the same height. The photo taken early as the second one does not come again in that round.
 - A panorama (2.4:1 or longer) is always shown whole and never in a pair. A photo under 1000 pixels on its long side
@@ -89,6 +72,24 @@ A photo is never cut by more than 18 % to fill a place; if more would be lost, i
 - **Night**: between `night_from` and `night_to` the whole picture is dimmed and warmed by the server, the clock of
   `frame` in a quiet colour that stays readable; a light mat becomes the dark one. It does not switch a screen off
   (use a [schedule](INTERFACES.md) for that), and alerts and messages are not dimmed.
+
+### Several photos at once
+
+- **Collage.** All orders of the photos are tried in a fixed set of arrangements and the one that cuts least wins. A
+  new photo takes the oldest tile it fits (at most 18 % cut), so only that tile is sent. All tiles move only when it
+  fits none, or when a tile has stayed much longer than the others. If five would cut more than 18 %, four or three are
+  shown; if even three would, a photo that does not suit its tile is whole in it, on its own blur.
+- **Panoramas** have no tile and no print. In a filmstrip they are small ones only (a new one is
+  the next in the strip). Photos too small for their place
+  (under 600 pixels on the long side for a tile, under 280 on the short side for a print) are left out too. An album
+  with nothing else is shown one at a time, whole.
+- **Few photos.** None: "No photos". One photo: a collage or filmstrip shows it on the whole screen, polaroids lay one
+  print in the middle. Two: two tiles, two prints, or a large one and one small one. Prints are centred until there
+  are four. A short filmstrip leaves its last places dark and repeats nothing. When everything is on the screen,
+  nothing changes (a filmstrip still goes round).
+- A newly added photo comes at the next change, with the "NEW" mark on its own tile or print. `background` applies only
+  where one photo is shown whole. A removed photo goes at once.
+- Displays of the same shape with the same source, order, duration and layout show the same.
 
 ## What happens
 

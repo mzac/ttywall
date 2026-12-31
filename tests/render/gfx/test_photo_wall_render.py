@@ -14,7 +14,7 @@ from ttywall.core.photos import PhotoFrame, PhotoState, Tile  # noqa: E402
 from ttywall.core.state import SourceState, SourceStatus, SourceView  # noqa: E402
 from ttywall.plugins.base import Photo  # noqa: E402
 from ttywall.render import gfx  # noqa: E402
-from ttywall.render.gfx.photos import PAPER, WALL_BG, filmstrip_areas, print_places  # noqa: E402
+from ttywall.render.gfx.photos import PAPER, WALL_BG, compose_collage, filmstrip_areas, print_places  # noqa: E402
 from ttywall.web.gfxpreview import _PlaceholderPhotos  # noqa: E402
 
 T = 1_798_622_640.0
@@ -160,3 +160,23 @@ def test_the_preview_uses_drawn_pictures(wall_kind):
 def test_options():
     for kind in W.WALLS:
         assert photoopts.normalise({"source": "album", "layout": kind})["layout"] == kind
+
+
+def test_forgotten_photos_leave_no_prints_behind():
+    sc = scene("polaroids", 640, 360, wall("polaroids", 4, 640, 360))
+    sc.render(T)
+    assert sc._prints
+    sc.set_photos(PhotoState(None, 0, 0))
+    sc.render(T + 1)
+    assert not sc._prints
+
+
+def test_a_key_bar_does_not_turn_a_filled_tile_into_a_whole_photo():
+    tiles = [(Image.new("RGB", (960, 610), COLOURS[n]), (n / 2, 0.0, 0.5, 1.0)) for n in range(2)]
+    tiles = [(img.resize((960, 900)), box) for img, box in tiles]          # 17 % is cut on the whole screen
+    rects = []
+    compose_collage(tiles, 1920, 1020, rects, 1080)
+    assert rects == [(0, 0, 960, 1020), (960, 0, 960, 1020)]
+    tall = [(Image.new("RGB", (730, 1000), COLOURS[0]), (0.0, 0.0, 0.5, 1.0)), tiles[1]]
+    compose_collage(tall, 1920, 1000, rects, 1080)                          # over 18 % only because of the bar
+    assert rects[0] == (0, 0, 960, 1000)

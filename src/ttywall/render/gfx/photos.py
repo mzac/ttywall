@@ -241,15 +241,16 @@ STRIP_LIGHT = 0.80
 
 
 def compose_collage(tiles: list[tuple[Image.Image, tuple]], w: int, h: int,
-                    rects: list[Rect] | None = None) -> Image.Image:
+                    rects: list[Rect] | None = None, full: int = 0) -> Image.Image:
     """Photos at their places (fractions of the screen), edge to edge with a narrow gap. One that would lose too much
-    in its place is whole there, on its own blur."""
+    in its place is whole there, on its own blur. ``full``: the height of the screen when a key bar takes some of it,
+    so that the bar does not turn a filled tile into a whole photo."""
     out = Image.new("RGB", (w, h), WALL_BG)
     found: list[Rect] = []
     for img, (fx, fy, fw, fh) in tiles:
         x, y = round(fx * w), round(fy * h)
         tw, th = max(1, round((fx + fw) * w) - x), max(1, round((fy + fh) * h) - y)
-        if lost_by_filling(*img.size, tw, th) <= CROP_MAX + 0.01:          # the places were rounded to pixels
+        if lost_by_filling(*img.size, fw * w, fh * (full or h)) <= CROP_MAX + 0.01:          # the places were rounded to pixels
             out.paste(_cover(img, tw, th), (x, y))
             found.append((x, y, tw, th))
         else:
@@ -637,6 +638,8 @@ class PhotosScene(PageScene):
         size = max(12, min(w, h) // 36)
         mask: Image.Image | None = None
         wall = frame.wall if frame is not None else ""
+        if wall != "polaroids" or not frame.tiles:
+            self._prints.clear()                       # the photos were removed or forgotten: so are their prints
         area_box: Rect | None = None
         marks: list[tuple[str, str, Rect]] = []        # walls: (text, corner, where) of the labels on single tiles
         if wall == "polaroids" and frame.tiles:
@@ -648,7 +651,7 @@ class PhotosScene(PageScene):
             caption = ""                                   # in the borders
         elif wall == "collage" and len(frame.tiles) > 1:
             boxes = [t.box for t in frame.tiles]
-            out = compose_collage([(t.image, b) for t, b in zip(frame.tiles, boxes)], w, h, rects)
+            out = compose_collage([(t.image, b) for t, b in zip(frame.tiles, boxes)], w, h, rects, self.size[1])
             for t, (fx, fy, fw, fh) in zip(frame.tiles, boxes):
                 box = (round(fx * w), round(fy * h), round(fw * w), round(fh * h))
                 if t.new:

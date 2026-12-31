@@ -89,3 +89,13 @@ async def test_screen_off_drops_the_composed_picture_and_on_starts_again(clock):
     rig.reg.command_screen("d1", True)
     rig.reg.render_pass()
     assert len(rig.pumps) == 2 and rig.v.gfx_pump is rig.pumps[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("layout,wall", [("collage", ("collage",)), ("filmstrip", ("filmstrip",)), ("auto", ())])
+async def test_several_photos_go_by_the_shape_of_the_turned_picture(clock, monkeypatch, layout, wall):
+    monkeypatch.setitem(PAGE, "layout", layout)
+    rig = Rig(clock)
+    rig.v.gfx = {**rig.v.gfx, "rotate": 1}
+    rig.reg.render_pass()
+    assert list(rig.hub._shows) == [("album1", "shuffle", 60.0, round(160 / 256, 2), *wall)]

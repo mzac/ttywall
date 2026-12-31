@@ -276,3 +276,36 @@ async def test_many_walls_stay_inside_the_memory_bound(monkeypatch):
         for f in hub._frames(s):
             assert all(max(t.image.size) <= W.TILE_SIDE[f.wall] for t in f.tiles)
     assert any(s.state.frame is not None and len(s.state.frame.tiles) >= 4 for s in hub._shows.values())
+
+
+@pytest.mark.asyncio
+async def test_a_new_panorama_comes_into_the_strip_at_once():
+    plugin = album(12, sizes={30: (1440, 400)})
+    hub, clock = make(plugin)
+    k = key("filmstrip")
+    await step(hub, clock, k)
+    plugin.listing = [*plugin.listing, photo(30)]
+    await step(hub, clock, k, 1)
+    st = await later(hub, clock, k)
+    assert num(st.frame.photo) != 30 and num(st.frame.tiles[0].photo) == 30 and len(st.frame.tiles) == 5
+    assert max(st.frame.tiles[0].image.size) <= W.TILE_SIDE["filmstrip"]
+    larges = []
+    for _ in range(12):
+        larges.append(num(st.frame.photo))
+        st = await later(hub, clock, k)
+    assert 30 not in larges and len(set(larges)) == 12              # nobody lost a turn
+
+
+@pytest.mark.asyncio
+async def test_new_photos_that_waited_in_the_strip_are_marked_when_large():
+    plugin = album(1)
+    hub, clock = make(plugin)
+    k = key("filmstrip")
+    await step(hub, clock, k)
+    plugin.listing = [*plugin.listing, photo(30), photo(31)]
+    await step(hub, clock, k, 1)
+    marks = {}
+    for _ in range(6):
+        st = await later(hub, clock, k)
+        marks.setdefault(num(st.frame.photo), []).append(st.frame.new)
+    assert marks[30] == [True, False] and marks[31] == [True, False] and not any(marks[0])

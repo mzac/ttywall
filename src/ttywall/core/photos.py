@@ -84,7 +84,8 @@ class DecodeError(ValueError):
 
 
 def decode(data: bytes, side: int = 0) -> Any:
-    """An upright RGB ``PIL.Image`` of at most ``MAX_SIDE`` (and ``side`` on its long side, when given) without any metadata, from JPEG, PNG or WebP bytes."""
+    """An upright RGB ``PIL.Image`` of at most ``MAX_SIDE`` (and ``side`` on its long side, when given) without any
+    metadata, from JPEG, PNG or WebP bytes."""
     from PIL import Image, ImageOps
 
     if len(data) > MAX_BYTES:
@@ -800,39 +801,78 @@ class PhotoHub:
         picks: list[_Pick] = []
         failed: list[tuple[_Pick, str]] = []
         big: tuple | None = None                              # (photo, image, position, new)
-        if not s.seq.fresh:
-            while queue and big is None:
-                # a panorama had its turn in the strip: it is not shown large while another photo waits
-                k = next((n for n, t in enumerate(queue) if not is_panorama(*t.image.size)), 0)
-                tile = queue[k]
-                del queue[:k + 1]
-                pick = tile.pick
-                try:
-                    img = await self._image(s, tile.photo)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    if self._failed(s, e) in DOWN:
-                        s.state.error = _kind(e)
-                        s.retry_at = self.clock() + s.backoff
-                        s.backoff = min(s.backoff * 2, BACKOFF_MAX)
-                        self._changed()
-                        return None
-                    continue
-                if tile.photo.id in s.photos:
-                    big = (tile.photo, img, pick.position if pick else 0, False)
-        if big is None:
+
+        def small(taken: tuple) -> Tile:                      # a panorama that was due: it goes into the strip
+            pick, tile_photo, tile_img = taken
+            tile_img = tile_img.copy()                        # the full picture may belong to another slideshow
+            tile_img.thumbnail((W.TILE_SIDE["filmstrip"],) * 2)
+            picks.append(pick)
+            return self._tile(s, pick, tile_photo, tile_img, keep=True)
+
+        front: list[Tile] = []
+        if s.seq.fresh:
             got, other = await self._take(s, 1, {t.photo.id for t in queue}, "filmstrip", 0, failed)
-            first = got[0] if got else other
-            if first is None:
+            if got and (got[0][0].new or not queue):
+                pick, photo, img = got[0]
+                big = (photo, img, pick.position, pick.new)
+            elif got:                                         # the new one has no large place: the strip goes on
+                s.seq.untake(got[0][0])
+            if other is not None and (big is not None or queue):
+                front.append(small(other))
+            elif other is not None:
+                pick, photo, img = other
+                big = (photo, img, pick.position, pick.new)
+            if big is not None and got:
+                picks.append(got[0][0])
+            elif big is not None:
+                picks.append(other[0])
+            elif failed and not front and not got:
                 self._give_up(s, failed)
                 return None
+        while queue and big is None:
+            # a panorama had its turn in the strip: it is not shown large while another photo waits
+            k = next((n for n, t in enumerate(queue) if not is_panorama(*t.image.size)), 0)
+            tile = queue[k]
+            del queue[:k + 1]
+            pick = tile.pick
+            try:
+                img = await self._image(s, tile.photo)
+            except asyncio.CancelledError:
+                for p in reversed(picks):
+                    s.seq.untake(p)
+                raise
+            except Exception as e:  # noqa: BLE001
+                if self._failed(s, e) in DOWN:
+                    for p in reversed(picks):
+                        s.seq.untake(p)
+                    s.state.error = _kind(e)
+                    s.retry_at = self.clock() + s.backoff
+                    s.backoff = min(s.backoff * 2, BACKOFF_MAX)
+                    self._changed()
+                    return None
+                continue
+            if tile.photo.id in s.photos:
+                big = (tile.photo, img, pick.position if pick else 0, tile.new)
+        if big is None:
+            got, other = await self._take(s, 1, {t.photo.id for t in queue + front}, "filmstrip", 0, failed)
+            first = got[0] if got else other
+            if first is None:
+                for p in reversed(picks):
+                    s.seq.untake(p)
+                self._give_up(s, failed)
+                return None
+            if got and other is not None:
+                front.append(small(other))
             pick, photo, img = first
             picks.append(pick)
             big = (photo, img, pick.position, pick.new)
+        queue = front + queue
         photo, img, position, new = big
         queue = [t for t in queue if t.photo.id != photo.id and t.photo.id in s.photos]
         length = min(W.PLACES["filmstrip"], len(s.photos) - 1)
+        for tile in reversed(queue[length:]):                 # pushed out: it keeps its turn
+            if tile.pick is not None:
+                s.seq.untake(tile.pick)
         queue = queue[:length]
         if len(queue) < length:
             on = {photo.id} | {t.photo.id for t in queue}
