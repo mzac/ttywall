@@ -400,6 +400,34 @@ def photo_layouts(out: Path) -> None:
         save(sc.render(at), out / f"{name}.webp", quality=80)
 
 
+def photo_walls(out: Path) -> None:
+    """photos-collage.webp, photos-polaroids.webp and photos-filmstrip.webp, from the CC0 pictures of docs/images/src."""
+    import dataclasses
+
+    from ttywall.core import photowall
+    from ttywall.core.photos import PhotoFrame, PhotoState, Tile
+    from ttywall.core.state import SourceState, SourceStatus, SourceView
+    from ttywall.plugins.base import Photo
+    from ttywall.render import gfx
+
+    def tiles(*names: str) -> list:
+        return [Tile(Image.open(ROOT / "docs" / "images" / "src" / f"{n}.jpg").convert("RGB"), Photo(n), i, slot=i)
+                for i, n in enumerate(names)]
+
+    collage = tiles("photo-matterhorn", "photo-tower", "photo-lotus", "camera-street", "photo-nyhavn")
+    boxes = photowall.arrange(tuple(t.image.size for t in collage), 1.78)[0]
+    collage = [dataclasses.replace(t, box=b) for t, b in zip(collage, boxes)]
+    strip = tiles("photo-kingfisher", "photo-matterhorn", "photo-nyhavn", "photo-lotus", "photo-tower", "photo-cat")
+    walls = {"collage": collage, "polaroids": tiles("photo-nyhavn", "photo-cat", "photo-lotus", "photo-tower"),
+             "filmstrip": strip[1:]}
+    for layout, shown in walls.items():
+        first = strip[0] if layout == "filmstrip" else shown[0]
+        sc = gfx.make_scene("photos", 1920, 1080, fmt="xrgb8888", source="x", tz="UTC", layout=layout)
+        sc.set_data(SourceView("x", (), {}, SourceStatus(state=SourceState.FRESH, last_ok=T), T))
+        sc.set_photos(PhotoState(PhotoFrame(first.image, first.photo, 1, wall=layout, tiles=tuple(shown)), 12, 3))
+        save(sc.render(T), out / f"photos-{layout}.webp", quality=72)
+
+
 def previews(out: Path) -> None:
     """preview-<scene>.webp: the small pictures of "Add a source" (core/pagescenes.py SCENE_INFO), bundled with the
     web interface. 480x270, at most about 30 kB."""
@@ -441,6 +469,7 @@ def main() -> None:
     studio(out)
     photo_page(out)
     photo_layouts(out)
+    photo_walls(out)
     graph(out)
     night_look(out)
     pages(out)

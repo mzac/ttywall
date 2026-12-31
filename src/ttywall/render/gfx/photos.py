@@ -1,5 +1,6 @@
 """The photo page (scene ``photos``, #905, docs/photos.md): one photo whole or filling the screen, two photos side by
-side (stacked on an upright screen), or a photo beside a panel with the clock, the date and the weather. The pictures
+side (stacked on an upright screen), a photo beside a panel with the clock, the date and the weather, or several at
+once: a collage, polaroid prints on a dark table, or a large photo with a strip of small ones. The pictures
 come from the ``PhotoHub`` (memory only); this scene keeps nothing but the composed pictures it shows.
 
 Sizes are those of the approved drawings at 1920 x 1080 and scale with ``u`` = short side / 1080. At night (two times
@@ -8,6 +9,7 @@ flat areas are dithered with a fixed 4 x 4 pattern, which hides the bands and co
 from __future__ import annotations
 
 import functools
+import random
 from datetime import datetime
 from typing import Any, Hashable, Mapping
 from zoneinfo import ZoneInfo
@@ -15,6 +17,7 @@ from zoneinfo import ZoneInfo
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 from ttywall.core.photos import CROP_MAX, is_panorama, lost_by_filling
+from ttywall.core.photowall import GAP
 from ttywall.core.state import SourceState
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.gfx.pagekit import PageScene
@@ -47,7 +50,7 @@ def _unit(w: int, h: int) -> float:
     return min(w, h) / 1080
 
 
-def _cover(img: Image.Image, w: int, h: int) -> Image.Image:
+def _cover(img: Image.Image, w: int, h: int, top: float = 0.15) -> Image.Image:
     """Exactly w x h, filled: the overflow is cut, from the middle left to right; from top to bottom a wide photo
     loses a little more at the bottom and an upright one much more (faces, ears and gables are at the top). The part is
     cut out while it is scaled, so a very long strip costs no memory."""
@@ -55,7 +58,7 @@ def _cover(img: Image.Image, w: int, h: int) -> Image.Image:
     iw, ih = img.size
     s = max(w / iw, h / ih)
     cw, ch = min(iw, w / s), min(ih, h / s)
-    x, y = (iw - cw) / 2, (ih - ch) * (0.15 if ih > iw else 0.42)
+    x, y = (iw - cw) / 2, (ih - ch) * (top if ih > iw else 0.42)
     return img.resize((w, h), Image.Resampling.BICUBIC, box=(x, y, min(iw, x + cw), min(ih, y + ch)), reducing_gap=2.0)
 
 
@@ -227,6 +230,184 @@ def compose_frame(img: Image.Image, w: int, h: int, background: str = "blur",
     return out
 
 
+# ---------------------------------------------------------------- walls: several photos at once
+WALL_BG: RGB = (10, 12, 16)
+PAPER: RGB = (240, 238, 232)
+PRINT = (474, 107 / 88, 79 / 88, 6.5 / 88)          # width at u = 1; height, picture and top margin per width
+# centre x, centre y, turn in degrees; neighbours overlap by paper only, the later one lies on top
+_WIDE = ((306, 466, 3.6), (1178, 474, 2.2), (742, 612, -2.4), (1614, 606, -3.4))
+_TALL = ((292, 634, 3.6), (788, 668, 2.2), (296, 1276, -2.4), (784, 1310, -3.4))
+STRIP_LIGHT = 0.80
+
+
+def compose_collage(tiles: list[tuple[Image.Image, tuple]], w: int, h: int,
+                    rects: list[Rect] | None = None, full: int = 0) -> Image.Image:
+    """Photos at their places (fractions of the screen), edge to edge with a narrow gap. One that would lose too much
+    in its place is whole there, on its own blur. ``full``: the height of the screen when a key bar takes some of it,
+    so that the bar does not turn a filled tile into a whole photo."""
+    out = Image.new("RGB", (w, h), WALL_BG)
+    found: list[Rect] = []
+    for img, (fx, fy, fw, fh) in tiles:
+        x, y = round(fx * w), round(fy * h)
+        tw, th = max(1, round((fx + fw) * w) - x), max(1, round((fy + fh) * h) - y)
+        if lost_by_filling(*img.size, fw * w, fh * (full or h)) <= CROP_MAX + 0.01:          # the places were rounded to pixels
+            out.paste(_cover(img, tw, th), (x, y))
+            found.append((x, y, tw, th))
+        else:
+            place, (ix, iy, iw, ih) = _whole(img, tw, th, "blur")
+            out.paste(place, (x, y))
+            found.append((x + ix, y + iy, iw, ih))
+    if rects is not None:
+        rects[:] = found
+    return out
+
+
+def filmstrip_areas(w: int, h: int) -> tuple[Rect, list[Rect]]:
+    """(the large photo, the five small places): 3:2 ones at the right of a wide screen, 2:3 ones below on an upright
+    one."""
+    g = max(1, round(GAP * _unit(w, h)))
+    if w >= h:
+        th = (h - 4 * g) / 5
+        tw = round(th * 1.5)
+        return (0, 0, w - tw - g, h), [(w - tw, round(i * (th + g)), tw, round(i * (th + g) + th) - round(i * (th + g)))
+                                       for i in range(5)]
+    tw = (w - 4 * g) / 5
+    th = round(tw * 1.5)
+    return (0, 0, w, h - th - g), [(round(i * (tw + g)), h - th, round(i * (tw + g) + tw) - round(i * (tw + g)), th)
+                                   for i in range(5)]
+
+
+def compose_filmstrip(big: Image.Image, strip: list[Image.Image], w: int, h: int, background: str = "blur",
+                      rects: list[Rect] | None = None) -> Image.Image:
+    """One large photo and the next ones small, a little darker; places without a photo stay dark."""
+    (_x, _y, aw, ah), places = filmstrip_areas(w, h)
+    out = Image.new("RGB", (w, h), WALL_BG)
+    found: list[Rect] = []
+    out.paste(compose(big, aw, ah, "auto", background, rects=found), (0, 0))
+    for img, (x, y, tw, th) in zip(strip, places):
+        out.paste(_cover(img, tw, th).point(lambda v: round(v * STRIP_LIGHT)), (x, y))
+        found.append((x, y, tw, th))
+    if rects is not None:
+        rects[:] = found
+    return out
+
+
+def print_places(n: int, w: int, h: int) -> list[tuple[float, float, float, float]]:
+    """(centre x, centre y, turn, width of the print) for ``n`` of 1 to 4 prints."""
+    wide = w >= 1.5 * h
+    if wide:
+        rw, rh, places = 1920, 1080, list(_WIDE)
+        if n < 4:                                       # centred, high and low in turn as with four
+            places = [(960 + (i - (n - 1) / 2) * 470, 540 + (0 if n == 1 else (-50 if i % 2 == 0 else 50)), a)
+                      for i, (_x, _y, a) in enumerate(_WIDE[:n])]
+    else:
+        rw, rh, places = 1080, 1920 if h > w else 1440, list(_TALL)
+        if h <= w:                                      # 4:3 and nearly square: two rows
+            rw, rh = 1080, 1360
+            places = [(x, y - 292, a) for x, y, a in _TALL]
+        if n < 3:
+            places = [(rw / 2 + (0 if n == 1 else (-18, 18)[i]), rh / 2 + (0 if n == 1 else (-320, 320)[i]), a)
+                      for i, (_x, _y, a) in enumerate(_TALL[:n])]
+        elif n == 3:
+            places[2] = (rw / 2, places[2][1], places[2][2])
+    k = min(w / rw, h / rh)
+    size = PRINT[0] * (1.0 if wide else 1.04)
+    return [(w / 2 + (x - rw / 2) * k, h / 2 + (y - rh / 2) * k, a, size * k) for x, y, a in places[:n]]
+
+
+def _noise(size: tuple[int, int], seed: int) -> Image.Image:
+    return Image.frombytes("L", size, random.Random(seed).randbytes(size[0] * size[1]))
+
+
+@functools.lru_cache(maxsize=2)
+def _table(w: int, h: int) -> Image.Image:
+    """A dark table: a pool of light from above left, a long soft grain; the same every time."""
+    u = _unit(w, h)
+    cubic = Image.Resampling.BICUBIC
+    fine = _noise((max(2, w // 24), h), 1).resize((w, h), cubic).filter(ImageFilter.GaussianBlur(1.1 * u))
+    wide = _noise((max(2, w // 200), max(2, h // 14)), 2).resize((w, h), cubic)
+    grain = ImageChops.add(fine.point(lambda v: 128 + round((v - 128) * 0.05)),
+                           wide.point(lambda v: 128 + round((v - 128) * 0.05)), 1, -128)
+    table = ImageChops.add(Image.new("RGB", (w, h), (31, 27, 25)), Image.merge("RGB", (grain,) * 3), 1, -128)
+    light = Image.radial_gradient("L").resize((round(w * 1.7), round(h * 1.9)), cubic)
+    x, y = round(w * 0.42), round(h * 0.52)
+    light = light.crop((x, y, x + w, y + h)).point(lambda v: min(255, round(v * 1.25)))
+    return Image.composite(table.point(lambda v: round(v * 0.34)), table.point(lambda v: round(v * 1.45)), light)
+
+
+def _print(img: Image.Image, pw: float, caption: str) -> tuple[Image.Image, Image.Image]:
+    """A print of 88 x 107 mm with a 79 x 79 mm picture, at twice the size for clean edges after turning, and where
+    the picture is on it."""
+    wide = max(16, round(pw * 2))
+    high, side = round(wide * PRINT[1]), round(wide * PRINT[2])
+    m, top = (wide - side) // 2, round(wide * PRINT[3])
+    card = Image.new("RGB", (wide, high), PAPER)
+    card.paste(_cover(img, side, side, 0.12), (m, top))
+    d = ImageDraw.Draw(card)
+    d.rectangle([m - 1, top - 1, m + side, top + side], outline=(196, 192, 184), width=2)
+    if caption:
+        d.text((wide / 2, top + side + (high - top - side) * 0.53), caption, font=_sans(wide * 0.062),
+               fill=(84, 82, 80), anchor="mm")
+    photo = Image.new("L", (wide, high), 0)
+    photo.paste(255, (m, top, m + side, top + side))
+    return card, photo
+
+
+def _turned(img: Image.Image, angle: float, fill: Any) -> Image.Image:
+    framed = Image.new(img.mode, (img.width + 8, img.height + 8), fill)
+    framed.paste(img, (4, 4))
+    out = framed.rotate(angle, Image.Resampling.BICUBIC, expand=True, fillcolor=fill)
+    return out.resize((out.width // 2, out.height // 2), Image.Resampling.LANCZOS)
+
+
+def _soft_shadow(mask: Image.Image, blur: float, alpha: float) -> tuple[Image.Image, int]:
+    """(the blurred mask of a shadow, how far it reaches past the print)."""
+    pad = max(1, round(blur * 3))
+    m = Image.new("L", (mask.width + 2 * pad, mask.height + 2 * pad), 0)
+    m.paste(mask, (pad, pad))
+    return m.filter(ImageFilter.GaussianBlur(blur)).point(lambda v: round(v * alpha)), pad
+
+
+def _laid(img: Image.Image, caption: str, pw: float, angle: float, u: float) -> tuple:
+    """A print ready to be put down: (card, its shape, where the photo is, the two shadows)."""
+    card, where = _print(img, pw, caption)
+    paper = _turned(Image.new("L", card.size, 255), angle, 0)
+    shadows = ((*_soft_shadow(paper, 30 * u, 0.62), 22 * u), (*_soft_shadow(paper, 5 * u, 0.55), 4 * u))
+    return _turned(card, angle, PAPER), paper, _turned(where, angle, 0), shadows
+
+
+def compose_polaroids(prints: list[tuple[Image.Image, str]], w: int, h: int, photos: Image.Image | None = None,
+                      corners: list[tuple[int, int]] | None = None, cache: dict | None = None) -> Image.Image:
+    """Up to four prints (photo, caption) on the table. ``photos`` (an ``L`` picture of the screen) is marked where the
+    photos lie; ``corners`` receives the top left corner of each print. ``cache`` keeps the prints that stay, so that
+    a change draws one print only."""
+    out = _table(w, h).copy()
+    u = _unit(w, h)
+    found: list[tuple[int, int]] = []
+    kept: dict = {}
+    for (img, caption), (cx, cy, angle, pw) in zip(prints, print_places(len(prints), w, h)):
+        key = (id(img), caption, round(pw, 2), angle, w, h)
+        laid = (cache or {}).get(key)
+        if laid is None or laid[0] is not img:
+            laid = (img, *_laid(img, caption, pw, angle, u))
+        kept[key] = laid
+        _img, card, paper, where, shadows = laid
+        x, y = round(cx - card.width / 2), round(cy - card.height / 2)
+        for shadow, pad, dy in shadows:
+            out.paste((0, 0, 0), (x - pad, y - pad + round(dy)), shadow)
+        out.paste(card, (x, y), paper)
+        if photos is not None:
+            photos.paste(0, (x, y), paper)                   # a print on top covers the photo below
+            photos.paste(255, (x, y), where)
+        found.append((x + round(card.width * 0.06), y + round(card.height * 0.06)))
+    if cache is not None:
+        cache.clear()
+        cache.update(kept)
+    if corners is not None:
+        corners[:] = found
+    return out
+
+
 def dim(img: Image.Image) -> Image.Image:
     """Dim and warm (the night): one table per colour."""
     return img.point([round(v * k) for k in NIGHT for v in range(256)])
@@ -252,15 +433,17 @@ def night_now(at: datetime, start: str, end: str) -> bool:
     return start <= now < end if start < end else now >= start or now < end
 
 
-def _pill(out: Image.Image, text: str, corner: str, size: int, fill: tuple = (0, 0, 0), ink: tuple = wx.TXT) -> None:
-    """A small label in a corner: ``t``/``b`` + ``l``/``r``."""
+def _pill(out: Image.Image, text: str, corner: str, size: int, fill: tuple = (0, 0, 0), ink: tuple = wx.TXT,
+          box: Rect | None = None) -> None:
+    """A small label in a corner of the picture (or of ``box``): ``t``/``b`` + ``l``/``r``."""
     d = ImageDraw.Draw(out)
     f = font(size, True)
     pad = size // 2
     tw, th = round(d.textlength(text, font=f)) + 2 * pad, size + pad + 4
     edge = max(6, size)
-    x = edge if corner[1] == "l" else out.size[0] - edge - tw
-    y = edge if corner[0] == "t" else out.size[1] - edge - th
+    bx, by, bw, bh = box or (0, 0, *out.size)
+    x = bx + edge if corner[1] == "l" else bx + bw - edge - tw
+    y = by + edge if corner[0] == "t" else by + bh - edge - th
     d.rounded_rectangle([x, y, x + tw, y + th], radius=th // 3, fill=fill)
     d.text((x + tw / 2, y + th / 2), text, font=f, fill=ink, anchor="mm")
 
@@ -377,6 +560,7 @@ class PhotosScene(PageScene):
         self._weather: Any = None
         self._frame: Any = None
         self._layer: tuple[Hashable, Image.Image] | None = None
+        self._prints: dict = {}                 # polaroids: the prints on the table, ready to be put down again
 
     def set_photos(self, state: Any) -> None:
         """The hub's ``PhotoState`` of this page (None: there is no such source)."""
@@ -407,6 +591,12 @@ class PhotosScene(PageScene):
         return (hh, f"{now.minute:02d}", ("PM" if now.hour >= 12 else "AM") if twelve else "",
                 WEEKDAYS[now.weekday()], f"{now.day} {MONTHS[now.month - 1]}", *self._weather_now())
 
+    def _month(self, taken: float) -> str:
+        if not taken:
+            return ""
+        d = self._when(taken)
+        return f"{MONTHS[d.month - 1]} {d.year}"
+
     def model(self, view: Any, t: float) -> Hashable:
         state = self.state
         frame = state.frame if state is not None else None
@@ -431,8 +621,8 @@ class PhotosScene(PageScene):
             return (None, note, chip, "", False, night, clock)
         caption = ""
         if self.caption == "date":
-            months = [f"{MONTHS[d.month - 1]} {d.year}" for d in (self._when(p.taken) for p in frame.photos if p.taken)]
-            caption = " \u00b7 ".join(dict.fromkeys(months))
+            shown = (frame.photo,) if frame.wall == "filmstrip" else frame.photos
+            caption = " \u00b7 ".join(dict.fromkeys(filter(None, (self._month(p.taken) for p in shown))))
         return (frame.seq, "", chip, caption, frame.new, night, clock)
 
     def _photo_layer(self, model: Any, w: int, h: int) -> Image.Image:
@@ -446,7 +636,35 @@ class PhotosScene(PageScene):
         area_w, area_h = frame_areas(w, h)[0][2:] if framed else (w, h)
         background = "mat-dark" if night and self.background == "mat" else self.background
         size = max(12, min(w, h) // 36)
-        if frame is None:
+        mask: Image.Image | None = None
+        wall = frame.wall if frame is not None else ""
+        if wall != "polaroids" or not frame.tiles:
+            self._prints.clear()                       # the photos were removed or forgotten: so are their prints
+        area_box: Rect | None = None
+        marks: list[tuple[str, str, Rect]] = []        # walls: (text, corner, where) of the labels on single tiles
+        if wall == "polaroids" and frame.tiles:
+            prints = sorted(frame.tiles, key=lambda t: t.slot)
+            mask, corners = Image.new("L", (w, h), 0), []
+            out = compose_polaroids([(t.image, self._month(t.photo.taken) if self.caption == "date" else "")
+                                     for t in prints], w, h, mask, corners, self._prints)
+            marks = [("NEW", "tl", (x, y, size * 5, size * 3)) for t, (x, y) in zip(prints, corners) if t.new]
+            caption = ""                                   # in the borders
+        elif wall == "collage" and len(frame.tiles) > 1:
+            boxes = [t.box for t in frame.tiles]
+            out = compose_collage([(t.image, b) for t, b in zip(frame.tiles, boxes)], w, h, rects, self.size[1])
+            for t, (fx, fy, fw, fh) in zip(frame.tiles, boxes):
+                box = (round(fx * w), round(fy * h), round(fw * w), round(fh * h))
+                if t.new:
+                    marks.append(("NEW", "tl", box))
+                if self.caption == "date" and t.photo.taken:
+                    marks.append((self._month(t.photo.taken), "br", box))
+            caption = ""
+        elif wall == "filmstrip" and frame.tiles:
+            out = compose_filmstrip(frame.image, [t.image for t in frame.tiles], w, h, background, rects)
+            area_box = filmstrip_areas(w, h)[0]
+        elif wall:                                         # one photo only
+            out = compose(frame.image, w, h, "auto", background, rects=rects)
+        elif frame is None:
             out = Image.new("RGB", (w, h), (0, 0, 0))
             ImageDraw.Draw(out).text((area_w // 2, area_h // 2), note, font=font(size * 2, True), fill=wx.SOFT,
                                      anchor="mm")
@@ -455,12 +673,17 @@ class PhotosScene(PageScene):
         else:
             out = compose(frame.image, w, h, self.layout, background, frame.partner, rects)
         area = out.crop((0, 0, area_w, area_h))
-        if new:
-            _pill(area, "NEW", "tl", size, fill=wx.AMBER, ink=(18, 10, 6))
+        for text, corner, box in marks:
+            if text == "NEW":
+                _pill(area, text, corner, size, fill=wx.AMBER, ink=(18, 10, 6), box=box)
+            else:
+                _pill(area, text, corner, max(10, size * 3 // 4), box=box)
+        if new or (wall == "collage" and len(frame.tiles) == 1 and frame.tiles[0].new):
+            _pill(area, "NEW", "tl", size, fill=wx.AMBER, ink=(18, 10, 6), box=area_box)
         if chip:
-            _pill(area, chip, "bl", size, ink=wx.AMBER)
+            _pill(area, chip, "bl", size, ink=wx.AMBER, box=area_box)
         if caption:
-            _pill(area, caption, "br", size)
+            _pill(area, caption, "br", size, box=area_box)
         out.paste(area, (0, 0))
         if night:
             out = dim(out)
@@ -469,6 +692,8 @@ class PhotosScene(PageScene):
             if not night:                       # the photos themselves stay as they are
                 for x, y, rw, rh in rects:
                     smooth.paste(out.crop((x, y, x + rw, y + rh)), (x, y))
+                if mask is not None:
+                    smooth.paste(out, (0, 0), mask.crop((0, 0, w, h)))
             out = smooth
         self.composed += 1
         self._layer = (key, out)

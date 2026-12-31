@@ -2110,7 +2110,7 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   forgets the pictures.
 - **`core/photos.py` `PhotoHub`** (`app.py`: `registry.photos`, `store.photos`): one slideshow per
   `(source, order, duration)`, and per screen shape for displays that may show two photos at once.
-  `want(source, order, duration, pair=0.0)` -> shared `PhotoState(frame, count, position, error)`; `pair` is the
+  `want(source, order, duration, pair=0.0, wall="")` -> shared `PhotoState(frame, count, position, error)`; `pair` is the
   screen's width / height (layouts `auto` and `pair`, `photoopts.PAIRING`), 0 = one at a time. A `PhotoFrame` then
   may carry `partner`/`partner_photo`: the first of the next 5 photos that `pairable()` accepts, which is thereby
   taken out of the round (`Sequence.upcoming`/`claim`). Pictures looked at and not taken are kept until their turn.
@@ -2120,8 +2120,15 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   orientation, at most 1920x1920, no metadata. At most 6 shows, 192 MiB of decoded pictures (current, next, then up to
   3 earlier ones per show, which are shown again while the source cannot deliver). `error` is a kind word
   (`auth|timeout|unreachable|decode|http|other`); logs hold the source id and that word only.
+- **Walls** (`wall` = `collage|polaroids|filmstrip`, `pair` = the screen's shape, a slideshow per wall and shape):
+  `PhotoFrame.wall` and `.tiles` (`Tile(image, photo, serial, slot, box, new, pick)`). Collage and polaroids: the
+  tiles are what is shown, `image`/`photo` the newest; a step replaces the oldest print, or the oldest tile the new
+  photo fits (`core/photowall.py`: `arrange`, `box` as fractions of the screen; all tiles move only when none fits or
+  one has stayed too long). Filmstrip: `image` is the large photo, `tiles` the queue that is large next; a photo not
+  yet large goes back into the sequence when the show stops. Tile pictures are reduced to `TILE_SIDE` before they are
+  kept and a wall takes fewer rather than pass `MAX_MEMORY`. No held pictures: a wall stays while the source fails.
 - **Scene `photos`** (`core/photoopts.py`, `render/gfx/photos.py`): a `PAGE_SCENES` entry (section 30) with `source`,
-  the companion `weather`, `title`, `layout` (`auto|fit|fill|pair|frame`), `background`
+  the companion `weather`, `title`, `layout` (`auto|fit|fill|pair|frame|collage|polaroids|filmstrip`), `background`
   (`blur|black|mat|mat-dark`), `duration`, `order`, `caption`, `hour_format`, `night_from`/`night_to`, `tz`,
   `alerts`. The viewer calls `want` while the screen is on and passes the state with `set_photos` (and the weather
   source's view with `set_companions`; layout `frame` reads `temperature`, `condition_code` of the weather data
