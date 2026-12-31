@@ -16,7 +16,7 @@ from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Context, Item, Plugin, Severity, SizeHints, Snapshot
 from ttywall.plugins._adsb import NM_KM
-from ttywall.plugins._ais import (CLASSES, F_DISTRESS, F_HIDDEN, F_NOPOS, F_STALE, F_UNDERWAY, F_WATCH,
+from ttywall.plugins._ais import (CLASSES, DISTRESS_PREFIXES, F_DISTRESS, F_HIDDEN, F_NOPOS, F_STALE, F_UNDERWAY, F_WATCH,
                                   STALE_S, STATUS_WORDS, ListWidget, Motion, MovementsWidget, StatsWidget, anonymous, clean,
                                   fmt_dist, hidden_by, is_distress, kind_of, normalise, type_code, under_way, watch_hit,
                                   watch_rules, whole)
@@ -30,7 +30,7 @@ HIDE = ("aton", "base_station", "moored", "class_b", "aircraft")
 MIN_INTERVAL = 5.0
 MAX_TABLE = 5000
 MAX_LISTED = 1000  # nearest first
-MAX_MOVEMENTS = 50
+MAX_MOVEMENTS = 50  # of arrivals and departures, and as many of first and last heard
 EVENT_HISTORY_S = 24 * 3600.0
 MERGE_S = 600.0  # a place event and a derived movement this close are the same one
 
@@ -196,16 +196,18 @@ class AisPlugin(Plugin):
             return []
         url = base_url(str(ctx.config.get("url") or ""))
         out: list[Mapping[str, Any]] = []
+        cursor = self._event_cursor
         try:
             for _ in range(5):
                 params = {"limit": "100"}
-                if self._event_cursor:
-                    params["cursor"] = self._event_cursor
+                if cursor:
+                    params["cursor"] = cursor
                 data, meta = listing(await get(ctx, "events", params), "events")
                 out += [e for e in data if isinstance(e, Mapping)]
-                self._event_cursor = cursor_of(url, meta.get("poll"), "events")
+                cursor = cursor_of(url, meta.get("poll"), "events")
                 if meta.get("next") is None:
                     break
+            self._event_cursor = cursor  # only now: a page that failed must not lose the ones before it
         except NotOffered:
             self._events_off = True
         except Gone:
@@ -236,7 +238,9 @@ class AisPlugin(Plugin):
                 return
         self._movements.append({"t": t, "kind": kind, "mmsi": mmsi, "label": label, "place": place})
         self._movements.sort(key=lambda m: -m["t"])
-        del self._movements[MAX_MOVEMENTS:]
+        same = [m for m in self._movements if (m["kind"] in ("IN", "OUT")) == (kind in ("IN", "OUT"))]
+        if len(same) > MAX_MOVEMENTS:  # counted apart: ships passing by must not push out the arrivals
+            self._movements.remove(same[-1])
 
     def _age_out(self, cfg: Mapping[str, Any], now: float) -> None:
         expire = float(cfg.get("expire", 600))
@@ -248,25 +252,27 @@ class AisPlugin(Plugin):
         for mmsi in [m for m in self._trails if m not in self._table]:
             del self._trails[mmsi]
 
-    def _track_motion(self, identity: str, now: float, shown: list[dict[str, Any]]) -> None:
-        present = {r["mmsi"] for r in shown}
+    def _track_motion(self, identity: str, now: float, followed: list[dict[str, Any]]) -> None:
+        present = {r["mmsi"] for r in followed}
         for m in [m for m in self._motion if m not in present]:
             self._move(now, "OUT", m, self._motion_labels.pop(m, "vessel"))
             del self._motion[m]
-        for r in shown:
+        for r in followed:
             mmsi = r["mmsi"]
             dest = f"to {r['destination']}" if r["destination"] and not anonymous(r, identity) else ""
             label = self._label(r, identity)
             self._motion_labels[mmsi] = label
             state = self._motion.get(mmsi)
             if state is None:
-                self._motion[mmsi] = Motion(under_way(r), now, r["status"])
+                self._motion[mmsi] = Motion(under_way(r), r["seen"], r["status"])
                 if self._loaded:
                     self._move(now, "IN", mmsi, label)
                 continue
-            what = state.step(r, now)
+            what = state.step(r, r["seen"])
             if what:
                 self._move(now, what, mmsi, label, dest)
+        for m in self._movements:  # a name (or the ship type that withholds it) is often heard minutes later
+            m["label"] = self._motion_labels.get(m["mmsi"], m["label"])
 
     def _take_events(self, cfg: Mapping[str, Any], identity: str, events: list[Mapping[str, Any]], now: float) -> None:
         ttl = float(cfg.get("safety_ttl", 600))
@@ -311,11 +317,16 @@ class AisPlugin(Plugin):
         def km(r: Mapping[str, Any]) -> float:
             return math.hypot(*r["pos"]) if r["pos"] else math.inf
 
-        shown = []
+        shown, followed = [], []
         for r in self._table.values():
             if not (distress_on and is_distress(r)):  # a distress device is never filtered away
-                if hidden_by(r, hide) or (max_km and km(r) > max_km):
+                if hidden_by(r, hide - {"moored"}) or (max_km and km(r) > max_km):
                     continue
+                followed.append(r)  # moored vessels too, listed or not: mooring is an arrival, not going out of range
+                if hidden_by(r, hide):
+                    continue
+            else:
+                followed.append(r)
             shown.append(r)
         shown.sort(key=lambda r: (not (distress_on and is_distress(r)), km(r), r["mmsi"]))
         total = len(shown)
@@ -335,13 +346,17 @@ class AisPlugin(Plugin):
                 hit = ""
             if hit:
                 flags |= F_WATCH
-                # an MMSI is in a key only for a vessel the user named; a class match of a nameless one is numbered
-                key = f"watch/{r['mmsi']}" if hit == "vessel" or not hidden else f"watch/n{self._number(r['mmsi'])}"
+                # an MMSI is in a key only where the user named the vessel or the MMSI is shown anyway; else a number
+                named = hit == "vessel" or (show_mmsi and not hidden)
+                key = f"watch/{r['mmsi']}" if named else f"watch/n{self._number(r['mmsi'])}"
                 items.append(Item(key, f"watch {label}", Severity.parse(sev["watch"]),
                                   self._where(r, units, "on the watch list"), labels={"kind": "ais"}))
             if distress_on and is_distress(r):
                 flags |= F_DISTRESS
-                items.append(Item(f"distress/{r['mmsi']}", f"distress {label}", Severity.parse(sev["distress"]),
+                # 970, 972 and 974 number a device; a ship that sends "SART active" keeps its MMSI as elsewhere
+                device = f"{r['mmsi']:09d}".startswith(DISTRESS_PREFIXES) or (show_mmsi and not hidden)
+                key = f"distress/{r['mmsi']}" if device else f"distress/n{self._number(r['mmsi'])}"
+                items.append(Item(key, f"distress {label}", Severity.parse(sev["distress"]),
                                   self._where(r, units, "distress device heard (may be a test)"), labels={"kind": "ais"}))
             e, n = r["pos"] or (0.0, 0.0)
             tracks += [round(e, 2), round(n, 2), -1 if r["speed"] is None else round(r["speed"], 1),
@@ -359,7 +374,7 @@ class AisPlugin(Plugin):
                 for _, te, tn in dq:
                     trails += [i, round(te, 2), round(tn, 2)]
 
-        self._track_motion(identity, now, shown)
+        self._track_motion(identity, now, followed)
 
         for ident, (_, mmsi, text) in self._safety.items():
             r = self._table.get(mmsi)
@@ -438,15 +453,14 @@ class AisPlugin(Plugin):
         home = self._home(ctx)
         identity = str(cfg.get("identity") or "all")
         await self._pull_vessels(ctx, home)
-        events = await self._pull_events(ctx)
+        now = self._now()
+        self._age_out(cfg, now)
+        self._take_events(cfg, identity, await self._pull_events(ctx), now)  # kept even if a request below fails
         health = await self._optional(ctx, "health", {"view": "brief"})
         stats = await self._optional(ctx, "statistics", {"view": "brief"})
-        now = self._now()
         if self._started is None:
             self._started = self._last_heard = now
         self._last_heard = max([self._last_heard] + [r["seen"] for r in self._table.values()])
-        self._age_out(cfg, now)
-        self._take_events(cfg, identity, events, now)
         snap = self._snapshot(cfg, health, stats, now)
         self._loaded = True
         return snap

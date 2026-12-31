@@ -82,7 +82,8 @@ def cursor_of(base: str, href: Any, what: str) -> str | None:
         raise bad
     sp, b = urlsplit(href), urlsplit(base)
     if sp.scheme or sp.netloc:
-        if sp.scheme not in ("http", "https") or (sp.hostname, sp.port) != (b.hostname, b.port):
+        ports = {"http": 80, "https": 443}
+        if sp.scheme not in ports or (sp.hostname, sp.port or ports[sp.scheme]) != (b.hostname, b.port or ports[b.scheme]):
             raise bad
     if not sp.path.startswith("/") or not sp.path.endswith(PATHS[what]) or ".." in sp.path:
         raise bad

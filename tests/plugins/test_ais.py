@@ -269,6 +269,58 @@ async def test_movements(fake, run):
     assert moves(await r.tick())[0][:2] == ["IN", "TEST NEW 10"]
 
 
+async def test_mooring_is_an_arrival_even_when_moored_ships_are_hidden(fake, run):
+    r = run(hide=["moored"], expire=7200)
+    await r.poll()
+    fake.update(199000001, speed_kn=0.0, nav_status="moored", age_s=0)
+    snap = await r.tick()
+    assert "TEST CARGO 1" not in listed(snap)
+    assert moves(snap) == [["ARR", "TEST CARGO 1", "to TESTPORT"]]  # and no OUT
+
+
+async def test_one_odd_speed_of_a_moored_ship_is_no_departure(fake, run):
+    r = run(expire=7200)
+    await r.poll()
+    await r.tick(700)
+    fake.update(199000003, speed_kn=1.4, age_s=0)
+    for _ in range(17):
+        snap = await r.tick()
+    assert moves(snap) == []
+    fake.update(199000003, speed_kn=0.0)
+    assert moves(await r.tick()) == []
+
+
+async def test_passing_ships_do_not_push_out_arrivals_and_names_follow(fake, run):
+    r = run(expire=60, max_range=0)
+    await r.poll()
+    fake.update(199000001, speed_kn=0.0, nav_status="moored", age_s=0)
+    await r.tick()
+    for i in range(60):
+        fake.add(vessel(199200000 + i, None, 1.0, 1.0, speed_kn=8.0, age_s=0))
+    snap = await r.tick()
+    assert ["ARR", "TEST CARGO 1", "to TESTPORT"] in moves(snap) and len(moves(snap)) == 51
+    fake.update(199200000, name="TEST LATE NAME")  # the name comes minutes after the first position
+    assert ["IN", "TEST LATE NAME", ""] in moves(await r.tick())
+
+
+async def test_events_survive_a_failed_request(fake, run):
+    r = run()
+    await r.poll()
+    fake.events = [{"id": "evt_1_1", "time": iso(NOW0), "kind": "place_enter", "mmsi": 199000001, "text": "TEST BASIN"}]
+    fake.status["/api/v1/statistics"] = 500
+    with pytest.raises(ConnectionError):
+        await r.tick()
+    fake.status.clear()
+    assert moves(await r.tick()) == [["ARR", "TEST CARGO 1", "to TEST BASIN"]]
+
+
+async def test_keys_hold_no_mmsi_that_is_not_shown(fake, run):
+    fake.update(199000001, nav_status="ais_sart_active")
+    snap = await run(show_mmsi=False, watch=["class:passenger"], distress=True).poll()
+    assert "199000" not in text_of(snap)
+    assert any(k.startswith("watch/n") for k in keys(snap)) and any(k.startswith("distress/n") for k in keys(snap))
+
+
 def test_speed_must_hold_and_rest_must_be_long():
     r = {"speed": 0.0, "status": -1}
     m = M.Motion(False, 0.0, -1)
@@ -332,7 +384,8 @@ def test_where_a_key_may_go():
     for yes in ("https://ais.example.com", "http://192.168.1.5:8100", "http://127.0.0.1:8100", "http://ais-catcher:8100",
                 "http://ais.local", "http://[::1]:8100"):
         assert C.key_may_go(C.base_url(yes)), yes
-    for no in ("http://ais.example.com:8100", "http://8.8.8.8"):
+    public = ".".join(["9"] * 4)  # a routable address: the documentation ranges count as private
+    for no in ("http://ais.example.com:8100", f"http://{public}"):
         assert not C.key_may_go(C.base_url(no)), no
 
 
@@ -348,6 +401,7 @@ async def test_only_allowed_paths_and_cursors(fake, run):
     assert C.cursor_of(base, "/api/v1/vessels?cursor=v_1_2&limit=5", "vessels") == "v_1_2"
     assert C.cursor_of(base, "http://192.0.2.10:8100/x/api/v1/vessels?cursor=v_1", "vessels") == "v_1"
     assert C.cursor_of(base, None, "vessels") is None
+    assert C.cursor_of("http://ais.local", "http://ais.local:80/api/v1/vessels?cursor=v_1", "vessels") == "v_1"
     for bad in ("http://example.com/api/v1/vessels?cursor=v_1", "//example.com/api/v1/vessels?cursor=v_1",
                 "http://192.0.2.10:9000/api/v1/vessels?cursor=v_1", "/api/v1/system?cursor=v_1",
                 "/api/v1/vessels/../system?cursor=v_1", "/api/v1/vessels", "/api/v1/vessels?cursor=a%20b", 5):

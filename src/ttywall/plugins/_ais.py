@@ -224,7 +224,7 @@ def watch_hit(rules: list[Rule], r: Mapping[str, Any]) -> str:
 # ---- arrivals and departures ----------------------------------------------------------------------------------
 
 REST_BEFORE_DEP = 600.0  # at rest this long before moving counts as a departure
-CONFIRM = 120.0  # a change of speed must hold this long
+CONFIRM = 120.0  # a change of speed must hold this long, from one report to a later one
 
 
 @dataclass
@@ -234,8 +234,9 @@ class Motion:
     status: int
     other_since: float | None = None  # when the speed first said the opposite
 
-    def step(self, r: Mapping[str, Any], now: float) -> str:
-        """"DEP", "ARR" or "" for one new report."""
+    def step(self, r: Mapping[str, Any], at: float) -> str:
+        """"DEP", "ARR" or "" for the vessel's last report, heard at ``at`` (not the time of the poll: one odd speed of
+        a moored vessel, which reports every 3 minutes, must not count as two minutes of moving)."""
         speed, status = r["speed"], r["status"]
         was, self.status = self.status, status
         resting = status in (AT_ANCHOR, MOORED)
@@ -248,11 +249,11 @@ class Motion:
         if not other:
             self.other_since = None
         elif self.other_since is None:
-            self.other_since = now
-        held = self.other_since is not None and now - self.other_since >= CONFIRM
+            self.other_since = at
+        held = self.other_since is not None and at - self.other_since >= CONFIRM
         if not (flag or held):
             return ""
-        started = now if self.other_since is None else self.other_since
+        started = at if self.other_since is None else self.other_since
         rested = started - self.since >= REST_BEFORE_DEP
         out = "ARR" if self.moving else ("DEP" if rested else "")
         self.moving, self.since, self.other_since = not self.moving, started, None

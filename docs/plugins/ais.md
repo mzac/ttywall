@@ -90,8 +90,9 @@ person, and a screen in a shop or a club room publishes them. `identity` decides
 | `none` | no vessel: kind, size, speed, course and distance only |
 
 The number after a nameless vessel is good until ttywall restarts. `show_mmsi: false` removes the MMSI column.
-MMSIs are in item keys only for distress devices and for vessels your own `watch` list names by MMSI, IMO, name or
-call sign (a `class:` entry that matches a nameless vessel uses its number).
+MMSIs are in item keys only for distress devices (970, 972, 974), for vessels your own `watch` list names by MMSI, IMO,
+name or call sign, and for a `class:` match whose MMSI is shown anyway. Otherwise the key has the vessel's number
+(`watch/n3`).
 
 The text of a safety message is shown as broadcast (printable ASCII only); it can name people or vessels whatever
 `identity` says, and the option that reports it is off by default.
@@ -165,7 +166,8 @@ All render from 40x8.
 A **departure** is a vessel that lay still for 10 minutes and then reports a status other than moored or anchored, or
 moves faster than 1 kn for 2 minutes. An **arrival** is one that was moving and becomes moored or anchored, or stays
 still for 2 minutes. When the station has places configured, its `place_enter` and `place_exit` events appear too
-(`to`/`from` the place). Movements are lost when ttywall restarts.
+(`to`/`from` the place). Vessels hidden with
+`hide: [moored]` still arrive and depart here. "Today" is the UTC day. Movements are lost when ttywall restarts.
 
 ## Facts
 
