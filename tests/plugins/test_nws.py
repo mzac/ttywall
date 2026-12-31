@@ -60,6 +60,7 @@ async def test_contract_facts(fake):
     assert [d["date"] for d in f["daily"]] == ["2026-12-17", "2026-12-18", "2026-12-19"]
     assert (f["temp_high"], f["temp_low"]) == (53, 35) and f["daily"][0]["pop"] == 10
     assert wx.check_facts(f, NwsPlugin.weather_fields) == []
+    assert f["is_day"] is True and wx.daylight(f, 0) is True      # 14:00, the period says daytime
     assert fake.violations == [] and [r[1].split("?")[0] for r in fake.requests] == [
         "/points/0,0", "/gridpoints/XXX/1,2/forecast", "/gridpoints/XXX/1,2/forecast/hourly"]
     assert fake.user_agents[0].startswith("ttywall") and "@" not in fake.user_agents[0]

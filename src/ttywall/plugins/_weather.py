@@ -131,6 +131,21 @@ def get(facts: Mapping[str, Any], name: str, default: Any = None) -> Any:
     return default
 
 
+def daylight(facts: Mapping[str, Any], t: float) -> bool | None:
+    """Is it day at the source's place at ``t`` (epoch seconds)? ``None`` when the source does not say. In order: the
+    fact ``is_day`` (the source's own word for its observation), ``sun_up`` (the sun's position), then
+    ``sunrise_ts``/``sunset_ts`` (of a day near ``t``: older ones say nothing)."""
+    for name in ("is_day", "sun_up"):
+        if isinstance(facts.get(name), bool):
+            return facts[name]
+    rise, sset = (facts.get(n) for n in ("sunrise_ts", "sunset_ts"))
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (rise, sset)):
+        return None
+    if not (rise < sset and abs(t - rise) < 2 * 86400):
+        return None
+    return rise <= t < sset
+
+
 def alias(facts: dict[str, Any]) -> dict[str, Any]:
     """Make the contract names and the older names agree (fills whichever side is missing); returns ``facts``."""
     for name, old in LEGACY.items():

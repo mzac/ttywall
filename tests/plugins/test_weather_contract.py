@@ -61,6 +61,7 @@ async def test_open_meteo_fills_the_contract(fake):
         await h.sessions.close()
     f = snap.facts
     assert f["feels_like"] == f["apparent"] and f["temp_high"] == f["high"] and f["temp_low"] == f["low"]
+    assert f["is_day"] is True and wx.daylight(f, 0) is True
     assert f["condition_code"] in wx.CONDITIONS and f["pressure_unit"] == "hPa"
     assert isinstance(f["observed_ts"], int)
     assert not [p for p in wx.check_facts(f, WeatherPlugin.weather_fields) if "published without" in p]
@@ -82,6 +83,10 @@ def test_home_assistant_weather_entity():
     assert f["temperature"] == 12.5 and f["temp_unit"] == "C" and f["wind_unit"] == "km/h" and f["wind_dir"] == 270
     assert f["condition_code"] == "partly_cloudy" and f["temp_high"] == 9
     assert f["daily"][0]["code"] == "rain" and f["daily"][0]["high"] == 9
+    assert wx.daylight(f, 0) is None                                  # partly cloudy says neither
+    for state, day in (("sunny", True), ("clear-night", False)):
+        pl._states = {"weather.home": _State(state, attrs)}
+        assert wx.daylight(pl._weather_contract("weather.home"), 0) is day
     assert not wx.check_facts(f, HomeAssistantPlugin.weather_fields)
     assert pl._weather_contract("") == {}
 

@@ -19,6 +19,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 from ttywall.core.photos import CROP_MAX, is_panorama, lost_by_filling
 from ttywall.core.photowall import GAP
 from ttywall.core.state import SourceState
+from ttywall.plugins._weather import daylight
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.gfx.pagekit import PageScene
 from ttywall.render.gfx.scene import font
@@ -39,6 +40,7 @@ NIGHT = (0.32, 0.27, 0.20)          # red, green, blue of the picture at night
 INK, SOFT = (244, 243, 240), (206, 205, 202)
 NIGHT_SYMBOL = (0.5, 0.42, 0.31)    # the weather symbol is dimmed less than the photo
 NIGHT_INK, NIGHT_SOFT = (150, 128, 98), (112, 95, 72)
+NIGHT_KINDS = {"sun": "moon", "partly": "partly_night"}      # the weather symbols with a sun, after dark
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -576,20 +578,23 @@ class PhotosScene(PageScene):
         except (KeyError, ValueError, OverflowError, OSError):
             return datetime.fromtimestamp(0, ZoneInfo("UTC"))
 
-    def _weather_now(self) -> tuple[str, str | None]:
+    def _weather_now(self, t: float) -> tuple[str, str | None]:
         """(temperature as the source measures it, symbol); nothing while the source is stale or has none."""
         view = self._weather
         if view is None or view.status.state is not SourceState.FRESH:
             return "", None
         value = Metric(view.facts).raw("temperature")
         temp = "" if value is None or not -200 < value < 200 else f"{round(value)}°".replace("-", "\u2212")
-        return temp, condition_of(view.facts)[1]
+        kind = condition_of(view.facts)[1]
+        if kind in NIGHT_KINDS and daylight(view.facts, t) is False:      # unknown: the day symbol
+            kind = NIGHT_KINDS[kind]
+        return temp, kind
 
     def _clock(self, now: datetime) -> tuple:
         twelve = self.hour_format == "12h"
         hh = str(now.hour % 12 or 12) if twelve else f"{now.hour:02d}"
         return (hh, f"{now.minute:02d}", ("PM" if now.hour >= 12 else "AM") if twelve else "",
-                WEEKDAYS[now.weekday()], f"{now.day} {MONTHS[now.month - 1]}", *self._weather_now())
+                WEEKDAYS[now.weekday()], f"{now.day} {MONTHS[now.month - 1]}", *self._weather_now(now.timestamp()))
 
     def _month(self, taken: float) -> str:
         if not taken:

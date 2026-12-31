@@ -49,6 +49,11 @@ Rules:
 | `wind_dir_history` | | the same, wind directions in degrees (`null` where unknown), for the wind trace |
 | `temp_history_long`, `pressure_history_long`, `wind_history_long`, `wind_dir_history_long`, `rain_history_long`, `history_long_hours` | as above | optional: the same lists over a longer time (`weatherflow`: 48 h, one point per 10 minutes), all ending now, equally long, covering `history_long_hours`. A graph that shows a span longer than `history_hours` (the display's `-` / `+` keys, `graphics.hours`) uses them; a source without them shows its `history_hours` and says "(all kept)" |
 
+Day or night: `ttywall.plugins._weather.daylight(facts, t)` answers for a symbol that has a sun. It reads the fact
+`is_day` (`weather`; `metno` from its symbol; `nws` from the current period; Home Assistant only for `sunny` and `clear-night`), then `sun_up`
+(`weatherflow`), then `sunrise_ts`/`sunset_ts`. A source with none of them is unknown, and the day symbol stays. The
+clock panel of the photo page (`layout: frame`) uses it; the weather pages' symbols do not yet.
+
 Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` -> `temp_high`/`temp_low`,
 `lightning_1h` -> `lightning_count`, `lightning_last_ts` -> `lightning_time`, `tendency_code` -> `pressure_tendency`.
 

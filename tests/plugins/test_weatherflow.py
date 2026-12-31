@@ -796,6 +796,8 @@ def test_sun_facts_need_latitude_and_longitude_and_peak_sun_hours():
     assert f["sunrise"] == "03:43" or f["sunrise"] in ("03:41", "03:42", "03:44", "03:45")
     assert f["sunset"] in ("20:19", "20:20", "20:21", "20:22", "20:23") and f["day_length"] in range(993, 1003)
     assert f["sun_up"] is True and 55 < f["sun_altitude"] < 65 and f["daylight_left"] > 400
+    from ttywall.plugins._weather import daylight
+    assert daylight(f, 0) is True
     assert abs(f["day_length_change"]) < 2 and f["hemisphere"] == "north"
     assert "latitude" not in repr(f) and "51.5" not in repr(f)
     south = direct(june, latitude=-33.9, longitude=151.2).facts(june)

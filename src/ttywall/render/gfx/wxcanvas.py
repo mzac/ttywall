@@ -250,6 +250,19 @@ def icon_sun(c, cx, cy, s, rays=True, col=SUN):
     c.circle(cx, cy, r, fill=col)
 
 
+def icon_crescent(c, cx, cy, r, col=MOON):
+    """A crescent moon of radius ``r`` (a weather symbol; ``moon`` below draws the real phase)."""
+    cut, away, th = r * 0.85, r * 0.7, -math.pi / 4          # the circle that is taken out, up and to the right
+    a = math.acos((r * r + away * away - cut * cut) / (2 * r * away))
+    b = math.acos((cut * cut + away * away - r * r) / (2 * cut * away))
+    ox, oy = cx + away * math.cos(th), cy + away * math.sin(th)
+    steps = [i / 40 for i in range(41)]
+    outer = [th + a + (2 * math.pi - 2 * a) * k for k in steps]
+    inner = [th + math.pi + b - 2 * b * k for k in steps]
+    c.poly([(cx + r * math.cos(v), cy + r * math.sin(v)) for v in outer]
+           + [(ox + cut * math.cos(v), oy + cut * math.sin(v)) for v in inner], col)
+
+
 def _cloud_shapes(cx, cy, s, grow=0.0):
     g = grow
     return [("c", cx - s * 0.2, cy + s * 0.06, s * 0.17 + g), ("c", cx + 0.01 * s, cy - s * 0.06, s * 0.23 + g),
@@ -275,6 +288,11 @@ def icon(c, kind, cx, cy, s, bg=CARD):
         icon_sun(c, cx, cy, s * 1.05)
     elif kind == "partly":
         icon_sun(c, cx - s * 0.16, cy - s * 0.14, s * 0.82)
+        icon_cloud(c, cx + s * 0.06, cy + s * 0.1, s * 0.85, bg=bg)
+    elif kind == "moon":
+        icon_crescent(c, cx, cy, s * 0.36)
+    elif kind == "partly_night":
+        icon_crescent(c, cx - s * 0.18, cy - s * 0.16, s * 0.27)
         icon_cloud(c, cx + s * 0.06, cy + s * 0.1, s * 0.85, bg=bg)
     elif kind == "cloudy":
         icon_cloud(c, cx + s * 0.14, cy - s * 0.1, s * 0.62, col=(120, 130, 150), bg=bg)

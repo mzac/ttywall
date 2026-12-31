@@ -479,7 +479,7 @@ class WeatherPlugin(Plugin):
             "wind_dir": _round(_num(cur.get("wind_direction_10m"), "wind direction", optional=True), 0),
             "precipitation": _round(_num(cur.get("precipitation"), "precipitation", optional=True), rdig),
             "pressure": _round(_num(cur.get("pressure_msl"), "pressure", optional=True), 0),
-            "is_day": bool(cur.get("is_day", 1)), "weather_code": code, "condition": condition,
+            "is_day": None if cur.get("is_day") is None else bool(cur["is_day"]), "weather_code": code, "condition": condition,
             "high": _round(today.get("temperature_2m_max")), "low": _round(today.get("temperature_2m_min")),
             "rain_chance": today.get("precipitation_probability_max"),
             "temp_unit": TEMP_UNITS[units], "wind_unit": WIND_UNITS[wind], "rain_unit": RAIN_UNITS[units],

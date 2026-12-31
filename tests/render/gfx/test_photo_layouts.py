@@ -13,9 +13,10 @@ from PIL import Image  # noqa: E402
 from ttywall.core import photoopts  # noqa: E402
 from ttywall.core.photos import PhotoFrame, PhotoState, is_panorama, pairable  # noqa: E402
 from ttywall.core.state import SourceState, SourceStatus, SourceView  # noqa: E402
+from ttywall.plugins._weather import daylight  # noqa: E402
 from ttywall.plugins.base import Photo  # noqa: E402
 from ttywall.render import gfx  # noqa: E402
-from ttywall.render.gfx.photos import (MATS, NIGHT, compose, compose_frame, dither, fills, frame_areas,  # noqa: E402
+from ttywall.render.gfx.photos import (MATS, NIGHT, _symbol, compose, compose_frame, dither, fills, frame_areas,  # noqa: E402
                                        night_now)
 from ttywall.render.gfx.truecolour import to_native  # noqa: E402
 
@@ -150,6 +151,42 @@ def test_the_clock_in_12_and_24_hours_and_the_weather():
     later = scene(layout="frame", hour_format="12h")
     later.render(T + 3 * 3600)
     assert later._model[6][:3] == ("12", "24", "PM")
+
+
+# T is 09:24 UTC; the facts of the two sources as they publish them
+_DAYLIGHT = {
+    "weatherflow-day": ({"sun_up": True, "sunrise_ts": T - 7200, "sunset_ts": T + 20000}, True),
+    "weatherflow-night": ({"sun_up": False, "sunrise_ts": T + 7200, "sunset_ts": T + 30000}, False),
+    "weather-day": ({"is_day": True, "sunrise_ts": T - 7200, "sunset_ts": T + 20000}, True),
+    "weather-night": ({"is_day": False}, False),
+    "before-sunrise": ({"sunrise_ts": T + 60, "sunset_ts": T + 30000}, False),
+    "after-sunset": ({"sunrise_ts": T - 30000, "sunset_ts": T}, False),
+    "between": ({"sunrise_ts": T, "sunset_ts": T + 60}, True),
+    "unknown": ({}, None),
+    "sunset-only": ({"sunset_ts": T - 60}, None),
+    "old-times": ({"sunrise_ts": T - 9 * 86400, "sunset_ts": T - 9 * 86400 + 30000}, None),
+    "not-a-flag": ({"is_day": 0, "sun_up": "no"}, None),
+}
+
+
+@pytest.mark.parametrize("facts,day", list(_DAYLIGHT.values()), ids=list(_DAYLIGHT))
+def test_the_weather_symbol_of_the_panel_follows_day_and_night(facts, day):
+    assert daylight(facts, T) is day
+    for code, sunny, dark in (("clear", "sun", "moon"), ("partly_cloudy", "partly", "partly_night"),
+                              ("rain", "rain", "rain")):
+        sc = scene(layout="frame", weather="wx")
+        sc.set_companions({"weather": view({"temperature": 5, "condition_code": code, **facts})})
+        sc.render(T)
+        assert sc._model[6][6] == (dark if day is False else sunny)
+
+
+@pytest.mark.parametrize("night", [False, True])
+def test_the_moon_symbols_are_drawn_and_are_not_the_sun(night):
+    bg = (20, 16, 14)
+    pictures = {k: _symbol(k, 136, bg, night) for k in ("sun", "moon", "partly", "partly_night")}
+    assert all(p.getchannel("A").getbbox() for p in pictures.values())
+    assert pictures["sun"].tobytes() != pictures["moon"].tobytes()
+    assert pictures["partly"].tobytes() != pictures["partly_night"].tobytes()
 
 
 @pytest.mark.parametrize("w,h", [(1920, 1080), (1080, 1920), (640, 360), (480, 800)])

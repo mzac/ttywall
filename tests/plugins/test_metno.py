@@ -48,6 +48,7 @@ async def test_contract_facts(fake):
     assert f["daily"][0]["date"] == "2026-12-17" and len(f["daily"]) == 3  # Dec 20 ends at 13:00: left out
     assert f["temp_high"] == f["high"]
     assert wx.check_facts(f, MetNoPlugin.weather_fields) == []
+    assert wx.daylight(f, 0) is f.get("is_day")
     assert fake.violations == [] and len(fake.requests) == 1
     assert "lat=0.0000" in fake.requests[0][1] and "@" not in fake.user_agents[0]
 

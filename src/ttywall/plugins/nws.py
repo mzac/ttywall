@@ -293,6 +293,7 @@ class NwsPlugin(Plugin):
             "temp_unit": ow.TEMP_UNITS[units], "wind_unit": ow.WIND_UNITS[wind], "rain_unit": ow.RAIN_UNITS[units],
             "observed_ts": int(ts0.timestamp()), "observed": ts0.isoformat(timespec="minutes"),
             "hourly": hourly, "daily": daily,
+            "is_day": cur["isDaytime"] if isinstance(cur.get("isDaytime"), bool) else None,
         }
         return wx.alias(facts)
 

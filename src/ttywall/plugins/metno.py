@@ -152,6 +152,7 @@ class MetNoPlugin(Plugin):
         det = d0["instant"]["details"]
         nxt = d0.get("next_1_hours") or d0.get("next_6_hours") or d0.get("next_12_hours") or {}
         code = wmo_of_symbol((nxt.get("summary") or {}).get("symbol_code"))
+        symbol = str((nxt.get("summary") or {}).get("symbol_code") or "")
         r1 = _n(temp(_n(det.get("air_temperature"))))
         if r1 is None:
             raise ValueError("air_temperature missing")
@@ -237,6 +238,8 @@ class MetNoPlugin(Plugin):
             "pressure_unit": "hPa", "observed_ts": int(ts0.timestamp()), "observed": local(ts0).strftime("%Y-%m-%dT%H:%M"),
             "hourly": hourly, "daily": daily,
         }
+        if symbol.endswith(("_day", "_night")):
+            facts["is_day"] = symbol.endswith("_day")
         return wx.alias(facts)
 
     async def test(self, ctx: Context) -> str:

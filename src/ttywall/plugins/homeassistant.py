@@ -1133,6 +1133,8 @@ class HomeAssistantPlugin(Plugin):
         out["rain_unit"] = str(a.get("precipitation_unit", ""))[:4]
         out["condition"] = _COND.get(st.state, st.state)[:24]
         out["condition_code"] = wx.condition_from_ha(st.state)
+        if st.state in ("sunny", "clear-night"):      # the only two states that say day or night
+            out["is_day"] = st.state == "sunny"
         daily, hourly = [], []
         for kind, dest in (("daily", daily), ("hourly", hourly)):
             for r in (self._forecasts.get(eid, {}).get(kind) or [])[:8]:
