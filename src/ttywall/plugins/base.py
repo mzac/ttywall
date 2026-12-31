@@ -104,6 +104,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "nut": "ttywall.plugins.nut:NutPlugin",
     "nws": "ttywall.plugins.nws:NwsPlugin",
     "observatory": "ttywall.plugins.observatory:ObservatoryPlugin",
+    "onthisday": "ttywall.plugins.onthisday:OnThisDayPlugin",
     "opnsense": "ttywall.plugins.opnsense:OpnsensePlugin",
     "p1": "ttywall.plugins.p1:P1Plugin",
     "pagerduty": "ttywall.plugins.pagerduty:PagerDutyPlugin",

@@ -10,11 +10,13 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from typing import Any, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 import aiohttp
 
@@ -704,3 +706,81 @@ def private_url(what: str) -> Iterator[None]:
         yield
     except (aiohttp.ClientResponseError, aiohttp.InvalidURL, aiohttp.ConnectionTimeoutError) as e:
         raise ConnectionError(f"{what} request failed ({type(e).__name__})") from None
+
+
+# ---- polite fetching of a public service (#807; for keyless feeds with a usage policy) ----------------------------
+
+PROJECT_USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
+"""The project's name and repository: never anything about the installation or its owner."""
+
+
+class PoliteError(ConnectionError):
+    """A polite fetch that got no usable answer; ``status`` is the HTTP status, 0 when no request was sent."""
+
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class PoliteFetch:
+    """GET for a public service that asks its clients to behave. Keep one per plugin instance.
+
+    - ``User-Agent`` is ``PROJECT_USER_AGENT``; a caller's headers cannot replace it.
+    - ``Cache-Control: max-age`` is honoured (the saved body is returned without a request), and a saved ``ETag`` or
+      ``Last-Modified`` is sent back, so an unchanged answer costs a 304.
+    - At most ``per_hour`` requests in any hour; over that ``get`` raises without sending.
+    - After 403, 429 or 5xx nothing is sent for 1, 2, 4 ... minutes (at most an hour), or longer when the answer's
+      ``Retry-After`` says so.
+    """
+
+    def __init__(self, *, per_hour: int = 30, max_bytes: int = 4_000_000, entries: int = 8,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.per_hour, self.max_bytes, self.entries, self._clock = per_hour, max_bytes, entries, clock
+        self._sent: deque[float] = deque()
+        self._cache: dict[str, tuple[bytes, str, str, float]] = {}     # url -> body, etag, last-modified, fresh until
+        self._failures = 0
+        self._wait_until = 0.0
+
+    async def get(self, session: Any, url: str, *, headers: Mapping[str, str] | None = None,
+                  what: str = "the service") -> bytes:
+        now = self._clock()
+        hit = self._cache.get(url)
+        if hit is not None and now < hit[3]:
+            return hit[0]
+        if now < self._wait_until:
+            raise PoliteError(f"{what}: waiting {int(self._wait_until - now) + 1} s before asking again")
+        while self._sent and now - self._sent[0] >= 3600:
+            self._sent.popleft()
+        if len(self._sent) >= self.per_hour:
+            raise PoliteError(f"{what}: {self.per_hour} requests in the last hour, not asking again yet")
+        sent = {**(headers or {}), "User-Agent": PROJECT_USER_AGENT}
+        if hit is not None and hit[1]:
+            sent["If-None-Match"] = hit[1]
+        if hit is not None and hit[2]:
+            sent["If-Modified-Since"] = hit[2]
+        self._sent.append(now)
+        async with session.get(url, headers=sent) as r:
+            if r.status == 304 and hit is not None:
+                body, etag, modified = hit[0], hit[1], hit[2]
+            elif r.status == 200:
+                body = await read_capped(r, self.max_bytes, what)
+                etag, modified = r.headers.get("ETag", ""), r.headers.get("Last-Modified", "")
+            else:
+                if r.status in (403, 429) or r.status >= 500:
+                    self._failures += 1
+                    wait = min(3600.0, 60.0 * 2 ** min(6, self._failures - 1))
+                    asked = r.headers.get("Retry-After", "").strip()
+                    if asked.isdigit():
+                        wait = max(wait, min(86400.0, float(asked)))
+                    self._wait_until = now + wait
+                raise PoliteError(f"{what} answered {r.status}", r.status)
+            control = r.headers.get("Cache-Control", "").lower()
+        self._failures, self._wait_until = 0, 0.0
+        age = re.search(r"(?<![-\w])max-age=(\d{1,9})", control)
+        fresh = now + (int(age.group(1)) if age and "no-cache" not in control else 0)
+        self._cache.pop(url, None)
+        if "no-store" not in control:
+            self._cache[url] = (body, etag, modified, fresh)
+            while len(self._cache) > self.entries:
+                del self._cache[next(iter(self._cache))]
+        return body

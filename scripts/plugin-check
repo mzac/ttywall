@@ -85,6 +85,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._mqtt",
     "ttywall.plugins._ndbc",
     "ttywall.plugins._nvd",
+    "ttywall.plugins._onthisday",
     "ttywall.plugins._openmeteo",
     "ttywall.plugins._orbit",
     "ttywall.plugins._phd2",

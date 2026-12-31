@@ -170,7 +170,7 @@ def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
-    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, satellites_data,
+    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, satellites_data,
                                   starlink_data, quakes_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
@@ -178,7 +178,8 @@ def _page_image(scene: str, style: str = "dashboard"):
         sc.set_data(weather_data.full(), None)
         return sc.render(weather_data.T)
     data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
-            "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data}[scene]
+            "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
+            "onthisday": onthisday_data}[scene]
     view = data.view(full=True) if scene == "observatory" else data.view()
     extra, companions = {}, None
     if scene == "tonight":  # the forecast, the passes and the space weather come from companion sources
