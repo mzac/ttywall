@@ -27,7 +27,7 @@ from ttywall.core.severity import Severity
 from ttywall.core.state import Problem
 from ttywall.render import overlays as O
 from ttywall.render.cells import BoxMark, Grid
-from ttywall.render.gamewidget import field_size
+from ttywall.render.gamewidget import GAMES_OFF, field_size
 
 if TYPE_CHECKING:  # pragma: no cover
     from ttywall.transport.viewers import Viewer, ViewerRegistry
@@ -776,7 +776,9 @@ class Keyboard:
 
     # -- games (#604)
     def game_opts(self, v: "Viewer") -> dict | None:
-        """The checked ``game`` option of the page on screen, or None (not a game page)."""
+        """The checked ``game`` option of the page on screen, or None (not a game page, or games are off here)."""
+        if not self.reg.games_allowed(v.display_id):
+            return None
         raw = self.reg.config.pages.get(v.page) if v.page else None
         g = raw.get("game") if isinstance(raw, dict) else None
         if g is None:
@@ -821,7 +823,11 @@ class Keyboard:
         return g.engine.state if g is not None else None
 
     def game_frame(self, v: "Viewer") -> Any:
-        """The frame the page draws (None: keyboard off, or too small)."""
+        """The frame the page draws (None: keyboard off, or too small; ``GAMES_OFF``: the display's switch)."""
+        if not self.reg.games_allowed(v.display_id):
+            if v.keys is not None:
+                v.keys.game = None
+            return GAMES_OFF
         g = self.game_session(v, self.reg.clock()) if v.keys is not None else None
         return g.engine.frame(g.why) if g is not None else None
 

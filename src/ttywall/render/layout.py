@@ -933,7 +933,7 @@ def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: Te
     if isinstance(raw.get("game"), Mapping):  # #604: a game page (render/gamewidget.py)
         from ttywall.render.gamewidget import draw_game
 
-        draw_game(area, header_info.game, raw["game"], cols, rows)
+        draw_game(area, header_info.game, raw["game"], cols, rows, pixels, grid.pixel_marks)
         return
     cams = (raw.get("graphics") or {}).get("cameras") if (raw.get("graphics") or {}).get("scene") == "cameras" else None
     if not page.boxes and cams and header_info.camera_tiles:

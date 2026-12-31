@@ -80,6 +80,9 @@ The graphics pages, then the text dashboards every display can show.
 <td align="center" valign="top"><a href="images/screensaver-scribe.webp"><img src="images/screensaver-scribe.webp" width="300" alt="The scribe screensaver"></a><br><sub><a href="screensavers.md#scribe">scribe: a network learns to write</a></sub></td>
 <td align="center" valign="top"><a href="images/screensaver-orb.webp"><img src="images/screensaver-orb.webp" width="300" alt="The orb screensaver"></a><br><sub><a href="screensavers.md#orb">orb: a memory that recalls</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="images/games.webp"><img src="images/games.webp" width="300" alt="Snake, paddle ball and maze chase"></a><br><sub><a href="games.md">Games on a graphics display</a></sub></td>
+</tr>
 </table>
 
 ## Boxes on a text page

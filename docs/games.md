@@ -1,8 +1,30 @@
 # Games on a display
 
-A page can be a game (issue #604: **snake**, **paddle ball** and **maze chase**). There is no switch: a game exists only if you add a game page, and
-nothing in the display client changes. The server runs the game and draws it as ordinary text cells (any display, the
-text mirror and `/view`), so it needs the display's **keyboard** (`navigate` or `operate`, not `off`).
+A page can be a game (issue #604: **snake**, **paddle ball** and **maze chase**). A game exists only if you add a game
+page, and nothing in the display client changes. The server runs the game and draws it as ordinary text cells (any
+display, the text mirror and `/view`), or as pictures on a [graphics display](#pictures-on-a-graphics-display). It
+needs the display's **keyboard** (`navigate`, the default, or `operate`; not `off`).
+
+![Snake, paddle ball and maze chase as a graphics display draws them](images/games.webp)
+
+## Games on or off, per display
+
+Each display has a `games` switch: **Displays > (display) > Keyboard > games may be played on this display**, or
+
+```yaml
+displays:
+  noc-wall:
+    games: off      # on (default) | off
+```
+
+(`PUT /api/v1/displays/{id}/assignment {"games": "off"}`). Off leaves every game page out of this display's pages: not
+in the rotation, the page keys, the go-to list or a page command, and a running game ends. A display whose pages are
+all games keeps the page and says that games are switched off. A video wall follows its lead display.
+
+The default is **on**, so that an upgrade takes no game page away from a display that had one: nothing is playable
+unless somebody added a game page (and the display's keyboard is not `off`). A display without a `dashboard` or `pages` list
+shows **every** page, so set `games: off` on a wall that must stay a wall before (or when) you add a game page for
+another screen.
 
 ## Add the page
 
@@ -87,6 +109,26 @@ Arrows or `w` `a` `s` `d` steer: you keep walking that way, and a turn you ask f
 `p` and Esc work as above. The best score is kept per display. The frame is the maze's outer wall, so a 40x8 screen
 still plays a maze of three rows; below 9x3 game cells (a screen of 20x7) the page says it needs a bigger screen.
 
+## Pictures on a graphics display
+
+On a display in `graphics` mode (with a client that can draw [pixel boxes](display-device.md)) the field inside the
+frame is drawn as pictures: our own shapes, in the theme's colours. Header, footer and the score in the frame stay
+text. Rules, speed, field size and keys are the same; the pictures go out at up to the display's `fps` (default 15),
+and like the text version the server draws at most 10 new states a second. Only the tiles that changed are sent.
+Text displays, the web mirror, `/view` and video walls show the text version. A key overlay (help, go-to list) over
+the field shows the text version while it is open.
+
+Measured on a development machine for the largest field (240x67 screen, 60x30 game cells, random steering, one
+minute of play each):
+
+| Game | Text | Pictures | Server time per step, pictures (text) |
+|---|---|---|---|
+| Snake | 0.4 kB/s | 1.0 kB/s | 3 ms (0.2 ms) |
+| Paddle ball | 0.6 kB/s | 1.5 kB/s | 3 ms (0.2 ms) |
+| Maze chase | 0.4 kB/s | 1.4 kB/s | 2 ms (1 ms) |
+
+The first picture of a field costs 4 to 30 kB.
+
 ## Rules of the house
 
 - The server steps the game from a timer only while the game page is on the display and a game is running; a viewer on
@@ -97,8 +139,7 @@ still plays a maze of three rows; below 9x3 game cells (a screen of 20x7) the pa
   the game again (a standing one does not keep you from playing), and Esc or `x` puts a banner away first.
 - The footer shows the game's keys on a game page (with `hints: always`, or while you use the keyboard).
 - Two minutes without a key end the game; the best score stays (snake and maze: points, paddle ball: longest rally).
-- On a graphics display (mode `graphics`) the page shows the same text version.
 
 ## Left for later
 
-Other games, a computer paddle on the left, a pixel version for graphics displays, a high-score board across displays.
+Other games, a computer paddle on the left, a high-score board across displays.
