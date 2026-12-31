@@ -45,11 +45,13 @@ class Provider:
     via: str  # the attribution line of the widgets
     base: str
     path: str
+    licence: str = ""  # of the data, as the provider states it
 
 
 PUBLIC = {
     "adsb_fi": Provider("adsb.fi", "via adsb.fi", "https://opendata.adsb.fi", "/api/v3/lat/{lat}/lon/{lon}/dist/{nm}"),
-    "adsb_lol": Provider("adsb.lol", "via adsb.lol (ODbL)", "https://api.adsb.lol", "/v2/point/{lat}/{lon}/{nm}"),
+    "adsb_lol": Provider("adsb.lol", "via adsb.lol (ODbL)", "https://api.adsb.lol", "/v2/point/{lat}/{lon}/{nm}",
+                        "ODbL 1.0"),
 }
 
 _mono = time.monotonic

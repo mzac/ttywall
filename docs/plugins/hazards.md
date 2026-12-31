@@ -120,7 +120,7 @@ Nothing is a problem until `warn_gdacs_level` or `crit_gdacs_level` is set.
 no warranty, and must not be used for decisions without confirmation from the responsible authority. European Union
 content is reusable under CC BY 4.0 with credit (the
 [Commission's legal notice](https://commission.europa.eu/legal-notice_en#copyright-notice)); the `disasters` widget
-credits GDACS. If you show the events in another way, credit it yourself. Do not rely on a wall display for your safety.
+credits GDACS. If you show the events in another way, credit it yourself. With `gdacs` on, the other boxes of the source (problems) and the details view (`i`) carry the GDACS credit too; the earthquake and space weather boxes do not. Do not rely on a wall display for your safety.
 
 ## What counts as a problem
 

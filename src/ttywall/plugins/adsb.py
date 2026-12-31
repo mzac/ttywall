@@ -308,7 +308,8 @@ class AdsbPlugin(Plugin):
         recs = recs[:MAX_AIRCRAFT]
         facts = self._facts(cfg, units, now, recs, None)
         prov = PUBLIC[key]
-        facts.update(input=key, via=prov.via, fetched_at=round(now, 1), period_s=self._public_period(ctx))
+        facts.update(input=key, via=prov.via, fetched_at=round(now, 1), period_s=self._public_period(ctx),
+                     credit=prov.via, licence="" if "ODbL" in prov.via else prov.licence, credit_required=True)
         items = [self._feed_item(cfg, sev, now, recs, units, f"{prov.name} feed")]
         items += self._emergencies(cfg, sev, recs, units)
         items += self._watch(cfg, sev, recs, units)

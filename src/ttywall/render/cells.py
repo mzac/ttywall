@@ -90,6 +90,7 @@ class BoxMark:
     first: int = 0  # index in ``keys`` of the first drawn row (scroll offset)
     explicit: bool = False  # ``keys`` was given whole by the widget (a scrollable list), not collected row by row
     moves: dict | None = None  # a tail that scrolls back by line number (syslog): key action -> scroll value, 0 = live
+    credits: tuple = ()  # ``core.credit.Credit`` of the sources shown (#805), for the details view
 
 
 @dataclass

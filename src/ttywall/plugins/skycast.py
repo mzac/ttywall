@@ -453,7 +453,7 @@ class SkycastPlugin(Plugin):
             "limits": {"max_cloud": max_cloud, "max_wind": max_wind, "min_dew_margin": min_dew,
                        **({"max_seeing": max_seeing} if max_seeing is not None else {})},
             "updated": saved["main"]["at"], "attribution": ATTRIBUTION[""] + (ATTRIBUTION[key] if key else ""),
-            "credit": CREDIT[key], "seeing_from": key or None,
+            "credit": CREDIT[key], "licence": "CC BY 4.0", "credit_required": True, "seeing_from": key or None,
         }
         now_row = {k: col[here] for k, col in hourly.items() if k != "t"}
         facts["now"] = now_row

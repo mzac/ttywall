@@ -9,7 +9,7 @@
 │1 weather alert                       ││lightning 4 in the last hour, last 7 …│
 │                                      ││                                      │
 │                                      ││                                      │
-└──────────────────────────────────────┘└──────────────────────────────────────┘
+└────────── Open-Meteo.com, CC BY 4.0 ─┘└──────────────────────────────────────┘
 ┌─ Wind ──────── 1 warn ─┐┌─ Last hours ─── 1 warn ─┐┌─ Space weathe ─ 2 warn ─┐
 │avg 1 min 19.8 km/h     ││last 6 h                 ││Kp  █████████░░░░░░   5.3│
 │gust 32.8 km/h  lull 3.6││temp     21.4C    ░▒░▒███││G1 Geomagnetic storm: mi…│

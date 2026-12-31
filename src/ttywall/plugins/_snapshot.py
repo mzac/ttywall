@@ -141,7 +141,7 @@ def parse_snapshot(doc: Any) -> Snapshot:
     for k, v in raw_facts.items():
         if not _valid_key(k):
             raise ValueError(f"facts: names are printable text of 1 to {MAX_KEY} characters")
-        if _number(v):
+        if isinstance(v, bool) or _number(v):
             facts[k] = v
         elif isinstance(v, str):
             facts[k] = clean_text(v, MAX_TEXT_FACT)
@@ -179,7 +179,8 @@ _FIELD_DOC: dict[tuple[str, str], dict[str, Any]] = {
     ("Snapshot", "items"): {"maxItems": MAX_ITEMS, "description": "Keys must be unique."},
     ("Snapshot", "facts"): {"maxProperties": MAX_FACTS,
                             "description": "Values for widgets: a number, text (cut at "
-                                           f"{MAX_TEXT_FACT}) or a list of numbers (at most {MAX_LIST})."},
+                                           f"{MAX_TEXT_FACT}), true/false or a list of numbers (at most {MAX_LIST}). "
+                                           "credit, licence and credit_required name the data's provider."},
     ("Snapshot", "partial"): {"description": "false: replaces everything this source holds; true: merges by key."},
     ("Snapshot", "removed"): {"maxItems": MAX_REMOVED, "description": "Item keys to delete (with partial)."},
     ("Snapshot", "series"): {"maxItems": MAX_SERIES, "description": "Time series for graph widgets."},
@@ -207,7 +208,7 @@ def _type_schema(tp: Any) -> dict[str, Any]:
         if args and args[1] is str:
             return {"type": "object", "additionalProperties": {"type": "string"}}
         return {"type": "object", "additionalProperties": {"anyOf": [
-            {"type": "number"}, {"type": "string"}, {"type": "array", "items": {"type": "number"}, "maxItems": MAX_LIST}]}}
+            {"type": "number"}, {"type": "boolean"}, {"type": "string"}, {"type": "array", "items": {"type": "number"}, "maxItems": MAX_LIST}]}}
     if origin is tuple:
         if len(args) == 2 and args[1] is Ellipsis:
             inner = args[0]

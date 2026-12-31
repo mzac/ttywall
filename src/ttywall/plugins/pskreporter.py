@@ -153,7 +153,8 @@ def spots_of(reports: list[dict[str, str]], call: str, here: tuple[float, float]
 
 
 def snapshot_of(spots: list[dict[str, Any]], window_minutes: int) -> Snapshot:
-    facts: dict[str, Any] = {"window_minutes": window_minutes, "reports": len(spots)}
+    facts: dict[str, Any] = {"window_minutes": window_minutes, "reports": len(spots),
+                             "credit": CREDIT, "credit_required": True}     # #805
     for d in (BY, RX):
         facts[d] = len({s["call"] for s in spots if s["direction"] == d})
     bands: dict[str, list[dict[str, Any]]] = {}

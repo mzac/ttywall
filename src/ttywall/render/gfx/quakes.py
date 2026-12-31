@@ -77,6 +77,9 @@ class QuakesScene(P.PageScene):
         P.footer(c, "Earthquakes: USGS · marks grow with magnitude and fade with age · region chosen for this page, "
                     "not a position")
 
+    def credit(self, view: Any) -> Any:
+        return None     # earthquakes only (USGS, named in the footer): the source's credit is for GDACS events
+
     def _map(self, c: wx.C, m: QM.Model, now: float) -> None:
         x, y, w, h = MAP
         top, bot, lon0, span = QO.bounds(self.region)

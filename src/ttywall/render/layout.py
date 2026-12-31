@@ -12,6 +12,7 @@ from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
 from ttywall.render.appearance import Appearance, draw_frame, fill_box, merge_defaults, parse_appearance
 from ttywall.render.cells import BoxMark, Canvas, Grid, PixelMark
+from ttywall.render.creditline import credits_of, draw_credit
 from ttywall.render.info import HeaderInfo
 from ttywall.render.term import TermProfile
 from ttywall.render.themes import resolve_virtual
@@ -625,7 +626,52 @@ def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> Non
         _draw_notice(inner, ["messages: render error"], W.C_RED)
 
 
+def _box_sources(store: Store, box: Box) -> list[str]:
+    """The sources a box shows data of (for their credits, #805). A source widget: its source, or every member of a
+    comparing group. Status-only boxes (problems, strip, timeline, sla) show none."""
+    if box.widget == "value":
+        o = box.options
+        specs = o.get("values") if isinstance(o.get("values"), list) else [o]
+        return sorted({str(sp.get("source") or o.get("source") or "") for sp in specs if isinstance(sp, Mapping)})
+    if box.widget == "template":
+        from ttywall.core.template import referenced_sources
+
+        text = box.options.get("text")
+        return sorted(referenced_sources(text)) if isinstance(text, str) else []
+    if box.widget in WX_KINDS or box.widget in ("wind", "trend", "suntimes", "forecast", "history"):
+        from ttywall.render import weatherwidgets as WW
+
+        return sorted(WW.shown_sources(box.widget, box.options))
+    plugin_id, _, wname = box.widget.partition(".")
+    if not wname or plugin_id not in store.source_ids():
+        return []
+    factory = store.widget_factories(plugin_id).get(wname)
+    if factory is None or not getattr(factory, "shows_credit", True):
+        return []
+    group = getattr(factory, "group", None) if hasattr(factory, "render_group") else None
+    return group_members(store, group) if group else [plugin_id]
+
+
 def _draw_box(
+    store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
+    marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
+    env: Any = None, pixels: bool = False, pixel_marks: list[PixelMark] | None = None, info: Any = None,
+) -> None:
+    marks = marks if marks is not None else []
+    n = len(marks)
+    _draw_widget_box(store, canvas, box, profile, phase, index, marks, scroll, env, pixels, pixel_marks, info)
+    if len(marks) == n:
+        return
+    try:
+        mark = marks[n]
+        mark.credits = credits_of(store, _box_sources(store, box))
+        if mark.credits:
+            draw_credit(canvas, mark, not (box.appearance is not None and box.appearance.border == "none"))
+    except Exception:
+        log.exception("credit of %s failed", box.widget)
+
+
+def _draw_widget_box(
     store: Store, canvas: Canvas, box: Box, profile: TermProfile, phase: int, index: int = 0,
     marks: list[BoxMark] | None = None, scroll: Mapping[int, int] | None = None,
     env: Any = None, pixels: bool = False, pixel_marks: list[PixelMark] | None = None, info: Any = None,

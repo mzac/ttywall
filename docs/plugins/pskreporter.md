@@ -2,7 +2,7 @@
 
 Who hears your station and whom it hears, on FT8, FT4, JS8 and the other digital modes: band by band, with distance
 and bearing from your locator. The reports come from [PSK Reporter](https://pskreporter.info/) (run by Philip Gladstone),
-whose credit the widgets carry as a footer.
+whose credit the widgets carry as a footer. In a box too small for the footer the credit goes on the bottom border when it fits, and the details view (`i`) always shows it.
 
 **Your callsign is sent to PSK Reporter.** It is part of the query (`GET
 https://retrieve.pskreporter.info/query?callsign=...`), because that is what is being asked. Nothing else about your

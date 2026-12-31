@@ -398,6 +398,7 @@ class WeatherPlugin(Plugin):
             facts = self._facts(body, units, wind, hours, days, cfg.get("name"))
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"unexpected answer from Open-Meteo ({type(e).__name__})") from None
+        facts.update(credit="Open-Meteo.com", licence="CC BY 4.0", credit_required=True)     # #805
         items = [Item("current", str(facts["place"]), Severity.OK,
                       f"{_fmt(facts['temperature'])}{facts['temp_unit']} {facts['condition']}", labels={"kind": "weather"})]
         items += forecast_items(cfg, facts)

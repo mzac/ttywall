@@ -70,6 +70,7 @@ by a check where one is possible.
 | `config_schema` describes only the plugin's own options (`additionalProperties: false`, a title or description on each); never the common options (`id`, `type`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`) or `<secret>_file`/`_env`, which the runtime owns. | `plugin-check` 1a/1b; the store and the scheduler validate every source against it |
 | No real host names, addresses or domains; fixtures are synthetic or scrubbed. | `scripts/scan-addresses.py` and the fixture check of `scripts/scrub-fixture.py` (both in `tests/test_docs_checks.py`); review |
 | Staleness over invention: when the source cannot be read, raise (`AuthError` for rejected credentials); never publish made-up or cached-as-fresh data. | Tests: unreachable, wrong credentials, malformed answer |
+| Data whose terms ask for a credit: publish the facts `credit`, `licence`, `credit_required` (docs/plugins.md section 4); ttywall prints them, no widget does. | Test that the snapshot states them |
 | Widgets render from 40x8, use ASCII-safe glyphs from `caps.glyphs`, draw no borders, do no I/O. | Golden frames at 40x8 and 80x24, `linux` and `xterm` |
 | Do not change the plugin API, the wire protocol or the database schema as a side effect of writing a plugin. | `tests/plugin_api/` contract tests; review |
 

@@ -222,6 +222,10 @@ def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[A
             counts[it.severity] = counts.get(it.severity, 0) + 1
         lines.append("")
         lines.append(_kv("items", ", ".join(f"{n} {W.SEV_WORD[s].lower()}" for s, n in counts.items() if n) or "none"))
+    for c in mark.credits:
+        lines.append(_kv("credit", c.text))
+        if c.licence:
+            lines.append(_kv("licence", c.licence))
     hidden = max(0, len(mark.keys) - len(mark.rows))
     lines.append(_kv("rows", f"{len(mark.rows)} shown" + (f", {hidden} did not fit" if hidden else "")))
     if mark.source and any(p.id == mark.source and p.type == "timer" for p in getattr(config, "plugins", ())):
