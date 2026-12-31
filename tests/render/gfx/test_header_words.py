@@ -53,6 +53,8 @@ def test_observatory_live(monkeypatch):
 def test_tonight(monkeypatch, view, word):
     k = header(monkeypatch, "tonight", view, TD.NOW)
     assert k["live_word"] == word and k["live"] == (not word)
+    if view is None or "dark_kind" not in view.facts:
+        assert k["quiet"] == "alarms unknown"
 
 
 @pytest.mark.parametrize("view,word", [
@@ -64,3 +66,11 @@ def test_tonight(monkeypatch, view, word):
 def test_quakes(monkeypatch, view, word):
     k = header(monkeypatch, "quakes", view, QD.NOW)
     assert k["live_word"] == word and k["live"] == (not word)
+
+
+def test_quakes_notice_is_not_cut():
+    """Every reason fits whole in the notice on the map (640 wide at size 30)."""
+    c = P.canvas(1920, 1080, 1.0)
+    for reason in ("The earthquake feed cannot be read", "The feed refused the request",
+                   "No earthquake data from this source"):
+        assert P.fit(c, reason, 30, 640, True) == reason

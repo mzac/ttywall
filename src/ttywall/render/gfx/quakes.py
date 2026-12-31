@@ -70,8 +70,8 @@ class QuakesScene(P.PageScene):
                 parts.append(f"LARGEST M{top.mag:.1f}")
             strip = "  ·  ".join(parts)
         P.header(c, self.title, clock_text(when, self.hour_format), f"{when:%A}", f"{when.day} {when:%B}",
-                 live=not m.reason, live_word=m.reason, info=" · ".join(x for x in (label, span) if x), strip=strip, alarms=alarms[:6],
-                 quiet="no alarms")
+                 live=not m.reason, live_word=m.reason, info=" · ".join(x for x in (label, span) if x), strip=strip,
+                 alarms=alarms[:6], quiet="no alarms")
         self._map(c, m, now)
         self._list(c, m, now)
         P.footer(c, "Earthquakes: USGS · marks grow with magnitude and fade with age · region chosen for this page, "
@@ -86,9 +86,9 @@ class QuakesScene(P.PageScene):
         wm = WorldMap(c, x, y, w, h, lon0=lon0, lat_top=top, lat_bot=bot, span=span)
         wm.base()
         if m.reason:
-            c.rect(x + w / 2 - 330, y + h / 2 - 60, 660, 120, wx.CARD, r=14, outline=wx.CARD_EDGE, width=1.5)
-            P.sev_glyph(c, x + w / 2 - 280, y + h / 2, 46, "unknown")
-            c.text(x + w / 2 - 230, y + h / 2 + 10, P.fit(c, m.reason.capitalize(), 30, 530, True), 30, wx.TXT,
+            c.rect(x + w / 2 - 385, y + h / 2 - 60, 770, 120, wx.CARD, r=14, outline=wx.CARD_EDGE, width=1.5)
+            P.sev_glyph(c, x + w / 2 - 335, y + h / 2, 46, "unknown")
+            c.text(x + w / 2 - 285, y + h / 2 + 10, P.fit(c, m.reason.capitalize(), 30, 640, True), 30, wx.TXT,
                    bold=True)
             return
         old = {"hour": 3600, "week": 7 * 86400}.get(m.period, 86400)
