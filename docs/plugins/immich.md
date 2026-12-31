@@ -107,14 +107,14 @@ by the [photo page](../photos.md).
 
 ## Requests and pictures
 
-Per check: `GET /api/server/version`, `GET /api/api-keys/me` and one `GET /api/albums/{id}` per album. When an
-album changed, and at least every hour, `POST /api/search/metadata` (1000 photos per request; this search only
-reads). While a display shows photos, one `GET /api/assets/{id}/thumbnail?size=preview` per photo. The pick list and
+Per check: `GET /api/server/version`, `GET /api/api-keys/me` and one `GET /api/albums/{id}` per album. When an album
+changed, and at least every hour, `POST /api/search/metadata` (1000 photos per request; this search only reads). While
+a display shows photos, one `GET /api/assets/{id}/thumbnail?size=preview&edited=true` per photo. The pick list and
 Test use `GET /api/albums`. The plugin refuses to send anything else.
 
 The preview is the picture Immich already made (also from HEIC or RAW), 1440 pixels by default: enough for 1080p and
-soft on a 4K screen unless the Immich administrator raises the preview size. A live photo shows its still picture.
-With more photos than `max_photos`, the ones taken most recently are shown, so an old picture added to a very large
-album may not appear.
+soft on a 4K screen unless the Immich administrator raises the preview size. A photo cropped or rotated in Immich is
+shown as edited, never the part that was cropped away. A live photo shows its still picture. With more photos than
+`max_photos`, the ones taken most recently are shown, so an old picture added to a very large album may not appear.
 
 Checked against Immich's OpenAPI specification of v3.2.0, v3.4.3 and v4.0.1.

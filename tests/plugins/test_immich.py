@@ -142,6 +142,14 @@ async def test_missing_albums(server, make):
     assert plugin.photos(h.ctx) == ()                  # no longer shared: nothing stays on the wall
 
 
+async def test_album_ids_in_capitals_are_the_same_album(server, make):
+    aid = server.add_album(0xABC, [fake.asset(1)])
+    plugin, h = make(albums=[aid.upper(), aid])
+    snap = await plugin.poll(h.ctx)
+    assert snap.facts["albums"] == 1 and snap.items == () and len(plugin.photos(h.ctx)) == 1
+    assert "1 of 1 chosen albums readable" in await plugin.test(h.ctx)
+
+
 async def test_no_album_chosen_never_searches(server, make):
     plugin, h = make(albums=[])
     with pytest.raises(ImmichError, match="no album chosen"):
@@ -264,7 +272,8 @@ async def test_the_photo_hub_shows_new_photos_and_drops_removed_ones(server, mak
     ("DELETE", f"/assets/{fake.uid(1, 1)}", None, None),
     ("GET", f"/assets/{fake.uid(1, 1)}/original", None, None),
     ("GET", f"/assets/{fake.uid(1, 1)}/thumbnail", None, None),
-    ("GET", f"/assets/{fake.uid(1, 1)}/thumbnail", {"size": "fullsize"}, None),
+    ("GET", f"/assets/{fake.uid(1, 1)}/thumbnail", {"size": "fullsize", "edited": "true"}, None),
+    ("GET", f"/assets/{fake.uid(1, 1)}/thumbnail", {"size": "preview"}, None),       # would show the unedited photo
     ("PATCH", f"/albums/{A1}", None, {}),
     ("PUT", f"/albums/{A1}/assets", None, {}),
     ("POST", "/albums", None, {}),

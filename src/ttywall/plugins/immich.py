@@ -1,7 +1,7 @@
 """immich plugin: the photos of chosen albums of an Immich server, for the photo page (docs/plugins/immich.md, #905).
 
 Read-only by construction: every request goes through ``_request``, which refuses anything that is not in
-``ALLOWED`` (method and path), any query but ``size=preview`` on a picture, and any search that does not name albums
+``ALLOWED`` (method and path), any query but ``PREVIEW`` on a picture, and any search that does not name albums
 or does not ask for the ``timeline`` visibility only. The one POST is Immich's metadata search, which only reads.
 Checked against Immich's own OpenAPI specification (``open-api/immich-openapi-specs.json``) of the tags v3.2.0,
 v3.4.3 and v4.0.1. Immich is AGPL-3.0: this is a small client of our own and copies nothing from it.
@@ -30,6 +30,8 @@ PAGE_SIZE = 1000                  # the most a search returns
 MAX_JSON = 32 * 1024 * 1024
 MAX_PICTURE = 16 * 1024 * 1024
 DEFAULT_MAX_PHOTOS = 5000
+# edited: Immich answers with the unedited picture by default, so what its owner cropped away would be on the wall
+PREVIEW = {"size": "preview", "edited": "true"}
 PICTURE_TYPES = ("image/jpeg", "image/webp", "image/png")
 NEEDED = ("album.read", "asset.read", "asset.view")
 # permissions that change nothing at the server; every other one (and `all`) is reported by Test
@@ -63,6 +65,11 @@ def _uuid(v: Any) -> str:
     return v if isinstance(v, str) and UUID_RE.fullmatch(v) else ""
 
 
+def _chosen(ctx: Context) -> list[str]:
+    """The chosen album ids, as Immich writes them (lower case), each once."""
+    return list(dict.fromkeys(a.lower() for a in ctx.config.get("albums") or [] if _uuid(a)))
+
+
 def _epoch(v: Any) -> float:
     if not isinstance(v, str) or not v:
         return 0.0
@@ -93,7 +100,7 @@ def _check_request(method: str, path: str, params: Any, body: Any) -> None:
     """Raises before anything is sent. A violation is a programming error, not a condition of the server."""
     if not any(m == method and p.fullmatch(path) for m, p in ALLOWED):
         raise RuntimeError("request outside the read-only allow-list")
-    if params != ({"size": "preview"} if path.startswith("/assets/") else None):
+    if params != (PREVIEW if path.startswith("/assets/") else None):
         raise RuntimeError("query outside the read-only allow-list")
     if path != SEARCH:
         if body is not None:
@@ -280,7 +287,7 @@ class ImmichPlugin(Plugin):
     async def poll(self, ctx: Context) -> Snapshot:
         version = await self._version(ctx)
         await self._permissions(ctx)
-        chosen = [a for a in ctx.config.get("albums") or [] if _uuid(a)]
+        chosen = _chosen(ctx)
         if not chosen:
             raise ImmichError("no album chosen: edit the source and choose one from the list")
         found = [x for x in [await self._album(ctx, a) for a in chosen] if x is not None]
@@ -317,7 +324,7 @@ class ImmichPlugin(Plugin):
     async def picture(self, ctx: Context, photo_id: str) -> bytes:
         if not _uuid(photo_id):
             raise ImmichError("not a photo id")
-        data, ctype = await self._request(ctx, "GET", f"/assets/{photo_id}/thumbnail", params={"size": "preview"})
+        data, ctype = await self._request(ctx, "GET", f"/assets/{photo_id}/thumbnail", params=PREVIEW)
         self._bad_preview = ctype not in PICTURE_TYPES
         if self._bad_preview:
             raise ImmichError("the preview is not a JPEG, WebP or PNG picture")
@@ -344,7 +351,7 @@ class ImmichPlugin(Plugin):
         version = await self._version(ctx)
         got = await self._permissions(ctx)
         albums = {a["id"]: a for a in await self._albums(ctx)}
-        chosen = list(ctx.config.get("albums") or [])
+        chosen = _chosen(ctx)
         parts = ["Immich {}.{}.{}".format(*version)]
         if version[0] > TESTED_MAJOR:
             parts.append(f"not tested with Immich {version[0]}")

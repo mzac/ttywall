@@ -106,7 +106,7 @@ class FakeImmich(FakeBase):
         if path == "/api/search/metadata":
             return await self._search(request)
         aid = path.split("/")[3]
-        if dict(request.query) != {"size": "preview"}:
+        if dict(request.query) != {"size": "preview", "edited": "true"}:
             self.violations.append((request.method, request.path_qs))
             return web.json_response({}, status=500)
         if aid in self.pictures:
