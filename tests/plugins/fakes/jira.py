@@ -47,6 +47,7 @@ class FakeJira(FakeBase):
         self.field_reads = 0
         self.sla_counts: tuple[int, int] | None = None  # (breached or at risk, breached) of an SLA query
         self.sla_jqls: list[str] = []
+        self.sla_status = 0  # HTTP status an SLA count fails with
 
     def allowed(self, method: str, path: str) -> bool:
         if method == "POST":
@@ -77,6 +78,8 @@ class FakeJira(FakeBase):
         jql = (await request.json())["jql"] if request.method == "POST" else request.query["jql"]
         if "cf[" in jql:  # an SLA count
             self.sla_jqls.append(jql)
+            if self.sla_status:
+                return web.json_response({}, status=self.sla_status, headers={"Retry-After": "30"})
             if self.sla_counts is None:
                 return web.json_response({"errorMessages": ["no such field"]}, status=400)
             n = self.sla_counts[0 if "remaining(" in jql else 1]

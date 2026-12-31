@@ -103,8 +103,8 @@ not flash) unless `acked_when` is `never` or its SLA is at stake.
 JSM exposes each SLA as a custom field on the request. Name the fields in `sla_fields`, one per line: the field name as
 Jira shows it (`Time to resolution`; case does not matter) or its id (`customfield_10030`). Names are looked up in
 Jira's field list (`GET /rest/api/{2,3}/field`), which is read only when a name is configured and kept for an hour; where
-several fields share a name, the SLA fields are used. A name the account cannot see (or a field list it may not read) is
-left out, the fact `sla_fields_missing` counts such names and Test lists them. For each listed issue the running
+several fields share a name, the SLA fields are used. If a later read of the list fails, the fields found before stay in
+use. A name that is no SLA field, or that the account cannot see (or a field list it may not read), is left out, the fact `sla_fields_missing` counts such names and Test lists them. For each listed issue the running
 cycle of every field is read: **breached** (or a negative remaining time) is `sla_breached` (crit), a remaining time of
 `sla_warn_within` (default 30m) or less is `sla_risk` (warn). A paused clock and cycles already finished are not
 problems. The worst field wins. Label `sla` (`breached` / `risk`) on the item, detail text "SLA breached", facts
@@ -117,7 +117,8 @@ functions (`cf[10030] = breached()`, `running()`, `paused()`, `remaining("30m")`
 the source totals. That is one query, and a second one when the first finds something (Cloud: the approximate count,
 Data Center: a search for the total only). If Jira refuses it (the account is no agent, or an `on_hold_statuses` name
 does not exist in Jira), the queue is not asked again for an hour; a listed queue then counts its listed issues only and
-a `count_only` queue has no SLA facts. These queries are not yet tried against a real site.
+a `count_only` queue has no SLA facts. After a failed request (timeout, server error, rate limit) the last counts are
+kept for up to an hour and the queue is asked again after 5 minutes. These queries are not yet tried against a real site.
 
 Issues in a status named in `on_hold_statuses` (e.g. Waiting for customer; case does
 not matter) count as acknowledged even with `acked_when: never`, their SLA is not judged, and they carry the label

@@ -350,9 +350,9 @@ def field(fid: str, name: str, custom: str = "com.atlassian.servicedesk:sd-sla-f
 
 def test_match_fields():
     fields = [field(SLA, "Time to resolution"), field("customfield_10099", "Time to resolution", "x:textfield"),
-              field("customfield_10031", "Odd", "x:textfield"), {"id": "summary", "name": "Summary"}, "junk"]
-    assert match_fields(["time to RESOLUTION", "Odd", "Summary", "nope"], fields) == {
-        "time to RESOLUTION": [SLA], "Odd": ["customfield_10031"]}
+              field("customfield_10031", "Odd", "x:textfield"), {"id": "customfield_10032", "name": "Bare"}, {"id": "summary", "name": "Summary"}, "junk"]
+    assert match_fields(["time to RESOLUTION", "Odd", "Bare", "Summary", "nope"], fields) == {
+        "time to RESOLUTION": [SLA], "Bare": ["customfield_10032"]}
     with pytest.raises(ValueError):
         match_fields(["a"], {"values": []})
 
@@ -423,3 +423,46 @@ async def test_sla_count_refused_is_left_out_and_not_repeated(jira):
     assert snap.facts["cut_sla_breached"] == 1  # from the listed issue, as before
     assert "num_sla_breached" not in snap.facts and snap.facts["num_open"] == 4
     assert len(jira.sla_jqls) == 2
+
+
+async def test_failed_field_list_refresh_keeps_the_known_sla_fields(jira):
+    """A breached SLA must not resolve (and flash again later) because the hourly refresh failed."""
+    jira.fields = [field(SLA, "Time to resolution")]
+    p = plugin()
+    t = [NOW]
+    p.now = lambda: t[0]
+    await poll(p, jira, queues=QUEUES, sla_fields=["Time to resolution"])
+    jira.no_fields = 500
+    t[0] += 3601
+    snap = await poll(p, jira, queues=QUEUES, sla_fields=["Time to resolution"])
+    assert jira.field_reads == 2 and snap.facts["sla_breached"] == 1 and "sla_fields_missing" not in snap.facts
+
+
+@pytest.mark.parametrize("status", [429, 502])
+async def test_failed_sla_count_keeps_the_poll_and_the_last_count(jira, status):
+    p = plugin()
+    t = [NOW]
+    p.now = lambda: t[0]
+    lines = ["cut | max=1 | project = OPS", "num | count_only=yes | project = OPS"]
+    jira.sla_counts = (12, 9)
+    await poll(p, jira, queues=lines, sla_fields=[SLA])
+    jira.sla_status, jira.sla_jqls = status, []
+    snap = await poll(p, jira, queues=lines, sla_fields=[SLA])
+    assert "rate_limited" not in snap.facts and snap.facts["num_open"] == 4
+    assert snap.facts["cut_sla_breached"] == snap.facts["num_sla_breached"] == 9
+    assert len(jira.sla_jqls) == (1 if status == 429 else 2)  # nothing more is asked after a 429
+    jira.sla_status = 0
+    jira.sla_counts = (5, 5)
+    t[0] += 301  # tried again after minutes, not an hour
+    snap = await poll(p, jira, queues=lines, sla_fields=[SLA])
+    assert snap.facts["num_sla_breached"] == 5
+
+
+async def test_sla_count_timeout_does_not_fail_the_poll(jira, monkeypatch):
+    p = plugin()
+
+    async def slow(ctx, jql):
+        raise TimeoutError
+    monkeypatch.setattr(p, "_count_query", slow)
+    snap = await poll(p, jira, queues=["num | count_only=yes | project = OPS"], sla_fields=[SLA])
+    assert snap.facts["num_open"] == 4 and "num_sla_breached" not in snap.facts
