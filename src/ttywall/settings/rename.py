@@ -47,7 +47,7 @@ REFERENCES: dict[str, frozenset[str]] = {
         "widget:sla.sources[].source", "widget:backups.sources", "widget:template.text", "widget:history.rows[].source",
         *(f"widget:{w}.source" for w in _WEATHER),
         "widget:timer.big.from", "widget:timer.list.from", "widget:timer.tile.from",
-        "plugin:energy.source", "plugin:endoflife.products",
+        "plugin:energy.source", "plugin:endoflife.products", "plugin:advisories.cpes",
     }),
     "dashboards": frozenset({
         "config.displays.*.dashboard", "config.displays.*.keyboard.dashboards", "config.displays.*.keyboard.keys",
@@ -84,6 +84,9 @@ class _Rollback(Exception):
 
 class NameTaken(ConfigError):
     pass
+
+
+_FACT_LISTS = {"endoflife": "products", "advisories": "cpes"}  # options with '...:fact:<source id>.<key>' lines
 
 
 def _swap(v: Any, old: str, new: str) -> Any:
@@ -193,9 +196,10 @@ def rewrite(target: str, holder: str, doc: Any, old: str, new: str, types: Mappi
         elif holder == "plugins":
             if d.get("type") == "energy" and d.get("source") == old:
                 d["source"] = new
-            elif d.get("type") == "endoflife" and isinstance(d.get("products"), list):
-                d["products"] = [re.sub(rf"(:fact:){re.escape(old)}(\.)", rf"\g<1>{new}\g<2>", p)
-                                 if isinstance(p, str) else p for p in d["products"]]
+            elif d.get("type") in _FACT_LISTS and isinstance(d.get(_FACT_LISTS[d["type"]]), list):
+                option = _FACT_LISTS[d["type"]]
+                d[option] = [re.sub(rf"(:fact:){re.escape(old)}(\.)", rf"\g<1>{new}\g<2>", p)
+                             if isinstance(p, str) else p for p in d[option]]
     elif isinstance(d, dict) and target == "dashboards":
         if holder == "display_configs":
             if d.get("dashboard") == old:

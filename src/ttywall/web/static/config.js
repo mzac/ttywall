@@ -537,6 +537,7 @@
     if (xt.fact_refs && input.dataset.kind === 'lines') {
       // entries that point at another source's fact (endoflife): the button lists the facts the sources publish now
       pick = el('button', { type: 'button', 'class': 'pick-facts', 'data-for': id, 'data-template': xt.fact_refs, 'data-title': label, text: 'Add a fact reference...' });
+      if (xt.fact_name) pick.dataset.name = JSON.stringify(xt.fact_name);  // what {product} of the template is
     }
     var note = null;
     if (xt.notice) {  // something the user must read before choosing a value: shown in the form, not behind the tip
@@ -668,16 +669,19 @@
             opts.push({ value: src.source + '.' + f.key, label: f.key, detail: f.value, group: src.source + ' (' + src.type + ')', facets: { source: [src.source] } });
           });
         });
-        var prodErr = el('span', { 'class': 'field-help pick-extra-err', id: 'pick-extra-err', text: 'Type the product name: letters, digits, . _ + - (as in endoflife.date/<product>).' });
+        var what = btn.dataset.name ? JSON.parse(btn.dataset.name) : {
+          label: 'Product name (as on endoflife.date)', placeholder: 'product, e.g. kubernetes',
+          pattern: '^[a-z0-9][a-z0-9._+-]{0,63}$', error: 'Type the product name: letters, digits, . _ + - (as in endoflife.date/<product>).' };
+        var prodErr = el('span', { 'class': 'field-help pick-extra-err', id: 'pick-extra-err', text: what.error });
         prodErr.hidden = true;
-        var prod = el('input', { type: 'text', 'class': 'pick-extra', placeholder: 'product, e.g. kubernetes', autocomplete: 'off', 'aria-label': 'product name', 'aria-describedby': 'pick-extra-err', maxlength: 64 });
+        var prod = el('input', { type: 'text', 'class': 'pick-extra', placeholder: what.placeholder, autocomplete: 'off', 'aria-label': what.label, 'aria-describedby': 'pick-extra-err', maxlength: 140 });
         prod.addEventListener('input', function () { prod.removeAttribute('aria-invalid'); prodErr.hidden = true; });
         showPicker(input, false, btn.dataset.title, opts, false, {
-          node: el('label', { 'class': 'pick-extra-row' }, ['Product name (as on endoflife.date) ', prod, prodErr]),
+          node: el('label', { 'class': 'pick-extra-row' }, [what.label + ' ', prod, prodErr]),
           apply: function (vals) {
             var p = prod.value.trim().toLowerCase();
             if (!vals.length) return true;
-            if (!/^[a-z0-9][a-z0-9._+-]{0,63}$/.test(p)) { prod.setAttribute('aria-invalid', 'true'); prodErr.hidden = false; prod.focus(); return false; }
+            if (!new RegExp(what.pattern).test(p)) { prod.setAttribute('aria-invalid', 'true'); prodErr.hidden = false; prod.focus(); return false; }
             var line = btn.dataset.template.replace('{product}', p).replace('{ref}', vals[0]);
             var lines = input.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
             if (lines.indexOf(line) < 0) lines.push(line);
@@ -2370,7 +2374,7 @@
       var c = JSON.parse(JSON.stringify(sc));
       (function walk(n) {
         if (!n || typeof n !== 'object') return;
-        if (n['x-ttywall']) { delete n['x-ttywall'].fact_refs; }  // the lists (choices) stay: a source's own, see pickChoices
+        if (n['x-ttywall']) { delete n['x-ttywall'].fact_refs; delete n['x-ttywall'].fact_name; }  // the lists (choices) stay: a source's own, see pickChoices
         Object.keys(n).forEach(function (k) { walk(n[k]); });
       })(c);
       return c;

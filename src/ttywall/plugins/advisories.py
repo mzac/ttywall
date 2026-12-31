@@ -1,8 +1,8 @@
 """advisories plugin: security advisories for the products you run (docs/plugins/advisories.md).
 
-Read-only: only ``GET`` of the public CISA KEV JSON feed and of the GitHub global security advisories REST list
-(``/advisories``, public; an optional token only raises the rate limit). Conditional requests (ETag /
-If-Modified-Since) and a cache that survives restarts keep an hourly poll cheap.
+Read-only: only ``GET`` of the public CISA KEV JSON feed, of the GitHub global security advisories REST list
+(``/advisories``, public; an optional token only raises the rate limit) and of the NVD CVE API 2.0 (``py``).
+Conditional requests (ETag / If-Modified-Since) and a cache that survives restarts keep an hourly poll cheap.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugins._nvd import NOTICE, NVD_URL, Entry, NvdClient, affected, parse_cpe, split_version
 from ttywall.plugins._common import C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, ProblemsWidget, draw_table, notice, read_capped
 
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -36,6 +37,10 @@ PAUSE = 0.5
 PRODUCT_RE = re.compile(r"^[^\x00-\x1f]{2,60}$")
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@/+:-]{0,99}$")
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
+MAX_CPES = 10
+STATE_BUDGET = 62_000  # ctx.save_state takes 64 KiB; NVD results get what the other feeds leave
+TEST_NVD_QUERIES = 2  # a connection test has 20 seconds and NVD wants pauses between requests
+PENDING_STEP = 60.0
 KEV_FIELDS = ("cveID", "vendorProject", "product", "vulnerabilityName", "dateAdded", "knownRansomwareCampaignUse")
 
 
@@ -80,12 +85,13 @@ def parse_products(values: Any) -> list[str]:
 class AdvisoriesPlugin(Plugin):
     api = 1
     name = "advisories"
-    title = "Security advisories (CISA KEV, GitHub)"
+    title = "Security advisories (CISA KEV, GitHub, NVD)"
     category = "security"
-    summary = "New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run."
-    keywords = ("cve", "kev", "vulnerability", "security", "ghsa", "advisory", "cisa")
+    summary = "New known-exploited vulnerabilities (CISA KEV), GitHub advisories and NVD CVEs for what you run."
+    keywords = ("cve", "kev", "vulnerability", "security", "ghsa", "advisory", "cisa", "nvd", "cvss", "cpe")
     default_interval = 3600.0
-    secrets = {"token": "Optional GitHub token (no scopes needed): only raises the rate limit of the advisories list"}
+    secrets = {"token": "Optional GitHub token (no scopes needed): only raises the rate limit of the advisories list",
+               "nvd_api_key": "Optional NVD API key: raises the NVD rate limit from 5 to 50 requests in 30 seconds"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
@@ -98,11 +104,20 @@ class AdvisoriesPlugin(Plugin):
                          "description": "One per line: 'ecosystem:package' (pip:django, npm:lodash, go:github.com/example/lib) "
                                         "for GitHub security advisories; ecosystems: " + ", ".join(ECOSYSTEMS),
                          "x-ttywall": {"order": 2}},
+            "cpes": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_CPES, "title": "NVD products",
+                     "description": "One per line, as in NVD's CPE names: 'vendor:product' (any version), "
+                                    "'vendor:product:version' or 'vendor:product:fact:<source id>.<fact key>' "
+                                    "(the running version from another source's fact); 'cpe:2.3:o:vendor:product' "
+                                    "for an operating system. NVD looks back at most 120 days",
+                     "x-ttywall": {"order": 2, "fact_refs": "{product}:fact:{ref}", "fact_name": {
+                         "label": "vendor:product (as in NVD's CPE names)", "placeholder": "e.g. kubernetes:kubernetes",
+                         "pattern": "^(cpe:2\\.3:[aoh]:)?[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9._-]{0,63}$",
+                         "error": "Type vendor:product: letters, digits, . _ - (the two names of the CPE)."}}},
             "days": {"type": "integer", "minimum": 1, "maximum": 365, "default": 14, "title": "Show new for",
                      "description": "An advisory is shown for this long after it was added to KEV or published",
                      "x-ttywall": {"order": 3, "unit": "days"}},
-            "min_severity": {"enum": GHSA_LEVELS, "default": "high", "title": "Lowest GitHub severity",
-                             "description": "GitHub advisories below this level are left out",
+            "min_severity": {"enum": GHSA_LEVELS, "default": "high", "title": "Lowest severity",
+                             "description": "GitHub advisories and NVD CVEs below this level are left out (not those known to be exploited)",
                              "x-ttywall": {"order": 4}},
             "kev": {"type": "boolean", "default": True, "title": "CISA KEV catalog",
                     "description": "Watch the CISA catalog of known exploited vulnerabilities (needs vendors / products)",
@@ -132,12 +147,22 @@ class AdvisoriesPlugin(Plugin):
                 parse_package(p)
             except ValueError:
                 return ["packages", i], "ecosystem:package"
-        if not ((options.get("kev", True) and needles) or options.get("packages")):
+        for i, c in enumerate(options.get("cpes") or []):
+            try:
+                parse_cpe(c)
+            except ValueError:
+                return ["cpes", i], "vendor:product[:version]"
+        if not ((options.get("kev", True) and needles) or options.get("packages") or options.get("cpes")):
             return ["products"], "nothing-to-watch"
         return None
 
-    def __init__(self, now: Callable[[], float] = time.time, pause: float = PAUSE) -> None:
+    def __init__(self, now: Callable[[], float] = time.time, pause: float = PAUSE, nvd_url: str = NVD_URL,
+                 nvd_pause: float | None = None) -> None:
+        # nvd_url and nvd_pause are for tests only: the host is not an option
         self._now = now
+        self._nvd = NvdClient(nvd_url, nvd_pause)
+        self._nvd_queries = MAX_CPES  # requests for so many products per poll (a test asks for fewer)
+        self._versions: dict[tuple[str, str], str] = {}  # fact-linked entries: the version last used ("" = unknown)
         self._pause = pause
         self._cache: dict[str, dict[str, Any]] = {}  # "kev:<sig>" / "ghsa:<eco>:<name>" -> {etag, lm, rows}
         self._loaded = False
@@ -152,6 +177,7 @@ class AdvisoriesPlugin(Plugin):
             saved = ctx.load_state()
         except Exception:
             return
+        self._nvd.load(saved.get("nvd") if isinstance(saved, dict) else None, self._now())
         feeds = saved.get("feeds") if isinstance(saved, dict) else None
         for k, e in (feeds.items() if isinstance(feeds, dict) else ()):
             if isinstance(k, str) and isinstance(e, dict) and isinstance(e.get("rows"), list) and all(
@@ -159,9 +185,12 @@ class AdvisoriesPlugin(Plugin):
                 self._cache[k] = {"etag": str(e.get("etag") or ""), "lm": str(e.get("lm") or ""), "rows": e["rows"]}
 
     def _save(self, ctx: Context) -> None:
-        if self._dirty:
-            self._dirty = False
-            ctx.save_state({"feeds": self._cache})
+        if self._dirty or self._nvd.dirty:
+            self._dirty = self._nvd.dirty = False
+            state: dict[str, Any] = {"feeds": self._cache}
+            if self._nvd.cache or self._nvd.until:
+                state["nvd"] = self._nvd.data(STATE_BUDGET - len(json.dumps(state)))
+            ctx.save_state(state)
 
     async def _fetch(self, ctx: Context, key: str, url: str, headers: dict[str, str],
                      extract: Callable[[Any], list[dict[str, Any]]]) -> tuple[list[dict[str, Any]], bool]:
@@ -229,6 +258,84 @@ class AdvisoriesPlugin(Plugin):
                         "published": clean(a.get("published_at", ""), 25)})
         return out
 
+    # ---- NVD ---------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _version(ctx: Context, ref: tuple[str, str]) -> str:
+        """The version another source states, or "" when it is missing, not fresh or not a version. A number with a
+        fraction is refused: 1.30 arrives as 1.3, which is another version."""
+        state = ctx.source_state(ref[0])
+        if state is not None and str(getattr(state.state, "value", state.state)) != "fresh":
+            return ""
+        v = ctx.fact(ref[0], ref[1])
+        if not isinstance(v, (str, int)) or isinstance(v, bool):
+            return ""
+        v = clean(v, 40)
+        return v if split_version(v) is not None else ""
+
+    def _nvd_items(self, items: dict[str, Item], entry: Entry, rows: list[dict[str, Any]], cut: bool,
+                   version: str, sev: Mapping[str, str], days: int, today: date) -> None:
+        name = f"{entry.vendor}:{entry.product}"
+        recent = [(r, p) for r in rows if (p := _day(r.get("published"))) is not None and 0 <= (today - p).days <= days]
+        if entry.ref and not version:
+            # one row, not one per CVE: without a version nothing is known to be affected or not
+            key = f"nvd/version/{name}/{entry.ref[0]}.{entry.ref[1]}"
+            n = sum(1 for r, _ in recent if affected("", r) is not False)
+            items[key] = Item(key, name, Severity.UNKNOWN,
+                              f"version not known (fact {entry.ref[1]!r} of source {entry.ref[0]!r}): "
+                              f"{n} recent CVEs not checked",
+                              labels={"kind": "version", "id": "", "cve": "", "product": entry.product, "kev": "",
+                                      "score": "", "published": "", "level": "", "version": ""})
+            return
+        if cut:
+            key = f"nvd/incomplete/{name}"
+            items[key] = Item(key, name, Severity.UNKNOWN, "too many CVEs: the older ones were not checked",
+                              labels={"kind": "incomplete", "id": "", "cve": "", "product": entry.product, "kev": "",
+                                      "score": "", "published": "", "level": "", "version": version})
+        seen = {i.labels.get("cve"): i for i in items.values() if i.labels["kind"] in ("kev", "ghsa")}
+        for r, pub in recent:
+            hit = affected(version, r)
+            level = r.get("level") if r.get("level") in GHSA_LEVELS else ""
+            if hit is False:
+                continue
+            other = seen.get(r["id"])
+            if other is not None:
+                if other.labels["kind"] == "kev" or not (hit and r.get("kev")):
+                    continue
+                items.pop(other.key, None)  # NVD knows it is exploited: that row says more than GitHub's
+            score = r.get("score") if isinstance(r.get("score"), float) else None
+            key = f"nvd/{r['id']}"
+            what = f"{name} {version}" if version else name
+            if hit is None:
+                sv, why = Severity.UNKNOWN, f"may affect {what}, cannot tell"
+            else:
+                critical = level == "critical" or (score is not None and score >= 9.0)
+                sv = Severity.parse(sev["kev"] if r.get("kev") else sev["critical"] if critical else sev["advisory"])
+                why = f"affects {what}" if version else f"{name}, any version"
+            old = items.get(key)
+            if old is not None and (hit is None or old.labels["sure"]):  # one row per CVE; a known match wins
+                continue
+            items[key] = Item(key, r["id"], sv, f"{r.get('summary') or 'CVE'} ({why})",
+                              labels={"kind": "nvd", "id": r["id"], "cve": r["id"],
+                                      "product": entry.product if hit else f"{entry.product}?",
+                                      "kev": "yes" if r.get("kev") else "",
+                                      "score": "" if score is None else f"{score:.1f}", "published": pub.isoformat(),
+                                      "level": level, "version": version, "sure": "" if hit is None else "yes"})
+
+    def _versions_changed(self, ctx: Context) -> bool:
+        return any((v := self._version(ctx, ref)) and v != used for ref, used in self._versions.items())
+
+    async def collect(self, ctx: Context):  # type: ignore[override]
+        """Poll every interval; a version fact that appears or changes does not wait for the next one (sources start
+        side by side). Looking at a fact costs no request."""
+        loop = asyncio.get_running_loop()
+        while True:
+            yield await self.poll(ctx)
+            end = loop.time() + ctx.interval
+            while (left := end - loop.time()) > 0:
+                await asyncio.sleep(min(left, PENDING_STEP))
+                if self._versions_changed(ctx):
+                    break
+
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
         sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
@@ -237,8 +344,10 @@ class AdvisoriesPlugin(Plugin):
         use_kev = cfg.get("kev", True)
         needles = parse_products(cfg.get("products"))
         packages = [parse_package(p) for p in cfg.get("packages") or []]
-        if not ((use_kev and needles) or packages):
-            raise ValueError("nothing to watch: list vendors/products (with the KEV catalog on) or packages")
+        entries = [parse_cpe(c) for c in cfg.get("cpes") or []]
+        if not ((use_kev and needles) or packages or entries):
+            raise ValueError("nothing to watch: list vendors/products (with the KEV catalog on), packages or "
+                             "NVD products")
         self._load(ctx)
         today = datetime.fromtimestamp(self._now(), timezone.utc).date()
         items: dict[str, Item] = {}
@@ -316,18 +425,50 @@ class AdvisoriesPlugin(Plugin):
         for k in [k for k in self._cache if k.startswith("ghsa:") and k not in gh_keys]:
             del self._cache[k]  # package removed from the list
             self._dirty = True
+
+        self._nvd.keep({self._nvd.key(e, days, floor) for e in entries})
+        self._versions = {}
+        asked: set[str] = set()
+        for e in entries:
+            version = e.version
+            if e.ref:
+                version = self._version(ctx, e.ref)
+                self._versions[e.ref] = version
+            key = self._nvd.key(e, days, floor)
+            if key not in asked and not self._nvd.fresh(e, days, self._now(), floor):
+                if len(asked) >= self._nvd_queries:
+                    continue
+                asked.add(key)
+            sources += 1
+            try:
+                rows, cut, was = await self._nvd.query(ctx, e, days, self._now(), floor)
+                stale += was
+                self._nvd_items(items, e, rows, cut, version, sev, days, today)
+            except AuthError:
+                raise
+            except Exception as exc:
+                errors += 1
+                first = first or exc
         self._save(ctx)
         if errors and errors == sources:
             assert first is not None
             raise first
         rows_ = list(items.values())
-        return Snapshot(items=tuple(rows_), facts={
-            "advisories": len(rows_), "kev": sum(1 for i in rows_ if i.labels["kind"] == "kev"),
-            "stale": stale, "failed_feeds": errors})
+        facts: dict[str, Any] = {
+            "advisories": sum(1 for i in rows_ if i.labels["kind"] in ("kev", "ghsa", "nvd")),
+            "kev": sum(1 for i in rows_ if i.labels["kind"] == "kev"), "stale": stale, "failed_feeds": errors}
+        if entries:  # NVD's terms ask for this notice (docs/INTERFACES.md 30.1)
+            facts.update(nvd=sum(1 for i in rows_ if i.labels["kind"] == "nvd"), credit=NOTICE,
+                         credit_required=True)
+        return Snapshot(items=tuple(rows_), facts=facts)
 
     async def test(self, ctx: Context) -> str:
+        self._nvd_queries = TEST_NVD_QUERIES
         snap = await self.poll(ctx)
-        return f"connected; {snap.facts['advisories']} advisories in the last {int(ctx.config.get('days') or 14)} days"
+        few = (f" (the test asks NVD for at most {TEST_NVD_QUERIES} products)"
+               if len(ctx.config.get("cpes") or []) > TEST_NVD_QUERIES else "")
+        return (f"connected; {snap.facts['advisories']} advisories in the last {int(ctx.config.get('days') or 14)} "
+                f"days{few}")
 
 
 # ---- widgets ---------------------------------------------------------------------------------------------------
