@@ -15,6 +15,8 @@ from PIL import Image, ImageChops  # noqa: E402
 from ttywall.core import weatheropts as WO  # noqa: E402
 from ttywall.render.gfx import make_scene  # noqa: E402
 from ttywall.render.gfx import weatherdata as WD  # noqa: E402
+from ttywall.render.gfx import wxdash, wxpro  # noqa: E402
+from ttywall.render.gfx.wxdash import sun_countdown  # noqa: E402
 
 from tests.render.gfx.weather_data import T, full, series  # noqa: E402
 
@@ -135,6 +137,29 @@ def test_moon_and_sun():
     d = WD.dash_data(full(), None, T, {"tz": "UTC", "latitude": 45.0, "longitude": 0.0})
     assert d["sunrise"] is not None and d["sunrise"] < d["now_min"] < d["sunset"]
     assert WD.dash_data(full(), None, T, {})["sunrise"] is None
+
+
+@pytest.mark.parametrize("now, want", [
+    (14, (440, "to sunrise")), (453.5, (1, "to sunrise")), (454, (526, "of daylight left")), (979, (1, "of daylight left")),
+    (980, None), (1430, None)])
+def test_sun_countdown_does_not_count_the_night(now, want):
+    assert sun_countdown(454, 980, now) == want
+
+
+@pytest.mark.parametrize("style, night, day", [("dashboard", "to sunrise", "of daylight left"), ("pro", "sunrise in 7 h 20", "day left")])
+def test_sun_card_words_by_time(monkeypatch, style, night, day):
+    from ttywall.render.gfx import wxcanvas
+    said: list[str] = []
+    for name in ("text", "value"):
+        old = getattr(wxcanvas.C, name)
+        monkeypatch.setattr(wxcanvas.C, name, lambda self, *a, _old=old, **k: (said.extend(str(v) for v in a), _old(self, *a, **k))[1])
+    card = wxdash.sun_moon_card if style == "dashboard" else wxpro.sky_card
+    d = {"sunrise": 454, "sunset": 980, "moon_lit": 0.4, "moon_waxing": False, "moon_name": "Last quarter", "uv": None, "solar": None}
+    for now, words in ((14, night), (600, day)):
+        said.clear()
+        card(wxcanvas.C(size=(400, 260)), 0, 0, 380, 240, d | {"now_min": now})
+        assert any(words in t for t in said), said
+        assert not any((day if words == night else night) in t for t in said)
 
 
 def test_storm_alert_thresholds():

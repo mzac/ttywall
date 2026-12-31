@@ -15,7 +15,7 @@ from ttywall.render.gfx.wxcanvas import (AMBER, BFT_NAME, BG, CARD, CARD_EDGE, D
                                          T_LINE, TD_LINE, TRACK, TXT, UNKNOWN, bft, barb, icon, mix, moon, pill, pol, rain_band,
                                          state_col, tendency_glyph, tendency_word, temp_col, ts_symbol, uv_band, windsock, REF_H)
 from ttywall.render.gfx.weatherdata import STALE_S  # noqa: F401  (documented limit)
-from ttywall.render.gfx.wxdash import NO, fnum
+from ttywall.render.gfx.wxdash import NO, fnum, sun_countdown
 
 WARN_KMH, ALARM_KMH = 50.0, 75.0      # defaults of the wind limits (10-min max gust), page options or the source override
 
@@ -556,9 +556,11 @@ def sky_card(c, x, y, w, h, d):
     c.text(x + 22, y + 128, NO + " W/m²  solar" if d["solar"] is None else f"{d['solar']:.0f} W/m²  solar", 16, SOFT)
     if d["sunrise"] is not None:
         c.text(x + 22, y + 156, f"↑ {_mm(d['sunrise'])}   ↓ {_mm(d['sunset'])}", 16, SOFT)
-        left = int(d["sunset"] - d["now_min"])
-        if left > 0:
-            c.text(x + 22, y + 180, f"day left {left // 60} h {left % 60:02d}", 13, LABEL)
+        count = sun_countdown(d["sunrise"], d["sunset"], d["now_min"])
+        if count:
+            left, words = count
+            word = "sunrise in" if words == "to sunrise" else "day left"
+            c.text(x + 22, y + 180, f"{word} {left // 60} h {left % 60:02d}", 13, LABEL)
     moon(c, x + w - 38, y + 82, 18, d["moon_lit"], d["moon_waxing"])
     c.text(x + w - 38, y + 122, f"{d['moon_lit'] * 100:.0f}%", 14, MOON, anchor="ms")
 
