@@ -908,3 +908,32 @@ async def test_passing_test_of_the_saved_source_retries_at_once(wenv):
         assert t["ok"] is True and "retrying" not in t
     finally:
         await ha.stop()
+
+
+async def test_secret_saved_during_the_test_does_not_retry(wenv, monkeypatch):
+    """The passing Test tried the old secret: the source waits with the new, rejected one and is left alone."""
+    e = wenv
+    sch = e.ctx.retry_source.__self__
+    ha = FakeHA(token="other-token-0000")
+    url = await ha.start()
+    try:
+        st, d = await put(e, "plugins", {"id": "ha9", "type": "homeassistant", "config": {"url": url},
+                                         "secrets": {"token": TOKEN}}, "post")
+        assert st == 201, d
+        assert await _state(e, "ha9", "auth_failed")
+
+        async def slow_test(self, ctx):
+            st, d = await put(e, "plugins/ha9/secrets/token", {"value": "a-new-wrong-token"})
+            assert st == 200, d
+            for _ in range(200):  # restarted with the new token, rejected, and waiting again
+                if sch._instances["ha9"].wake is not None and sch._instances["ha9"] is not old:
+                    return "ok"
+                await asyncio.sleep(0.02)
+            raise AssertionError("the source did not restart")
+
+        old = sch._instances["ha9"]
+        monkeypatch.setattr(e.ctx.settings.plugin_class("homeassistant"), "test", slow_test)
+        st, t = await put(e, "plugins/ha9/test", {}, "post")
+        assert t["ok"] is True and "retrying" not in t, t
+    finally:
+        await ha.stop()

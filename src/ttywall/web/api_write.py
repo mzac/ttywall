@@ -689,6 +689,7 @@ async def plugin_test(request: web.Request) -> web.Response:
                 origin="ui", **_reads(ctx))
     secret_values = _secret_values(plugin, doc, lookup)
     saved = _tests_saved(ctx, pid, cls, body)  # before the test: what is about to be tried
+    revs = tuple(ctx.settings.secret_names("plugins", pid))  # (name, time stored) of the secrets it uses
     try:
         try:
             msg = await asyncio.wait_for(plugin.test(c), TEST_TIMEOUT)
@@ -703,9 +704,10 @@ async def plugin_test(request: web.Request) -> web.Response:
             out = {"ok": False, "message": redact_text(f"{type(e).__name__}: {e}", secret_values).rstrip(": ")[:400]}
     finally:
         await sessions.close()
-    # saved both before and after: a save during the test restarts the source anyway
+    # still the saved configuration and the same stored secrets: after a save during the test, the source already runs
+    # with something this test did not try
     if out["ok"] and saved and ctx.retry_source is not None and _tests_saved(ctx, pid, cls, body) \
-            and ctx.retry_source(pid):
+            and tuple(ctx.settings.secret_names("plugins", pid)) == revs and ctx.retry_source(pid):
         out["retrying"] = True
         out["message"] += " (the source was waiting after a failure: it is retrying now)"
     _audit(ctx, request, "source_test", pid)
