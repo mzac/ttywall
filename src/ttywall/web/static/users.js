@@ -19,10 +19,10 @@
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; return e; }
   function td(tr, text) { var c = el('td', text); tr.appendChild(c); return c; }
   function btn(label, fn, cls) { var b = el('button', label, cls); b.type = 'button'; b.addEventListener('click', fn); return b; }
-  function rows(id, list, build, cols) {
+  function rows(id, list, build, cols, none, add, label) {
     var tb = document.querySelector('#' + id + ' tbody');
     tb.textContent = '';
-    if (!list.length) { var tr = el('tr'), c = el('td', 'nothing here', 'empty'); c.colSpan = cols; tr.appendChild(c); tb.appendChild(tr); }
+    if (!list.length) window.TTYForms.empty(tb, cols, none, add, label);
     list.forEach(function (x) { tb.appendChild(build(x)); });
   }
   function fail(e) { return window.TTYModal.confirm({ title: 'Error', message: e.message, confirmText: 'OK', cancelText: 'Close' }); }
@@ -73,7 +73,7 @@
         if (n) { a.appendChild(document.createTextNode(' ')); a.appendChild(btn('End sessions (' + n + ')', function () { api('DELETE', 'users/' + u.id + '/sessions').then(load, fail); })); }
         if (!self) { a.appendChild(document.createTextNode(' ')); a.appendChild(btn('Delete', function () { delUser(u); }, 'danger')); }
         return tr;
-      }, 5);
+      }, 5, 'no users yet', '#user-add', 'Add a local user');
       if (window.TTYSort) {
         if (usersSort) usersSort.apply();
         else usersSort = window.TTYSort.attach({ table: $('users-table'), key: 'users', tab: 'users', filter: true, num: { login: 1 },
@@ -85,7 +85,7 @@
         var a = td(tr, s.current ? 'this session' : '');
         if (!s.current) a.appendChild(btn('Revoke', function () { api('DELETE', 'sessions/' + s.id).then(load, fail); }));
         return tr;
-      }, 4);
+      }, 4, 'no active sessions');
       sortTable('sessions-table', 'sessions', { started: 1 });
       rows('tokens-table', r[2].tokens, function (t) {
         var tr = el('tr'); tr.dataset.id = t.name; tr.dataset.prefix = t.prefix; tr.dataset.scope = t.scope; tr.dataset.created = t.created == null ? 0 : t.created;
@@ -97,7 +97,7 @@
             .then(function (y) { if (y) api('DELETE', 'tokens/' + t.id).then(load, fail); });
         }, 'danger'));
         return tr;
-      }, 7);
+      }, 7, 'no API tokens yet: scripts and other systems sign in with one', '#token-add', 'Create a token');
       sortTable('tokens-table', 'tokens', { created: 1, used: 1, expires: 1 }, 'tokens');
       $('vk-note').dataset.enabled = r[3].ssh_enabled ? '1' : '0';
       rows('vk-table', r[3].viewer_keys, function (k) {
@@ -109,7 +109,7 @@
         var kc = td(tr, ''); kc.className = 'vk-mode'; kc.appendChild(km);
         td(tr, '').appendChild(btn('Remove', function () { api('DELETE', 'viewer-keys/' + k.id).then(load, fail); }, 'danger'));
         return tr;
-      }, 6);
+      }, 6, 'no viewer keys yet: a key lets somebody watch the wall over SSH', '#vk-add', 'Add a viewer key');
       sortTable('vk-table', 'viewerkeys', { added: 1 }, 'viewer-keys');
     }, fail);
   }

@@ -38,7 +38,7 @@
   function renderList() {
     var tb = $('walls').querySelector('tbody'); tb.textContent = '';
     [].forEach.call(document.querySelectorAll('nav.sidemenu [data-count=walls]'), function (c) { c.textContent = state.walls.length; });
-    if (!state.walls.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no walls: every display shows its own page' })]));
+    if (!state.walls.length) window.TTYForms.empty(tb, 6, 'no walls yet: a wall shows one page across several displays; until then every display shows its own page', '#wall-new', 'New wall');
     state.walls.forEach(function (w) {
       var acts = [btn('Preview', function () { preview({ id: w.id }); })];
       if (!data.locked && !data.readonly) acts.push(btn('Edit', function () { edit(w); }));
@@ -94,7 +94,8 @@
   }
   function edit(w) {
     editing = w ? w.id : null; clearErr();
-    $('wall-edit').hidden = false; $('wall-title').textContent = w ? 'Edit wall ' + w.id : 'New wall';
+    $('wall-prev').hidden = true;
+    $('wall-title').textContent = w ? 'Edit wall ' + w.id : 'New wall';
     $('w-id').value = w ? w.id : ''; $('w-id').disabled = !!w;
     $('w-rows').value = w ? w.grid.length : 1; $('w-cols').value = w ? w.grid[0].length : 2;
     $('w-enabled').checked = w ? w.enabled : true;
@@ -104,8 +105,12 @@
     ps.value = w && w.page ? w.page : '';
     $('w-bz-cols').value = w ? w.bezel.cols : 0; $('w-bz-rows').value = w ? w.bezel.rows : 0;
     drawGrid(w ? w.grid : null);
-    $('w-id').focus();
+    $('wall-edit').appendChild($('wall-prev'));   // the preview belongs to the dialog while it is open
+    window.TTYModal.openBox($('wall-edit'), { wide: true, focus: w ? $('w-rows') : $('w-id'), onClose: function () { editing = null; prevHome(); } });
   }
+  var prevParent = $('wall-prev').parentNode;   // taken before the dialog moves anything
+  function prevHome() { $('wall-prev').hidden = true; prevParent.appendChild($('wall-prev')); }
+  function closeEdit() { window.TTYModal.close($('wall-edit'), true); }
   function allDocs() {
     var out = {};
     state.walls.forEach(function (w) {
@@ -119,7 +124,7 @@
     return api('PUT', 'settings/walls', { settings: walls }).then(function () { $('save-result').textContent = done; return load(); }, err);
   }
   $('wall-new').addEventListener('click', function () { edit(null); });
-  $('wall-cancel').addEventListener('click', function () { $('wall-edit').hidden = true; editing = null; });
+  $('wall-cancel').addEventListener('click', function () { window.TTYModal.close($('wall-edit')); });
   Array.prototype.forEach.call(['w-rows', 'w-cols'], function (id) { $(id).addEventListener('change', function () { drawGrid(readGrid()); }); });
   $('wall-form').addEventListener('submit', function (ev) {
     ev.preventDefault(); clearErr();
@@ -129,7 +134,7 @@
     var doc = readDoc();
     if (doc.grid.some(function (r) { return r.some(function (d) { return !d; }); })) { err('Choose a display for every place'); return; }
     var all = allDocs(); all[id] = doc;
-    save(all, 'Saved wall ' + id).then(function () { if (!$('form-error').textContent) { $('wall-edit').hidden = true; editing = null; } });
+    save(all, 'Saved wall ' + id).then(function () { if (!$('form-error').textContent) closeEdit(); });
   });
   $('wall-preview-btn').addEventListener('click', function () { clearErr(); preview({ wall: readDoc() }); });
 

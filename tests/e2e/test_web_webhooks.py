@@ -217,8 +217,9 @@ def test_webhooks_rule_form(server, size):
             assert pg.input_value("[aria-label='condition 1 value']") == '"0"'
             pg.click("#mode-json")
             assert json.loads(pg.input_value("#f-rules")) == keep
+            pg.click("#f-cancel")   # the typed rules are not saved: the editor asks first
+            pg.get_by_role("button", name="Discard changes").click()
             pg.once("dialog", lambda d: d.accept())
-            pg.click("#f-cancel")
             pg.locator("#hooks-table tbody tr", has_text=hid).locator("button:has-text('Delete')").click()
             pg.wait_for_selector("#hooks-table tbody td.empty")
         finally:

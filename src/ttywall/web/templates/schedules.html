@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% from "_forms.html" import head %}
 <h1>Displays</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
@@ -10,9 +11,8 @@
 {{ sidenav(menus) }}
 <div class="sidenav-body">
 <section>
-<h2>Schedules</h2>
+{{ head("Schedules", "sched-new", "New schedule", 2, "cfg") }}
 <p class="dim">A schedule acts at its start and at its end, like a command sent at those two moments. Between them the latest command wins, whoever sent it (Home Assistant, the web interface, the API or another schedule). At its end a schedule returns what it set to the baseline. Times are in the server's time zone (<span id="tz"></span>).</p>
-<p><button type="button" id="sched-new" class="cfg">New schedule</button></p>
 <table id="schedules"><thead><tr><th data-sort="id">Name</th><th data-sort="displays">Displays</th><th>Days</th><th data-sort="start">From</th><th data-sort="end">To</th><th>Sets</th><th></th></tr></thead><tbody></tbody></table>
 </section>
 
@@ -35,7 +35,7 @@
 <label>Screensaver <select id="set-screensaver" aria-label="screensaver"><option value="">(unchanged)</option><option value="rain">digital rain</option><option value="starfield">starfield</option><option value="wireframe">wireframe solids</option><option value="flyby">flying hardware</option><option value="bounce">bouncing logo</option><option value="life">game of life</option><option value="pipes">pipes</option><option value="fire">fire (heavy)</option><option value="plasma">plasma (heavy)</option><option value="maze">maze</option><option value="aquarium">aquarium</option><option value="clock">big clock</option><option value="fireworks">fireworks</option><option value="snow">snow</option><option value="boids">boids (flock)</option><option value="polylines">bouncing polylines</option><option value="ant">ant (Langton)</option><option value="sort">sorting bars</option><option value="scribe">scribe (a network learns to write)</option><option value="orb">orb (a memory that recalls)</option>{% for s, t in external_savers() %}<option value="{{ s }}">{{ t }}</option>{% endfor %}{% for p in saver_pages %}<option value="page:{{ p }}">page: {{ p }}</option>{% endfor %}<option value="random">random</option><option value="off">off</option></select></label>
 <label>Night look <select id="set-night" aria-label="night look"><option value="">(unchanged)</option><option value="red">red</option><option value="off">off</option></select></label>
 <label>Brightness (%) <input id="set-brightness" type="number" min="10" max="100" step="1" placeholder="(unchanged)" aria-label="brightness"></label></p></fieldset>
-<p><button type="submit" class="cfg">Save schedule</button> <button type="button" id="sched-cancel">Cancel</button></p>
+<p class="modal-actions"><button type="button" id="sched-cancel">Cancel</button> <button type="submit" class="cfg primary">Save</button></p>
 </form>
 </section>
 

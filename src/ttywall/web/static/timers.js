@@ -37,7 +37,7 @@
   }
   function btn(label, fn, cls, name) { var b = el('button', { type: 'button', 'class': cls, text: label, 'aria-label': name }); b.addEventListener('click', fn); return b; }
   function cell(label, kids, cls) { return el('td', { 'data-label': label, 'class': cls }, kids); }
-  function emptyRow(tb, cols, text) { tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: cols, 'class': 'empty', text: text })])); }
+  function emptyRow(tb, cols, text, add, label) { window.TTYForms.empty(tb, cols, text, add, label); }
 
   // ---- times ------------------------------------------------------------------------------------------------
   var skew = 0;  // server clock minus this browser's, seconds
@@ -316,8 +316,8 @@
         else du.appendChild(el('tr', { 'data-key': sid + '/' + t.id }, [cell('Name', name, 'who-cell'), cell('Kind', [k]), cell('Length', [k === 'timer' ? span(seconds(t.duration)) : 'counts up']), cell('Shown on', [shownOn(ref)]), cell('', acts(src, list, i), 'acts-cell')]));
       });
     });
-    if (!cd.firstChild) emptyRow(cd, 5, 'no countdowns yet');
-    if (!du.firstChild) emptyRow(du, 5, 'no timers or stopwatches yet');
+    if (!cd.firstChild) emptyRow(cd, 5, 'no countdowns yet: a countdown runs to a moment, once or every week', '#countdown-add', 'Add a countdown');
+    if (!du.firstChild) emptyRow(du, 5, 'no timers or stopwatches yet: they are started under Running now', '#timer-add', 'Add a timer');
     var can = !data.readonly && (!ids().length || ids().some(function (i) { return writable(plugins[i]); }));
     [].forEach.call(document.querySelectorAll('.def-add, #src-new'), function (b) { b.disabled = b.id === 'src-new' ? data.readonly : !can; });
     [].forEach.call(document.querySelectorAll('.tz'), function (n) { n.textContent = visible(zoneOf(plugins[ids()[0]])); });

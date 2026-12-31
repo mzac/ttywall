@@ -125,7 +125,7 @@
   }
   function json(id) { var n = $(id); return n ? JSON.parse(n.textContent) : null; }
   function attrJson(node, name) { try { return JSON.parse(node.dataset[name] || 'null'); } catch (e) { return null; } }
-  function reload() { location.reload(); }
+  function reload() { window.TTYForms.reload(); }
   // a locked form keeps its Cancel button, so a dialog showing it can still be closed the usual way
   function lockAll(form) {
     if (form.dataset.locked === 'yes') form.querySelectorAll('input,select,textarea,button').forEach(function (n) { if (!/-cancel$/.test(n.id) && !n.hasAttribute('data-view')) n.disabled = true; });
@@ -761,11 +761,11 @@
         plainNames.forEach(function (n) { fs.appendChild(secretField(n)); });
         form.appendChild(fs);
       }
-      form.appendChild(el('p', {}, [
-        el('button', { type: 'submit', text: 'Save' }), ' ',
-        t.has_test ? el('button', { type: 'button', id: 'src-test', text: 'Test' }) : el('span', { 'class': 'dim', text: 'this type has no Test' }), ' ',
+      form.appendChild(el('p', { id: 'src-test-result', 'class': 'note', role: 'status' }));
+      form.appendChild(el('p', { 'class': 'modal-actions' }, [
+        t.has_test ? el('button', { type: 'button', id: 'src-test', 'class': 'aside', text: 'Test' }) : el('span', { 'class': 'dim aside', text: 'this type has no Test' }),
         el('button', { type: 'button', id: 'src-cancel', text: 'Cancel' }), ' ',
-        el('span', { id: 'src-test-result', 'class': 'note', role: 'status' })]));
+        el('button', { type: 'submit', 'class': 'primary', text: 'Save' })]));
     }
     function gather() {
       var cfg = collect($('src-options'));
@@ -874,7 +874,7 @@
         return;
       }
       if (b.classList.contains('clear-secret')) {
-        ask('Delete stored value', 'Delete the stored value of ' + b.dataset.name + '? It cannot be read back.', 'Delete', function () { return api('DELETE', 'plugins/' + encodeURIComponent(current.id) + '/secrets/' + b.dataset.name).then(reload, err); });
+        ask('Delete stored value', 'Delete the stored value of ' + b.dataset.name + '? It cannot be read back.', 'Delete', function () { return api('DELETE', 'plugins/' + encodeURIComponent(current.id) + '/secrets/' + b.dataset.name).then(function () { location.reload(); }, err); });
         return;
       }
       if (b.id === 'src-test') {
@@ -1021,15 +1021,13 @@
     lockAll(af);
     if ($('ack-forever').checked) $('ack-ttl').disabled = true;
 
-    // the Save bar belongs to two tabs; the dirty marker names both
-    var dirty = false;
+    // one save bar for two tabs (Flashing, Acknowledge and mute): shown on those only
     function currentTab() { var h = (location.hash || '').replace(/^#/, '').split('&')[0]; return ['flashing', 'ack-mute', 'overrides', 'rules'].indexOf(h) >= 0 ? h : 'flashing'; }
     function syncSaveBar() { var t = currentTab(); $('alerts-savebar').hidden = alertsLocked || !(t === 'flashing' || t === 'ack-mute'); }
     window.addEventListener('hashchange', syncSaveBar); syncSaveBar();
-    function setDirty(v) { dirty = v; $('alerts-dirty').hidden = !v; }
-    af.addEventListener('input', function () { if (!alertsLocked) setDirty(true); });
-    af.addEventListener('change', function () { if (!alertsLocked) setDirty(true); });
-    window.addEventListener('beforeunload', function (ev) { if (dirty) { ev.preventDefault(); ev.returnValue = ''; } });
+    var bar = window.TTYForms.track(af, function () {
+      clearErr(); SEV.forEach(syncCalm); $('ack-ttl').disabled = alertsLocked || $('ack-forever').checked;
+    });
 
     function readMode(sel, mins, field) {
       if (sel.value === 'calm_after') { var n = Number(mins.value); if (!(n > 0)) throw Object.assign(new Error('give the minutes for "then solid after"'), { field: field || mins.id }); return { calm_after: durMinutes(n) }; }
@@ -1055,6 +1053,7 @@
     af.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
       if (alertsLocked) return;
+      var sent = bar.values();
       try {
         var out = JSON.parse(JSON.stringify(doc));
         out.flash = {};
@@ -1070,7 +1069,7 @@
         if (mb) out.mute_breakthrough = durMinutes(mb); else delete out.mute_breakthrough;
         delete out.flash_decay;   // sources/displays overrides pass through untouched (they save in their own dialogs)
       } catch (e) { toField(e); return; }
-      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved.'); doc = out; setDirty(false); }, function (e) { e.field = alertsId(e.field); toField(e); });
+      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved.'); doc = out; bar.commit(sent); }, function (e) { e.field = alertsId(e.field); toField(e); });
     });
     $('flash-now').addEventListener('click', function () {
       var on = this.dataset.on !== 'yes';
@@ -1115,7 +1114,7 @@
           var eff = s[3](map[id]), row = el('tr', { 'data-id': id }, [cell(s[2], [visible(id)]), cell('Behaviour', [eff]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]);
           row.dataset.behaviour = row.children[1].textContent; tb.appendChild(row);
         });
-        if (!ids.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 3, 'class': 'empty', text: s[7] })]));
+        if (!ids.length) window.TTYForms.empty(tb, 3, s[7], alertsLocked ? '' : '#' + s[8], 'Add a ' + s[5] + ' override');
         sortList(s[0], $(s[0]), { hash: false, filter: true, visible: rowText });  // #361: not in the URL, two tables share the panel
         var add = $(s[8]), free = s[4].filter(function (x) { return !map[x]; });
         add.disabled = alertsLocked || !free.length;
@@ -1247,7 +1246,7 @@
         if (!rulesRo) acts.push(btn('Delete', function () { ask('Delete rule', 'Delete the rule for ' + visible(ruleMatch(r)) + '?', 'Delete rule', function () { return storeRules(rules.filter(function (_, j) { return j !== i; }), 'Rule deleted.'); }); }, 'act'));
         tb.appendChild(mark(el('tr', {}, [cell('#', [String(i + 1)]), cell('When', [visible(ruleMatch(r))]), cell('Then', [visible(ruleEffect(r))]), el('td', { 'class': 'acts-cell' }, [el('span', { 'class': 'row-acts' }, acts)])]), { id: i + 1 }, { when: ruleMatch(r), then: ruleEffect(r) }));
       });
-      if (!rules.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { colspan: 4, 'class': 'empty', text: 'no rules: problems show as the sources report them' })]));
+      if (!rules.length) window.TTYForms.empty(tb, 4, 'no rules yet: problems show as the sources report them', rulesRo ? '' : '#rule-add', 'Add a rule');
       sortList('rules', $('rule-rows'), { tab: 'rules', num: { id: 1 }, filter: true, visible: rowText });
       $('rule-add').disabled = rulesRo;
       $('rule-count').textContent = rules.length; $('rule-count').hidden = !rules.length; tabInView();
@@ -1407,7 +1406,7 @@
   // null removes a key), so saving one never touches what another form, another tab or the file set.
   var gdata = json('general-data');
   if (gdata) {
-    var g = gdata.doc || {}, unsaved = [];
+    var g = gdata.doc || {};
     var opt = function (id) { return $(id).value.trim() || null; };
     var lines = function (id) { return $(id).value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); };
     // an object of the fields that are set; null (the key goes) when none is
@@ -1415,45 +1414,22 @@
       Object.keys(o).forEach(function (k) { var v = o[k]; if (v === null || v === '' || (Array.isArray(v) && !v.length)) delete o[k]; });
       return Object.keys(o).length ? o : null;
     };
-    // a form with its bar: Save, how many fields differ from what is saved, Discard. collect() gives the request body
+    // a form with its bar (forms.js). collect() gives the request body
     var sectionForm = function (form, collect, done) {
-      var fields = [].slice.call(form.querySelectorAll('input:not([type=search]),select,textarea'));
-      var state = form.querySelector('.savebar-state'), undo = form.querySelector('.savebar-discard');
-      var val = function (f) { return f.type === 'checkbox' ? f.checked : f.value; };
-      var saved = fields.map(val);
-      var changes = function () { return fields.filter(function (f, i) { return val(f) !== saved[i]; }).length; };
-      var show = function (text) {
-        var n = changes();
-        state.textContent = text || (n ? n + ' unsaved change' + (n === 1 ? '' : 's') : '');
-        undo.hidden = !n;
-      };
-      unsaved.push(changes);
+      var bar = window.TTYForms.track(form, clearErr);
       lockAll(form);
-      form.addEventListener('input', function () { show(); });
-      form.addEventListener('change', function () { show(); });
-      undo.addEventListener('click', function () {
-        fields.forEach(function (f, i) { if (f.type === 'checkbox') f.checked = saved[i]; else f.value = saved[i]; });
-        clearErr(); show();
-      });
       form.addEventListener('submit', function (ev) {
         ev.preventDefault(); clearErr();
         if (form.dataset.locked === 'yes') return;
-        var body = collect(), sent = fields.map(val);
-        if (!body) return show('Nothing to save.');
+        var body = collect(), sent = bar.values();
+        if (!body) return bar.show('Nothing to save.');
         api('PATCH', 'settings/general', body).then(function (d) {
-          saved = sent.map(function (v, i) {   // a stored secret leaves its input: it is never shown again
-            if (fields[i].type !== 'password') return v;
-            if (fields[i].value === v) fields[i].value = '';
-            return '';
-          });
+          bar.commit(sent);
           if (done) done(d, body);
-          show('Saved.');
+          bar.show('Saved.');
         }, err);
       });
     };
-    window.addEventListener('beforeunload', function (ev) {
-      if (unsaved.some(function (n) { return n() > 0; })) { ev.preventDefault(); ev.returnValue = ''; }
-    });
 
     $('g-instance').value = g.instance || ''; setTimezone(g.timezone || ''); $('g-time_format').value = g.time_format || '';
     sectionForm($('general-form'), function () {
@@ -1530,6 +1506,7 @@
     $('m-tls').checked = !!m.tls;
     var pwStored = msec.filter(function (s) { return s.name === 'password'; })[0];
     $('m-password-state').textContent = pwStored ? (pwStored.needs_reentry ? 'stored, cannot be decrypted: enter it again' : 'stored (leave blank to keep it)') : (m.password_file || m.password_env ? 'read from a file or environment variable' : 'not set');
+    var mqttBar = window.TTYForms.track(mf, clearErr);
     lockAll(mf);
     function mqttForm() {
       var out = {};
@@ -1547,7 +1524,9 @@
     });
     mf.addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
-      api('PUT', 'settings/mqtt', mqttForm()).then(function () { note('save-result', 'MQTT saved: ttywall reconnects with the new settings.'); $('m-password').value = ''; refreshMqttState(6); }, err);
+      if (mf.dataset.locked === 'yes') return;
+      var sent = mqttBar.values();
+      api('PUT', 'settings/mqtt', mqttForm()).then(function () { note('save-result', 'MQTT saved: ttywall reconnects with the new settings.'); mqttBar.commit(sent); mqttBar.show('Saved.'); refreshMqttState(6); }, err);
     });
     function refreshMqttState(tries) {  // the bridge picks the change up within a few seconds: show where it got to
       setTimeout(function () {
@@ -1615,6 +1594,7 @@
         .then(function (r) { return saveBlob(r, 'ttywall-backup.zip'); }).then(function () { reauthSpent('backup_download'); pwClear('backup-password'); $('backup-passphrase').value = ''; note('save-result', 'Backup downloaded.'); },
           function (e) { reauthSpent('backup_download'); err(e); });
     };
+    var scheduleBar = window.TTYForms.track($('backup-schedule'), clearErr);
     var loadBackups = function () {
       return api('GET', 'system/backups').then(function (d) {
         bk.min = d.min_passphrase || 8;
@@ -1628,9 +1608,10 @@
             el('td', { text: new Date(b.mtime * 1000).toISOString().replace('T', ' ').slice(0, 16) }),
             el('td', { text: b.keys ? 'yes (wrapped)' : 'no' }), el('td', {}, [dl, ' ', rm])]));
         });
-        if (!d.backups.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, class: 'empty', text: 'no backups yet' })]));
+        if (!d.backups.length) window.TTYForms.empty(tb, 6, 'no backups yet: a backup is a copy to restore this server from', '#backup-now', 'Backup now');
         var w = $('backup-warning'); w.hidden = !d.warning; w.textContent = d.warning ? visible(d.warning) : '';
-        var s = d.schedule; $('bs-enabled').checked = !!s.enabled; $('bs-time').value = s.time; $('bs-keep').value = s.keep;
+        if (scheduleBar.changes()) return;   // the list is read again after a backup: typed changes stay
+        var s = d.schedule; $('bs-enabled').checked = !!s.enabled; $('bs-time').value = s.time; $('bs-keep').value = s.keep; scheduleBar.commit();
       }, err);
     };
     loadBackups();
@@ -1644,8 +1625,9 @@
     });
     $('backup-schedule').addEventListener('submit', function (ev) {
       ev.preventDefault(); clearErr();
+      var sent = scheduleBar.values();
       api('PUT', 'system/backups/schedule', { enabled: $('bs-enabled').checked, time: $('bs-time').value.trim(), keep: Number($('bs-keep').value) })
-        .then(function () { note('save-result', 'Backup schedule saved.'); return loadBackups(); }, err);
+        .then(function () { scheduleBar.commit(sent); note('save-result', 'Backup schedule saved.'); return loadBackups().then(function () { scheduleBar.show('Saved.'); }); }, err);
     });
     var waitForRestart = function (out) {
       // the server stops (about 1 s after the answer), swaps the files and is started again: then the sign-in page
@@ -1760,7 +1742,7 @@
           el('span', {}, [openLink('dashboard', o.id), btn(o.locked || ro ? 'View' : 'Edit', function () { editDash(o); }, 'act')].concat(o.locked || ro ? [] : [btn('Rename', function () { renameObj('dashboards', o.id, 'dashboard'); }, 'act'), btn('Delete', function () { delObj('dashboards', o); }, 'act')]))]),
           o, { pages: (d.pages || []).length, every: d.every || 0, hold: d.hold_on_problem === false ? 'no' : 'yes', theme: d.theme || '' }));
       });
-      if (!layout.dashboards.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 6, 'class': 'empty', text: 'no dashboards yet: displays then show their own pages' })]));
+      if (!layout.dashboards.length) window.TTYForms.empty(tb, 6, 'no dashboards yet: displays then show their own pages', ro ? '' : '#dash-new', 'New dashboard');
       asCards($('dashboards'), layout.dashboards, 'dashboards');
       sortList('dashboards', $('dashboards'), { tab: 'dashboards', num: { pages: 1, every: 1 }, filter: true, visible: rowText });
     }
@@ -2041,7 +2023,7 @@
           o, { title: o.doc.title || '', grid: (g.cols || 12) * (g.rows || 12), boxes: (o.doc.boxes || []).length, used: usedCount(o), origin: o.locked ? 'file' : 'ui',
             usedtext: (o.used_by || []).map(function (r) { return r.detail; }).join(' ') || 'not used' }));
       });
-      if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no pages yet' })]));
+      if (!layout.pages.length) window.TTYForms.empty(tb, 7, 'no pages yet: a page is what a display shows', ro ? '' : '#page-new', 'New page');
       asCards($('pages'), layout.pages, 'pages');
       sortList('pages', $('pages'), { tab: 'pages', first: true, num: { grid: 1, boxes: 1, used: 1 }, filter: true, params: { show: { def: 'all', values: ['all', 'unused'] } },
         visible: function (tr, view, q) {
@@ -3326,7 +3308,7 @@
           el('span', {}, [btn(o.locked || ro2 ? 'View' : 'Edit', function () { editSched(o); }, 'act')].concat(o.locked || ro2 ? [] : [btn('Rename', function () { renameObj('schedules', o.id, 'schedule'); }, 'act'), btn('Delete', function () { ask('Delete schedule', 'Delete ' + o.id + '?', 'Delete schedule', function () { return api('DELETE', 'schedules/' + encodeURIComponent(o.id)).then(reload, err); }); }, 'act')]))]),
           o, { displays: (d.displays || []).join(', ') || 'all', start: d.start || '', end: d.end || '' }));
       });
-      if (!layout.schedules.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no schedules yet' })]));
+      if (!layout.schedules.length) window.TTYForms.empty(tb, 7, 'no schedules yet: a schedule changes what displays show at set times', ro2 ? '' : '#sched-new', 'New schedule');
       menuCount('schedules', layout.schedules.length);
       sortList('schedules', $('schedules'), { filter: true, visible: rowText });
     }

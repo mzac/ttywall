@@ -8,6 +8,8 @@
 //   TTYModal.close(modal, force) closes after the unsaved-changes question unless force
 //   TTYModal.rebase(m|box)       the form as it is now counts as unchanged
 //   TTYModal.isOpen()            true while a dialog is open
+//   TTYModal.dirty()             true while an open dialog has unsaved changes (forms.js asks before leaving)
+//   TTYModal.rebaseAll()         every open dialog counts as unchanged (just saved, about to reload)
 //
 // Behaviour: role=dialog + aria-modal, labelled by its title; the page behind is inert; Tab and Shift+Tab stay inside;
 // Esc closes the top dialog (asking first when a form was changed); focus returns to what opened it; a full-screen
@@ -182,5 +184,7 @@
     else if (ev.shiftKey && a === first) { ev.preventDefault(); last.focus(); }
     else if (!ev.shiftKey && a === last) { ev.preventDefault(); first.focus(); }
   }, true);
-  window.TTYModal = { open: open, openBox: openBox, close: close, rebase: rebase, confirm: confirm, prompt: prompt, retitle: retitle, isOpen: function () { return stack.length > 0; }, top: top };
+  function dirty() { return stack.some(isDirty); }
+  function rebaseAll() { stack.forEach(function (m) { rebase(m); }); }
+  window.TTYModal = { dirty: dirty, rebaseAll: rebaseAll, open: open, openBox: openBox, close: close, rebase: rebase, confirm: confirm, prompt: prompt, retitle: retitle, isOpen: function () { return stack.length > 0; }, top: top };
 })();

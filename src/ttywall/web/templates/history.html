@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
+{% from "_forms.html" import empty_row %}
 {% from "_sidenav.html" import sidenav %}
 <h1>Settings</h1>
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so a revision cannot be restored here.</p>{% endif %}
@@ -14,14 +15,14 @@
 <tbody>{% for h in history %}<tr data-rev="{{ h.revision }}" data-id="{{ h.revision }}" data-when="{{ h.at }}" data-who="{{ h.actor }}" data-what="{{ h.summary }}"><td>{{ h.revision }}</td><td>{{ h.at|ts }}</td><td>{{ h.actor }}</td><td>{{ h.summary }}</td>
 <td>{% if loop.first %}current{% else %}<button type="button" class="rev" data-act="preview">Preview</button>
 <button type="button" class="rev" data-act="revert"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Restore</button>{% endif %}</td></tr>
-{% else %}<tr><td colspan="5" class="empty">nothing here</td></tr>{% endfor %}</tbody></table>
+{% else %}{{ empty_row(5, "no revisions yet: a change in the web interface makes one") }}{% endfor %}</tbody></table>
 <pre class="doc" id="rev-result" hidden></pre>
 </section>
 <section>
 <h2>Audit log</h2>
 <table id="audit"><thead><tr><th data-sort="when">When</th><th data-sort="who">Who</th><th data-sort="action">Action</th><th data-sort="target">Target</th><th data-sort="address">Address</th></tr></thead>
 <tbody>{% for r in audit %}<tr data-id="{{ loop.index }}" data-when="{{ r.at }}" data-who="{{ r.actor }}" data-action="{{ r.action }}" data-target="{{ r.target or '' }}" data-address="{{ r.address or '' }}"><td>{{ r.at|ts }}</td><td>{{ r.actor }}</td><td>{{ r.action }}</td><td>{{ r.target or "" }}</td><td>{{ r.address or "" }}</td></tr>
-{% else %}<tr><td colspan="5" class="empty">nothing here</td></tr>{% endfor %}</tbody></table>
+{% else %}{{ empty_row(5, "no audit entries yet") }}{% endfor %}</tbody></table>
 </section>
 </div>
 </div>

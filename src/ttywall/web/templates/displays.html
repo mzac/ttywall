@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% from "_forms.html" import empty_row %}
 <h1>Displays</h1>
 {% if plaintext %}<p class="warn">Displays may connect over plain HTTP (the API key travels unencrypted). Turn it off under general.allow_plaintext_displays.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
@@ -11,6 +12,7 @@
 {{ sidenav(menus, {"Displays": "displays-tabs"}, "" if displays else "add") }}
 
 <section id="tab-displays" data-tabpanel="displays" role="tabpanel" aria-labelledby="tabl-displays">
+<div class="sec-head"><h2>Displays</h2><a class="button primary" href="#add">Add display</a></div>
 <p class="dim">The screens. <b>Control</b> changes what a display does right now (screen, dashboard, page, look, screensaver, camera); <b>Settings</b> is what it does by default.</p>
 <table id="displays" class="cards"><thead><tr><th data-sort="name">Display</th><th data-sort="state">State</th><th data-sort="showing">Showing</th><th data-sort="health">Health</th><th><span class="sr">Actions</span></th></tr></thead>
 <tbody>{% for d in displays %}{% set h = d.health or {} %}<tr data-id="{{ d.id|ident }}" data-name="{{ d.name }}" data-state="{{ 'disabled' if not d.enabled else ('connected' if d.connected else 'offline') }}" data-showing="{{ ((d.effective.dashboard if d.effective and d.effective.dashboard else d.page) or '') }}" data-health="{{ h.cpu_pct if h.cpu_pct is defined else '' }}">
@@ -57,7 +59,7 @@
 <button type="button" class="act danger" data-act="delete">Delete</button>
 </div></details></div>
 {% endif %}</td></tr>
-{% else %}<tr class="none"><td colspan="5" class="empty">No displays yet. Open the <a href="#add">Add display</a> tab to pair a device or create a key.</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr class="none"><td colspan="5" class="empty"><p>no displays yet: a display is a screen that shows the wall</p><a class="button" href="#add">Add display</a></td></tr>{% endfor %}</tbody></table>
 </section>
 
 <section id="assign-box" hidden>
@@ -244,7 +246,7 @@
 </div>
 </div>
 </div>
-<p><button type="submit">Save</button> <button type="button" id="assign-cancel">Cancel</button></p>
+<p class="modal-actions"><button type="button" id="assign-cancel">Cancel</button> <button type="submit" class="primary">Save</button></p>
 </form>
 </section>
 

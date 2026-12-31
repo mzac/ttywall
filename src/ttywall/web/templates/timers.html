@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% from "_forms.html" import head %}
 <h1>Timers</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
@@ -37,18 +38,16 @@ box that is not limited to certain timers; there is no choice per display.</p>
 
 {% if data.can_admin %}
 <section id="tab-countdowns" data-tabpanel="countdowns" role="tabpanel" aria-labelledby="tabl-countdowns" hidden>
-<h2>Countdowns</h2>
+{{ head("Countdowns", "countdown-add", "Add a countdown", 2, "def-add cfg", 'data-kind="countdown"') }}
 <p class="dim">A countdown runs by itself to a moment, once or on the same weekdays every week. Times are in
 <span class="tz"></span>.</p>
-<p><button type="button" class="def-add cfg" data-kind="countdown">Add a countdown</button></p>
 <table id="countdowns" class="cards"><thead><tr><th>Name</th><th>When</th><th>Next</th><th>Shown on</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
 </section>
 
 <section id="tab-stopwatches" data-tabpanel="stopwatches" role="tabpanel" aria-labelledby="tabl-stopwatches" hidden>
-<h2>Timers and stopwatches</h2>
+<div class="sec-head"><h2>Timers and stopwatches</h2><span class="head-acts"><button type="button" id="timer-add" class="def-add cfg primary" data-kind="timer">Add a timer</button>
+<button type="button" id="stopwatch-add" class="def-add cfg primary" data-kind="stopwatch">Add a stopwatch</button></span></div>
 <p class="dim">A timer has a length and you start it. A stopwatch counts up from zero. Both are started under Running now.</p>
-<p><button type="button" class="def-add cfg" data-kind="timer">Add a timer</button>
-<button type="button" class="def-add cfg" data-kind="stopwatch">Add a stopwatch</button></p>
 <table id="durations" class="cards"><thead><tr><th>Name</th><th>Kind</th><th>Length</th><th>Shown on</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
 <details class="fold"><summary>Timer sources</summary>
 <p class="dim">Timers are kept in a <code>timer</code> source (see <a href="sources">Sources</a>). One is enough; it is

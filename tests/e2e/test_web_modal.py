@@ -168,10 +168,13 @@ def test_modal_behaviour(base, size):
             assert pg.is_hidden("#nu-name")
             pg.click("#user-add")
             pg.wait_for_selector(".modal #nu-name")
-            pg.fill("#nu-name", "viewer1")
+            who = f"viewer{pg.viewport_size['width']}"   # one server for both sizes
+            pg.fill("#nu-name", who)
             pg.fill("#nu-password", "a-long-enough-password")
-            pg.click("#user-form button[type=submit]")
-            pg.wait_for_selector("table tbody tr:has-text('viewer1')")
+            with pg.expect_navigation():   # saved: the page reloads, without asking about the dialog
+                pg.click("#user-form button[type=submit]")
+            pg.wait_for_selector(f"#users-table tbody tr:has-text('{who}')")
+            pg.wait_for_load_state("load")   # the page was reloaded: a goto before "load" can be cancelled by its scripts
 
             # schedules and themes: add and edit dialogs
             pg.goto(base + "schedules")

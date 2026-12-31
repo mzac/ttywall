@@ -86,6 +86,16 @@ a.tile:hover { border-color:var(--green); }
 .tile .note:empty { display:none; }
 .sec-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem 1rem; margin:1.5rem 0 .4rem; }
 .sec-head h2 { margin:0; }
+/* #760: the form pattern (docs/INTERFACES.md 37): headings with their Add button, empty lists, dialog footers */
+.sec-head h3 { margin:0; }
+.sec-head > button, .sec-head > a.button, .head-acts { margin-block:-.35rem; }   /* the heading keeps its own height and place */
+.head-acts { display:flex; flex-wrap:wrap; gap:.5rem; }
+a.button.primary { color:var(--on-accent); background:var(--green); }
+td.empty p { margin:.3rem 0; }
+td.empty button, td.empty a.button { margin:.2rem 0 .4rem; }
+table:has(> tbody > tr.none:only-child) > thead { display:none; }
+.savebar[hidden], .savebar-state:empty { display:none; }
+.modal-actions .aside { margin-right:auto; }
 body[data-page=overview] .warn a { color:inherit; }
 @media (max-width:900px) { .tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
 @media (max-width:640px) { .tiles { grid-template-columns:minmax(0, 1fr); } }
@@ -571,7 +581,7 @@ fieldset > p.field-help { margin:.2rem 0 .5rem; }
   #rule-box .now-row label, #ov-source-box .now-row label { flex:0 0 auto; }
   #ov-sources tr .row-acts, #ov-displays tr .row-acts, #rule-rows tr .row-acts { display:flex; flex-direction:row; flex-wrap:nowrap; }
   #ov-sources td, #ov-displays td, #rule-rows td { width:auto !important; }
-  #rule-rows td:first-child::before { content:'Rule '; display:inline; font-size:inherit; text-transform:none; }
+  #rule-rows tr[data-id] td:first-child::before { content:'Rule '; display:inline; font-size:inherit; text-transform:none; }
   #flash-table th, #flash-table td { padding-left:.35rem; padding-right:.35rem; }
   #flash-table input { width:3.6rem; }
   #flash-table select { padding-left:.3rem; padding-right:0; }
