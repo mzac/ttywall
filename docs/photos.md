@@ -51,7 +51,7 @@ A photo is never cut by more than 18 % to fill a place; if more would be lost, i
 | `fit` | The whole photo, never cut. |
 | `fill` | Cropped to the screen when at most 18 % is lost, else whole. |
 | `pair` | Two upright photos side by side (upright screen: two wide ones stacked); a photo without a partner is shown whole. |
-| `frame` | The photo with a panel beside it (below it on an upright screen) for a large clock in hours and minutes, the date and, with `weather`, the temperature and a symbol. |
+| `frame` | The photo with a panel beside it (below it on an upright screen) for a large clock in hours and minutes, the date and, with `weather`, the temperature and a symbol (a moon instead of the sun after dark, when the source tells day from night). |
 | `collage` | Three to five photos edge to edge with a narrow gap, arranged so that as little as possible is cut. One tile changes at a time. |
 | `polaroids` | Up to four white-bordered prints, turned a little, on a dark table. The oldest is replaced, one at a time. The border is empty; `caption: date` writes the month and year in it. |
 | `filmstrip` | One photo large and the next five small beside it (below it on an upright screen), a little darker. At each step the next one moves up. |

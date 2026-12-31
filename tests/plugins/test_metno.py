@@ -48,7 +48,7 @@ async def test_contract_facts(fake):
     assert f["daily"][0]["date"] == "2026-12-17" and len(f["daily"]) == 3  # Dec 20 ends at 13:00: left out
     assert f["temp_high"] == f["high"]
     assert wx.check_facts(f, MetNoPlugin.weather_fields) == []
-    assert wx.daylight(f, 0) is f.get("is_day")
+    assert f["is_day"] is True      # partlycloudy_day
     assert fake.violations == [] and len(fake.requests) == 1
     assert "lat=0.0000" in fake.requests[0][1] and "@" not in fake.user_agents[0]
 
@@ -58,6 +58,15 @@ async def test_imperial_and_options(fake):
     assert f["temperature"] == 50.0 and (f["temp_unit"], f["wind_unit"], f["rain_unit"]) == ("F", "kn", "in")
     assert f["wind"] == 9.7 and len(f["hourly"]) == 5 and len(f["daily"]) == 2
     assert f["hourly"][0]["time"] == "2026-12-17T15:00"   # Oslo is UTC+1 in December
+
+
+@pytest.mark.parametrize("symbol,day", [("clearsky_day", True), ("clearsky_night", False), ("cloudy", None),
+                                        ("clearsky_polartwilight", None)])
+async def test_day_or_night_from_the_symbol(fake, monkeypatch, symbol, day):
+    monkeypatch.setattr("tests.plugins.fakes.metno.SYMBOLS", [symbol])
+    f = (await poll(fake)).facts
+    assert wx.daylight(f, 0) is day
+    assert f["condition_code"] == ("cloudy" if symbol == "cloudy" else "clear")
 
 
 async def test_errors_do_not_leak_the_place(fake):
