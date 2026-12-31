@@ -536,7 +536,7 @@ def box_picture(m: SM.Model, w: int, h: int) -> Image.Image:
             used += P.badge(c, rw - 24, 31, "unknown", f"Feed {_age(m.old_hours)} old", 13, anchor="r",
                             solid=False) + 16
         elif not m.reason and m.updated and rw >= 620:
-            used += c.caps(rw - 24, 38, f"HAMQSL · {m.updated}", 13, wx.DIM, anchor="r", bold=False) + 16
+            used += c.caps(rw - 24, 38, f"updated {m.updated}", 13, wx.DIM, anchor="r", bold=False) + 16
         if rw - used - 24 > 220:
             c.caps(24, 38, "HF propagation", 17, wx.SOFT)
     if m.reason:

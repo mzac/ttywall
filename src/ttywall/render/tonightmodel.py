@@ -95,6 +95,7 @@ class Model:
     twelve: bool
     reason: str = ""                        # not empty: a notice instead of the page
     live: bool = True
+    state_word: str = ""                     # why it is not live, in a few words, for the header
     name: str = ""
     info: str = ""
     now: int = 0                            # the minute
@@ -508,20 +509,26 @@ def build(view: Any, t: float, *, companions: Mapping[str, Any] | None = None, n
     base: dict[str, Any] = dict(clock=clock(now), weekday=local.strftime("%A"), date=f"{local.day} {local.strftime('%B %Y')}",
                                 tz=clean(zone_name, 32), twelve=clock.twelve, now=now)
     if view is None:
-        return Model(reason="there is no source with this id", live=False, **base)
+        return Model(reason="there is no source with this id", live=False, state_word="source not found", **base)
     state = view.status.state.value
     live = state == "fresh" and view.status.last_ok is not None
+    state_word = "" if live else {"auth_failed": "sign-in failed", "failed": "source cannot be read"}.get(
+        state, "waiting for data" if view.status.last_ok is None else "data is stale")
     if "night_start" not in facts or "dark_kind" not in facts:
         if "night_start" not in facts and not live:
             error = str(view.status.last_error or "")
             reason = "the sky source has no position: set its 'location' secret" if "location" in error \
                 else "the sky source cannot be read" if state in ("failed", "auth_failed") else "waiting for the first data"
+            if "location" in error:
+                state_word = "no position set"
+            elif state not in ("failed", "auth_failed"):
+                state_word = "waiting for data"
         else:
-            reason = "this is not a sky source"
-        return Model(reason=reason, live=False, **base)
+            reason, state_word = "this is not a sky source", "not a sky source"
+        return Model(reason=reason, live=False, state_word=state_word, **base)
     start, end = float(facts["night_start"]), float(facts.get("night_end", facts["night_start"] + 24 * HOUR))
     if not live and t >= end:
-        return Model(reason="the sky data is from an earlier night", live=False, **base)
+        return Model(reason="the sky data is from an earlier night", live=False, state_word=state_word, **base)
     sunset, sunrise = _num(facts.get("sunset")), _num(facts.get("sunrise"))
     a, b = (sunset - HOUR, sunrise + HOUR) if sunset is not None and sunrise is not None else (start, end)
     t0, t1 = int(a // 600) * 600, int(math.ceil(b / 600)) * 600
@@ -577,7 +584,7 @@ def build(view: Any, t: float, *, companions: Mapping[str, Any] | None = None, n
     alarms = _pills(cond_view if "conditions" in named else None,
                     companions.get("satellites") if "satellites" in named else None,
                     companions.get("space") if "space" in named else None, t, t1, clock)
-    return Model(**base, live=live, name=info[0], info="  ·  ".join(info), t0=t0, t1=t1, events=events,
+    return Model(**base, live=live, state_word=state_word, name=info[0], info="  ·  ".join(info), t0=t0, t1=t1, events=events,
                  levels=_levels(facts, dark, t0, t1), dark=dark, dark_kind=str(facts.get("dark_kind")),
                  min_alt=float(_num(facts.get("min_altitude")) if _num(facts.get("min_altitude")) is not None else 30),
                  head=head, big=big, line=line, sub=sub, moon=moon, series=tuple(series), rows=tuple(rows),

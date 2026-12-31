@@ -113,8 +113,9 @@ The strip never says "no alarms" while the page knows nothing. A card takes the 
   (a pass, darkness, sunrise, a meridian) says AM or PM with 12 h. The header clock and times within the next hour
   have none, as on most pages. Ages are "4 s ago", "3 h 12 min ago"; durations "2 h 21".
 - Date in the header: weekday, then "13 June 2026".
-- **Credits.** Open data is named in the footer, first. `P.footer` will print the credit that a source states (#805,
-  being built); a page adds no second copy of it. The rest of the footer is notes on how to read the page.
+- **Credits.** Open data is named in the footer, first. `P.footer` prints the credit that the page's source states
+  (#805); a page adds no second copy of it, and a box picture that names its provider is not credited on the box border
+  again. The rest of the footer is notes on how to read the page.
 
 ## Charts, gauges, maps, tables
 
@@ -160,7 +161,7 @@ The strip never says "no alarms" while the page knows nothing. A card takes the 
 Draw icons in code (`wxcanvas` icons, `sev_glyph`). Art, fonts, map data and photos are our own or free to
 redistribute, with the licence and credit recorded (`render/fonts/LICENSE-DejaVu.txt`, `render/gfx/mapdata/README.md`,
 `docs/images/CREDITS.md`). No logos or trademarks of a service. The current weather symbol is the night one after
-dark (#922, being built).
+dark (#922).
 
 ## Pages with their own look
 
@@ -204,15 +205,13 @@ its own.
 |---|---|---|
 | 1 | observatory, tonight | the header clock says AM/PM with 12 h; transit, energy, Starlink, satellites, HF propagation, quakes and both weather pages do not |
 | 2 | weather, weather pro | observation, high and low times stay 24 h with `hour_format: 12h` |
-| 3 | observatory, tonight, quakes | header says "Stale" when the source failed or does not exist, not the reason |
-| 4 | observatory | says "no alarms" while there is no data |
-| 5 | Starlink | live word is "no data" or "stale"; the reason is only in the pill and cards |
-| 6 | transit, observatory, tonight | a missing value is `-`; the weather family uses `---` |
-| 7 | observatory, energy (strip), tonight | ASCII `-` as minus; no space before `%` on tonight and in "100% solar" |
-| 8 | Starlink 12, satellites 12, weather 12, observatory 11, tonight 11, weather pro 10 | text under 13 |
-| 9 | weather dashboard, weather pro | card functions of their own; the dashboard's cards have radius 18 and a dot before the label, its own amber and red (`WARN`, `CRIT`) and no footer |
-| 10 | weather dashboard, tonight | no name of the forecast's source in a footer (until #805) |
-| 11 | transit, energy, weather pro | the footer starts with a state word ("TRANSIT OK"); the others do not |
-| 12 | quakes | the date has no year; no hero number (the map is the page) |
-| 13 | all page modules but `weather`, `weatherdata` and `spacebox` | colours written out instead of taken from the kit (`OWN_COLOURS` in the test) |
-| 14 | all pages but photos | no upright layout |
+| 3 | Starlink | live word is "no data" or "stale"; the reason is only in the pill and cards |
+| 4 | transit, observatory, tonight | a missing value is `-`; the weather family uses `---` |
+| 5 | observatory, energy (strip), tonight | ASCII `-` as minus; no space before `%` on tonight and in "100% solar" |
+| 6 | Starlink 12, satellites 12, weather 12, observatory 11, tonight 11, weather pro 10 | text under 13 |
+| 7 | weather dashboard, weather pro | card functions of their own; the dashboard's cards have radius 18 and a dot before the label, its own amber and red (`WARN`, `CRIT`) and no footer |
+| 8 | weather dashboard, tonight | no name of the forecast's source in a footer (#805 prints only the credit of the page's own source) |
+| 9 | transit, energy, weather pro | the footer starts with a state word ("TRANSIT OK"); the others do not |
+| 10 | quakes | the date has no year; no hero number (the map is the page) |
+| 11 | all page modules but `weather`, `weatherdata` and `spacebox` | colours written out instead of taken from the kit (`OWN_COLOURS` in the test) |
+| 12 | all pages but photos | no upright layout |

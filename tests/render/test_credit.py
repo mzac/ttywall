@@ -166,3 +166,23 @@ def test_borderless_pixel_box_gives_up_its_last_row():
     assert (m.y, m.h) == (b.iy, b.ih) and "Example Open Data" in g.row_text(b.y + b.h - 1)
     g, m, b = marks(5, appearance={"border": "none"})       # no row to spare: the picture stays, no credit line
     assert m.h == b.ih == 2 and "Example" not in text(g)
+
+
+class OwnCredit(Picture):
+    pixel_credit = True
+
+
+def test_a_picture_that_prints_the_credit_is_not_credited_twice():
+    """#929: the ``skycast`` pictures name the providers themselves."""
+    from ttywall.plugins.base import PixelEnv
+    from ttywall.plugins.skycast import SkycastPlugin
+
+    assert all(w.pixel_credit for w in SkycastPlugin.widgets.values() if hasattr(w, "pixel_state"))
+    assert [w for w in SkycastPlugin.widgets.values() if hasattr(w, "pixel_state")]
+    for border in ({}, {"appearance": {"border": "none"}}):
+        s = store_for([box(**border)])
+        s.register_source("od", 30, widgets={"nodes": OwnCredit})
+        g = render_page(s, "p", 60, 12, XTERM, 0, info(now=s.clock(), page_name="p", page_count=1), pixels=PixelEnv())
+        (m,), (b,) = g.pixel_marks, g.marks
+        assert "Example" not in text(g) and b.credits and (m.y, m.h) == (b.iy, b.ih)    # no row given up
+        assert "Example Open Data" in text(draw(s))      # the text version still says it

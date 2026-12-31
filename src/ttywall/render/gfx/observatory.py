@@ -209,8 +209,9 @@ class ObservatoryScene(P.PartsScene):
         age = "" if m.age is None else "just now" if m.age < 5 else f"{m.age} s ago" if m.age < 120 \
             else f"{M.duration(m.age // 60)} ago"
         info = "  ·  ".join(b for b in (f"source {m.source}" if m.source else "", age, f"times {m.tz}") if b)
-        P.header(c, self.title or "Observatory", m.clock, m.weekday, m.date, live=not m.reason, info=info,
-                 strip=self._strip(m), alarms=m.alarms)
+        P.header(c, self.title or "Observatory", m.clock, m.weekday, m.date, live=not m.reason,
+                 live_word=m.word, info=info, strip=self._strip(m), alarms=m.alarms,
+                 quiet="alarms unknown" if m.reason else "no alarms")
 
     def _notice(self, c: wx.C, r: Rect, reason: str) -> None:
         x, y, w, h = r
