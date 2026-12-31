@@ -185,7 +185,7 @@ def _page_image(scene: str, style: str = "dashboard"):
 def pages(out: Path) -> None:
     """<scene>.webp for the source pages (radar, cameras and the studio clock are made above), weather-pro.webp too."""
     for scene in SCENE_INFO:
-        if scene not in ("radar", "cameras", "clock"):
+        if scene not in ("radar", "cameras", "clock", "photos"):
             save(_page_image(scene), out / f"{scene}.webp")
     save(_page_image("weather", "pro"), out / "weather-pro.webp")
 
@@ -316,6 +316,22 @@ def _saver_sheet(tt, make_fb, styles: tuple, path_out: Path) -> None:
     save(sheet.resize((sheet.width // 2, sheet.height // 2), Image.LANCZOS), path_out)
 
 
+def photo_page(out: Path) -> None:
+    """photos.webp: the photo page with a CC0 picture (cut to 4:5, so that the blurred background shows)."""
+    from ttywall.core.photos import PhotoFrame, PhotoState
+    from ttywall.core.state import SourceState, SourceStatus, SourceView
+    from ttywall.plugins.base import Photo
+    from ttywall.render import gfx
+
+    im = Image.open(ROOT / "docs" / "images" / "src" / "camera-front-yard.jpg").convert("RGB")
+    w = im.height * 4 // 5
+    left = (im.width - w) * 2 // 3
+    sc = gfx.make_scene("photos", 1920, 1080, fmt="xrgb8888", source="album")
+    sc.set_data(SourceView("album", (), {}, SourceStatus(state=SourceState.FRESH, last_ok=T), T))
+    sc.set_photos(PhotoState(PhotoFrame(im.crop((left, 0, left + w, im.height)), Photo("example"), 1), 12, 3))
+    save(sc.render(T), out / "photos.webp", quality=80)
+
+
 def previews(out: Path) -> None:
     """preview-<scene>.webp: the small pictures of "Add a source" (core/pagescenes.py SCENE_INFO), bundled with the
     web interface. 480x270, at most about 30 kB."""
@@ -324,7 +340,8 @@ def previews(out: Path) -> None:
         radar(Path(tmp))
         cameras(Path(tmp))
         studio(Path(tmp))
-        made = {"radar": Image.open(Path(tmp) / "radar.webp"), "cameras": Image.open(Path(tmp) / "cameras.webp"),
+        photo_page(Path(tmp))
+        made = {"photos": Image.open(Path(tmp) / "photos.webp"), "radar": Image.open(Path(tmp) / "radar.webp"), "cameras": Image.open(Path(tmp) / "cameras.webp"),
                 "clock": Image.open(Path(tmp) / "studio-clock.webp")}
         for scene in SCENE_INFO:
             im = made[scene] if scene in made else _page_image(scene)
@@ -354,6 +371,7 @@ def main() -> None:
     radar(out)
     cameras(out)
     studio(out)
+    photo_page(out)
     graph(out)
     night_look(out)
     pages(out)

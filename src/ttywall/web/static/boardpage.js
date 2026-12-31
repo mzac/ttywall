@@ -5,6 +5,8 @@
   'use strict';
   // one entry per scene: the widgets a source must have, the title a page gets without one, extra fields
   var SCENES = {
+    photos: { name: 'photo page', widgets: [], photos: true, title: 'Photos', number: ['duration', 'Seconds per photo (empty: 30, at least 10)', 10, 3600],
+      selects: [['layout', 'Layout', [['fit', 'fit: the whole photo'], ['fill', 'fill: cropped to the screen']]], ['background', 'Around the photo (fit)', [['blur', 'a blurred copy'], ['black', 'black'], ['mat', 'a mat with a frame line']]], ['order', 'Order', [['shuffle', 'shuffle'], ['newest', 'newest first'], ['oldest', 'oldest first'], ['chronological', 'by date taken']]], ['caption', 'Caption', [['none', 'none'], ['date', 'month and year']]]] },
     quakes: { name: 'earthquake map', widgets: ['quakes'], title: 'Earthquakes', select: ['region', 'Region on the map', [['world', 'World'], ['pacific', 'World, Pacific in the middle'], ['north-america', 'North America'], ['south-america', 'South America'], ['europe', 'Europe'], ['africa', 'Africa'], ['west-asia', 'Western Asia'], ['east-asia', 'East Asia'], ['southeast-asia', 'Southeast Asia'], ['oceania', 'Oceania'], ['alaska', 'Alaska and Aleutians']]] },
     starlink: { name: 'Starlink page', widgets: ['status', 'outages'], title: 'Starlink' },
     hfprop: { name: 'HF propagation page', widgets: ['bands', 'solar'], title: 'HF propagation' },
@@ -40,6 +42,12 @@
       dom.check = spec.check ? el('input', { type: 'checkbox', 'aria-label': spec.check[0], 'data-nodirty': true }) : null;
       dom.select = spec.select ? el('select', { 'aria-label': spec.select[1], 'data-nodirty': true }) : null;
       if (dom.select) spec.select[2].forEach(function (v) { dom.select.appendChild(el('option', { value: v[0], text: v[1] })); });
+      dom.selects = (spec.selects || []).map(function (d) {
+        var s = el('select', { 'aria-label': d[1], 'data-nodirty': true });
+        d[2].forEach(function (v) { s.appendChild(el('option', { value: v[0], text: v[1] })); });
+        s.addEventListener('change', o.onChange);
+        return { key: d[0], label: d[1], options: d[2], node: s };
+      });
       dom.alerts = el('input', { type: 'checkbox', 'aria-label': 'alert border', 'data-nodirty': true });
       dom.companions = (spec.companions || []).map(function (c) {
         var s = el('select', { 'aria-label': c[0] + ' source', 'data-nodirty': true });
@@ -59,10 +67,25 @@
       if (dom.number) root.appendChild(el('p', {}, [field(spec.number[1], dom.number)]));
       if (dom.check) root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.check, ' ' + spec.check[1]])]));
       if (dom.select) root.appendChild(el('p', {}, [field(spec.select[1], dom.select)]));
+      dom.selects.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
       root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.alerts, ' coloured border while there is a problem'])]));
       dom.note = el('p', { class: 'dim' });
       root.appendChild(dom.note);
       root.dataset.scene = scene;
+    }
+
+    // the sources whose type shows a photo page (they need no widget)
+    function photoSources(chosen) {
+      var my = ++seq, select = dom.source;
+      Promise.all([o.api('GET', 'plugins'), o.api('GET', 'plugin-types')]).then(function (r) {
+        if (my !== seq || select !== dom.source) return;
+        var types = (r[1].types || []).filter(function (t) { return (t.page_scenes || []).some(function (s) { return s.scene === 'photos'; }); })
+          .map(function (t) { return t.type; });
+        var ids = (r[0].plugins || []).filter(function (p) { return types.indexOf(p.type) >= 0; }).map(function (p) { return p.id; });
+        if (chosen && ids.indexOf(chosen) < 0) ids.push(chosen);
+        ids.sort().forEach(function (s) { if (s !== chosen) select.appendChild(el('option', { value: s, text: s })); });
+        if (ids.length) { dom.note.textContent = 'A picture on graphics displays; text displays and the preview show one line, never a photo.'; o.onChange(); }
+      }).catch(function () {});
     }
 
     // the ids of the sky source's targets, as tick boxes; `chosen` keeps ids the list no longer has
@@ -102,7 +125,7 @@
         scene = name; locked = !!isLocked;
         build();
         g = JSON.parse(JSON.stringify(gfx || { scene: scene }));
-        var spec = SCENES[scene], ids = sources(spec.widgets, widgets);
+        var spec = SCENES[scene], ids = spec.photos ? [] : sources(spec.widgets, widgets);
         if (g.source && ids.indexOf(g.source) < 0) ids.push(g.source);
         ids.forEach(function (s) { dom.source.appendChild(el('option', { value: s, text: s })); });
         if (g.source) dom.source.value = g.source;
@@ -120,9 +143,11 @@
         if (dom.number) dom.number.value = typeof g[spec.number[0]] === 'number' ? g[spec.number[0]] : '';
         if (dom.check) dom.check.checked = typeof g[spec.check[0]] === 'boolean' ? g[spec.check[0]] : !!spec.check[2];
         if (dom.select) dom.select.value = g[spec.select[0]] || spec.select[2][0][0];
+        dom.selects.forEach(function (d) { d.node.value = g[d.key] || d.options[0][0]; d.node.disabled = locked; });
         dom.alerts.checked = g.alerts !== false;
         dom.note.textContent = (ids.length ? '' : 'There is no source for this page yet: add one under Sources first. ') +
           'A picture on graphics displays; text displays and the preview show the source\'s own boxes.';
+        if (spec.photos) { dom.note.textContent = 'There is no source with photos yet: add one under Sources first.'; photoSources(g.source); }
         [dom.source, dom.title, dom.list, dom.number, dom.check, dom.select, dom.alerts].forEach(function (n) { if (n) n.disabled = locked; });
       },
       collect: function () {
@@ -145,6 +170,7 @@
           if (dom.check.checked !== !!spec.check[2]) out[spec.check[0]] = dom.check.checked; else delete out[spec.check[0]];
         }
         if (dom.select) { if (dom.select.value !== spec.select[2][0][0]) out[spec.select[0]] = dom.select.value; else delete out[spec.select[0]]; }
+        dom.selects.forEach(function (d) { if (d.node.value !== d.options[0][0]) out[d.key] = d.node.value; else delete out[d.key]; });
         if (dom.alerts.checked && !('alerts' in g)) delete out.alerts; else out.alerts = dom.alerts.checked;
         return out;
       },

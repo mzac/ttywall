@@ -20,6 +20,7 @@ class PageScene:
 
 PAGE_SCENES: dict[str, PageScene] = {
     "quakes": PageScene("ttywall.core.quakeopts", (("region", 0, 0, 12, 12),)),
+    "photos": PageScene("ttywall.core.photoopts", ()),   # its text version is one line: render/phototext.py
     "starlink": PageScene("ttywall.core.starlinkopts",
                           (("status", 0, 0, 12, 7), ("outages", 0, 7, 8, 5), ("problems", 8, 7, 4, 5))),
     "satellites": PageScene("ttywall.core.satopts", (("sky", 0, 0, 5, 12), ("passes", 5, 0, 7, 7),
@@ -39,6 +40,7 @@ PAGE_SCENES: dict[str, PageScene] = {
 # ``scripts/gfx-screenshots.py``; a plugin names its scenes in ``Plugin.page_scenes`` (#796).
 SCENE_INFO: dict[str, tuple[str, str]] = {
     "radar": ("Radar", "Aircraft on a radar scope with a flight list."),
+    "photos": ("Photos", "Photos of a source, one at a time, full screen."),
     "cameras": ("Cameras", "Camera pictures in a grid, one large or your own layout."),
     "weather": ("Weather", "Current conditions, history graphs and the forecast."),
     "clock": ("Studio clock", "A large clock with a seconds ring and status lamps such as NTP lock."),

@@ -3013,6 +3013,7 @@
     $('page-newtransit').addEventListener('click', function () { editPage(null, 'transit'); });
     $('page-newenergy').addEventListener('click', function () { editPage(null, 'energy'); });
     $('page-newquakes').addEventListener('click', function () { editPage(null, 'quakes'); });
+    $('page-newphotos').addEventListener('click', function () { editPage(null, 'photos'); });
     $('page-newstarlink').addEventListener('click', function () { editPage(null, 'starlink'); });
     $('page-newhfprop').addEventListener('click', function () { editPage(null, 'hfprop'); });
     $('page-newtonight').addEventListener('click', function () { editPage(null, 'tonight'); });

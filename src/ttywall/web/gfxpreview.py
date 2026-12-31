@@ -28,6 +28,8 @@ from ttywall.config import DisplayConfig
 from ttywall.control.metrics import Metrics
 from ttywall.core.cameras import CameraState
 from ttywall.core.dashboards import FONT_NAME, font_cell
+from ttywall.core.photos import PhotoFrame, PhotoState
+from ttywall.plugins.base import Photo
 from ttywall.render import themes as T
 from ttywall.render.cells import Grid
 from ttywall.render.info import HeaderInfo
@@ -60,6 +62,29 @@ class _PlaceholderHub:
 
     def peek(self, source: str, camera: str) -> CameraState:
         return CameraState(error="not shown in the preview")
+
+
+class _PlaceholderPhotos:
+    """Stands in for the photo hub: a drawn landscape, never a photo of a source."""
+
+    def want(self, source: str, order: str, duration: float) -> Any:
+        from PIL import Image, ImageDraw
+
+        img = Image.new("RGB", (1440, 960), (110, 150, 196))
+        d = ImageDraw.Draw(img)
+        d.ellipse([1080, 130, 1240, 290], fill=(244, 214, 130))
+        d.polygon([(0, 640), (360, 300), (700, 640), (960, 420), (1440, 700), (1440, 960), (0, 960)], fill=(78, 102, 88))
+        d.polygon([(0, 760), (540, 620), (1440, 820), (1440, 960), (0, 960)], fill=(52, 72, 58))
+        d.text((720, 200), "placeholder picture", fill=(255, 255, 255), anchor="mm", font=_placeholder_font())
+        return PhotoState(PhotoFrame(img, Photo("placeholder", taken=1718000000.0), 1), 12, 3)
+
+    peek = want
+
+
+def _placeholder_font() -> Any:
+    from ttywall.render.gfx.scene import font
+
+    return font(44)
 
 
 class _LiveHub:
@@ -107,6 +132,7 @@ class _Registry(ViewerRegistry):
         self._preview_theme = theme
         super().__init__(store, config, Metrics(), clock)
         self.cameras = cameras
+        self.photos = _PlaceholderPhotos()
 
     def prune_unknown_displays(self) -> None:
         pass

@@ -514,6 +514,9 @@ thin history lines survive the framebuffer. Options: `docs/plugins/starlink.md`.
 the telescope points, guiding and the equipment (same framebuffer requirement; any other client shows the text boxes).
 Read only. Options: `docs/plugins/observatory.md`.
 
+**Photo page (#905).** A page with `graphics: {scene: photos}` shows the photos of a source full screen, one at a
+time ([docs](photos.md)). Each photo is one large picture (2 to 4 MB on a 1080p RGB565 framebuffer).
+
 **Tonight page (#800).** A page with `graphics: {scene: tonight}` is a planning page for astronomy: time to darkness,
 the Moon, the night chart, the sky forecast and the targets (same framebuffer requirement; any other client shows the
 text boxes). It is still: the "now" line and the countdown move once a minute. What to check on the device: the

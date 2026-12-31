@@ -312,6 +312,10 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     cameras = CameraHub(stills.provider(store.pictures, scheduler.frame_source), metrics,
                         on_frame=registry.poke)   # camera pictures, on demand (#150)
     registry.cameras = cameras
+    from ttywall.core.photos import PhotoHub
+
+    photos = PhotoHub(scheduler.photo_source, on_frame=registry.poke)   # photos of a source, on demand (#905)
+    registry.photos = store.photos = photos   # the text version asks it too (never causes a fetch)
     from ttywall.plugins._ffmpeg import find_ffmpeg
 
     log.info("ffmpeg for RTSP cameras: %s", "found" if find_ffmpeg() else "not installed (snapshot cameras still work)")
@@ -568,6 +572,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
         # the mqtt task publishes 'offline' before it disconnects
         await asyncio.gather(*tasks, return_exceptions=True)
         await cameras.close()
+        await photos.close()
         await scheduler.stop()
         await http_sessions.close()
         if ssh is not None:

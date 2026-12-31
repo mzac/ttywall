@@ -1041,6 +1041,7 @@ class ViewerRegistry:
             if not v.screen_on and v.framed:
                 if v.saver_pixels is not None:  # the client dropped its saver when it blanked (#793)
                     self._saver_end(v)
+                self._photos_dark(v)
                 continue  # the client blanks its own screen; nothing to draw
             if now < v.font_wait_until:
                 continue  # a console font is being loaded (sync_font)
@@ -1947,6 +1948,7 @@ class ViewerRegistry:
 
     # ---- camera pages (#150, docs/design/cameras.md) ---------------------------------------------------------------
 
+    photos: Any = None    # the PhotoHub (set by app.py); without it a photo page is a text page
     cameras: Any = None   # the CameraHub (set by app.py); without it a camera page is a text page
 
     def camera_spec(self, v: Viewer) -> dict[str, Any] | None:
@@ -2295,6 +2297,8 @@ class ViewerRegistry:
         name = truecolour_format(v.gfx["fmt"])
         if name is None or name not in v.gfx.get("enc", ()):
             return None
+        if g["scene"] == "photos" and self.photos is None:
+            return None
         try:
             o = pagescenes.normalise(g, self.config.timezone)
         except ValueError:
@@ -2358,6 +2362,10 @@ class ViewerRegistry:
         hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
         help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
         view = self.store.view(src) if src in self.store.source_ids() else None
+        photos = None
+        if scene_name == "photos" and view is not None:   # asked only while the screen is on: that is the demand
+            ask = self.photos.want if v.screen_on else self.photos.peek
+            photos = ask(src, opts["order"], opts["duration"])
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)
@@ -2365,6 +2373,8 @@ class ViewerRegistry:
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
             scene.set_data(view)
+            if scene_name == "photos":
+                scene.set_photos(photos)
             if companions:
                 scene.set_companions({k: self.store.view(opts[k]) if opts[k] in self.store.source_ids() else None
                                       for k in companions if opts[k]})
@@ -2374,6 +2384,25 @@ class ViewerRegistry:
         self._feed_scene(v, apply)
         self._gfx_export(v)
         return True
+
+    def _photos_dark(self, v: Viewer) -> None:
+        """The screen is off: a photo page's pump goes, and with it the composed picture in its scene and encoder (#905:
+        photos are kept only while a display shows them). A wall's pumps go when all its screens are off."""
+        if v.gfx_pump is None or not v.gfx_key or v.gfx_key[:2] != ("page", "photos"):
+            return
+        wall = self.wall_for(v.display_id)
+        if wall is not None:
+            members = [m for d in wall.members() if (m := self._viewers.get(d)) is not None]
+            if any(m.screen_on for m in members):
+                return
+            wv = self._wall_views.get(wall.id)
+            if wv is not None:
+                wv.gfx_pump = wv.gfx_key = None
+        else:
+            members = [v]
+        for m in members:
+            if m.gfx_pump is not None:
+                self._gfx_stop(m)
 
     def _gfx_feed_cameras(self, v: Viewer, states: list[Any], now: float, no_flash: bool, sel: int | None = None,
                           full: bool = False) -> None:
