@@ -28,8 +28,8 @@ WORDS = {"ok": "ok", "info": "info", "warn": "warning", "crit": "critical", "unk
 def _swatches(c: wx.C, x: float, y: float, title: str, items: tuple) -> None:
     c.caps(x, y, title, 13)
     for i, (name, col) in enumerate(items):
-        sx = x + i * 84
-        c.rect(sx, y + 8, 72, 28, col, r=6, outline=wx.DIM, width=1)
+        sx = x + i * 112
+        c.rect(sx, y + 8, 96, 28, col, r=6, outline=wx.DIM, width=1)
         c.text(sx, y + 53, name, 13, wx.SOFT)
         c.text(sx, y + 70, "#%02x%02x%02x" % col, 13, wx.DIM)
 
@@ -113,13 +113,12 @@ class SampleScene(P.PageScene):
 
         # colours
         P.card(c, 32, 808, 1856, 232, "Colours", "from wxcanvas and pagekit only")
-        _swatches(c, 420, 854, "surfaces", SURFACES)
-        _swatches(c, 900, 854, "text levels", TEXT_LEVELS)
-        _swatches(c, 420, 950, "status (state only)", STATUS)
-        _swatches(c, 1068, 950, "data (identity)", DATA)
+        _swatches(c, 54, 860, "surfaces", SURFACES)
+        _swatches(c, 944, 860, "text levels", TEXT_LEVELS)
+        _swatches(c, 54, 954, "status (state only)", STATUS)
+        _swatches(c, 944, 954, "data (identity)", DATA)
 
-        P.footer(c, "SAMPLE OK  ·  data from example.com (the credit of the source comes first)  ·  one note about how "
-                    "to read the page")
+        P.footer(c, "Data: example.com (the credit of the source comes first)  ·  one note about how to read the page")
 
 
 def picture(w: int = 1920, h: int = 1080):

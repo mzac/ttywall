@@ -174,7 +174,7 @@ when the screen is too small.
 `tests/render/gfx/test_style.py`:
 
 - no text under 13 on the source pages, with full data, a failed source and no source;
-- no colour written out in a page module that the kit does not have;
+- no colour written out in a page module that the kit does not have (a new module must be put on one of its lists);
 - the colour table above equals the code, and the sample page calls every part of `pagekit`.
 
 Today's differences are named there (`SMALL_TEXT`, `OWN_COLOURS`). Shorten those lists; do not add to them without a

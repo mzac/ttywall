@@ -38,6 +38,10 @@ PAGES = [*DATA, "weather", "weather-pro"]
 # the modules that draw full pages (not the kit itself: wxcanvas, pagekit, and wx for the weather boxes)
 PAGE_MODULES = ("transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
                 "skycast", "spacebox", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
+# the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
+OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",
+                 "historypic", "layer", "looks", "map", "osmmap", "pagekit", "palette", "photos", "qrpic", "radar",
+                 "scene", "status", "studioclock", "truecolour", "wx", "wxcanvas"}
 # module -> the colours written out in it that the kit does not have
 OWN_COLOURS = {
     "transit": "#171d28 #1a202b",
@@ -113,6 +117,11 @@ def test_smallest_text(page, monkeypatch):
     assert smallest >= floor, f"{page}: text of size {smallest:g}, the smallest allowed is {floor}"
     if page in SMALL_TEXT:
         assert smallest < floor + 1, f"{page}: the smallest text is now {smallest:g}: update SMALL_TEXT"
+
+
+def test_every_module_is_checked_or_named():
+    modules = {p.stem for p in GFX.glob("*.py")}
+    assert modules == set(PAGE_MODULES) | OTHER_MODULES, "a full page goes in PAGE_MODULES, anything else in OTHER_MODULES"
 
 
 def kit_colours() -> set[tuple[int, int, int]]:
