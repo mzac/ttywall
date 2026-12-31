@@ -105,7 +105,7 @@ def temperature_card(c, x, y, w, h, d):
     # hero
     hx = x + 104
     num = fnum(u.v(t))
-    size = 150 if u.native else min(150, 150 * (w - (hx - x) - 80) / c.tw(num, 150))    # three digits of F must fit
+    size = 150 if u.native else c.fit(num, 150, w - (hx - x) - 80)    # three digits of F must fit
     nw = c.text(hx, y + 214, num, size, TXT)
     c.text(hx + nw + 4, y + 214, "°", 110, tc)
     # feels like + trend per hour
@@ -217,7 +217,7 @@ def wind_card(c, x, y, w, h, d):
         pt = POINTS16[round(b / 22.5) % 16]
         c.text(cx, cy - 62, f"{pt}  {round(b) % 360:03d}°", 24, col, anchor="ms", bold=True)
     big = u.f(v)        # "14.4" m/s is wider than three digits of km/h: it must stay between the compass letters
-    c.text(cx, cy + 40, big, 124 if u.native else min(124, 124 * 200 / c.tw(big, 124)), TXT, anchor="ms")
+    c.text(cx, cy + 40, big, 124 if u.native else c.fit(big, 124, 200), TXT, anchor="ms")
     c.text(cx, cy + 72, u.label, 20, LABEL, anchor="ms")
     # --- right column: (windsock: drawn by the scene), Beaufort, stats
     rx = x + 470
@@ -530,7 +530,8 @@ def forecast_card(c, x, y, w, h, d):
             icon(c, kind, cx0 + 50, y + 128, 66)
         tx = cx0 + 98
         if hi is not None:
-            c.text(tx, y + 128, f"{d['u'].temp.f(hi, 0)}°", 34, temp_col(hi))
+            s_hi, ut = f"{d['u'].temp.f(hi, 0)}°", d["u"].temp      # "104°" must stay left of the next day
+            c.text(tx, y + 128, s_hi, 34 if ut.native else c.fit(s_hi, 34, cw - 98 - 6), temp_col(hi))
         if lo is not None:
             c.text(tx, y + 158, f"{d['u'].temp.f(lo, 0)}°", 24, mix(temp_col(lo), LABEL, 0.45))
 

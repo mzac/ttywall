@@ -152,3 +152,64 @@ def test_text_version():
     text = "\n".join(t for t, _ in weathertext.lines_of(full(), "Northfield"))
     assert "21.4 °C" in text and "14 km/h" in text and "1016.4 hPa" in text and "0.4 mm" in text
     assert "---" in weathertext.lines_of({}, "x", IMPERIAL)[1][0]
+
+
+def placed(monkeypatch, style, facts, fc=None, **kw) -> list[tuple[str, float]]:
+    """Every plain text the picture writes from its left end, with the x where it ends (design units)."""
+    seen: list[tuple[str, float]] = []
+    real = K.C.text
+
+    def spy(self, x, y, s, size, fill, anchor="ls", bold=False):
+        w = real(self, x, y, s, size, fill, anchor, bold)
+        if anchor == "ls":
+            seen.append((s, x + w))
+        return w
+
+    monkeypatch.setattr(K.C, "text", spy)
+    s = scene(style, facts, w=1920, h=1080, **kw)
+    s.set_data(facts, fc)
+    s.render(T)
+    monkeypatch.undo()
+    return seen
+
+
+def test_a_storm_in_ms_stays_inside_its_cards(monkeypatch):
+    f = full(True)
+    f["obs_history"] = [{**r, "wind": 95.0, "wind_gust": 128.0} for r in f["obs_history"]]
+    f.update(wind=112, wind_2min=112, wind_gust=131, wind_10min_max=131, wind_now=118)
+    seen = placed(monkeypatch, "pro", f, wind_unit="ms")
+    (cell,) = [x for s, x in seen if s.startswith("35.6 @")]
+    assert cell <= 1163                                          # the right edge of the wind card
+    (line,) = [x for s, x in seen if s.startswith("max G 35.6 @")]
+    assert line <= 1888                                          # and of the meteogram
+    text = written(monkeypatch, "pro", f, wind_unit="ms")
+    assert "|1.5|" in text and "|4.6|" in text                   # the windsock's stripes, not "2" and "5"
+
+
+def test_three_digit_highs_stay_in_their_day(monkeypatch):
+    fc = full()
+    fc["daily"] = [{**r, "high": 41 + i, "low": 30} for i, r in enumerate(fc["daily"])]
+    seen = placed(monkeypatch, "dashboard", full(), fc, units="imperial")
+    days = [(s, x) for s, x in seen if s in ("108°", "109°", "111°", "113°", "115°")]
+    assert len(days) == 5
+    left, width = 32 + 20, (860 - 40) / 5
+    for i, (_, x) in enumerate(days):
+        assert x < left + (i + 1) * width
+
+
+def test_the_configuration_schema_has_the_same_choices():
+    from ttywall.config import CONFIG_SCHEMA
+
+    def find(node, key):
+        if isinstance(node, dict):
+            if key in node and isinstance(node[key], dict) and "enum" in node[key]:
+                yield node[key]["enum"]
+            for v in node.values():
+                yield from find(v, key)
+        elif isinstance(node, list):
+            for v in node:
+                yield from find(v, key)
+
+    for option, table in U.CHOICES.items():
+        assert list(table) in list(find(CONFIG_SCHEMA, option)), option
+    assert list(U.PRESETS) in list(find(CONFIG_SCHEMA, "units"))

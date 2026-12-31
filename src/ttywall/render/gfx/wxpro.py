@@ -111,7 +111,7 @@ def temp_card(c, x, y, w, h, d):
             c.line([(tx - 14, ty(v)), (tx - 6, ty(v))], SOFT, width=2, round_cap=False)
     hx = x + 96
     num = fnum(u.v(t))
-    c.text(hx, y + 172, num, 122 if u.native else min(122, 122 * (w - (hx - x) - 20) / c.tw(num, 122)), TXT)
+    c.text(hx, y + 172, num, 122 if u.native else c.fit(num, 122, w - (hx - x) - 20), TXT)
     ch = d["temp_24h"]
     rows = (("max", fnum(u.v(d["hi"])), f"@{d['hi_t']}" if d["hi_t"] else ""), ("min", fnum(u.v(d["lo"])), f"@{d['lo_t']}" if d["lo_t"] else ""),
             ("Td", fnum(u.v(d["dew"])), f"RH {d['rh']:.0f} %" if d["rh"] is not None else ""),
@@ -193,7 +193,7 @@ def wind_card(c, x, y, w, h, d):
         if b3 is not None:
             c.poly([pol(cx, cy, rim - 4, b3), pol(cx, cy, rim - 16, b3 - 3), pol(cx, cy, rim - 16, b3 + 3)], (130, 200, 255))
         big = u.f(v)
-        c.text(cx, cy + 34, big, 104 if u.native else min(104, 104 * 172 / c.tw(big, 104)), state_col(gust_level(v, d)), anchor="ms")
+        c.text(cx, cy + 34, big, 104 if u.native else c.fit(big, 104, 172), state_col(gust_level(v, d)), anchor="ms")
     else:
         c.text(cx, cy + 14, "CALM", 44, SOFT, anchor="ms", bold=True)
     c.caps(cx, cy + 62, d["wind_words"], 12, LABEL, anchor="m")
@@ -208,7 +208,7 @@ def wind_card(c, x, y, w, h, d):
         on = i < out
         base = (255, 106, 0) if i % 2 == 0 else (236, 238, 242)
         c.rect(cx0 + 1.5, sy0, sw / 5 - 3, 12, base if on else mix(base, CARD, 0.8), r=2)
-        c.text(cx0 + sw / 5, sy0 + 30, u.f((i + 1) * 3 * 1.852, 0), 12, DIM, anchor="rs")
+        c.text(cx0 + sw / 5, sy0 + 30, u.f((i + 1) * 3 * 1.852), 12, DIM, anchor="rs")
     c.text(sx0, sy0 + 30, "0", 12, DIM)
     # readout grid: every value with its statistic
     if d["dir_min"] is not None and d["dir_max"] is not None:
@@ -225,7 +225,8 @@ def wind_card(c, x, y, w, h, d):
         gx = rx + 8 + (i % 3) * 98
         gy = y + 266 + (i // 3) * 54
         c.text(gx, gy, lab if len(lab) < 14 else lab[:14], 12, LABEL)
-        c.text(gx, gy + 30 if i < 3 else gy + 25, val, 30 if i < 3 else 17, col or (TXT if i < 3 else SOFT))
+        size = 30 if i < 3 else 17
+        c.text(gx, gy + 30 if i < 3 else gy + 25, val, size if u.native else c.fit(val, size, 94), col or (TXT if i < 3 else SOFT))
     f_ = bft(v)
     c.text(sx0 + sw, sy0 - 8, f"Beaufort {f_} {BFT_NAME[f_].lower()}  ·  stripes {out}/5", 12, SOFT, anchor="rs")
 
@@ -328,12 +329,13 @@ def _plabel(c, x, y, name, unit, *swatches):
         c.line([(x + 22 + i * 26, y + 30), (x + 40 + i * 26, y + 30)], col, width=3 - i)
 
 
-def _psum(c, x1, y, vals, sub):
+def _psum(c, x1, y, vals, sub, room=None):
+    """The current values beside a panel and a line under them (made smaller to stay within ``room``)."""
     sx = x1 + 24
     for s, col in vals:
         sx += c.text(sx, y + 22, s, 24, col) + 14
     if sub:
-        c.text(x1 + 24, y + 42, sub, 13, LABEL)
+        c.text(x1 + 24, y + 42, sub, 13 if room is None else c.fit(sub, 13, room), LABEL)
     return sx
 
 
@@ -481,7 +483,7 @@ def meteogram(c, x, y, w, h, d):
         c.text(x0 - 8, yW(uw.design(top)), f"{top:g}", 12, DIM, anchor="ra")
         c.text(x0 - 8, b, "0", 12, DIM, anchor="rd")
         _psum(c, x1, a - 6, [(uw.f(d["wind"]), TXT)] + ([(f"G{uw.f(d['gust'])}", state_col(gust_level(d['gust'], d)))] if d["gust"] is not None else []),
-              d["gust_max_line"])
+              d["gust_max_line"], None if uw.native else x + w - 14 - (x1 + 24))
     else:
         c.text((x0 + x1) / 2, (a + b) / 2, NO, 15, DIM, anchor="mm")
     _plabel(c, x, a, "Wind", uw.label)
