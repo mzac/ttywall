@@ -171,8 +171,10 @@ def _words(d: ImageDraw.ImageDraw, w: int, h: int, cells: tuple[int, int], lines
     widest = max((font(size, b).getlength(t) for t, _c, b in lines if t), default=0.0)
     if widest > w * 0.92:
         size = max(8, int(size * w * 0.92 / widest))
-    step = min(size * 1.45, h / max(1, len(lines)))
-    size = max(6, min(size, int(step / 1.2)))
+    if size * (1.45 * len(lines) + 1) > h:                   # a low field: no blank line, tighter, all of it inside
+        lines = [ln for ln in lines if ln[0]]
+        size = max(6, min(size, int(h / (1.2 * len(lines) + 1))))
+    step = min(size * 1.45, (h - size) / max(1, len(lines)))
     widest = max((font(size, b).getlength(t) for t, _c, b in lines if t), default=0.0)
     pw, ph = min(w, widest + 3 * size), min(h, step * len(lines) + size)
     x0, y0 = (w - pw) / 2, (h - ph) / 2

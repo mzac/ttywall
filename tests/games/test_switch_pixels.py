@@ -119,6 +119,13 @@ def test_small_fields_draw():
         assert _draw(eng, name, cw=6, ch=12).width > 0
 
 
+@pytest.mark.parametrize("rows,cw,ch", [(4, 5, 10), (4, 8, 16), (6, 8, 16)])
+def test_the_words_stay_inside_a_low_field(rows, cw, ch):
+    img = _draw(Snake(19, rows, seed=3), "snake", cw=cw, ch=ch)
+    rim = [img.getpixel((x, y)) for y in (img.height - 2, img.height - 3) for x in range(img.width // 4, img.width * 3 // 4)]
+    assert len(set(rim)) == 1                                  # only the panel at the bottom, no cut letters
+
+
 # ---- on a graphics display -------------------------------------------------------------------------------------
 
 
