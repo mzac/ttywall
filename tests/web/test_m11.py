@@ -416,7 +416,8 @@ async def test_the_pages_page_renders_and_the_old_urls_lead_to_it(wenv):
         assert r.status == 200 and needle in text, path
         assert 'id="layout-data"' in text or path == "/displays"
     assert 'id="page-new"' not in await (await e.client.get("/displays")).text()
-    for old, new in (("/displays?page=main&box=1", "pages?page=main&box=1"), ("/dashboards", "pages#dashboards")):
+    for old, new in (("/displays?page=main&box=1", "pages?page=main&box=1"),
+                     ("/displays?page=a%26b", "pages?page=a%26b"), ("/dashboards", "pages#dashboards")):
         r = await e.client.get(old, allow_redirects=False)
         assert r.status == 302 and r.headers["Location"] == new
     r = await e.client.get("/pages")

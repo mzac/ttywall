@@ -963,7 +963,7 @@ def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: Te
         page = parse_page(page_name, {"boxes": pagescenes.text_boxes(gfx)}, profile.look)
     if not page.boxes:
         # an empty page (a new one, all boxes removed): say so; the header counters still show any problem
-        msg = [f"page '{page_name}' has no boxes", "add some in the web interface: Dashboards > Pages"]
+        msg = [f"page '{page_name}' has no boxes", "add some in the web interface: Pages"]
         top = max(0, area.h // 2 - 1)
         for i, ln in enumerate(msg):
             if top + i < area.h:

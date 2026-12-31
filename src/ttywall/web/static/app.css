@@ -238,7 +238,7 @@ select.sp-catsel { display:none; margin:0; }
 .np-blank i:first-child { grid-column:span 2; }
 .np-tpl i { border-style:dashed; }
 .np-text { display:flex; flex-direction:column; gap:.15rem; min-width:0; }
-@media (max-width:640px) { .np-tile { flex-direction:row; align-items:center; gap:.6rem; } .np-tile img, .np-blank { width:6.5rem; flex:none; } }
+@media (max-width:640px) { .np-tile { flex-direction:row; align-items:center; gap:.6rem; } .np-tile img, .np-blank { width:6.5rem; flex:none; } .np-blank { padding:.4rem; gap:.3rem; } }
 /* #796: the full-screen page badge, the Preview button (touch) and the card with the example picture */
 .sp-cell { position:relative; display:flex; flex-direction:column; min-width:0; }
 .sp-cell > .sp-tile { flex:1 0 auto; }

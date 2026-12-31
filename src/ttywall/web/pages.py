@@ -445,7 +445,7 @@ def _layout(ctx) -> dict[str, Any]:
 @require("admin")
 async def displays_page(request: web.Request) -> web.Response:
     if "page" in request.query:   # an old link into the page editor (/displays?page=<id>#pages, #761); the hash stays
-        raise web.HTTPFound("pages?" + request.query_string)
+        raise web.HTTPFound("pages?" + request.rel_url.raw_query_string)
     ctx = request.app[CTX]
     docs = display_docs(ctx)
     cfgs = {o.id: o for o in ctx.settings.list_objects("display_configs")}
