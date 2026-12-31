@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT / "docs" / "images"
 PICTURES = {".png", ".jpg", ".webp", ".svg", ".gif"}
 MAX_BYTES = 400_000      # per picture; the camera photos in docs/images/src are sources, not shown
-PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *sorted((ROOT / "docs" / "plugins").glob("*.md")),
+PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")),
+         ROOT / "docs" / "design" / "style-guide.md", *sorted((ROOT / "docs" / "plugins").glob("*.md")),
          ROOT / "deploy" / "homeassistant" / "README.md", *sorted((ROOT / "deploy" / "homeassistant" / "ttywall").glob("*.md"))]
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)|<(?:a|img)\b[^>]*?\b(?:href|src)=\"([^\"]+)\"")
 

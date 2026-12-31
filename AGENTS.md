@@ -84,6 +84,8 @@ by a check where one is possible.
    table (`scripts/plugin-check --write-docs` fills it), what counts as a problem, the request rate.
    A plugin with a full-screen page (`page_scenes`) also adds the page's picture (made by `scripts/gfx-screenshots.py`,
    synthetic data only) at the top of its docs page and in `docs/gallery.md` (`tests/test_docs_pictures.py`).
+   A new or changed graphics page or pixel box follows `docs/design/style-guide.md` (layout, type, colour, states,
+   checklist; `tests/render/gfx/test_style.py`).
 5. Register it (built-in table in `plugins/base.py` and `[project.entry-points."ttywall.plugins"]` in
    `pyproject.toml`, or ship it as a package with that entry point).
 6. Run `scripts/plugin-check <name>` (with the venv's Python in a worktree) and the whole suite.

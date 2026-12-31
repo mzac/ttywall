@@ -158,6 +158,14 @@ def night_look(out: Path) -> None:
     save(im, out / "night-red.webp")
 
 
+def style_sample(out: Path) -> None:
+    """style-sample.webp: the sample page of docs/design/style-guide.md (scripts/style_sample.py)."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import style_sample as sample
+
+    save(sample.picture(), out / "style-sample.webp")
+
+
 def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
@@ -472,6 +480,7 @@ def main() -> None:
     photo_walls(out)
     graph(out)
     night_look(out)
+    style_sample(out)
     pages(out)
     boxes(out)
     games(out)

@@ -3,6 +3,8 @@ shape + word), badges, cards, the page header and footer, and ``PageScene``, the
 weather pages' canvas (``wxcanvas``) so the pages are one family. Coordinates are reference units (a full page is
 1920 x 1080). Pillow only, no I/O.
 
+The rules for a page (sizes, colours, states, words): docs/design/style-guide.md.
+
 State is named by a level: ``"ok"``, ``"info"``, ``"warn"``, ``"crit"``, ``"unknown"`` (``Severity.label``).
 
 A new page: subclass ``PageScene``, implement ``model(view, t)`` (a hashable value of everything the picture shows:
