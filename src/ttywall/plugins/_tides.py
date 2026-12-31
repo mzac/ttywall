@@ -36,6 +36,11 @@ def clean_name(v: Any, n: int = 40) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in v).split())[:n]
 
 
+def height_text(h: float) -> str:
+    """One decimal, never ``-0.0``."""
+    return f"{round(h, 1) + 0.0:.1f}"
+
+
 def utc_stamp(text: Any) -> float:
     """``YYYY-MM-DD HH:MM`` or ISO 8601 -> epoch; no offset means UTC. Raises ``ValueError``."""
     if not isinstance(text, str):
@@ -189,11 +194,33 @@ _NOAA_ZONES = {(-10, False): "Pacific/Honolulu", (-10, True): "America/Adak", (-
                (10, False): "Pacific/Guam", (-11, False): "Pacific/Pago_Pago"}
 
 
-def noaa_zone(corr: Any, dst: Any) -> str:
-    """An IANA zone from the station's hours from UTC and whether it keeps summer time."""
+_NO_DST_STATES = ("HI", "PR", "VI", "GU", "AS", "FM", "MP")
+
+
+def _summer_time(state: str, lat: float, lon: float, hours: int) -> bool:
+    """Whether a NOAA station whose metadata does not say so keeps summer time: subordinate stations (most of them)
+    carry only the hours from UTC. The US states do, the islands and the countries to the south do not."""
+    if state:
+        return state not in _NO_DST_STATES
+    if hours == -7:   # only Mexican stations
+        return False
+    return -180 <= lon < -60 and (lat >= 30 or (lat >= 24.4 and lon > -98))
+
+
+def noaa_zone(corr: Any, dst: Any, state: Any = "", lat: float | None = None, lon: float | None = None) -> str:
+    """An IANA zone from the station's hours from UTC and whether it keeps summer time (a guess from the state and
+    the position when the station does not say)."""
     if isinstance(corr, bool) or not isinstance(corr, (int, float)) or corr != int(corr) or not -12 <= corr <= 14:
         return "UTC"
-    n = int(corr)
+    n, st = int(corr), str(state or "").strip().upper()
+    if lat is not None and lon is not None:
+        if n in (-9, -10, -11) and (st == "AK" or (not st and lat > 50)):
+            # the hours given for Alaska are not reliable; the zones meet at 169.5 W in the Aleutians
+            return "America/Adak" if lat < 54 and (lon < -169.5 or lon > 0) else "America/Anchorage"
+        if not isinstance(dst, bool):
+            dst = _summer_time(st, lat, lon, n)
+    if st == "HI":
+        return "Pacific/Honolulu"
     return _NOAA_ZONES.get((n, bool(dst))) or ("UTC" if not n else f"Etc/GMT{-n:+d}")
 
 

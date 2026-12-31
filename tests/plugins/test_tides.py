@@ -225,6 +225,19 @@ async def test_location_and_key_never_leave_the_plugin(fake, caplog):
         assert "ZZSECRET" not in str(e2.value)
 
 
+async def test_a_removed_location_is_reported_although_a_table_is_saved(fake):
+    h = make(fake, "model")
+    other = make(fake, "model", secrets={})
+    try:
+        await h.plugin.poll(h.ctx)
+        other.ctx.save_state(h.ctx.load_state())
+        with pytest.raises(ValueError, match="location"):
+            await other.plugin.poll(other.ctx)
+    finally:
+        await h.sessions.close()
+        await other.sessions.close()
+
+
 async def test_the_station_providers_ignore_the_location(fake):
     await poll(fake, "noaa", secrets={"location": HOME, "api_key": API_KEY})
     assert not any("10.12" in p or API_KEY in p for _, p in fake.requests)
@@ -244,6 +257,15 @@ async def test_test_button(fake):
 def test_zones():
     assert td.noaa_zone(-8, True) == "America/Los_Angeles" and td.noaa_zone(-10, False) == "Pacific/Honolulu"
     assert td.noaa_zone(12, False) == "Etc/GMT-12" and td.noaa_zone(None, True) == "UTC"
+    # subordinate stations do not say whether they keep summer time
+    assert td.noaa_zone(-8, None, "CA", 37.8, -122.5) == "America/Los_Angeles"
+    assert td.noaa_zone(-5, None, "", 38.0, -76.0) == "America/New_York"
+    assert td.noaa_zone(-4, None, "PR", 18.0, -66.0) == "America/Puerto_Rico"
+    assert td.noaa_zone(-10, None, "HI", 21.0, -157.0) == "Pacific/Honolulu"
+    assert td.noaa_zone(-10, None, "AK", 52.0, -177.0) == "America/Adak"
+    assert td.noaa_zone(-10, None, "AK", 60.0, -148.0) == "America/Anchorage"
+    assert td.noaa_zone(-7, None, "", 24.0, -110.0) == "Etc/GMT+7"
+    assert td.noaa_zone(-6, None, "", 19.0, -96.0) == "Etc/GMT+6"
     assert td.chs_zone("BC", "PAC", 49, -123) == "America/Vancouver"
     assert td.chs_zone("NL", "ATL", 47, -52) == "America/St_Johns"
     assert td.chs_zone("QC", "QUE", 47.4, -61.8) == "America/Halifax"
@@ -282,6 +304,20 @@ def test_table_with_one_two_and_five_tides_a_day():
         assert want in text
     twelve = render(TidesPlugin.widgets["table"]({"hour_format": "12h"}), _view(five), 40, 8, LINUX)
     assert "12:30a" in twelve and "10:00p" in twelve
+
+
+@pytest.mark.parametrize("hours", ["24h", "12h"])
+def test_table_shows_negative_and_large_heights_whole(hours):
+    day = td.midnight(date(2026, 6, 15), "UTC")
+    v = _view([(day + 3600 * 10, "L", -12.3), (day + 3600 * 16, "H", 14.2), (day + 3600 * 22, "L", -0.04)])
+    text = render(TidesPlugin.widgets["table"]({"hour_format": hours}), v, 40, 8, LINUX).split("--- fg")[0]
+    assert "-12.3" in text and "14.2" in text and " 0.0" in text and "-0.0" not in text
+
+
+async def test_an_oversized_answer_is_refused(fake, monkeypatch):
+    monkeypatch.setattr("ttywall.plugins.tides.MAX_BYTES", 100)
+    with pytest.raises(ValueError, match="too large"):
+        await poll(fake)
 
 
 def test_nav_note_estimate_and_empty():

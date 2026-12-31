@@ -98,7 +98,7 @@ class FakeTides(FakeBase):
 
     def _marine(self, q) -> web.Response:
         if q.get("apikey") not in (None, API_KEY):
-            return web.Response(status=401)
+            return web.json_response({"error": True, "reason": "The supplied API key is invalid."}, status=400)
         day = datetime(2026, 6, 15, tzinfo=timezone.utc)
         a = (day - timedelta(days=int(q["past_days"]))).timestamp()
         b = (day + timedelta(days=int(q["forecast_days"]))).timestamp() - 3600

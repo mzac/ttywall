@@ -13,6 +13,7 @@ Open-Meteo, never in facts, items, the saved state, logs or error texts. Not for
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
@@ -146,10 +147,13 @@ class TidesPlugin(Plugin):
                                       headers={"User-Agent": USER_AGENT, "Accept": "application/json"}) as r:
                 if r.status in (401, 403):
                     raise AuthError(f"{what} rejected the request (HTTP {r.status})")
+                if r.status == 400 and b"API key" in await read_capped(r, MAX_BYTES):  # Open-Meteo's bad key
+                    raise AuthError(f"{what} rejected the API key")
                 if r.status != 200:
                     raise ConnectionError(f"{what} answered HTTP {r.status}")
+                raw = await read_capped(r, MAX_BYTES, f"the {what} answer")
                 try:
-                    return await r.json(content_type=None)
+                    return json.loads(raw)
                 except ValueError:
                     raise ValueError(f"{what} answered non-JSON") from None
 
@@ -190,7 +194,8 @@ class TidesPlugin(Plugin):
         station = quote(str(ctx.config.get("station") or ""), safe="")
         meta = await self._get(ctx, "NOAA", f"{self._base(ctx, 'noaa')}/mdapi/prod/webapi/stations/{station}.json")
         s = meta["stations"][0]
-        tz = self._zone(ctx, td.noaa_zone(s.get("timezonecorr"), s.get("observedst")))
+        lat, lon = td.number(s.get("lat"), 90), td.number(s.get("lng"), 180)
+        tz = self._zone(ctx, td.noaa_zone(s.get("timezonecorr"), s.get("observedst"), s.get("state"), lat, lon))
         today = today_of(tz)
         span = {"product": "predictions", "datum": str(ctx.config.get("datum") or "MLLW"),
                 "begin_date": f"{today - timedelta(days=1):%Y%m%d}",
@@ -205,7 +210,7 @@ class TidesPlugin(Plugin):
         except ValueError:
             pass  # a subordinate station has highs and lows only: the curve is drawn between them
         return {"name": td.clean_name(s.get("name")), "tz": tz, "events": events, "curve": _regular(curve, 360),
-                "pos": [td.number(s.get("lat"), 90), td.number(s.get("lng"), 180)]}
+                "pos": [lat, lon]}
 
     async def _chs_station(self, ctx: Context) -> dict[str, Any]:
         rows = await self._get(ctx, "CHS", f"{self._base(ctx, 'chs')}/api/v1/stations",
@@ -337,6 +342,8 @@ class TidesPlugin(Plugin):
 
     async def poll(self, ctx: Context) -> Snapshot:
         now = self._now()
+        if self._provider(ctx) == "model":
+            self._place(ctx)  # a missing or malformed place is reported at once, whatever table is saved
         if not self._loaded:
             self._table, self._loaded = self._saved(ctx), True
         table = self._table
@@ -452,7 +459,7 @@ class TidesPlugin(Plugin):
                 continue
             t, _, h = hit[0]
             when = datetime.fromtimestamp(t, td.zone(facts["tz"]))
-            text = f"{h:.1f} {facts['unit']} at {when:%a} {clock(when, facts['hour_format'])}"
+            text = f"{td.height_text(h)} {facts['unit']} at {when:%a} {clock(when, facts['hour_format'])}"
             if facts["estimate"]:
                 text += " (model estimate)"
             out.append(Item(key, f"{word} {facts['station_name']}", sev, text, labels={"kind": key}))
@@ -566,11 +573,11 @@ class NextWidget(_Widget):
         unit = f["unit"]
         e = events[0]
         word = "High" if e["type"] == "H" else "Low"
-        lines = [f"{word} {e['height']:.1f} {unit}", f"at {self.time(view, e['t'])}", f"in {_span(e['t'] - view.now)}"]
+        lines = [f"{word} {td.height_text(e['height'])} {unit}", f"at {self.time(view, e['t'])}", f"in {_span(e['t'] - view.now)}"]
         y = 1
         drawn = None
         if canvas.h >= 7:
-            drawn = draw_big(canvas, 0, 1, f"{e['height']:.1f}", C_CYAN, canvas.w - 20, min(canvas.h - 4, 9), max_scale=5)
+            drawn = draw_big(canvas, 0, 1, f"{td.height_text(e['height'])}", C_CYAN, canvas.w - 20, min(canvas.h - 4, 9), max_scale=5)
         if drawn:
             x = drawn[0] + 2
             for i, text in enumerate(lines):
@@ -582,12 +589,12 @@ class NextWidget(_Widget):
             y = 3
         if len(events) > 1 and y < canvas.h:
             n = events[1]
-            canvas.text_ellipsis(0, y, f"then {'High' if n['type'] == 'H' else 'Low'} {n['height']:.1f} {unit} at "
+            canvas.text_ellipsis(0, y, f"then {'High' if n['type'] == 'H' else 'Low'} {td.height_text(n['height'])} {unit} at "
                                        f"{self.time(view, n['t'])}", canvas.w, C_GREY)
             y += 1
         extra = []
         if f.get("observed_height") is not None:
-            extra.append(f"observed {f['observed_height']:.1f} {unit} (preliminary)")
+            extra.append(f"observed {td.height_text(f['observed_height'])} {unit} (preliminary)")
         if f.get("water_temp") is not None:
             extra.append(f"water {f['water_temp']:.1f} {f['temp_unit']}")
         limit = self.footer_row(view, canvas)
@@ -617,13 +624,16 @@ class TableWidget(_Widget):
         note = f", {note}" if note in ("springs", "neaps") else ""
         self.header(view, canvas, f"{f['station_name']} ({f['unit']}, {f['datum']}){note}")
         today = td.local_date(view.now, tz)
-        cell, label = (12, 7)
+        shown = range(self.days or int(f.get("days", 7)))
+        cells = {n: [(kind, f"{kind}{self.time(view, t, short=True):>6} {td.height_text(h)}")
+                     for t, kind, h in td.day_events(events, today + timedelta(days=n), tz)] for n in shown}
+        label = 7
+        cell = 1 + max((len(text) for row in cells.values() for _, text in row), default=11)  # -2.2 is wider than 2.2
         per_row = max(1, (canvas.w - label + 1) // cell)
         limit = self.footer_row(view, canvas)
         y = 1
-        for n in range(self.days or int(f.get("days", 7))):
+        for n, found in cells.items():
             day = today + timedelta(days=n)
-            found = td.day_events(events, day, tz)
             need = max(1, -(-len(found) // per_row))
             if not found:
                 continue
@@ -631,8 +641,7 @@ class TableWidget(_Widget):
                 break
             canvas.text_ellipsis(0, y, "Today" if not n else f"{day:%a} {day.day}", label - 1,
                                  C_WHITE if not n else C_GREY, bold=not n)
-            for i, (t, kind, h) in enumerate(found):
-                text = f"{kind}{self.time(view, t, short=True):>6} {h:.1f}"
+            for i, (kind, text) in enumerate(found):
                 canvas.text_ellipsis(label + (i % per_row) * cell, y + i // per_row, text, cell - 1,
                                      C_CYAN if kind == "H" else C_GREY)
             y += need
@@ -690,9 +699,9 @@ class CurveWidget(_Widget):
         span = (hi - lo) or 1.0
         rows = bottom - top
         levels = canvas.glyphs.spark
-        canvas.text(0, top, f"{hi:.1f}".rjust(axis - 1), C_DIM)
+        canvas.text(0, top, td.height_text(hi).rjust(axis - 1), C_DIM)
         if rows > 1:
-            canvas.text(0, bottom - 1, f"{lo:.1f}".rjust(axis - 1), C_DIM)
+            canvas.text(0, bottom - 1, td.height_text(lo).rjust(axis - 1), C_DIM)
         days = [(d["sunrise"], d["sunset"]) for d in f.get("sun", []) if d.get("sunrise") and d.get("sunset")]
         for i, (t, v) in enumerate(zip(columns, values)):
             x = axis + i
@@ -714,7 +723,7 @@ class CurveWidget(_Widget):
             i = int((t - start) / step)
             if not 0 <= i < width:
                 continue
-            for y, text, used in ((1, f"{kind} {h:.1f}", "top"), (bottom, self.time(view, t, short=True), "bottom")):
+            for y, text, used in ((1, f"{kind} {td.height_text(h)}", "top"), (bottom, self.time(view, t, short=True), "bottom")):
                 x = min(canvas.w - len(text), max(axis, axis + i - len(text) // 2))
                 if x < (used_top if used == "top" else used_bottom):
                     continue

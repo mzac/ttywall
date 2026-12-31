@@ -59,8 +59,9 @@ and ignore the secret.
 
 ## Time zone
 
-`timezone: auto` is the station's. NOAA gives the hours from UTC and whether it keeps summer time; the CHS gives no
-zone at all, so it is chosen from the province and position. Set `timezone` (such as `America/Halifax`) when the
+`timezone: auto` is the station's. NOAA gives the hours from UTC and, for its main stations only, whether summer
+time is kept; for the others that is chosen from the state and position. The CHS gives no zone at all, so it is chosen
+from the province and position. Set `timezone` (such as `America/Halifax`) when the
 guess is wrong. For `model`, `auto` is the zone Open-Meteo names for the place.
 
 ## Request rate and offline use
