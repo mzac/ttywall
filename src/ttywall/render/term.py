@@ -97,7 +97,7 @@ LINUX_BLOCKS_GLYPHS = GlyphSet(
     bullet="•",
     half_blocks=True,
     arrows=True,
-    rounded=BoxChars("─", "│", "╭", "╮", "╰", "╯"),  # #92: the patched-font profile draws the rounded corners (not yet checked on a device)
+    rounded=BoxChars("─", "│", "╭", "╮", "╰", "╯"),  # #92: with the Uni2 Terminus fonts these look like the square ones
 )
 
 # Pure 7-bit fallback.

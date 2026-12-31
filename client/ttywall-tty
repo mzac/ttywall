@@ -1768,15 +1768,16 @@ def _lacking(f: dict[str, Any], where: dict[int, int], style: str) -> list[int] 
     return out
 
 
-def _spare_slots(f: dict[str, Any]) -> list[tuple[int, int]]:
+def _spare_slots(f: dict[str, Any], donors: list[int]) -> list[tuple[int, int]]:
     """(slot, the earlier slot with the same bitmap): slots that can be freed without losing a character (``o`` and
-    the Greek omicron), the highest first."""
+    the Greek omicron), the highest first. Never slot 32, which the kernel erases with whatever the table says, and
+    nothing in ``donors``, which are overwritten anyway."""
     first: dict[bytes, int] = {}
     out = []
     for i, cps in enumerate(f["table"]):
-        if cps:
+        if cps and i not in donors:
             k = first.setdefault(bytes(f["glyphs"][i]), i)
-            if k != i:
+            if k != i and i != 32:
                 out.append((i, k))
     return out[::-1]
 
@@ -1788,7 +1789,7 @@ def _add_borders(f: dict[str, Any], donors: list[int]) -> None:
         need = _lacking(f, where, style)
         if not need:
             continue
-        spare = _spare_slots(f)
+        spare = _spare_slots(f, donors)
         if len(donors) + len(spare) < len(need):
             continue  # not enough for the whole style: nothing is touched
         free = []

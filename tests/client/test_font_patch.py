@@ -199,3 +199,16 @@ def test_borders_left_out_whole_when_there_is_no_room(tt):
     data, ok = tt.patch_font(tt._psf_write(f))
     assert ok and tt.font_borders(data) == ["dashed"]  # 15 legacy slots - 13 for blocks and triangles = 2
     assert ord("┏") not in _map(tt, data)[0]
+
+
+def test_spare_slots_keep_the_erase_slot_and_the_characters_of_donors(tt):
+    """Slot 32 is what the kernel erases with; a donor that looks like another character must not take it along."""
+    f = tt._psf_read(psf1())
+    for i, g in enumerate(f["glyphs"]):
+        g[0:2] = i.to_bytes(2, "big")
+        f["table"][i] = f["table"][i] or [0xE000 + i]
+    f["glyphs"][0] = f["glyphs"][32] = bytearray(16)
+    assert 32 not in [i for i, _ in tt._spare_slots(f, [])]
+    f["glyphs"][400] = bytearray(f["glyphs"][5])
+    assert (400, 5) in tt._spare_slots(f, [])
+    assert tt._spare_slots(f, [5]) == []
