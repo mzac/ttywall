@@ -37,7 +37,7 @@ The photos of one or more albums of an [Immich](https://immich.app) server (3.2 
 6. In ttywall: Sources > Add a source > **Immich photos**. Enter the address of your Immich web interface (for
    example `https://photos.example.com`) and paste the key.
 7. At **Albums** press **Choose from the list...** and pick the album. Press **Test**, then save.
-8. Dashboards > Pages > **New photo page**, choose this source, and put the page on a dashboard of a display in
+8. Pages > **New page** > **Photo page**, choose this source, and put the page on a dashboard of a display in
    [graphics mode](../display-device.md).
 
 **Test** names a missing permission, and warns when the key has `all` or a permission that can change something.
