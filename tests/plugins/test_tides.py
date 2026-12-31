@@ -344,7 +344,7 @@ def test_springs_and_neaps_come_from_the_ranges():
 # ---- golden frames -----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["next", "curve", "table", "sun_moon", "problems"])
+@pytest.mark.parametrize("name", ["board", "next", "curve", "table", "sun_moon", "problems"])
 async def test_golden(fake, name):
     snap = await poll(fake, "noaa", timezone="UTC", high_above=2.0, alert_hours=24, alert_severity="warn")
     check_golden(f"tides_{name}", TidesPlugin.widgets[name](), view_of(snap, now=NOW))

@@ -1996,6 +1996,22 @@ The `skycast.now`, `hours` and `outlook` pixel boxes (#896: `plugins/_skycast_bo
 `render/gfx/skycast.py`) read the same `skycast` facts plus `ok`, `nights` and `credit`, and take their cells from
 `tonightmodel.conditions(..., full=True)` (the jet stream also beside a seeing provider; every value past a limit marked).
 
+Scene `tides` (#786: `core/tidesopts.py`, `render/gfx/tides.py`, model `render/tidesmodel.py`, also used by the
+`tides.board` pixel box): options `source` (a `tides` source), `marine` and `weather` (optional companions; `weather`
+is any source with the facts `wind`, `wind_unit`, `wind_dir`, `wind_gust`, `temperature`, `temp_unit`), `title`,
+`subtitle`, `hours` (24|36|48, the curve from 6 h before now), `tz` (default: the station's zone), `hour_format`,
+`units` (`inherit`: the tide source's|`metric`|`imperial`: heights and temperatures), `height_unit`,
+`temperature_unit`, `wind_unit` (default `kn`), `beach_facing` (over the marine source's fact; without either there is
+no onshore or offshore wording), `alerts` (pills and border). From `tides`: `station_name`, `events`, `curve`, `sun`
+(rows `date`, `first_light`, `sunrise`, `sunset`, `last_light`, `moonrise`, `moonset`, `sky` = what the sun does at
+noon, yesterday to 8 days ahead), `springs_neaps`, `unit`, `datum`, `estimate`, `fetched`, `water_temp`, the credit
+facts, `notice` (CHS: printed in full) and the items `high_water`/`low_water`. From `marine`: `swell_*` (else
+`wave_*`), `swell2_*`, `water_temp*`, `buoy_time`, `beach_facing`, `daily` (`swell_height`, `swell_period`,
+`swell_direction`, else the `wave` columns) and its warn and crit items. A companion that is not fresh keeps its values
+greyed with "as of" for 6 h, then shows the reason. The footer (credits of the sources in use and "Predictions only.
+Not for navigation or safety decisions.") cannot be turned off; no position is read or drawn. It is a `PartsScene`: the
+header and hero change each minute, the curve every 5 minutes.
+
 `PageScene` reads `model` once a second (and after `set_data`). `dashboards.holding_pages` counts a source page as a box of
 its source, so hold-on-problem works without `boxes`.
 

@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
@@ -604,7 +604,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "duration": {"type": "number", "minimum": 10, "maximum": 3600},
                             "order": {"enum": ["shuffle", "newest", "oldest", "chronological"]},
                             "caption": {"enum": ["none", "date"]},
-                            "weather": {"type": "string", "maxLength": 64},   # layout frame
+                            "weather": {"type": "string", "maxLength": 64},   # layout frame, scene tides
+                            # #786: scene tides (core/tidesopts.py)
+                            "marine": {"type": "string", "maxLength": 64},
+                            "subtitle": {"type": "string", "maxLength": 40},
+                            "height_unit": {"enum": ["m", "ft"]},
+                            "beach_facing": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 359}, {"const": ""}]},
                             "night_from": {"type": "string", "maxLength": 5},
                             "night_to": {"type": "string", "maxLength": 5},
                             # layout custom: the grid [columns, rows] the entries' ``at`` [x, y, w, h] are in cells of
@@ -648,7 +653,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "title": {"type": "string", "maxLength": 40},
                             "forecast_label": {"type": "string", "maxLength": 24},
                             # #587: display units of the weather scene (core/wxunits.py)
-                            "units": {"enum": ["metric", "imperial"]},
+                            "units": {"enum": ["metric", "imperial", "inherit"]},   # inherit: scene tides only
                             "temperature_unit": {"enum": ["c", "f"]},
                             "wind_unit": {"enum": ["kmh", "mph", "kn", "ms"]},
                             "pressure_unit": {"enum": ["hpa", "inhg", "mmhg"]},
@@ -662,7 +667,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "longitude": {"type": "number", "minimum": -180, "maximum": 180},
                             "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},
                             "wind_alarm": {"type": "number", "minimum": 1, "maximum": 500},
-                            "hours": {"enum": [6, 12, 24, 48]},
+                            "hours": {"enum": [6, 12, 24, 36, 48]},
                             "show_position": {"type": "boolean"},  # satellites: mark the observer on the map (#775)
                             # #832: scene icinga (core/icingaopts.py)
                             "group_checks": {"type": "integer", "minimum": 2, "maximum": 50},

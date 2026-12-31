@@ -54,7 +54,9 @@ HOURLY = {
     "wind_wave_direction": ("wind_wave_direction", 0, 360), "water_temp": ("sea_surface_temperature", -5, 45),
 }
 DAILY = {"wave_height": ("wave_height_max", 0, 35), "direction": ("wave_direction_dominant", 0, 360),
-         "period": ("wave_period_max", 0, 40)}
+         "period": ("wave_period_max", 0, 40),
+         "swell_height": ("swell_wave_height_max", 0, 35), "swell_direction": ("swell_wave_direction_dominant", 0, 360),
+         "swell_period": ("swell_wave_period_max", 0, 40)}
 SERIES = ("wave_height", "wave_period", "wave_direction", "swell_height", "swell_period", "swell_direction",
           "water_temp")                                          # the columns of the ``hourly`` fact
 WIND_FACTORS = {"kn": (1.943844, "kn"), "kmh": (3.6, "km/h"), "mph": (2.236936, "mph"), "ms": (1.0, "m/s")}

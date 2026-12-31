@@ -171,12 +171,18 @@ def _page_image(scene: str, style: str = "dashboard"):
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
     from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, satellites_data,
-                                  starlink_data, quakes_data, tonight_data, transit_data, weather_data)
+                                  starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
         sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style=style, title="Northfield", tz="UTC")
         sc.set_data(weather_data.full(), None)
         return sc.render(weather_data.T)
+    if scene == "tides":  # several sources, and the page's own title
+        now, options, view, companions = tides_data.page()
+        sc = gfx.make_scene("tides", 1920, 1080, fmt="xrgb8888", **options)
+        sc.set_data(view)
+        sc.set_companions(companions)
+        return sc.render(now)
     data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
             "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
             "onthisday": onthisday_data}[scene]
@@ -204,7 +210,7 @@ def boxes(out: Path) -> None:
     """<name>-box.webp: the pixel box of a source's widget, as a graphics display draws it on a text page."""
     sys.path.insert(0, str(ROOT))
     from tests.render.gfx import (energy_data, hfprop_data, icinga_data, satellites_data, skycast_data, space_data,
-                                  starlink_data, tonight_data, transit_data)
+                                  starlink_data, tides_data, tonight_data, transit_data)
     from ttywall.plugins.base import PixelEnv
     from ttywall.plugins.energy import EnergyPlugin
     from ttywall.plugins.hazards import HazardsPlugin
@@ -214,11 +220,13 @@ def boxes(out: Path) -> None:
     from ttywall.plugins.sky import SkyPlugin
     from ttywall.plugins.skycast import SkycastPlugin
     from ttywall.plugins.starlink import StarlinkPlugin
+    from ttywall.plugins.tides import TidesPlugin
     from ttywall.plugins.transit import TransitPlugin
 
     for name, plugin, widget, data, size in (
             ("transit", TransitPlugin, "board", transit_data, (960, 420)),
             ("energy", EnergyPlugin, "flow", energy_data, (960, 540)),
+            ("tides", TidesPlugin, "board", tides_data, (960, 540)),
             ("starlink", StarlinkPlugin, "status", starlink_data, (960, 420)),
             ("satellites", SatellitesPlugin, "sky", satellites_data, (640, 640)),
             ("hfprop", HfPropPlugin, "bands", hfprop_data, (960, 420)),
