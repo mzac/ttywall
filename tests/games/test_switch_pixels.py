@@ -23,9 +23,16 @@ def displays(**d1):
 # ---- the switch ------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("over", [{}, {"pages": ["p1", "snake"]}, {"dashboard": "main"}, {"games": "on"}])
-def test_without_the_switch_a_game_page_stays(over):
-    assert "snake" in displays(**over).page_names_for("d1")          # an upgrade takes nothing away
+@pytest.mark.parametrize("over", [{}, {"pages": ["p1", "snake"]}, {"dashboard": "main"}])
+@pytest.mark.parametrize("on", ["on", True])
+def test_on_lets_game_pages_in(over, on):
+    assert displays(games=on, **over).page_names_for("d1") == ["p1", "snake"]
+
+
+@pytest.mark.parametrize("over", [{}, {"pages": ["p1", "snake"]}, {"dashboard": "main"}])
+def test_the_default_is_off_also_for_a_display_without_an_entry(over):
+    c = displays(**over)
+    assert c.page_names_for("d1") == ["p1"] and c.page_names_for("other") == ["p1"]
 
 
 @pytest.mark.parametrize("off", ["off", False])

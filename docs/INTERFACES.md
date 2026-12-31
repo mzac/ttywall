@@ -1855,7 +1855,7 @@ hints `core.keyboard.game_hints`; `_rotate_due` skips a viewer with `game_active
 `render_page` with `HeaderInfo.game`); no wire change. Best score: `Store.game_high`/`set_game_high`, runtime state
 `displays.<id>.games.<name>`.
 
-Switch: `displays.<id>.games` (`on` default | `off`; `DisplayConfig.games`). `Config.page_names_for` leaves pages with a
+Switch: `displays.<id>.games` (`off` default | `on`; `DisplayConfig.games`). `Config.page_names_for` leaves pages with a
 `game` option out when off (unless nothing would remain), `ViewerRegistry.rotation_pages` also drops them from a
 dashboard's own rotation list; `Keyboard.game_opts` is then None and `game_frame` returns `GAMES_OFF`. A wall follows its lead.
 

@@ -19,7 +19,7 @@ def cfg(mode="graphics"):
     return build_config({
         "pages": {"text": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
                   "snake": {"title": "Snake", "game": {"name": "snake"}}},
-        "displays": {"d1": {"pages": ["text", "snake"], "mode": mode, "keyboard": {"mode": "navigate"}}},
+        "displays": {"d1": {"pages": ["text", "snake"], "mode": mode, "games": "on", "keyboard": {"mode": "navigate"}}},
     })
 
 

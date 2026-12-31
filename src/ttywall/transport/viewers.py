@@ -379,7 +379,7 @@ class ViewerRegistry:
     def games_allowed(self, display_id: str) -> bool:
         """The display's ``games`` switch (#604); a video wall follows its lead, like its pages."""
         c = self.config.displays.get(self.lead_of(display_id))
-        return c is None or c.games
+        return c is not None and c.games
 
     def dashboard_for(self, display_id: str) -> dash.Dashboard | None:
         display_id = self.lead_of(display_id)

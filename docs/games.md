@@ -1,7 +1,7 @@
 # Games on a display
 
 A page can be a game (issue #604: **snake**, **paddle ball** and **maze chase**). A game exists only if you add a game
-page, and nothing in the display client changes. The server runs the game and draws it as ordinary text cells (any
+page and switch games on for the display, and nothing in the display client changes. The server runs the game and draws it as ordinary text cells (any
 display, the text mirror and `/view`), or as pictures on a [graphics display](#pictures-on-a-graphics-display). It
 needs the display's **keyboard** (`navigate`, the default, or `operate`; not `off`).
 
@@ -14,17 +14,16 @@ Each display has a `games` switch: **Displays > (display) > Keyboard > games may
 ```yaml
 displays:
   noc-wall:
-    games: off      # on (default) | off
+    games: on       # off (default) | on
 ```
 
-(`PUT /api/v1/displays/{id}/assignment {"games": "off"}`). Off leaves every game page out of this display's pages: not
+(`PUT /api/v1/displays/{id}/assignment {"games": "on"}`). Off leaves every game page out of this display's pages: not
 in the rotation, the page keys, the go-to list or a page command, and a running game ends. A display whose pages are
 all games keeps the page and says that games are switched off. A video wall follows its lead display.
 
-The default is **on**, so that an upgrade takes no game page away from a display that had one: nothing is playable
-unless somebody added a game page (and the display's keyboard is not `off`). A display without a `dashboard` or `pages` list
-shows **every** page, so set `games: off` on a wall that must stay a wall before (or when) you add a game page for
-another screen.
+The default is **off**: a display without a `dashboard` or `pages` list shows **every** page, so a game page added for
+one screen would otherwise turn up on all of them. **Upgrading from 1.1**, where there was no switch: switch games on
+once for each display that had a game page. An SSH viewer needs an entry under `displays` with its own id for this.
 
 ## Add the page
 

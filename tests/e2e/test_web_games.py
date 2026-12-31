@@ -35,8 +35,8 @@ def test_games_switch(server, size):  # noqa: F811
 
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-keyboard")
-            assert pg.is_checked("#assign-games")          # on is the default
-            pg.uncheck("#assign-games")
+            assert not pg.is_checked("#assign-games")      # off is the default
+            pg.check("#assign-games")
             assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             assert pg.evaluate(UNLABELLED) == []
             pg.locator("#assign-games").scroll_into_view_if_needed()
@@ -44,12 +44,12 @@ def test_games_switch(server, size):  # noqa: F811
             save()
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-keyboard")
-            assert not pg.is_checked("#assign-games")
-            pg.check("#assign-games")
+            assert pg.is_checked("#assign-games")
+            pg.uncheck("#assign-games")
             save()
             _open_settings(pg, base, name, phone)
             pg.click("#asec-tab-keyboard")
-            assert pg.is_checked("#assign-games")
+            assert not pg.is_checked("#assign-games")
             ctx.close()
         finally:
             br.close()

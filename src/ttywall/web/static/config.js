@@ -3528,7 +3528,7 @@
         $('assign-motion-info').textContent = visible('On (the default): pixel boxes that move (wind, rain) animate on a graphics display. Off: still pictures, less traffic.'
           + (motNow !== (info.motion !== false) ? ' Now ' + (motNow ? 'on' : 'off') + ' by a command (MQTT); saving a change here replaces it.' : ''));
         $('assign-jitter').checked = !!info.jitter;
-        $('assign-games').checked = info.games !== 'off';
+        $('assign-games').checked = info.games === 'on';
         hdrFill('assign', info.header);
         $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
         $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';

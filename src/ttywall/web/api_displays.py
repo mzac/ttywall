@@ -82,7 +82,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         if did not in cfg.displays:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
-                        "schedules": True, "mode": "text", "games": "on", "night": "off", "brightness": 100, "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "motion": True, "jitter": False, "header": {}, "fps": 15, "bandwidth": 500.0,
+                        "schedules": True, "mode": "text", "games": "off", "night": "off", "brightness": 100, "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "motion": True, "jitter": False, "header": {}, "fps": 15, "bandwidth": 500.0,
                         "screensaver": dataclasses.asdict(ScreensaverConfig()),
                         "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),

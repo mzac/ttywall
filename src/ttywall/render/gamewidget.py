@@ -115,6 +115,7 @@ def draw_game(area: Canvas, frame: Any, opts: Mapping[str, Any], cols: int, rows
     ``area``: between the header and the footer. ``pixels`` (a ``PixelEnv``): the display draws the field as pixels."""
     if frame == GAMES_OFF:
         _centre(area, max(0, area.h // 2 - 1), "Games are switched off on this display", W.C_AMBER)
+        _centre(area, max(0, area.h // 2 - 1) + 1, "(web: Displays, settings, Keyboard)", W.C_DIM)
         return
     paddle = opts.get("name") == "paddle"
     maze = opts.get("name") == "maze"

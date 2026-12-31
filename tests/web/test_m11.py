@@ -576,6 +576,13 @@ async def test_display_mode_fps_bandwidth_settings_and_command(wenv):
     assert (await call(e, "put", f"displays/{row.id}/assignment", {"jitter": "maybe"}))[0] in (400, 422)
     st, d = await call(e, "put", f"displays/{row.id}/assignment", {"jitter": False})
     assert st == 200 and "jitter" not in d and e.ctx.config_getter().displays[row.id].jitter is False
+    assert (await call(e, "get", f"displays/{row.id}"))[1]["games"] == "off"   # #604: off by default
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"games": "on"})
+    assert st == 200 and d["games"] == "on" and e.ctx.config_getter().displays[row.id].games is True
+    assert (await call(e, "get", f"displays/{row.id}"))[1]["games"] == "on"
+    assert (await call(e, "put", f"displays/{row.id}/assignment", {"games": "maybe"}))[0] in (400, 422)
+    st, d = await call(e, "put", f"displays/{row.id}/assignment", {"games": "off"})
+    assert st == 200 and "games" not in d and e.ctx.config_getter().displays[row.id].games is False
     st, d = await call(e, "post", f"displays/{row.id}/command", {"command": "mode", "mode": "text"})
     assert st == 200 and e.store.display_state(row.id)["mode"] == "text"
     st, d = await call(e, "get", f"displays/{row.id}")

@@ -1076,10 +1076,10 @@ async def display_assign(request: web.Request) -> web.Response:
         else:
             raise ApiError(422, "invalid", "mode is text or graphics", field="mode")
     if "games" in body:
-        if body["games"] in (None, "", "on", True):
-            doc.pop("games", None)          # on is the default: the pages decide
-        elif body["games"] in ("off", False):
-            doc["games"] = "off"
+        if body["games"] in (None, "", "off", False):
+            doc.pop("games", None)          # off is the default
+        elif body["games"] in ("on", True):
+            doc["games"] = "on"
         else:
             raise ApiError(422, "invalid", "games is on or off", field="games")
     if "messages" in body:
