@@ -37,6 +37,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "adsb": "ttywall.plugins.adsb:AdsbPlugin",
     "advisories": "ttywall.plugins.advisories:AdvisoriesPlugin",
     "alerts": "ttywall.plugins.alerts:AlertsPlugin",
+    "apt_ui": "ttywall.plugins.apt_ui:AptUiPlugin",
     "argocd": "ttywall.plugins.argocd:ArgocdPlugin",
     "aws": "ttywall.plugins.aws:AwsPlugin",
     "azure_devops": "ttywall.plugins.azure_devops:AzureDevOpsPlugin",

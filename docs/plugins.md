@@ -113,6 +113,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `advisories` | [Security advisories (CISA KEV, GitHub)](plugins/advisories.md) | New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run. |
+| `apt_ui` | [apt-ui](plugins/apt_ui.md) | Pending and security package updates of a fleet of Debian systems, from apt-ui. |
 | `certs` | [Certificate expiry](plugins/certs.md) | Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself. |
 | `crowdsec` | [CrowdSec](plugins/crowdsec.md) | Active decisions and recent alerts from a CrowdSec Local API. |
 | `endoflife` | [End of life (endoflife.date)](plugins/endoflife.md) | End-of-life and support dates of the software you run, from endoflife.date. |

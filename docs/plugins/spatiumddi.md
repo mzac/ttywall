@@ -66,8 +66,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | SpatiumDDI not reachable | the source is `failed`: the last data stays on screen with its age |
 | Token rejected | `auth failed`, not retried quickly |
 
-A server in maintenance mode or disabled is not a problem. What was never reported is **unknown** (grey, not a
-problem and not "fine"): an agent that was never seen, one that never reported its daemon
+A server in maintenance mode or disabled is not a problem. What was never reported is **unknown** (grey; listed
+with the problems, as every unknown item, and never "fine"): an agent that was never seen, one that never reported its daemon
 state or its configuration result, or a status
 that says neither (`pending`, for example).
 
