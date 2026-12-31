@@ -132,5 +132,5 @@ convert. `wave_height`, `wave_period`, `wave_peak_period`, `wave_direction`, `sw
 `daily` (parallel lists for 7 days: `date`, `wave_height`, `direction`, `period`, `water_temp`), `buoy_name`,
 `buoy_time`, `buoy_obs_age`, `buoy_wind`, `buoy_wind_direction`, `buoy_wind_gust`, `updated`, `alerts`, `no_data`,
 `attribution`, and the display settings `place`, `tz`, `hour_format`, `height_unit`, `temp_unit`, `wind_unit`. Times are
-epoch seconds. A buoy's `wave_period` is its dominant period, the model's is the mean period. No position is in any
+epoch seconds; `buoy_time` is that of the buoy's waves when it reports any. A buoy's `wave_period` is its dominant period, the model's is the mean period. No position is in any
 fact.

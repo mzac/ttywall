@@ -70,6 +70,24 @@ async def test_a_customer_key_is_sent_to_open_meteo_only(wx, monkeypatch):
     await own.sessions.close()
 
 
+async def test_a_key_refused_for_air_quality_only_keeps_the_weather(wx, monkeypatch):
+    plugin = WeatherPlugin()
+    get = plugin._get
+
+    async def refuse_air(ctx, what, *args):
+        if what == "Open-Meteo air quality":
+            raise AuthError(f"{what} rejected the API key")
+        return await get(ctx, what, *args)
+
+    monkeypatch.setattr(plugin, "_get", refuse_air)
+    h = Harness(plugin, {"url": wx.url, "air_quality": True}, secrets={"location": LOC})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert "temperature" in snap.facts and "API key" in snap.facts["air_error"]
+
+
 async def test_metric_facts_and_request(wx):
     snap = await poll(wx)
     f = snap.facts

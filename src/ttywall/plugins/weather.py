@@ -564,7 +564,7 @@ class WeatherPlugin(Plugin):
                    "pollen_tree": total("alder_pollen", "birch_pollen", "olive_pollen"),
                    "pollen_grass": total("grass_pollen"), "pollen_weed": total("mugwort_pollen", "ragweed_pollen")}
             return {k: x for k, x in out.items() if x is not None}
-        except ConnectionError as e:
+        except (ConnectionError, AuthError) as e:
             return {"air_error": str(e)}
         except (KeyError, TypeError, AttributeError, ValueError):
             return {"air_error": "Open-Meteo air quality answered something unexpected"}

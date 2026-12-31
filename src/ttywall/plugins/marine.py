@@ -544,11 +544,12 @@ class SwellWidget(_Widget):
             for y, (text, colour) in enumerate(cells, 1):
                 if y < room:
                     canvas.text_ellipsis(x, y, text, width - 1, colour)
-        values = [_height(hourly[f"{key}_height"][i], unit) for i, _ in times]
-        values = [v for v in values if v is not None]
         y = 5
-        if y < room:
-            spark(canvas, 0, y, min(len(values), canvas.w), values, V_SPARK, unit=unit, min_points=3)
+        if y < room:      # under the columns: ``width`` cells for every ``step`` hours, so all hours fit any width
+            heights = [_height(hourly[f"{key}_height"][i], unit) for i, _ in times]
+            cells_wide = min(canvas.w, len(times) * width // step)
+            values = [v for v in (heights[x * step // width] for x in range(cells_wide)) if v is not None]
+            spark(canvas, 0, y, len(values), values, V_SPARK, unit=unit, min_points=3)
             y += 1
         self.footer(canvas, y)
 

@@ -66,7 +66,8 @@ def parse(text: str, now: float) -> dict[str, tuple[float, float]]:
 
 def reading(rows: dict[str, tuple[float, float]]) -> dict[str, Any]:
     """The groups the source uses, each from one observation time: ``wave``, ``swell``, ``wind_wave``, ``water``,
-    ``wind``; a group without its main value is left out. Also ``time``, the newest time used."""
+    ``wind``; a group without its main value is left out. Also ``time``, when the first group
+    there was observed (the waves when there are any: wind is reported more often and must not make them look newer)."""
     out: dict[str, Any] = {}
     used: list[float] = []
 
@@ -89,5 +90,5 @@ def reading(rows: dict[str, tuple[float, float]]) -> dict[str, Any]:
         out[group] = {"value": value, **{k: same(t, *names) for k, names in extra.items()}}
         used.append(t)
     if used:
-        out["time"] = max(used)
+        out["time"] = used[0]
     return out

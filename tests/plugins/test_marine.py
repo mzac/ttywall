@@ -76,7 +76,7 @@ async def test_fresh_buoy_values_replace_the_model(fake):
     assert (f["wave_height"], f["wave_period"], f["wave_direction"], f["wave_from"]) == (2.4, 14.0, 280.0, "buoy")
     assert (f["swell_height"], f["swell_period"], f["swell_direction"]) == (2.1, 13.8, 270.0)
     assert f["wind_wave_direction"] == 247.5 and f["water_temp"] == 14.5 and f["water_temp_from"] == "buoy"
-    assert f["buoy_wind"] == 6.0 and f["buoy_name"] == BUOY and f["buoy_obs_age"] == 20 * 60
+    assert f["buoy_wind"] == 6.0 and f["buoy_name"] == BUOY and f["buoy_obs_age"] == 30 * 60      # of the waves, not the newer wind
     assert f["credit"] == "Open-Meteo.com (CC BY 4.0), NOAA NDBC, NWS" and len(f["credit"]) <= 80
     assert not fake.violations and all(m == "GET" for m, _ in fake.requests)
 
@@ -287,10 +287,21 @@ async def test_widgets_at_small_sizes_and_stale(fake):
         for w, h in ((40, 8), (60, 10), (240, 67)):
             for text in _all(view, w, h, profile).values():
                 assert text.strip()
-    assert "buoy 20m ago" in _all(view, 40, 8)["now"]
+    assert "buoy 30m ago" in _all(view, 40, 8)["now"]
     empty = view_of(Snapshot())
     for text in _all(empty).values():
         assert "no data" in text
+
+
+async def test_the_swell_sparkline_starts_now_at_every_width(fake):
+    """A narrow box must not cut the next hours off: only the first hours are high here."""
+    snap = await poll(fake)
+    heights = [5.0] * 6 + [1.0] * 42
+    snap.facts["hourly"]["swell_height"] = heights
+    for w in (40, 60, 100, 240):
+        row = render(MarinePlugin.widgets["swell"](), view_of(snap, now=NOW), w, 8, XTERM).split("\n")
+        line = next(r for r in row if "\u2588" in r)
+        assert line.lstrip("|").startswith("\u2588") and "\u2581" in line, w
 
 
 @pytest.mark.parametrize("name", ["now", "swell", "outlook", "problems"])
