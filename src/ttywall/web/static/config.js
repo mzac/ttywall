@@ -3528,6 +3528,7 @@
         $('assign-motion-info').textContent = visible('On (the default): pixel boxes that move (wind, rain) animate on a graphics display. Off: still pictures, less traffic.'
           + (motNow !== (info.motion !== false) ? ' Now ' + (motNow ? 'on' : 'off') + ' by a command (MQTT); saving a change here replaces it.' : ''));
         $('assign-jitter').checked = !!info.jitter;
+        $('assign-games').checked = info.games === 'on';
         hdrFill('assign', info.header);
         $('assign-fps').value = info.fps && info.fps !== 15 ? info.fps : '';
         $('assign-bw').value = info.bandwidth && info.bandwidth !== 500 ? info.bandwidth : '';
@@ -3742,7 +3743,7 @@
     $('assign-form').addEventListener('click', function () { setTimeout(secMarks, 0); });   // the key table adds and removes rows on click
     // which section a failed save belongs to: the server names the setting (field, e.g. keyboard.idle); the words of the
     // message are only the fallback for an answer without one
-    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'messages', bell: 'messages', bell_pattern: 'messages', bell_quiet: 'messages', mode: 'screen', screensaver: 'screensaver', motion: 'screen', jitter: 'screen', header: 'header', night: 'screen', brightness: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'content' };
+    var FIELD_SEC = { keyboard: 'keyboard', lock_vt: 'keyboard', messages: 'messages', bell: 'messages', bell_pattern: 'messages', bell_quiet: 'messages', mode: 'screen', screensaver: 'screensaver', motion: 'screen', jitter: 'screen', games: 'keyboard', header: 'header', night: 'screen', brightness: 'screen', fps: 'screen', bandwidth: 'screen', font: 'screen', theme: 'content' };
     function secOfError(e) {
       var f = e && e.field;
       if (f) return FIELD_SEC[String(f).split('.')[0]] || 'content';
@@ -3809,7 +3810,7 @@
         bell_quiet: { from: $('assign-bq-from').value, to: $('assign-bq-to').value, mode: $('assign-bq-mode').value },
         lock_vt: $('assign-lockvt').checked === !!$('assign-lockvt').dataset.was ? undefined : $('assign-lockvt').checked,
         motion: $('assign-motion').checked === !!$('assign-motion').dataset.was ? undefined : $('assign-motion').checked,
-        jitter: $('assign-jitter').checked, header: hdrGet('assign'),
+        jitter: $('assign-jitter').checked, games: $('assign-games').checked ? 'on' : 'off', header: hdrGet('assign'),
         night: $('assign-night').value === $('assign-night').dataset.was ? undefined : $('assign-night').value,
         brightness: $('assign-bright').value.trim() === $('assign-bright').dataset.was ? undefined
           : $('assign-bright').value.trim() === '' ? null : Number($('assign-bright').value),

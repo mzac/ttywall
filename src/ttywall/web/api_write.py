@@ -1040,11 +1040,11 @@ async def display_assign(request: web.Request) -> web.Response:
     guard_locked(f"display {did!r}", cur.origin if cur else None)
     body = await read_json(request)
     unknown = set(body) - {"pages", "rotate", "dashboard", "font", "theme", "schedules", "mode", "night", "brightness", "fps", "bandwidth",
-                            "keyboard", "messages", "bell", "bell_pattern", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header"}
+                            "keyboard", "messages", "bell", "bell_pattern", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header", "games"}
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "night" (off|red), "brightness" (10-100), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_pattern" ({count 1-5, every 10-3600 s, max 1-50}), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed: slow|normal|fast, pixel_fps 5-60, options: {x-name: {option: value}} of external savers}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_pattern" ({count 1-5, every 10-3600 s, max 1-50}), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "games" (on|off), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed: slow|normal|fast, pixel_fps 5-60, options: {x-name: {option: value}} of external savers}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -1075,6 +1075,13 @@ async def display_assign(request: web.Request) -> web.Response:
             doc["mode"] = "graphics"
         else:
             raise ApiError(422, "invalid", "mode is text or graphics", field="mode")
+    if "games" in body:
+        if body["games"] in (None, "", "off", False):
+            doc.pop("games", None)          # off is the default
+        elif body["games"] in ("on", True):
+            doc["games"] = "on"
+        else:
+            raise ApiError(422, "invalid", "games is on or off", field="games")
     if "messages" in body:
         if body["messages"] in (None, "", "banner"):
             doc.pop("messages", None)
@@ -1236,7 +1243,7 @@ async def display_assign(request: web.Request) -> web.Response:
     await _changed(ctx)
     return web.json_response({"id": did, "pages": doc.get("pages", []), "rotate": doc.get("rotate", 0),
                               **{k: doc[k] for k in ("dashboard", "font", "theme", "schedules", "mode", "night", "brightness", "fps", "bandwidth",
-                                           "keyboard", "messages", "bell", "bell_pattern", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header")
+                                           "keyboard", "messages", "bell", "bell_pattern", "bell_quiet", "lock_vt", "motion", "jitter", "screensaver", "header", "games")
                                  if k in doc}})
 
 

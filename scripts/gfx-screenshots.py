@@ -226,6 +226,38 @@ def boxes(out: Path) -> None:
         save(w.render_pixels(view, env, *size, data.NOW), out / f"{name}-box.webp")
 
 
+def games(out: Path) -> None:
+    """games.webp: the three games as a graphics display draws the inside of their frame."""
+    from ttywall.core.games.maze import Maze
+    from ttywall.core.games.paddle import Paddle
+    from ttywall.core.games.snake import Snake
+    from ttywall.plugins.base import PixelEnv
+    from ttywall.render.gamewidget import GamePixels
+
+    w, h = 30, 20                                        # game cells: square, 16 pixels
+    snake, paddle, maze = Snake(w, h, seed=4, walls=False), Paddle(w, h, seed=2), Maze(w, h, seed=7)
+    for eng in (snake, paddle, maze):
+        eng.start()
+    for turn in ("up", "right", "down", "left", "up"):   # a longer snake that has been around
+        snake.food = ((snake.body[0][0] + snake.dir[0]) % w, (snake.body[0][1] + snake.dir[1]) % h)
+        snake.tick()
+        snake.key(turn)
+        for _ in range(3):
+            snake.tick()
+    for _ in range(19):
+        paddle.tick()
+    for turn in ("right", "down", "right", "down"):
+        maze.key(turn)
+        maze.tick()
+        maze.tick()
+    sheet = Image.new("RGB", (w * 32 * 3 // 2 + 16, h * 16), (60, 60, 60))
+    for i, (name, eng, cells) in enumerate((("snake", snake, (w * 2, h)), ("paddle", paddle, (w * 2, h)),
+                                            ("maze", maze, ((w - 2) * 2, h - 2)))):
+        pic = GamePixels(name, eng.frame(), cells).render_pixels(None, PixelEnv(), cells[0] * 8, cells[1] * 16, 0.0)
+        sheet.paste(pic, (i * (w * 16 + 8) + (w * 16 - pic.width) // 2, (h * 16 - pic.height) // 2))
+    save(sheet, out / "games.webp")
+
+
 SAVERS = ("starfield", "wireframe", "rain", "bounce", "clock", "snow")   # six of those the display draws itself
 PALETTE = ("000000", "cc0000", "4e9a06", "c4a000", "3465a4", "75507b", "06989a", "d3d7cf",
            "555753", "ef2929", "8ae234", "fce94f", "729fcf", "ad7fa8", "34e2e2", "eeeeec")
@@ -376,6 +408,7 @@ def main() -> None:
     night_look(out)
     pages(out)
     boxes(out)
+    games(out)
     savers(out)
     saver_previews(Path(args.previews_out))
     print(f"wrote the pictures to {out}")

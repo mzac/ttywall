@@ -141,7 +141,8 @@ def grig(clock, kb=None, walls=True, **kw):
         "p1": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
         "snake": {"title": "Snake", "game": {"name": "snake", "walls": walls}},
         "p3": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
-    }, "dashboards": {"main": {"pages": ["p1", "snake", "p3"], "every": 10}}}
+    }, "dashboards": {"main": {"pages": ["p1", "snake", "p3"], "every": 10}},
+        "displays": {"d1": {"dashboard": "main", "games": "on", **({"keyboard": kb} if kb is not None else {})}}}
     r = Rig(clock, kb, **over, **kw)
     return r
 

@@ -166,7 +166,8 @@ def grig(clock, kb=None, game=None, **kw):
         "p1": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
         "paddle": {"title": "Paddle", "game": {"name": "paddle", **(game or {})}},
         "p3": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
-    }, "dashboards": {"main": {"pages": ["p1", "paddle", "p3"], "every": 10}}}
+    }, "dashboards": {"main": {"pages": ["p1", "paddle", "p3"], "every": 10}},
+        "displays": {"d1": {"dashboard": "main", "games": "on", **({"keyboard": kb} if kb is not None else {})}}}
     return Rig(clock, kb, **over, **kw)
 
 

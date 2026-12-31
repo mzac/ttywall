@@ -376,6 +376,11 @@ class ViewerRegistry:
         display_id = self.lead_of(display_id)
         return self.config.page_names_for(display_id, dashboard=self.store.display_state(display_id).get("dashboard"))
 
+    def games_allowed(self, display_id: str) -> bool:
+        """The display's ``games`` switch (#604); a video wall follows its lead, like its pages."""
+        c = self.config.displays.get(self.lead_of(display_id))
+        return c is not None and c.games
+
     def dashboard_for(self, display_id: str) -> dash.Dashboard | None:
         display_id = self.lead_of(display_id)
         return dash.effective_dashboard(self.config, self.store.display_state(display_id), display_id)
@@ -405,6 +410,8 @@ class ViewerRegistry:
         d = self.dashboard_for(v.display_id)
         names = list(d.rotation_pages()) if d else self.pages_for(v.display_id)
         names = [n for n in names if n in self.config.pages or not self.config.pages]
+        if d and not self.games_allowed(v.display_id):  # #604: a dashboard's own rotation list
+            names = [n for n in names if not self.config.is_game_page(n)]
         cols, rows = self.view_size(v)
         return [n for n in names if dash.page_fits(self.config, n, cols, rows)]
 
@@ -2550,6 +2557,9 @@ class ViewerRegistry:
             return
         c = self.config.displays.get(v.display_id)
         fps, kbs = (c.fps, c.bandwidth) if c else (15, 500.0)
+        # boxes follow slow data at 10 pictures a second; a game (#604) gets the display's own rate, so no step waits
+        if not any(getattr(m.widget, "pixel_live", False) for m in grid.pixel_marks):
+            fps = min(float(fps), 10.0)
         key = ("layer", tuple(boxes), (cw, ch), fps, kbs)
         if v.gfx_pump is not None and v.gfx_key != key:
             self._gfx_export(v)
@@ -2562,7 +2572,7 @@ class ViewerRegistry:
 
             try:
                 assert v.gfx_start is not None
-                v.gfx_pump = v.gfx_start(make, fps=min(float(fps), 10.0), max_kbs=float(kbs), layer=list(boxes),
+                v.gfx_pump = v.gfx_start(make, fps=float(fps), max_kbs=float(kbs), layer=list(boxes),
                                          cell=(cw, ch))
             except Exception:
                 log.exception("pixel boxes for %s could not start; showing text", v.display_id)

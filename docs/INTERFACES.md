@@ -1855,6 +1855,15 @@ hints `core.keyboard.game_hints`; `_rotate_due` skips a viewer with `game_active
 `render_page` with `HeaderInfo.game`); no wire change. Best score: `Store.game_high`/`set_game_high`, runtime state
 `displays.<id>.games.<name>`.
 
+Switch: `displays.<id>.games` (`off` default | `on`; `DisplayConfig.games`). `Config.page_names_for` leaves pages with a
+`game` option out when off (unless nothing would remain), `ViewerRegistry.rotation_pages` also drops them from a
+dashboard's own rotation list; `Keyboard.game_opts` is then None and `game_frame` returns `GAMES_OFF`. A wall follows its lead.
+
+Pixels: `render_page(..., pixels=PixelEnv)` leaves the inside of a game's frame blank and appends a `PixelMark` (index
+-1) with `render/gamewidget.py` `GamePixels` (token: game, frame, size, colours), drawn by `render/gfx/games.py` through
+`LayerScene`. A layer with a box whose widget has `pixel_live` runs at the display's `fps` instead of 10. Words over the
+field (start, pause, over) come from `overlay_lines`, shared with the text drawing.
+
 ## 30. Source pages (#742-#746; design notes in `docs/design/new-graphics.md`)
 
 Graphics scenes that show one source: `graphics: {scene: <name>, source, ...}`. `core/pagescenes.py` `PAGE_SCENES` maps

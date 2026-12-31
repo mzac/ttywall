@@ -287,6 +287,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     "schedules": {"type": "boolean"},
                     # D26: graphics is an option, never the default
                     "mode": {"enum": ["text", "graphics"]},
+                    "games": {"enum": ["on", "off", True, False]},  # #604: off (the default) = game pages are left out here
                     "night": {"enum": ["off", "red", False]},  # #799: the red night look; default off (False: a bare YAML off)
                     "brightness": {"type": "integer", "minimum": 10, "maximum": 100},  # #799: percent of the picture's brightness
                     "messages": {"enum": ["banner", "widget-only", "off"]},  # #130: how the message board shows here
@@ -817,6 +818,7 @@ class DisplayConfig:
     header: Mapping[str, Any] = field(default_factory=dict)  # #11: header clock overrides (clock/date/seconds/spinner)
     schedules: bool = True  # the "Schedules" switch of the display
     mode: str = "text"  # D26: "graphics" draws graphics pages as pixels (when the client can); never the default
+    games: bool = False  # #604: False = game pages are left out of this display's pages and no game can be played on it
     night: str = "off"  # #799: "red" = only red light
     brightness: int = 100  # #799: percent, applied to text palettes and pictures (not the backlight)
     fps: int = 15  # graphics: picture rate ceiling
@@ -898,12 +900,21 @@ class Config:
         if (wall := _walls.wall_of(self.walls, display_id)) is not None:
             display_id = wall.lead  # the members of a video wall show the lead's pages (#134)
         d = self.displays.get(display_id)
+        names = None
         for name in (dashboard, d.dashboard if d is not None else None):
             if name and name in self.dashboards:
-                return list(self.dashboards[name].pages)
-        if d is not None and d.pages:
-            return list(d.pages)
-        return list(self.pages)
+                names = list(self.dashboards[name].pages)
+                break
+        if names is None:
+            names = list(d.pages) if d is not None and d.pages else list(self.pages)
+        if d is None or not d.games:
+            # games off (#604): the game pages are left out; a display with nothing else keeps them (and says why)
+            names = [n for n in names if not self.is_game_page(n)] or names
+        return names
+
+    def is_game_page(self, name: str) -> bool:
+        raw = self.pages.get(name)
+        return isinstance(raw, Mapping) and "game" in raw
 
     def theme_names(self) -> list[str]:
         from ttywall.render.themes import all_names
@@ -1021,6 +1032,7 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
             header=dict(d.get("header") or {}),
             schedules=bool(d.get("schedules", True)),
             mode=d.get("mode", "text"),
+            games=d.get("games") in (True, "on"),
             night=d.get("night") or "off",
             brightness=int(d.get("brightness", 100)),
             fps=int(d.get("fps", 15)),

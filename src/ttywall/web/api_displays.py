@@ -82,7 +82,7 @@ def display_docs(ctx) -> list[dict[str, Any]]:
         if did not in cfg.displays:
             out.append({"id": did, "paired": True, "pages": list(cfg.pages), "rotate": 0.0, "connected": False,
                         "size": None, "page": None, "screen_on": True, "dashboard": None, "font": None, "theme": None,
-                        "schedules": True, "mode": "text", "night": "off", "brightness": 100, "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "motion": True, "jitter": False, "header": {}, "fps": 15, "bandwidth": 500.0,
+                        "schedules": True, "mode": "text", "games": "off", "night": "off", "brightness": 100, "messages": "banner", "bell": "off", "bell_quiet": None, "lock_vt": False, "motion": True, "jitter": False, "header": {}, "fps": 15, "bandwidth": 500.0,
                         "screensaver": dataclasses.asdict(ScreensaverConfig()),
                         "keyboard": _keyboard_doc(KeyboardConfig(), dict(row.hello), None, False),
                         "graphics": _gfx_doc(dict(row.hello), None),
@@ -170,7 +170,7 @@ def _layout_doc(ctx, cfg, did: str, d, row, lv) -> dict[str, Any]:
                  if not dash.page_fits(cfg, n, cols, rows)]
     gfx = _gfx_doc(hello, v)
     return {"dashboard": d.dashboard, "font": d.font, "theme": d.theme, "schedules": d.schedules,
-            "mode": d.mode, "night": d.night, "brightness": d.brightness, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "bell_pattern": dict(zip(("count", "every", "max"), d.bell_pattern)), "lock_vt": d.lock_vt, "motion": d.motion, "jitter": d.jitter, "header": dict(d.header), "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
+            "mode": d.mode, "games": "on" if d.games else "off", "night": d.night, "brightness": d.brightness, "messages": d.messages, "bell": d.bell, "bell_quiet": _quiet_doc(d.bell_quiet), "bell_pattern": dict(zip(("count", "every", "max"), d.bell_pattern)), "lock_vt": d.lock_vt, "motion": d.motion, "jitter": d.jitter, "header": dict(d.header), "fps": d.fps, "bandwidth": d.bandwidth, "graphics": gfx,
             "screensaver": dataclasses.asdict(d.screensaver),
             "keyboard": _keyboard_doc(d.keyboard, hello, v, bool(getattr(ctx.registry, "keyboard_active", lambda _d: False)(did))),
             "effective": {"screensaver": ctx.registry.saver_state(did) if hasattr(ctx.registry, "saver_state") else None,
