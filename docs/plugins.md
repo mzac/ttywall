@@ -442,7 +442,7 @@ fresh is worse than an honest "STALE 3m".
 
 | You raise | The source becomes | Retry |
 |---|---|---|
-| `AuthError("...")` (credentials rejected, or a stored secret needs re-entry) | `auth_failed`, shown as "auth failed" in its box | Slowly (15 min), to avoid account lock-outs. Fix the secret and the instance restarts at once. |
+| `AuthError("...")` (credentials rejected, or a stored secret needs re-entry) | `auth_failed`, shown as "auth failed" in its box | Slowly (15 min), to avoid account lock-outs. Fix the secret and the instance restarts at once; when the fix is on the other side (a permission added to the key), a passing Test of the saved source retries at once. |
 | Any other exception (`ConnectionError`, `ValueError` for a malformed answer, timeouts) | `failed` | Restart with exponential back-off, 1 s up to 5 min |
 | Nothing, but no publish or keep-alive for 3x `interval` | `stale` (set by the store) | n/a |
 

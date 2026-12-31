@@ -644,10 +644,28 @@ async def _probe_setup(request: web.Request, body: dict[str, Any]):
     return pid, cls, doc, lookup
 
 
+def _tests_saved(ctx: Any, pid: str, cls: Any, body: Mapping[str, Any]) -> bool:
+    """Whether a Test call tried the saved configuration of an enabled source: no form, or a form that a save would not
+    change (no typed secret, no moved row). Only then may a passing Test make the running source retry."""
+    row = ctx.settings.get_object("plugins", pid)
+    if row is None or not row.enabled or body.get("type") not in (None, row.doc.get("type")):
+        return False
+    if _secrets_in(body, set(cls.secrets), cls.secrets_multiline):
+        return False
+    if any(new != old for new, old in _secret_moves(body, cls).items()):
+        return False
+    if "config" not in body:
+        return True
+    cfg = _keep_refs(row.doc, _clean_config(body["config"], set(cls.secrets)))
+    cfg.pop("id", None), cfg.pop("type", None)
+    return {"id": pid, "type": row.doc.get("type"), **cfg} == {"id": pid, **row.doc}
+
+
 @require("admin")
 async def plugin_test(request: web.Request) -> web.Response:
     """Run the plugin's ``test`` once with the stored configuration, or with the form's unsaved one
-    (``config``, ``secrets``, ``type``). Typed secrets are used for this call only. Never changes anything."""
+    (``config``, ``secrets``, ``type``). Typed secrets are used for this call only. Never changes anything stored; a
+    passing Test of the saved configuration lets a source waiting after a failure retry at once (``retrying``)."""
     from ttywall.core.httpclient import HttpSessions
     from ttywall.core.scheduler import _secret_values, redact as redact_text
     from ttywall.plugin_api import AuthError
@@ -670,6 +688,7 @@ async def plugin_test(request: web.Request) -> web.Response:
                 interval=float(getattr(cls, "default_interval", 30.0)), http_factory=sessions, secret_lookup=lookup,
                 origin="ui", **_reads(ctx))
     secret_values = _secret_values(plugin, doc, lookup)
+    saved = _tests_saved(ctx, pid, cls, body)  # before the test: what is about to be tried
     try:
         try:
             msg = await asyncio.wait_for(plugin.test(c), TEST_TIMEOUT)
@@ -684,6 +703,11 @@ async def plugin_test(request: web.Request) -> web.Response:
             out = {"ok": False, "message": redact_text(f"{type(e).__name__}: {e}", secret_values).rstrip(": ")[:400]}
     finally:
         await sessions.close()
+    # saved both before and after: a save during the test restarts the source anyway
+    if out["ok"] and saved and ctx.retry_source is not None and _tests_saved(ctx, pid, cls, body) \
+            and ctx.retry_source(pid):
+        out["retrying"] = True
+        out["message"] += " (the source was waiting after a failure: it is retrying now)"
     _audit(ctx, request, "source_test", pid)
     return web.json_response(out)
 

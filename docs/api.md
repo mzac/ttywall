@@ -423,7 +423,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /plugins/{id}/test` body: `type`, `config`, `secrets`, `secret_moves`
 
-`POST /plugins/{id}/test` returns 200: `ok`, `message`, `supported`, `field`
+`POST /plugins/{id}/test` returns 200: `ok`, `message`, `supported`, `field`, `retrying`
 
 ## problems
 

@@ -39,6 +39,8 @@ class WebContext:
     client_pack: Any = None  # web.clientpack.ClientPack (the installer and client this server serves)
     # M10: ``await reapply("web")`` makes the server apply the stored configuration now (app.py sets it)
     reapply: Callable[[str], Any] | None = None
+    # a passing Test of a saved source (#917): ``retry_source(id)`` ends its wait after a failure; True if it was waiting
+    retry_source: Callable[[str], bool] | None = None
     mqtt_status: Callable[[], dict[str, Any]] | None = None  # connection state of the MQTT bridge, or None
 
     webhooks: Any = None  # core.webhooks.WebhookHub (made on first use, #151)
