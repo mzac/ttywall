@@ -42,8 +42,9 @@ def test_am_pm_with_12h_only(monkeypatch, page):
 
 
 @pytest.mark.parametrize("style", ["dashboard", "pro"])
+@pytest.mark.parametrize("hours", ["24h", "12h"])
 @pytest.mark.parametrize("title", ["Northfield", "Northfield Hill Observatory and Garden"])
-def test_weather_header_stays_left_of_the_clock(monkeypatch, style, title):
+def test_weather_header_stays_left_of_the_clock(monkeypatch, style, title, hours):
     """Title, live word, alarm pill, observation and condition: nothing on the header line passes the clock block."""
     ends: list[tuple[str, float]] = []
     edge: list[float] = []
@@ -60,7 +61,7 @@ def test_weather_header_stays_left_of_the_clock(monkeypatch, style, title):
 
     monkeypatch.setattr(wx.C, "text", text)
     monkeypatch.setattr(wx.C, "clock_block", block)
-    scene = make_scene("weather", 1280, 720, fmt="rgb565", style=style, title=title, tz="UTC", hour_format="12h")
+    scene = make_scene("weather", 1280, 720, fmt="rgb565", style=style, title=title, tz="UTC", hour_format=hours)
     scene.set_data(weather_data.full(storm=True), None)
     scene.render(weather_data.T)
     assert ends and edge

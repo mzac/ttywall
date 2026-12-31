@@ -111,7 +111,8 @@ The strip never says "no alarms" while the page knows nothing. A card takes the 
 - Missing is `–` (the weather family uses `---`), never zero, and a percentage or average of nothing is missing too.
 - **Time** follows the page's `tz` and `hour_format` (24 h by default). A time that can be half a day away from now
   (a pass, darkness, sunrise, a meridian) says AM or PM with 12 h, and so does the header clock of every full-screen
-  page (`P.clock_label`, drawn by `c.clock_block`). Times within the next hour have none. Ages are "4 s ago", "3 h 12 min ago"; durations "2 h 21".
+  page (`P.clock_label`, drawn by `c.clock_block`). Times within the next hour have none.
+  Ages are "4 s ago", "3 h 12 min ago"; durations "2 h 21".
 - Date in the header: weekday, then "13 June 2026".
 - **Credits.** Open data is named in the footer, first. `P.footer` prints the credit that the page's source states
   (#805); a page adds no second copy of it, and a box picture that names its provider is not credited on the box border

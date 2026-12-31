@@ -308,7 +308,8 @@ def common(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: floa
     icon = night_kind(icon, _day_of_condition(f, fcf, t, o))
     d: dict[str, Any] = {
         "u": wxunits.make(o.get("units")),     # the display units (#587); every value below is in the design units
-        "place": str(o.get("title") or "Weather")[:40], "clock": clock_label(datetime.fromtimestamp(t, zone(tz)), str(o.get("hour_format") or "24h")),
+        "place": str(o.get("title") or "Weather")[:40],
+        "clock": clock_label(datetime.fromtimestamp(t, zone(tz)), str(o.get("hour_format") or "24h")),
         "weekday": weekday, "date": datestr, "live": live, "age": age, "obs_ts": obs,
         "live_word": "Live" if live else "No data" if not f else "Stale", "condition": cond, "icon": icon,
         "temp": m.temp("temperature"), "feels": m.temp("feels_like"), "hi": m.temp("temp_high"), "lo": m.temp("temp_low"),

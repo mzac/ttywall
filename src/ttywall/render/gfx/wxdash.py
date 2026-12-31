@@ -36,7 +36,7 @@ def empty_card(c, x, y, w, h, label, dot, note=None, msg="not available from thi
 
 # ---------------------------------------------------------------- page parts
 def beside_title(c, title, size, right, centre, choices):
-    """The line of a weather header with a 12 h clock, which is wider: title, status words behind it, a condition
+    """The line of a weather header: title, status words behind it, a condition
     group near ``centre``, all left of ``right`` (the clock block). ``choices``: ``(status width, group width)``, the
     fullest first. Returns the title (cut if it must be), the choice that leaves it room, and the group's left edge."""
     want = min(c.tw(title, size, True), 420)
@@ -56,19 +56,16 @@ def header(c, d):
     sub = [(f"{u.f(v, 0)}°", col) for v, col in ((d["hi_fc"], HOT), (d["lo_fc"], COLD)) if v is not None]
     extra = bool(sub) or pop is not None
     mx = 1010 if d.get("alert") else 960
-    cx0 = None
-    if d["clock"].endswith("M"):          # 12 h: fit the line left of the wider clock block
-        right = c.clock_left(d["clock"], d["weekday"], d["date"], 64, 22, 24) - 24
-        status = 22 + 26 + c.tw(d["live_word"].upper(), 17, True) + 0.14 * 17 * len(d["live_word"])
-        status += 22 + c.tw(d["alert"], 17, True) + 32 if d.get("alert") else 0
-        short = P.fit(c, cond, 34, 200) if cond else cond
-        opts = [(cond, extra), (cond, False), (short, False)] if cond or d["icon"] else []
-        widths = [(c.tw(s, 34) if s else 0) + 76 + (190 if e else 0) for s, e in opts]
-        place, i, cx0 = beside_title(c, place, 44, right, mx, [(status, g) for g in (*widths, 0)])
-        cond, extra = opts[i] if i < len(opts) else ("", False)
-        icon_kind = d["icon"] if i < len(opts) else ""
-    else:
-        icon_kind = d["icon"]
+    # fit the line left of the clock block, which is wider with 12 h
+    right = c.clock_left(d["clock"], d["weekday"], d["date"], 64, 22, 24) - 24
+    status = 22 + 26 + c.tw(d["live_word"].upper(), 17, True) + 0.14 * 17 * len(d["live_word"])
+    status += 22 + c.tw(d["alert"], 17, True) + 32 if d.get("alert") else 0
+    short = P.fit(c, cond, 34, 200) if cond else cond
+    opts = [(cond, extra), (cond, False), (short, False)] if cond or d["icon"] else []
+    widths = [(c.tw(s, 34) if s else 0) + 76 + (190 if e else 0) for s, e in opts]
+    place, i, x0 = beside_title(c, place, 44, right, mx, [(status, g) for g in (*widths, 0)])
+    cond, extra = opts[i] if i < len(opts) else ("", False)
+    icon_kind = d["icon"] if i < len(opts) else ""
     c.text(32, y, place, 44, TXT, bold=True)
     x = 32 + c.tw(place, 44, True) + 22
     lc = LIVE if d["live"] else K.UNKNOWN
@@ -79,8 +76,6 @@ def header(c, d):
     if d.get("alert"):
         pill(c, x, y - 15, d["alert"], 17, (30, 8, 8), CRIT, pad=16, h=34)
     if cond or icon_kind:
-        tw = (c.tw(cond, 34) if cond else 0) + 76 + (190 if extra else 0)
-        x0 = mx - tw / 2 if cx0 is None else cx0
         if icon_kind:
             icon(c, icon_kind, x0 + 30, y - 16, 64, bg=BG)
         sx = x0 + 76

@@ -42,17 +42,16 @@ def empty_card(c, x, y, w, h, label, note=None, msg="not available from this sou
 def header(c, d):
     y = 54
     place, cond, icon_kind, obs = d["place"], d["condition"], d["icon"], d["obs"]
-    cx0 = None
-    if d["clock"].endswith("M"):          # 12 h: fit the line left of the wider clock block
-        right = c.clock_left(d["clock"], d["weekday"], d["date"]) - 24
-        live = 20 + 22 + c.tw(d["live_word"].upper(), 16, True) + 0.14 * 16 * len(d["live_word"])
-        seen = live + 28 + c.tw(obs, 18) if obs else live
-        short = P.fit(c, cond, 30, 180) if cond else cond
-        opts = [(obs, cond), ("", cond), ("", short)] if cond or icon_kind else [(obs, "")]
-        choices = [(seen if o else live, (c.tw(s, 30) if s else 0) + 60 if cond or icon_kind else 0) for o, s in opts]
-        place, i, cx0 = beside_title(c, place, 40, right, 1060, [*choices, (live, 0)])
-        obs, cond = opts[i] if i < len(opts) else ("", "")
-        icon_kind = icon_kind if i < len(opts) else ""
+    # fit the line left of the clock block, which is wider with 12 h
+    right = c.clock_left(d["clock"], d["weekday"], d["date"]) - 24
+    live = 20 + 22 + c.tw(d["live_word"].upper(), 16, True) + 0.14 * 16 * len(d["live_word"])
+    seen = live + 28 + c.tw(obs, 18) if obs else live
+    short = P.fit(c, cond, 30, 180) if cond else cond
+    opts = [(obs, cond), ("", cond), ("", short)] if cond or icon_kind else [(obs, "")]
+    choices = [(seen if o else live, (c.tw(s, 30) if s else 0) + 60 if cond or icon_kind else 0) for o, s in opts]
+    place, i, x0 = beside_title(c, place, 40, right, 1060, [*choices, (live, 0)])
+    obs, cond = opts[i] if i < len(opts) else ("", "")
+    icon_kind = icon_kind if i < len(opts) else ""
     c.text(32, y, place, 40, TXT, bold=True)
     x = 32 + c.tw(place, 40, True) + 20
     lc = K.LIVE if d["live"] else UNKNOWN
@@ -61,8 +60,6 @@ def header(c, d):
     if obs:
         c.text(x + 36 + c.tw(d["live_word"].upper(), 16, True) + 0.14 * 16 * len(d["live_word"]) + 14, y - 6, obs, 18, LABEL)
     if cond or icon_kind:
-        cw = (c.tw(cond, 30) if cond else 0) + 60
-        x0 = 1060 - cw / 2 if cx0 is None else cx0
         if icon_kind:
             icon(c, icon_kind, x0 + 22, y - 14, 52, bg=BG)
         if cond:
