@@ -45,6 +45,7 @@ async def test_contract_facts(fake):
     assert (f["temp_unit"], f["wind_unit"], f["pressure_unit"], f["rain_unit"]) == ("C", "km/h", "hPa", "mm")
     assert f["condition_code"] == "partly_cloudy" and f["place"] == "Null Island"
     assert len(f["hourly"]) == 24 and f["hourly"][0]["time"] == "2026-12-17T14:00"
+    assert [r.get("is_day") for r in f["hourly"][:4]] == [True, None, None, False]     # only symbols with a sun say (#922)
     assert f["daily"][0]["date"] == "2026-12-17" and len(f["daily"]) == 3  # Dec 20 ends at 13:00: left out
     assert f["temp_high"] == f["high"]
     assert wx.check_facts(f, MetNoPlugin.weather_fields) == []

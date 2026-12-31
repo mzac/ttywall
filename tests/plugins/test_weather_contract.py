@@ -87,6 +87,10 @@ def test_home_assistant_weather_entity():
     for state, day in (("sunny", True), ("clear-night", False)):
         pl._states = {"weather.home": _State(state, attrs)}
         assert wx.daylight(pl._weather_contract("weather.home"), 0) is day
+    pl._forecasts["weather.home"]["hourly"] = [{"datetime": "2026-01-02T12:00:00+00:00", "condition": c}
+                                               for c in ("sunny", "clear-night", "partlycloudy")]
+    rows = pl._weather_contract("weather.home")["hourly"]
+    assert [r.get("is_day") for r in rows] == [True, False, None]     # the same for each forecast hour (#922)
     assert not wx.check_facts(f, HomeAssistantPlugin.weather_fields)
     assert pl._weather_contract("") == {}
 
