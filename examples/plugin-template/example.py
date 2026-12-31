@@ -10,6 +10,8 @@ Copy this file, rename the class and ``name``, and change the three marked place
 Rules (full list in AGENTS.md and docs/plugins.md): import only from ``ttywall.plugin_api`` and the
 standard library; network only through ``ctx.http()``; read only; secrets only through
 ``ctx.secret()``; raise on failure instead of publishing invented data.
+A widget that also draws pixels (``PixelBox``), and any full-screen graphics page, follows
+docs/design/style-guide.md.
 """
 
 from __future__ import annotations

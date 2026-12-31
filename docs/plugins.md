@@ -926,6 +926,8 @@ repeats it. The scenes are built into the server (`core/pagescenes.py` `SCENE_IN
 external plugin should name a scene only when it publishes that scene's data. Graphics are an option per display;
 text displays show the page's text version.
 
+Graphics pages and pixel boxes follow the [style guide](design/style-guide.md).
+
 A new scene needs its entry in `SCENE_INFO`, the attribute in the plugins that feed it and a picture:
 `scripts/gfx-screenshots.py --previews-only` draws `web/static/preview-<scene>.webp` from synthetic data (run it
 again when a page changes). `tests/plugins/test_page_scenes.py` fails when one of the three is missing.
