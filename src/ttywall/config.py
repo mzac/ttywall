@@ -647,6 +647,13 @@ CONFIG_SCHEMA: dict[str, Any] = {
                                                     "items": {"type": "string", "minLength": 1, "maxLength": 64}}]},
                             "title": {"type": "string", "maxLength": 40},
                             "forecast_label": {"type": "string", "maxLength": 24},
+                            # #587: display units of the weather scene (core/wxunits.py)
+                            "units": {"enum": ["metric", "imperial"]},
+                            "temperature_unit": {"enum": ["c", "f"]},
+                            "wind_unit": {"enum": ["kmh", "mph", "kn", "ms"]},
+                            "pressure_unit": {"enum": ["hpa", "inhg", "mmhg"]},
+                            "rain_unit": {"enum": ["mm", "in"]},
+                            "distance_unit": {"enum": ["km", "mi"]},
                             # #742: scene transit (departure board; the rules are in core/transitopts.py)
                             "stops": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
                             # #743: scene energy (core/energyopts.py)

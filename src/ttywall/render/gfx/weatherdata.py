@@ -11,6 +11,7 @@ from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
+from ttywall.core import wxunits
 from ttywall.core.astro import SUNRISE_ALT, moon_phase, sun_altitude, sun_minutes, sun_point
 from ttywall.plugins import _weather as wx
 
@@ -229,7 +230,8 @@ def storm_alert(d: Mapping[str, Any]) -> str | None:
         parts.append("GALE GUSTS")
     n, km, ago = d.get("strikes"), d.get("last_km"), d.get("last_ago_min")
     if n and km is not None and km < 10 and (ago is None or ago <= 30):
-        parts.append(f"LIGHTNING {km:.0f} KM")
+        dist = (d.get("u") or wxunits.METRIC).dist
+        parts.append(f"LIGHTNING {dist.f(km)} {dist.label.upper()}")
     return "  ·  ".join(parts) or None
 
 
@@ -309,6 +311,7 @@ def common(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: floa
     cond, icon = condition_of(f, fcf)
     icon = night_kind(icon, _day_of_condition(f, fcf, t, o))
     d: dict[str, Any] = {
+        "u": wxunits.make(o.get("units")),     # the display units (#587); every value below is in the design units
         "place": str(o.get("title") or "Weather")[:40], "clock": clock_text(t, tz, str(o.get("hour_format") or "24h")),
         "weekday": weekday, "date": datestr, "live": live, "age": age, "obs_ts": obs,
         "live_word": "Live" if live else "No data" if not f else "Stale", "condition": cond, "icon": icon,
@@ -453,12 +456,14 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
     code = wx.get(f, "pressure_tendency")
     code = int(code) if isinstance(code, (int, float)) and not isinstance(code, bool) and 0 <= code <= 8 else None
     obs = d["obs_ts"]
+    u = d["u"]
+    w_, rain_ = u.wind, u.rain
     d.update(
         wind=mean, wind_words=words, gust=gust, lull=lull, wind_now=m.w(num(f.get("wind_now"))),
         dir=None if calm else direction, dir_now=None, dir_min=None if calm else lo, dir_max=None if calm else hi,
         warn=warn, alarm=alarm, code=code, feels_derived=bool(f.get("feels_derived", True)),
-        gust_max_s="" if gmax is None else f"{gmax['gust']:.0f} @{_hm(gmax['ts'] + 1800, z)}",
-        gust_max_line="" if gmax is None else f"max G {gmax['gust']:.0f} @{_hm(gmax['ts'] + 1800, z)}  ·  bars = hourly gust",
+        gust_max_s="" if gmax is None else f"{w_.f(gmax['gust'])} @{_hm(gmax['ts'] + 1800, z)}",
+        gust_max_line="" if gmax is None else f"max G {w_.f(gmax['gust'])} @{_hm(gmax['ts'] + 1800, z)}  ·  bars = hourly gust",
         p_max=m.press("pressure_high"), p_min=m.press("pressure_low"),
         p_max_t=str(f.get("pressure_high_time") or ""), p_min_t=str(f.get("pressure_low_time") or ""),
         hours=hours, now=t, tzinfo=z, rows=rows, hist_temp=m.series("temp_history", m.t), hist_press=m.series("pressure_history", m.p),
@@ -468,7 +473,11 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
     d["obs"] = "" if obs is None else f"obs {datetime.fromtimestamp(obs, z).strftime('%H:%M:%S')}  ·  {age_text(d['age'] or 0)} ago"
     try:            # the helpers of the text widgets take what the source gave: an odd value (inf, a string) is "no value"
         d["plot"] = WP.plot_data(view, tz) if d["live"] else None
-        d["metar"] = WP.metar_text(view, tz) if d["live"] else "OBS ---"
+        d["metar"] = WP.metar_text(view, tz, mps=u.wind.key == "ms", inhg=u.press.key == "inhg") if d["live"] else "OBS ---"
+        if d["plot"] and u.temp.chosen:      # the plot's T and Td are else in the source's unit
+            for key, v in (("t", m.temp("temperature")), ("td", m.temp("dew_point"))):
+                d["plot"][key] = "---" if v is None else u.temp.f(v, 0)
+            d["plot"]["key"] = [f"T, Td {u.temp.label} | SLP tens, units, tenths of hPa", *d["plot"]["key"][1:]]
     except (ValueError, OverflowError, TypeError, ArithmeticError):
         d["plot"], d["metar"] = None, "OBS ---"
     if d["plot"] is not None and not d["plot"].get("live", True):
@@ -476,17 +485,17 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
     # the alarms of the header
     alarms = []
     if gust is not None and gust >= alarm:
-        alarms.append((2, f"ALARM gust {gust:.0f} ≥ {alarm:g}"))
+        alarms.append((2, f"ALARM gust {w_.f(gust)} ≥ {w_.limit(alarm)}"))
     elif gust is not None and gust >= warn:
-        alarms.append((1, f"WARN gust {gust:.0f} ≥ {warn:g}"))
+        alarms.append((1, f"WARN gust {w_.f(gust)} ≥ {w_.limit(warn)}"))
     n, km, ago = d["strikes"], d["last_km"], d["last_ago_min"]
     if n and km is not None and km < 10 and (ago is None or ago <= 15):
-        alarms.append((2, f"ALARM lightning {km:.0f} km"))
+        alarms.append((2, f"ALARM lightning {u.dist.f(km)} {u.dist.label}"))
     rate = d["rain_rate"]
     if rate is not None and rate >= 50:
-        alarms.append((2, f"ALARM rain {rate:.0f} mm/h"))
+        alarms.append((2, f"ALARM rain {rain_.f(rate, None if not rain_.native else 0)} {rain_.label}/h"))
     elif rate is not None and rate >= 7.7:
-        alarms.append((1, f"WARN rain {rate:.0f} mm/h"))
+        alarms.append((1, f"WARN rain {rain_.f(rate, None if not rain_.native else 0)} {rain_.label}/h"))
     d["alarms"] = alarms
     # the hourly table: TIME WIND T Td RH QNH 3h RAIN, newest first, (text, level)
     table: list[list[tuple[str, int]]] = []
@@ -498,18 +507,19 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
         if i == 0 and stale0:
             table.append([(r["time"] or "--:--", 0)] + [("---", -1)] * 7)
             continue
-        wnd = "---" if r["wind"] is None else (f"{round(r['dir']) % 360 or 360:03d}/{r['wind']:.0f}" if r["dir"] is not None else f"VRB/{r['wind']:.0f}")
+        spd_s = "" if r["wind"] is None else w_.f(r["wind"], 0)
+        wnd = "---" if r["wind"] is None else (f"{round(r['dir']) % 360 or 360:03d}/{spd_s}" if r["dir"] is not None else f"VRB/{spd_s}")
         if r["gust"] is not None:
-            wnd += f"G{r['gust']:.0f}"
+            wnd += f"G{w_.f(r['gust'], 0)}"
         glvl = 0 if r["gust"] is None else 2 if r["gust"] >= alarm else 1 if r["gust"] >= warn else 0
         p3 = rows[j + 3]["press"] if j + 3 < len(rows) else None
-        chg = "---" if r["press"] is None or p3 is None else f"{r['press'] - p3:+.1f}".replace("-", "−")
+        chg = "---" if r["press"] is None or p3 is None else f"{u.press.diff(r['press'] - p3):+.{u.press.digits}f}".replace("-", "−")
         rains = [x["rain"] for x in rows[j:j + stride] if x["rain"] is not None]
         rain = sum(rains) if rains else None
         table.append([((r["time"] or "--:--") + ("*" if r["partial"] else ""), 0), (wnd, glvl),
-                      (_f1(r["temp"]), 0), (_f1(r["dew"]), 0), ("---" if r["rh"] is None else f"{r['rh']:.0f}", 0),
-                      (_f1(r["press"]), 0), (chg, 1 if chg != "---" and r["press"] is not None and p3 is not None and r["press"] - p3 <= -3.6 else 0),
-                      (_f1(rain), 1 if stride == 1 and rain is not None and rain >= 7.7 else 0)])
+                      (_f1(u.temp.v(r["temp"])), 0), (_f1(u.temp.v(r["dew"])), 0), ("---" if r["rh"] is None else f"{r['rh']:.0f}", 0),
+                      (_f1(u.press.v(r["press"]), u.press.digits), 0), (chg, 1 if chg != "---" and r["press"] is not None and p3 is not None and r["press"] - p3 <= -3.6 else 0),
+                      (_f1(rain_.v(rain), rain_.digits), 1 if stride == 1 and rain is not None and rain >= 7.7 else 0)])
     d["obs_rows"] = table
     parts = ["STATION OK" if d["live"] else "NO RECENT DATA"]
     if obs is not None:
@@ -526,8 +536,8 @@ def pro_data(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: fl
     return d
 
 
-def _f1(v: float | None) -> str:
+def _f1(v: float | None, digits: int = 1) -> str:
     if v is None:
         return "---"
-    s = f"{v:.1f}"
-    return s.replace("-", "−") if float(s) != 0 else "0.0"
+    s = f"{v:.{digits}f}"
+    return s.replace("-", "−") if float(s) != 0 else f"{0:.{digits}f}"

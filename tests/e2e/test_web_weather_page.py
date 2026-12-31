@@ -138,6 +138,9 @@ def test_new_weather_page(base, size):
             pg.select_option("[aria-label='hour format']", "12h")
             pg.fill("[aria-label='place name']", "Home")
             pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('Home')")  # the text version
+            # display units: a preset and single quantities of their own
+            pg.select_option("[aria-label='units']", "imperial")
+            pg.select_option("[aria-label='wind unit']", "kn")
             pg.wait_for_timeout(600)
             assert pg.evaluate(UNLABELLED) == []
             assert pg.evaluate("(() => { const b = document.querySelector('.modal-editor .modal-body'); return b.scrollWidth <= b.clientWidth + 1; })()")
@@ -154,7 +157,8 @@ def test_new_weather_page(base, size):
             pg.wait_for_selector("#page-id:disabled")
             doc = stored(pg, name)
             assert doc["graphics"] == {"scene": "weather", "style": "pro", "source": "online", "fallback": ["roof"],
-                                       "forecast": "online", "title": "Home", "hour_format": "12h", "wind_warn": 40}, doc
+                                       "forecast": "online", "title": "Home", "hour_format": "12h", "wind_warn": 40, "units": "imperial",
+                                       "wind_unit": "kn"}, doc
             assert doc["boxes"] == []
             assert pg.errors == [], pg.errors
         finally:

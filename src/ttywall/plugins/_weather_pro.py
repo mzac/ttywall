@@ -203,7 +203,7 @@ def plot_data(view: SourceView, tzname: str) -> dict[str, Any]:
     return d
 
 
-def metar_text(view: SourceView, tzname: str) -> str:
+def metar_text(view: SourceView, tzname: str, *, mps: bool = False, inhg: bool = False) -> str:
     """A METAR-style summary, clearly not a METAR: it starts with ``OBS``, the ident is made up from the place."""
     f = view.facts
     if not is_live(view):
@@ -213,19 +213,22 @@ def metar_text(view: SourceView, tzname: str) -> str:
     ts = wx.get(f, "observed_ts")
     when = datetime.fromtimestamp(ts, timezone.utc).strftime("%d%H%MZ") if isinstance(ts, (int, float)) else "------Z"
     mean, direction, _, _ = mean_wind(f)
+    if mps and kf is not None:
+        kf /= 1.9438445                                              # the group in metres a second (MPS)
+    unit = "MPS" if mps else "KT"
     spd = None if mean is None or kf is None else mean * kf          # an unknown wind unit is not guessed
     parts = ["OBS", ident, when]
     if spd is None:
-        parts.append("/////KT")
+        parts.append("/////" + unit)
     else:
         gust = gust_wind(f)[0]
-        g = "" if gust is None or gust * kf - spd < 10 else f"G{round(gust * kf):02d}"
+        g = "" if gust is None or gust * kf - spd < (5 if mps else 10) else f"G{round(gust * kf):02d}"
         if round(spd) < 1:
-            parts.append("00000KT")                                  # calm
+            parts.append("00000" + unit)                             # calm
         elif direction is None or (f.get("wind_variable_text") == "VRB" and spd <= 3):
-            parts.append(f"VRB{round(spd):02d}{g}KT")
+            parts.append(f"VRB{round(spd):02d}{g}{unit}")
         else:
-            parts.append(f"{round(direction) % 360 or 360:03d}{round(spd):02d}{g}KT")
+            parts.append(f"{round(direction) % 360 or 360:03d}{round(spd):02d}{g}{unit}")
             if f.get("wind_variable") and f.get("wind_variable_text") not in ("", "VRB", None):
                 parts.append(str(f["wind_variable_text"]))
     t, td = _celsius(f, num(f, "temperature")), _celsius(f, num(f, "dew_point"))
@@ -235,7 +238,10 @@ def metar_text(view: SourceView, tzname: str) -> str:
 
     parts.append(f"{tt(t)}/{tt(td)}")
     hpa = _hpa(f, num(f, "pressure"))
-    parts.append("Q////" if hpa is None else f"Q{round(hpa):04d}")
+    if inhg:                                                         # altimeter group in hundredths of inHg
+        parts.append("A////" if hpa is None else f"A{round(hpa / 33.8639 * 100):04d}")
+    else:
+        parts.append("Q////" if hpa is None else f"Q{round(hpa):04d}")
     code, ch = tendency_info(f)
     if code is not None and ch is not None:
         parts += ["RMK", f"5{code}{round(abs(ch) * 10):03d}"]

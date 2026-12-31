@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
+from ttywall.core import wxunits as U
 from ttywall.render.gfx import wxcanvas as K
 from ttywall.render.gfx.wxcanvas import (AMBER, BFT_NAME, BG, CARD, CARD_EDGE, DIM, GRID, LABEL, MOON, P_LINE, POINTS16, RAIN, RED, SOFT,
                                          T_LINE, TD_LINE, TRACK, TXT, UNKNOWN, bft, barb, icon, mix, moon, pill, pol, rain_band,
@@ -84,21 +85,24 @@ def card(c, x, y, w, h, label, note=None, level=0):
 
 
 def temp_card(c, x, y, w, h, d):
-    t = d["temp"]
+    t, u = d["temp"], d["u"].temp
     if t is None:
-        return empty_card(c, x, y, w, h, "Air temperature", "°C · 2 m")
-    card(c, x, y, w, h, "Air temperature", "°C · 2 m")
+        return empty_card(c, x, y, w, h, "Air temperature", f"{u.label} · 2 m")
+    card(c, x, y, w, h, "Air temperature", f"{u.label} · 2 m")
     tx, top, bot = x + 40, y + 62, y + 296
-    lo_s, hi_s = -10, 40
+    scale = U.TEMP_SCALE[u.key]
 
-    def ty(v):
-        return bot - (min(max(v, lo_s), hi_s) - lo_s) / (hi_s - lo_s) * (bot - top)
+    def at(s):         # a value of the scale's unit
+        return bot - (min(max(s, scale.lo), scale.hi) - scale.lo) / (scale.hi - scale.lo) * (bot - top)
+
+    def ty(v):         # a reading
+        return at(u.v(v))
 
     c.rect(tx - 9, top - 9, 18, bot - top + 24, TRACK, r=9)
     c.circle(tx, bot + 20, 19, fill=TRACK)
-    for v in range(lo_s, hi_s + 1, 10):
-        c.line([(tx + 14, ty(v)), (tx + 20, ty(v))], DIM, width=1.5, round_cap=False)
-        c.text(tx + 24, ty(v) + 5, f"{v}", 12, DIM)
+    for s in scale.ticks:
+        c.line([(tx + 14, at(s)), (tx + 20, at(s))], DIM, width=1.5, round_cap=False)
+        c.text(tx + 24, at(s) + 5, f"{s:g}", 12, DIM)
     col = temp_col(t)
     c.rect(tx - 5, ty(t), 10, bot - ty(t) + 16, col, r=5)
     c.circle(tx, bot + 20, 13, fill=col)
@@ -106,11 +110,12 @@ def temp_card(c, x, y, w, h, d):
         if v is not None:
             c.line([(tx - 14, ty(v)), (tx - 6, ty(v))], SOFT, width=2, round_cap=False)
     hx = x + 96
-    c.text(hx, y + 172, fnum(t), 122, TXT)
+    num = fnum(u.v(t))
+    c.text(hx, y + 172, num, 122 if u.native else min(122, 122 * (w - (hx - x) - 20) / c.tw(num, 122)), TXT)
     ch = d["temp_24h"]
-    rows = (("max", fnum(d["hi"]), f"@{d['hi_t']}" if d["hi_t"] else ""), ("min", fnum(d["lo"]), f"@{d['lo_t']}" if d["lo_t"] else ""),
-            ("Td", fnum(d["dew"]), f"RH {d['rh']:.0f} %" if d["rh"] is not None else ""),
-            ("feels", fnum(d["feels"]), "" if ch is None else f"Δ24h {'+' if ch >= 0 else '−'}{abs(ch):.1f}"))
+    rows = (("max", fnum(u.v(d["hi"])), f"@{d['hi_t']}" if d["hi_t"] else ""), ("min", fnum(u.v(d["lo"])), f"@{d['lo_t']}" if d["lo_t"] else ""),
+            ("Td", fnum(u.v(d["dew"])), f"RH {d['rh']:.0f} %" if d["rh"] is not None else ""),
+            ("feels", fnum(u.v(d["feels"])), "" if ch is None else f"Δ24h {'+' if ch >= 0 else '−'}{abs(u.diff(ch)):.1f}"))
     for i, (lab, val, extra) in enumerate(rows):
         yy = y + 222 + i * 38
         c.caps(hx + 2, yy, lab, 13, LABEL)
@@ -125,18 +130,19 @@ def sock_geometry(x, y):
 
 
 def wind_card(c, x, y, w, h, d):
-    v, g, l, r3 = d["wind"], d["gust"], d["lull"], d["wind_now"]
+    v, g, l, r3, u = d["wind"], d["gust"], d["lull"], d["wind_now"], d["u"].wind
     if v is None:
-        return empty_card(c, x, y, w, h, "Wind", "km/h · true")
+        return empty_card(c, x, y, w, h, "Wind", f"{u.label} · true")
     lvl = gust_level(g, d)
     wl, al = d["warn"], d["alarm"]
-    card(c, x, y, w, h, "Wind", f"km/h · true · limits on gust {wl:g} / {al:g}", level=lvl)
+    card(c, x, y, w, h, "Wind", f"{u.label} · true · limits on gust {u.limit(wl)} / {u.limit(al)}", level=lvl)
     calm = v / 1.852 < 1
     cx, cy, R = x + 196, y + 206, 156
-    vmax, b0, span = 100.0, 210.0, 300.0
+    ring = U.WIND_PRO[u.key]
+    vmax, b0, span = u.design(ring.hi), 210.0, 300.0
 
     def sb(k):
-        return b0 + min(k, vmax) / vmax * span
+        return b0 + min(u.v(k), ring.hi) / ring.hi * span
 
     # limit band on the speed scale (statistic: 10-min max gust)
     c.arc(cx, cy, R, sb(0), sb(wl) - 0.6, 9, TRACK)
@@ -147,10 +153,10 @@ def wind_card(c, x, y, w, h, d):
     for k, col, wd, ln in ((g, state_col(lvl) if lvl else TXT, 3.5, 13), (l, LABEL, 2.5, 10), (r3, (130, 200, 255), 2, 8)):
         if k is not None:
             c.line([pol(cx, cy, R - ln, sb(k)), pol(cx, cy, R + ln, sb(k))], col, width=wd)
-    for k in (0, 25, 50, 75, 100):
-        px, py = pol(cx, cy, R + 22, sb(k))
-        kc = mix(AMBER, LABEL, 0.3) if k == wl else mix(RED, LABEL, 0.3) if k == al else DIM
-        c.text(px, py + 4, str(k), 12, kc, anchor="ms")
+    for s in ring.ticks:
+        px, py = pol(cx, cy, R + 22, b0 + s / ring.hi * span)
+        kc = mix(AMBER, LABEL, 0.3) if s == u.v(wl) else mix(RED, LABEL, 0.3) if s == u.v(al) else DIM
+        c.text(px, py + 4, f"{s:g}", 12, kc, anchor="ms")
     # compass face
     rim = 128
     b = d["dir"]
@@ -186,7 +192,8 @@ def wind_card(c, x, y, w, h, d):
         b3 = d["dir_now"]
         if b3 is not None:
             c.poly([pol(cx, cy, rim - 4, b3), pol(cx, cy, rim - 16, b3 - 3), pol(cx, cy, rim - 16, b3 + 3)], (130, 200, 255))
-        c.text(cx, cy + 34, f"{v:.0f}", 104, state_col(gust_level(v, d)), anchor="ms")
+        big = u.f(v)
+        c.text(cx, cy + 34, big, 104 if u.native else min(104, 104 * 172 / c.tw(big, 104)), state_col(gust_level(v, d)), anchor="ms")
     else:
         c.text(cx, cy + 14, "CALM", 44, SOFT, anchor="ms", bold=True)
     c.caps(cx, cy + 62, d["wind_words"], 12, LABEL, anchor="m")
@@ -201,7 +208,7 @@ def wind_card(c, x, y, w, h, d):
         on = i < out
         base = (255, 106, 0) if i % 2 == 0 else (236, 238, 242)
         c.rect(cx0 + 1.5, sy0, sw / 5 - 3, 12, base if on else mix(base, CARD, 0.8), r=2)
-        c.text(cx0 + sw / 5, sy0 + 30, f"{(i + 1) * 3 * 1.852:.0f}", 12, DIM, anchor="rs")
+        c.text(cx0 + sw / 5, sy0 + 30, u.f((i + 1) * 3 * 1.852, 0), 12, DIM, anchor="rs")
     c.text(sx0, sy0 + 30, "0", 12, DIM)
     # readout grid: every value with its statistic
     if d["dir_min"] is not None and d["dir_max"] is not None:
@@ -210,9 +217,9 @@ def wind_card(c, x, y, w, h, d):
             f"{round(d['dir_min']) % 360:03d}–{round(d['dir_max']) % 360:03d}"
     else:
         dr = NO
-    r3s = NO if r3 is None else f"{r3:.0f}" + ("" if d["dir_now"] is None else f" / {round(d['dir_now']) % 360:03d}°")
-    cells = ((d["wind_words"], f"{v:.0f}", None), ("10-min gust", NO if g is None else f"{g:.0f}", state_col(lvl) if lvl else None),
-             ("10-min lull", NO if l is None else f"{l:.0f}", None), ("3-s", r3s, None), ("10-min dir", dr, None),
+    r3s = NO if r3 is None else u.f(r3) + ("" if d["dir_now"] is None else f" / {round(d['dir_now']) % 360:03d}°")
+    cells = ((d["wind_words"], u.f(v), None), ("10-min gust", NO if g is None else u.f(g), state_col(lvl) if lvl else None),
+             ("10-min lull", NO if l is None else u.f(l), None), ("3-s", r3s, None), ("10-min dir", dr, None),
              ("max gust today", d["gust_max_s"] or NO, None))
     for i, (lab, val, col) in enumerate(cells):
         gx = rx + 8 + (i % 3) * 98
@@ -257,26 +264,30 @@ def plot_card(c, x, y, w, h, d):
 
 
 def baro_card(c, x, y, w, h, d):
-    p, p3 = d["press"], d["press_3h"]
+    p, p3, u = d["press"], d["press_3h"], d["u"].press
     if p is None:
-        return empty_card(c, x, y, w, h, "Pressure", "hPa · MSL")
+        return empty_card(c, x, y, w, h, "Pressure", f"{u.label} · MSL")
     dp = None if p3 is None else p - p3
     lvl = 1 if dp is not None and dp <= -3.6 else 0
-    card(c, x, y, w, h, "Pressure", "hPa · MSL", level=lvl)
+    card(c, x, y, w, h, "Pressure", f"{u.label} · MSL", level=lvl)
     cx, cy, R = x + w / 2, y + 170, 104
-    lo_p, hi_p, b0, span = 950.0, 1050.0, 225.0, 270.0
+    scale = U.PRESS_SCALE[u.key]
+    b0, span = 225.0, 270.0
 
-    def pb(v):
-        return b0 + (min(max(v, lo_p), hi_p) - lo_p) / (hi_p - lo_p) * span
+    def at(s):         # a value of the scale's unit
+        return b0 + (min(max(s, scale.lo), scale.hi) - scale.lo) / (scale.hi - scale.lo) * span
 
-    c.arc(cx, cy, R, pb(lo_p), pb(hi_p), 10, TRACK, caps=True)
-    for v in range(950, 1051, 10):
-        big = v % 50 == 0
-        c.line([pol(cx, cy, R + 8, pb(v)), pol(cx, cy, R + (18 if big else 13), pb(v))], (90, 100, 120), width=1.5,
+    def pb(v):         # a reading
+        return at(u.v(v))
+
+    c.arc(cx, cy, R, at(scale.lo), at(scale.hi), 10, TRACK, caps=True)
+    for s in scale.ticks:
+        big = s in U.PRESS_MAJOR[u.key]
+        c.line([pol(cx, cy, R + 8, at(s)), pol(cx, cy, R + (18 if big else 13), at(s))], (90, 100, 120), width=1.5,
                round_cap=False)
-        if v in (950, 1050):
-            px, py = pol(cx, cy, R + 26, pb(v))
-            c.text(px, py + 4, str(v), 12, DIM, anchor="ms")
+        if s in (scale.lo, scale.hi):
+            px, py = pol(cx, cy, R + 26, at(s))
+            c.text(px, py + 4, f"{s:g}", 12, DIM, anchor="ms")
     if p3 is not None:
         a, b = sorted((pb(p3), pb(p)))
         c.arc(cx, cy, R, a, b, 10, state_col(lvl) if lvl else SOFT, caps=True)
@@ -285,11 +296,11 @@ def baro_card(c, x, y, w, h, d):
                width=1.5)
     nb = pb(p)
     c.poly([pol(cx, cy, R - 4, nb), pol(cx, cy, R + 20, nb - 6), pol(cx, cy, R + 20, nb + 6)], TXT)
-    c.text(cx, cy + 6, f"{p:.1f}", 54, TXT, anchor="ms")
+    c.text(cx, cy + 6, u.f(p), 54, TXT, anchor="ms")
     code = d["code"]
     tc = state_col(lvl) if lvl else SOFT
     if dp is not None:
-        s = f"{'+' if dp >= 0 else '−'}{abs(dp):.1f}/3h"
+        s = f"{'+' if dp >= 0 else '−'}{abs(u.diff(dp)):.{u.digits}f}/3h"
         sw_ = c.tw(s, 20)
         if code is not None:
             tendency_glyph(c, cx - (sw_ + 34) / 2, cy + 22, code, 22, 14, tc)
@@ -297,9 +308,9 @@ def baro_card(c, x, y, w, h, d):
         c.text(cx, cy + 62, (f"a={code}  " if code is not None else "") + tendency_word(dp), 14, LABEL, anchor="ms")
     yy = y + 294
     c.caps(x + 22, yy, "max", 12)
-    c.text(x + 66, yy, NO if d["p_max"] is None else f"{d['p_max']:.1f}" + (f" @{d['p_max_t']}" if d["p_max_t"] else ""), 16, SOFT)
+    c.text(x + 66, yy, NO if d["p_max"] is None else u.f(d["p_max"]) + (f" @{d['p_max_t']}" if d["p_max_t"] else ""), 16, SOFT)
     c.caps(x + 22, yy + 22, "min", 12)
-    c.text(x + 66, yy + 22, NO if d["p_min"] is None else f"{d['p_min']:.1f}" + (f" @{d['p_min_t']}" if d["p_min_t"] else ""), 16, SOFT)
+    c.text(x + 66, yy + 22, NO if d["p_min"] is None else u.f(d["p_min"]) + (f" @{d['p_min_t']}" if d["p_min_t"] else ""), 16, SOFT)
     if d["outlook"]:
         c.caps(x + 22, yy + 48, "outlook", 12)
         c.text(x + 22, yy + 68, d["outlook"], 17, SOFT)
@@ -334,6 +345,7 @@ def _nice(lo, hi, step):
 
 def meteogram(c, x, y, w, h, d):
     hours = d["hours"]
+    ut, up, uw, ur = d["u"].temp, d["u"].press, d["u"].wind, d["u"].rain
     short = " (all kept)" if d["span_short"] else ""
     if not (d["hist_temp"] or d["hist_press"] or d["rows"]):
         return empty_card(c, x, y, w, h, f"Meteogram  ·  last {hours:g} h{short}", msg="no history from this source")
@@ -374,18 +386,22 @@ def meteogram(c, x, y, w, h, d):
     T = d["hist_temp"]
     tdp = [(r["ts"] + 1800, r["dew"]) for r in rows if r["dew"] is not None]
     if T:
-        allv = T + [v for _, v in tdp]
-        lo, hi = _nice(min(allv), max(allv), 5)
+        allv = [ut.v(v) for v in T + [v for _, v in tdp]]
+        step_t = U.TEMP_SCALE[ut.key].step
+        lo, hi = _nice(min(allv), max(allv), step_t)
+
+        def at_t(s):
+            return b - (s - lo) / (hi - lo) * (b - a)
 
         def yT(v):
-            return b - (v - lo) / (hi - lo) * (b - a)
+            return at_t(ut.v(v))
 
-        for v in (lo, hi):
-            c.text(x0 - 8, yT(v), f"{v:g}", 12, DIM, anchor="ra" if v == hi else "rd")
-        v = lo + 5
-        while v < hi:
-            c.line([(x0, yT(v)), (x1, yT(v))], (30, 37, 50), width=1, round_cap=False)
-            v += 5
+        for s in (lo, hi):
+            c.text(x0 - 8, at_t(s), f"{s:g}", 12, DIM, anchor="ra" if s == hi else "rd")
+        s = lo + step_t
+        while s < hi:
+            c.line([(x0, at_t(s)), (x1, at_t(s))], (30, 37, 50), width=1, round_cap=False)
+            s += step_t
         xs = xs_of(len(T))
         if len(tdp) >= 2:
             tdp = sorted(tdp)
@@ -395,36 +411,40 @@ def meteogram(c, x, y, w, h, d):
         c.line([(xs[i], yT(v)) for i, v in enumerate(T)], T_LINE, width=3)
         for idx in {T.index(max(T)), T.index(min(T))}:
             c.circle(xs[idx], yT(T[idx]), 4.5, fill=TXT)
-        _psum(c, x1, a, [(fnum(d["temp"]), T_LINE)] + ([(fnum(d["dew"]), TD_LINE)] if d["dew"] is not None else []),
-              f"max {fnum(d['hi'])}" + (f" @{d['hi_t']}" if d["hi_t"] else "") + f"   min {fnum(d['lo'])}" + (f" @{d['lo_t']}" if d["lo_t"] else ""))
+        _psum(c, x1, a, [(fnum(ut.v(d["temp"])), T_LINE)] + ([(fnum(ut.v(d["dew"])), TD_LINE)] if d["dew"] is not None else []),
+              f"max {fnum(ut.v(d['hi']))}" + (f" @{d['hi_t']}" if d["hi_t"] else "") + f"   min {fnum(ut.v(d['lo']))}" + (f" @{d['lo_t']}" if d["lo_t"] else ""))
     else:
         c.text((x0 + x1) / 2, (a + b) / 2, NO, 15, DIM, anchor="mm")
-    _plabel(c, x, a, "T / Td", "°C", T_LINE, TD_LINE)
+    _plabel(c, x, a, "T / Td", ut.label, T_LINE, TD_LINE)
     # panel P: axis snapped to 5 hPa
     a, b = panels["P"]
     P = d["hist_press"]
     if P:
-        lo = 5 * math.floor(min(P) / 5)
-        hi = max(lo + 10, 5 * math.ceil(max(P) / 5))
+        step_p = U.PRESS_SCALE[up.key].step
+        lo = step_p * math.floor(min(up.v(v) for v in P) / step_p)
+        hi = max(lo + 2 * step_p, step_p * math.ceil(max(up.v(v) for v in P) / step_p))
+
+        def at_p(s):
+            return b - (s - lo) / (hi - lo) * (b - a)
 
         def yP(v):
-            return b - (v - lo) / (hi - lo) * (b - a)
+            return at_p(up.v(v))
 
-        for v in (lo, hi):
-            c.text(x0 - 8, yP(v), f"{v:g}", 12, DIM, anchor="ra" if v == hi else "rd")
+        for s in (lo, hi):
+            c.text(x0 - 8, at_p(s), f"{round(s, 2):g}", 12, DIM, anchor="ra" if s == hi else "rd")
         xs = xs_of(len(P))
         c.line([(xs[i], yP(v)) for i, v in enumerate(P)], P_LINE, width=3)
         dp = None if d["press"] is None or d["press_3h"] is None else d["press"] - d["press_3h"]
-        sx = _psum(c, x1, a, [(f"{P[-1]:.1f}", P_LINE)], None)
+        sx = _psum(c, x1, a, [(up.f(P[-1]), P_LINE)], None)
         if d["code"] is not None:
             tendency_glyph(c, sx + 12, a + 4, d["code"], 18, 12, SOFT)
         if dp is not None:
-            c.text(sx + 38, a + 16, (f"a={d['code']}  " if d["code"] is not None else "") + f"{'+' if dp >= 0 else '−'}{abs(dp):.1f}/3h", 16,
+            c.text(sx + 38, a + 16, (f"a={d['code']}  " if d["code"] is not None else "") + f"{'+' if dp >= 0 else '−'}{abs(up.diff(dp)):.{up.digits}f}/3h", 16,
                    AMBER if dp <= -3.6 else SOFT)
             c.text(x1 + 24, a + 38, tendency_word(dp), 14, LABEL)
     else:
         c.text((x0 + x1) / 2, (a + b) / 2, NO, 15, DIM, anchor="mm")
-    _plabel(c, x, a, "Pressure", "hPa MSL", P_LINE)
+    _plabel(c, x, a, "Pressure", "hPa MSL" if up.native else up.label, P_LINE)   # no room for both beside the axis
     # barbs, hourly (kt)
     a, b = panels["B"]
     for r in rows:
@@ -440,10 +460,11 @@ def meteogram(c, x, y, w, h, d):
     wr = [r for r in rows if r["wind"] is not None and x0 <= tx(r["ts"] + 1800) <= x1]
     if wr:
         gmax = max([r["gust"] for r in wr if r["gust"] is not None] + [r["wind"] for r in wr])
-        top = 100 if gmax > 50 else 50
+        axis = U.WIND_PRO[uw.key]
+        top = axis.hi if uw.v(gmax) > axis.step else axis.step
 
         def yW(v):
-            return b - min(v, top) / top * (b - a)
+            return b - min(uw.v(v), top) / top * (b - a)
 
         step = (x1 - x0) / max(1, hours)
         for r in wr:
@@ -454,38 +475,41 @@ def meteogram(c, x, y, w, h, d):
                        mix(state_col(lv) if lv else (120, 132, 156), CARD, 0.55), r=1.5)
         c.line([(tx(r["ts"] + 1800), yW(r["wind"])) for r in sorted(wr, key=lambda r: r["ts"])], TXT, width=2.5)
         for lim, col in ((d["warn"], AMBER), (d["alarm"], RED)):
-            if lim <= top:
+            if uw.v(lim) <= top:
                 for xx in range(int(x0), int(x1), 14):
                     c.line([(xx, yW(lim)), (xx + 7, yW(lim))], mix(col, CARD, 0.3), width=1.2, round_cap=False)
-        c.text(x0 - 8, yW(top), f"{top}", 12, DIM, anchor="ra")
+        c.text(x0 - 8, yW(uw.design(top)), f"{top:g}", 12, DIM, anchor="ra")
         c.text(x0 - 8, b, "0", 12, DIM, anchor="rd")
-        _psum(c, x1, a - 6, [(f"{d['wind']:.0f}", TXT)] + ([(f"G{d['gust']:.0f}", state_col(gust_level(d['gust'], d)))] if d["gust"] is not None else []),
+        _psum(c, x1, a - 6, [(uw.f(d["wind"]), TXT)] + ([(f"G{uw.f(d['gust'])}", state_col(gust_level(d['gust'], d)))] if d["gust"] is not None else []),
               d["gust_max_line"])
     else:
         c.text((x0 + x1) / 2, (a + b) / 2, NO, 15, DIM, anchor="mm")
-    _plabel(c, x, a, "Wind", "km/h")
+    _plabel(c, x, a, "Wind", uw.label)
     # rain bars + lightning ticks
     a, b = panels["R"]
     rr = [(r["ts"], r["rain"]) for r in rows if r["rain"] is not None]
     if rr:
-        rmax = 10 if max(v for _, v in rr) <= 10 else 25 if max(v for _, v in rr) <= 25 else 50
+        tops = U.RAIN_TOPS[ur.key]
+        most = ur.v(max(v for _, v in rr))
+        rmax = next((t for t in tops if most <= t), tops[-1])
         step = (x1 - x0) / max(1, hours)
         for ts, v in rr:
             X = tx(ts)
             if v <= 0 or X < x0 - 1:
                 continue
-            hh = max(2, (b - a) * min(v, rmax) / rmax)
+            hh = max(2, (b - a) * min(ur.v(v), rmax) / rmax)
             c.rect(X + 2, b - hh, max(1, step - 4), hh, AMBER if v >= 7.7 else RAIN, r=1.5)
-        c.text(x0 - 8, a, f"{rmax}", 12, DIM, anchor="ra")
+        c.text(x0 - 8, a, f"{rmax:g}", 12, DIM, anchor="ra")
     if d["strike_ts"] is not None and t0 <= d["strike_ts"] <= now:
         X = tx(d["strike_ts"])
         km = d["last_km"]
         c.line([(X, a - 2), (X, a + 6)], RED if km is not None and km < 10 else AMBER if km is not None and km < 20 else K.BOLT, width=1.5,
                round_cap=False)
-    _plabel(c, x, a, "Rain", "mm/h · LTG ticks")
+    _plabel(c, x, a, "Rain", f"{ur.label}/h · LTG ticks")
     tot = d["rain_total"]
     ns = d["strikes"]
-    _psum(c, x1, a - 6, [(fnum(tot), RAIN)], f"mm in {hours:g} h  ·  " + ("no strikes" if not ns else f"{ns} strikes" if ns is not None else "no lightning sensor"))
+    over = f"mm in {hours:g} h" if ur.native else f"{ur.label}, last {hours:g} h"
+    _psum(c, x1, a - 6, [(fnum(ur.v(tot), ur.digits), RAIN)], f"{over}  ·  " + ("no strikes" if not ns else f"{ns} strikes" if ns is not None else "no lightning sensor"))
 
 
 # ---------------------------------------------------------------- bottom row
@@ -521,26 +545,27 @@ def forecast_card(c, x, y, w, h, d):
         if kind:
             icon(c, kind, cx, y + 98, 46)
         if hi is not None:
-            c.text(cx, y + 150, f"{hi:.0f}°", 24, TXT, anchor="ms")
+            c.text(cx, y + 150, f"{d['u'].temp.f(hi, 0)}°", 24, TXT, anchor="ms")
         if lo is not None:
-            c.text(cx, y + 172, f"{lo:.0f}°", 17, LABEL, anchor="ms")
+            c.text(cx, y + 172, f"{d['u'].temp.f(lo, 0)}°", 17, LABEL, anchor="ms")
         if pp is not None:
             c.text(cx, y + h - 6, f"{pp:.0f}%", 13, RAIN if pp >= 50 else LABEL, anchor="ms")
 
 
 def rain_card(c, x, y, w, h, d):
-    today, rate = d["rain_today"], d["rain_rate"]
+    today, rate, u = d["rain_today"], d["rain_rate"], d["u"].rain
     if today is None:
-        return empty_card(c, x, y, w, h, "Rain", "mm")
+        return empty_card(c, x, y, w, h, "Rain", u.label)
     lvl = 0 if rate is None else 2 if rate >= 50 else 1 if rate >= 7.7 else 0
-    card(c, x, y, w, h, "Rain", "mm", level=lvl)
-    c.value(x + 22, y + 104, fnum(today), "today", 54, usize=15)
+    card(c, x, y, w, h, "Rain", u.label, level=lvl)
+    c.value(x + 22, y + 104, fnum(u.v(today), u.digits), "today", 54, usize=15)
     c.caps(x + 22, y + 134, "rate", 11)
-    c.text(x + 62, y + 136, NO if rate is None else f"{rate:.1f} mm/h  {rain_band(rate)[1].lower()}", 17, state_col(lvl) if lvl else SOFT)
+    c.text(x + 62, y + 136, NO if rate is None else f"{u.f(rate)} {u.label}/h  {rain_band(rate)[1].lower()}", 17, state_col(lvl) if lvl else SOFT)
     for i, (lab, v) in enumerate((("yday", d["rain_yday"]), ("month", d["rain_month"]), ("year", d["rain_year"]))):
         xx = x + 22 + i * 64
         c.caps(xx, y + 162, lab, 10)
-        c.text(xx, y + 182, NO if v is None else f"{v:.1f}" if v < 100 else f"{v:.0f}", 16, SOFT)
+        shown = u.v(v)
+        c.text(xx, y + 182, NO if shown is None else f"{shown:.{u.digits}f}" if shown < 100 else f"{shown:.0f}", 16, SOFT)
 
 
 def sky_card(c, x, y, w, h, d):
@@ -574,14 +599,14 @@ def lightning_card(c, x, y, w, h, d):
     n = d["strikes"]
     if n is None:
         return empty_card(c, x, y, w, h, "Lightning", d["strike_window"])
-    near, ago = d["last_km"], d["last_ago_min"]
+    near, ago, u = d["last_km"], d["last_ago_min"], d["u"].dist
     lvl = 2 if n and near is not None and near < 10 and (ago is None or ago <= 15) else 1 if n and near is not None and near < 20 else 0
     card(c, x, y, w, h, "Lightning", d["strike_window"], level=lvl)
     c.text(x + 22, y + 104, f"{n}", 54, state_col(lvl) if lvl else SOFT)
     c.text(x + 22 + c.tw(f"{n}", 54) + 8, y + 104, "strikes", 15, LABEL)
     if near is not None:
         c.caps(x + 22, y + 134, "last", 11)
-        c.text(x + 62, y + 136, f"{near:.0f} km", 17, state_col(lvl) if lvl else SOFT)
+        c.text(x + 62, y + 136, f"{u.f(near)} {u.label}", 17, state_col(lvl) if lvl else SOFT)
         c.text(x + w - 20, y + 136, d["last_ago_s"], 13, LABEL, anchor="rs")
     # distance strip: the last strike by distance only (no bearing)
     bx, bw, by = x + 22, w - 44, y + 168
@@ -591,7 +616,7 @@ def lightning_card(c, x, y, w, h, d):
     if n and near is not None:
         c.circle(bx + bw * min(near, 40) / 40, by + 4, 3.2, fill=K.BOLT)
     for km in (0, 10, 20, 40):
-        c.text(bx + bw * km / 40, by + 24, f"{km}", 10, DIM, anchor="ms")
+        c.text(bx + bw * km / 40, by + 24, u.f(km), 10, DIM, anchor="ms")
 
 
 def quality_line(c, d):
