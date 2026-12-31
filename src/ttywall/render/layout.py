@@ -658,15 +658,23 @@ def _draw_box(
     env: Any = None, pixels: bool = False, pixel_marks: list[PixelMark] | None = None, info: Any = None,
 ) -> None:
     marks = marks if marks is not None else []
-    n = len(marks)
+    pixel_marks = pixel_marks if pixel_marks is not None else []
+    n, pn = len(marks), len(pixel_marks)
     _draw_widget_box(store, canvas, box, profile, phase, index, marks, scroll, env, pixels, pixel_marks, info)
     if len(marks) == n:
         return
     try:
         mark = marks[n]
         mark.credits = credits_of(store, _box_sources(store, box))
-        if mark.credits:
-            draw_credit(canvas, mark, not (box.appearance is not None and box.appearance.border == "none"))
+        if not mark.credits:
+            return
+        bordered = not (box.appearance is not None and box.appearance.border == "none")
+        # A picture that covers the last row of a box without a border would hide the credit: it gives up that row.
+        over = next((p for p in pixel_marks[pn:] if not bordered and p.y + p.h == canvas.y + canvas.h), None)
+        if over is not None and over.h <= getattr(over.widget, "pixel_min", (MIN_PIXEL_W, MIN_PIXEL_H))[1]:
+            return      # no row to spare: the details view has it
+        if draw_credit(canvas, mark, bordered) and over is not None:
+            over.h -= 1
     except Exception:
         log.exception("credit of %s failed", box.widget)
 

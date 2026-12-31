@@ -1988,7 +1988,8 @@ The line is `credit, licence`, or `credit` alone when it already names the licen
 - **Details view** (`i` on a box): `credit` and `licence` of every source the box shows, required or not.
 - **Boxes on a text page** (source widgets, groups, `value`, `template` and the weather boxes; status boxes such as
   `problems`, `strip`, `timeline` and `sla` show none): a required credit goes on the bottom border, right aligned;
-  on a box without a border, on its last row when that row is empty. It is never cut: when the line does not fit the
+  on a box without a border, on its last row when that row is empty (a pixel box
+  without a border gives up its last row for it, when it has more than its smallest height). It is never cut: when the line does not fit the
   credit alone is tried, else the box still renders and the details view shows it. Several credits are joined with
   ` · `, as many as fit whole. Nothing is added when the widget printed the credit's words itself.
 - **A widget that shows none of the credited data** sets the class attribute `shows_credit = False` (the earthquake

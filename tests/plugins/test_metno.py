@@ -41,6 +41,7 @@ def test_schema_and_symbols():
 async def test_contract_facts(fake):
     snap = await poll(fake)
     f = snap.facts
+    assert (f["credit"], f["licence"], f["credit_required"]) == ("MET Norway", "CC BY 4.0", True)     # #805
     assert (f["temperature"], f["humidity"], f["pressure"], f["wind"], f["wind_dir"]) == (10.0, 70.0, 1016.0, 18.0, 270.0)
     assert (f["temp_unit"], f["wind_unit"], f["pressure_unit"], f["rain_unit"]) == ("C", "km/h", "hPa", "mm")
     assert f["condition_code"] == "partly_cloudy" and f["place"] == "Null Island"

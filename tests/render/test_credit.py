@@ -138,3 +138,31 @@ def test_page_scene_redraws_when_the_credit_changes():
     scene.set_data(s.view("od"))
     assert scene.render(T0 + 1).tobytes() != a
     assert QuakesScene.credit(QuakesScene.__new__(QuakesScene), s.view("od")) is None
+
+
+class Picture(NodesWidget):
+    def pixel_state(self, view, env, now):
+        return "same"
+
+    def render_pixels(self, view, env, w, h, now):
+        raise AssertionError("not drawn here")
+
+
+def test_borderless_pixel_box_gives_up_its_last_row():
+    """The interior under a picture must stay blank, or the display never shows the picture (``ViewerRegistry._blank``)."""
+    from ttywall.plugins.base import PixelEnv
+
+    def marks(rows, **kw):
+        s = store_for([box(**kw)])
+        s.register_source("od", 30, widgets={"nodes": Picture})
+        g = render_page(s, "p", 60, rows, XTERM, 0, info(now=s.clock(), page_name="p", page_count=1), pixels=PixelEnv())
+        (m,), (b,) = g.pixel_marks, g.marks
+        assert all(g.row_text(y)[m.x:m.x + m.w].strip() == "" for y in range(m.y, m.y + m.h))
+        return g, m, b
+
+    g, m, b = marks(12, appearance={"border": "none"})
+    assert m.y + m.h == b.y + b.h - 1 and "Example Open Data, CC BY 4.0" in g.row_text(b.y + b.h - 1)
+    g, m, b = marks(12)                                     # with a border the picture keeps the whole interior
+    assert (m.y, m.h) == (b.iy, b.ih) and "Example Open Data" in g.row_text(b.y + b.h - 1)
+    g, m, b = marks(5, appearance={"border": "none"})       # no row to spare: the picture stays, no credit line
+    assert m.h == b.ih == 2 and "Example" not in text(g)

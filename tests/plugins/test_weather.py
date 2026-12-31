@@ -55,6 +55,7 @@ def test_schema_is_valid_and_strict():
 async def test_metric_facts_and_request(wx):
     snap = await poll(wx)
     f = snap.facts
+    assert (f["credit"], f["licence"], f["credit_required"]) == ("Open-Meteo.com", "CC BY 4.0", True)     # #805
     assert (f["temperature"], f["apparent"], f["humidity"], f["wind"], f["wind_gust"]) == (21.4, 20.1, 63.0, 14.4, 31.0)
     assert (f["temp_unit"], f["wind_unit"], f["rain_unit"], f["condition"]) == ("C", "km/h", "mm", "Partly cloudy")
     assert (f["high"], f["low"], f["place"]) == (22.0, 12.0, "Null Island")

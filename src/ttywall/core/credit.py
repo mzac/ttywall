@@ -1,7 +1,7 @@
 """Credit and licence of a source's data (#805). A plugin states them as the facts ``credit`` (who to name, at most
 about 80 characters), ``licence`` (SPDX id or short name, optional) and ``credit_required`` (true when the licence
 obliges the wall to show it). There is no user option to hide a required credit. Text from a source is untrusted:
-cleaned here like every other. The rule for boxes and pages: docs/INTERFACES.md 30.x."""
+cleaned here like every other. The rule for boxes and pages: docs/INTERFACES.md 30.1."""
 from __future__ import annotations
 
 from dataclasses import dataclass

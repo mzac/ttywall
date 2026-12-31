@@ -51,7 +51,7 @@ class Provider:
 PUBLIC = {
     "adsb_fi": Provider("adsb.fi", "via adsb.fi", "https://opendata.adsb.fi", "/api/v3/lat/{lat}/lon/{lon}/dist/{nm}"),
     "adsb_lol": Provider("adsb.lol", "via adsb.lol (ODbL)", "https://api.adsb.lol", "/v2/point/{lat}/{lon}/{nm}",
-                        "ODbL 1.0"),
+                        "ODbL"),
 }
 
 _mono = time.monotonic
