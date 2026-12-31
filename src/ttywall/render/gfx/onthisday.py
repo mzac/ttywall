@@ -12,7 +12,7 @@ from ttywall.render.transitmodel import clock_text, zone
 
 ACCENT = wx.HUMID           # the page's own colour: never a state
 AXIS_FROM = 1500            # years before it sit at the left end of the line
-BAR_STEPS = 60              # the time-left bar moves in this many steps
+BAR_STEPS = 60              # the bar under the entry fills in this many steps
 HERO = (32, 124, 1240, 640)
 SIDE = (1288, 124, 600, 640)
 LINE = (32, 780, 1856, 260)
@@ -50,7 +50,7 @@ class OnThisDayScene(P.PartsScene):
     def model(self, view: Any, t: float) -> Hashable:
         m = M.model(view, t)
         left = (m.rotate - int(t) % m.rotate + 59) // 60      # whole minutes: the card is not redrawn each second
-        step = BAR_STEPS * (m.rotate - left) // m.rotate if len(m.main) > 1 else 0
+        step = BAR_STEPS * (int(t) % m.rotate) // m.rotate if len(m.main) > 1 else 0
         return m, M.index(m, t), int(t // 60), left, step
 
     def parts(self, model: Any) -> list:
@@ -132,7 +132,7 @@ class OnThisDayScene(P.PartsScene):
         para(c, 64, 540 if e.year is not None else 440, e.text, size, wx.TXT, 1180, lines)
 
     def _turn(self, c: wx.C, m: M.Model, at: int, step: int) -> None:
-        """Which entry is up, and the time left on it."""
+        """Which entry is up, and how much of its time has passed."""
         P.card(c, *HERO, level="unknown" if m.old else "ok")     # this part is a slice of the hero card
         n = len(m.main)
         if n < 2:

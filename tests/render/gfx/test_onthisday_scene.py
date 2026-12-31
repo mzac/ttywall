@@ -78,3 +78,10 @@ def test_only_what_changes_is_redrawn():
     sc.render(D.NOW + 2)
     changed = {k for k, v in sc.drawn.items() if v != before.get(k)}
     assert changed <= {"turn"}, changed
+
+
+def test_the_bar_fills_over_the_whole_turn():
+    v = D.view()
+    sc = scene(v)
+    start = D.NOW - D.NOW % 120
+    assert [sc.model(v, start + s)[4] for s in (0, 30, 60, 119)] == [0, 15, 30, 59]

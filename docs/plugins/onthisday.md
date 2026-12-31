@@ -31,8 +31,9 @@ fails and says so.
 ## Languages
 
 `language` is a Wikipedia language code (default `en`). The feed exists for some languages only, among them `en`,
-`de`, `fr`, `es`, `pt`, `ru`, `sv`, `ar`, `bs`, `it`, `tr`, `uk` and `zh`; another one fails with "no 'on this day'
-feed". The wall's own words stay English.
+`de`, `fr`, `es`, `pt`, `ru`, `sv`, `ar`, `bs`, `it`, `tr` and `uk`; another one fails with "no 'on this day'
+feed". The wall's own words stay English. Chinese (`zh`) is refused: the wall's fonts have no Chinese characters.
+Arabic is drawn letter by letter from left to right on text displays, which is hard to read.
 
 ## What is left out
 
@@ -59,7 +60,7 @@ where one ends. No picture is fetched (their licences are mixed), and "(pictured
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `language` | string | `"en"` | **Language.** Wikipedia language code. The feed exists for some only: en, de, fr, es, pt, ru, sv, ar, bs, it, tr, uk, zh |
+| `language` | string | `"en"` | **Language.** Wikipedia language code. The feed exists for some only: en, de, fr, es, pt, ru, sv, ar, bs, it, tr, uk |
 | `types` | list of text | `["selected"]` | **What to show.** selected (the editors' pick), events, births, deaths, holidays |
 | `calm` | boolean | `false` | **Calm.** For public rooms: leaves out wars, violence, disasters and deaths by a list of words (English only; not every case is caught) |
 | `exclude` | list of text |  | **Leave out.** Entries with one of these words or phrases are not shown |

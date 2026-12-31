@@ -740,6 +740,7 @@ class PoliteFetch:
         self._cache: dict[str, tuple[bytes, str, str, float]] = {}     # url -> body, etag, last-modified, fresh until
         self._failures = 0
         self._wait_until = 0.0
+        self._refused = 0           # the status that started the wait
 
     async def get(self, session: Any, url: str, *, headers: Mapping[str, str] | None = None,
                   what: str = "the service") -> bytes:
@@ -748,7 +749,8 @@ class PoliteFetch:
         if hit is not None and now < hit[3]:
             return hit[0]
         if now < self._wait_until:
-            raise PoliteError(f"{what}: waiting {int(self._wait_until - now) + 1} s before asking again")
+            raise PoliteError(f"{what} answered {self._refused}: waiting {int(self._wait_until - now) + 1} s before "
+                              "asking again")
         while self._sent and now - self._sent[0] >= 3600:
             self._sent.popleft()
         if len(self._sent) >= self.per_hour:
@@ -772,7 +774,7 @@ class PoliteFetch:
                     asked = r.headers.get("Retry-After", "").strip()
                     if asked.isdigit():
                         wait = max(wait, min(86400.0, float(asked)))
-                    self._wait_until = now + wait
+                    self._wait_until, self._refused = now + wait, r.status
                 raise PoliteError(f"{what} answered {r.status}", r.status)
             control = r.headers.get("Cache-Control", "").lower()
         self._failures, self._wait_until = 0, 0.0

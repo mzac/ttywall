@@ -58,7 +58,7 @@ def test_schema():
     jsonschema.Draft202012Validator.check_schema(OnThisDayPlugin.config_schema)
     validate_options(OnThisDayPlugin, {"id": "o", "type": "onthisday", "types": ["events", "births"], "calm": True})
     for bad in ({"types": []}, {"types": ["news"]}, {"language": "../x"}, {"max_items": 50}, {"rotate_seconds": 1},
-                {"calm": True, "language": "de"}, {"timezone": "Nowhere/Town"}):
+                {"calm": True, "language": "de"}, {"language": "zh"}, {"timezone": "Nowhere/Town"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(OnThisDayPlugin, {"id": "o", "type": "onthisday", **bad})
 
@@ -192,7 +192,7 @@ async def test_polite_fetch(fake):
         assert e.value.status == 429 and set(fake.agents) == {PROJECT_USER_AGENT}
         fake.status = 200
         clock.t += 500                                  # Retry-After said 600
-        with pytest.raises(PoliteError, match="waiting"):
+        with pytest.raises(PoliteError, match="answered 429: waiting"):
             await pf.get(h.ctx.http(), url)
         clock.t += 101
         with pytest.raises(PoliteError, match="requests in the last hour"):

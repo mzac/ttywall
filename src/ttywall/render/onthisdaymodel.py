@@ -15,7 +15,7 @@ MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augus
           "November", "December")
 LANGUAGES = {"ar": "Arabic", "bs": "Bosnian", "de": "German", "en": "English", "es": "Spanish", "fr": "French",
              "it": "Italian", "pt": "Portuguese", "ru": "Russian", "sv": "Swedish", "tr": "Turkish",
-             "uk": "Ukrainian", "zh": "Chinese"}
+             "uk": "Ukrainian"}
 
 
 @dataclass(frozen=True)

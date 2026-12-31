@@ -110,7 +110,7 @@ class OnThisDayPlugin(Plugin):
             "language": {"type": "string", "pattern": "^[a-z]{2,3}(-[a-z]{2,8})?$", "default": "en",
                          "title": "Language",
                          "description": "Wikipedia language code. The feed exists for some only: en, de, fr, es, "
-                                        "pt, ru, sv, ar, bs, it, tr, uk, zh", "x-ttywall": {"order": 1}},
+                                        "pt, ru, sv, ar, bs, it, tr, uk", "x-ttywall": {"order": 1}},
             "types": {"type": "array", "items": {"type": "string", "enum": list(TYPES)}, "uniqueItems": True, "minItems": 1,
                       "default": ["selected"], "title": "What to show",
                       "description": "selected (the editors' pick), events, births, deaths, holidays",
@@ -147,6 +147,8 @@ class OnThisDayPlugin(Plugin):
 
     @classmethod
     def check_config(cls, opts: Mapping[str, Any]) -> Any:
+        if str(opts.get("language") or "en").split("-")[0] == "zh":
+            return ("language",), "the wall's fonts have no Chinese characters"
         if opts.get("calm") and str(opts.get("language") or "en") != "en":
             return ("calm",), "calm knows English words only: use exclude for other languages"
         return None
