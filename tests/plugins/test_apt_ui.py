@@ -170,14 +170,16 @@ async def test_optional_parts_off(apt):
     assert "option cves" in text("cves", snap) and "option trend" in text("trend", snap)
 
 
-@pytest.mark.parametrize("breakage", [403, 404, 500, "shape"])
+@pytest.mark.parametrize("breakage", [401, 403, 404, 500, "shape", "huge"])
 async def test_a_broken_optional_part_does_not_fail_the_source(apt, breakage):
     if breakage == "shape":
         apt.cves, apt.points = {"total": 1}, "no"
+    elif breakage == "huge":
+        apt.cves["open_total"] = apt.points[0]["pending_packages_total"] = 10**400
     else:
         apt.denied = {"/api/security/summary": breakage, "/api/stats/trend": breakage}
     snap = await poll(apt)
-    word = "not permitted" if breakage == 403 else "not available"
+    word = "not permitted" if breakage in (401, 403) else "not available"
     assert snap.facts["left_out"] == {"cves": word, "trend": word}
     assert "cve_open" not in snap.facts and not snap.series and len(snap.items) == 3
     assert f"CVE counts: {word}" in text("cves", snap) and f"history: {word}" in text("trend", snap)

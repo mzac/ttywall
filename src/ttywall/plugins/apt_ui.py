@@ -37,8 +37,8 @@ def _text(v: Any, limit: int = 80) -> str:
 
 
 def _int(v: Any) -> int:
-    if isinstance(v, bool) or not isinstance(v, int):
-        raise ValueError("unexpected answer from apt-ui (a number is missing)")
+    if isinstance(v, bool) or not isinstance(v, int) or abs(v) > 10**12:
+        raise ValueError("unexpected answer from apt-ui (a number is missing or not plausible)")
     return v
 
 
@@ -77,15 +77,16 @@ class AptUiPlugin(Plugin):
     # ---- requests -----------------------------------------------------------------------------------------
 
     async def _get(self, ctx: Context, path: str, part: bool = False) -> tuple[Any, str]:
-        """``(answer, "")`` of one GET. With ``part`` a 403 or 404 is ``(None, reason)``."""
+        """``(answer, "")`` of one GET. With ``part`` a 401, 403 or 404 is ``(None, reason)``: the
+        servers were just read with the same token, so only this route refuses it."""
         if path not in ALLOWED:  # read-only: nothing else is ever requested
             raise RuntimeError("request outside the read-only allow-list")
         token = ctx.secret("token", required=True) or ""
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         url = str(ctx.config["url"]).rstrip("/") + path
         async with ctx.http().get(url, params=ALLOWED[path] or None, headers=headers, allow_redirects=False) as r:
-            if part and r.status in (403, 404):
-                return None, "not permitted" if r.status == 403 else "not available"
+            if part and r.status in (401, 403, 404):
+                return None, "not available" if r.status == 404 else "not permitted"
             if r.status in (401, 403):
                 raise AuthError(f"apt-ui rejected the API token (HTTP {r.status}; it needs the read scope)")
             if r.status != 200:

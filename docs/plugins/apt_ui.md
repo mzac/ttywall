@@ -59,7 +59,8 @@ detail names them all.
 | Token rejected, or without the `read` scope | `auth failed`, not retried quickly |
 
 A server whose check failed or never ran has unknown package counts (`-`), not zero, and is not counted as up to
-date; neither is an unreachable server or one with an old check. Items: at most 500, the worst first. Only the server's name is shown, never its host name or address.
+date; neither is an unreachable server or one with an old check. Items: at most 500, the worst first. Only the
+server's name in apt-ui is shown, not its host name or address field.
 
 ## What is asked for
 
@@ -74,7 +75,8 @@ part, says so in the widget, and does not fail the source. `/api/v1/overview` is
 include disabled servers; the totals here are counted from the server list.
 
 apt-ui takes its CVE data from Ubuntu's security notices, so for Debian hosts the counts and severities are
-approximate. "Time to fix" is the median apt-ui can prove from its own check history (`--` when it has none).
+approximate, and they include servers that are disabled in apt-ui. "Fixed 7 days" is apt-ui's own number: CVEs that
+are fixed and were first seen in the last seven days. "Time to fix" is the median apt-ui can prove from its own check history (`--` when it has none).
 
 ## Widgets
 
