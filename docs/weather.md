@@ -43,8 +43,21 @@ The two styles (synthetic data; the mockups named above are the designs, these a
 | `alerts` | `true` (default) | The border in the alert colour while there is an unacknowledged problem |
 | `hours` | `6`, `12`, `24` (default), `48` | The span of the history graphs the page starts with (see "The span of the graphs") |
 
-The options are checked when the configuration is saved or imported. The page editor keeps the `graphics` option of a weather
-page as it is while you edit the boxes; change the options in the YAML (Settings > Export/Import, or the configuration file).
+The options are checked when the configuration is saved or imported.
+
+## The form in the page editor
+
+**Pages > New page > Weather page** (or Edit on a weather page made before) has a form for these options: the style, the
+source, up to three fallbacks, the forecast source and note, the place name, hour format, graph span, the wind limits
+(style `pro`), latitude and longitude, and the alert border. Only weather sources are offered. The list **What the picture
+can show** names, for each card, the chosen sources that fill it; a card no chosen source can feed is greyed out with the
+reason, and so are the graph span, wind limits and forecast note when they would have no effect. This follows what each
+source declares (its `weather_fields`), narrowed by options that switch part of it off (a `weatherflow` source in mode
+`udp` has no forecast; `homeassistant`, `mqtt_topic` and `rtl433` only fill what is mapped or marked). It says what a
+source can give, not what it has sent: a station without a lightning sensor still shows `---`.
+
+Saving writes only what you changed: the other keys of a page written in YAML (such as `tz`) stay as they are. The boxes
+under the form are the page's text version. Pages managed by the configuration file are shown locked.
 
 ## Where the values come from
 
