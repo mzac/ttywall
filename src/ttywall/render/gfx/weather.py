@@ -49,14 +49,14 @@ class WeatherScene:
     def __init__(self, w: int, h: int, *, fmt: str = "rgb565", style: str = "dashboard", source: str = "", forecast: str = "",
                  title: str = "", tz: str = "UTC", hour_format: str = "24h", latitude: float | None = None,
                  longitude: float | None = None, alerts: bool = True, forecast_label: str = "", wind_warn: float | None = None,
-                 wind_alarm: float | None = None, hours: int = 24, tc: Sequence = (), **_ignored: Any) -> None:
+                 wind_alarm: float | None = None, hours: int = 24, units: Sequence[str] = (), tc: Sequence = (), **_ignored: Any) -> None:
         self.size = (max(16, int(w)), max(16, int(h)))
         self.fmt, self.style = fmt, style if style in STYLES else "dashboard"
         self.mod = _module(self.style)
         self.tc = scene_colours(tc)
         self.alerts = bool(alerts)
         self.opts = {"title": title, "tz": tz, "hour_format": hour_format, "latitude": latitude, "longitude": longitude,
-                     "forecast_label": forecast_label, "wind_warn": wind_warn, "wind_alarm": wind_alarm}
+                     "forecast_label": forecast_label, "wind_warn": wind_warn, "wind_alarm": wind_alarm, "units": tuple(units)}
         self.default_span = int(hours) if int(hours) in SPANS else 24
         self.span = self.default_span                  # hours of history the graphs show (the display's keys change it, #623)
         self.alert = (0, 0, False, 0)

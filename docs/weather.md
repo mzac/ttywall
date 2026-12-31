@@ -39,7 +39,9 @@ The two styles (synthetic data; the mockups named above are the designs, these a
 | `tz` | an IANA zone | The zone of the clock and the hours (default: `general.timezone`) |
 | `hour_format` | `inherit` (default), `24h`, `12h` | The clock of the header |
 | `latitude`, `longitude` | degrees (both or none) | Only for **sunrise and sunset** (and the daylight arc). Without them the card shows the moon alone. A source that publishes `sunrise_ts`/`sunset_ts` (weatherflow with a location) needs no option |
-| `wind_warn`, `wind_alarm` | km/h, `wind_alarm` > `wind_warn` | The limits on the gust in style `pro` (amber, red; defaults: the source's `wind_limit`, else 50 and 75) |
+| `wind_warn`, `wind_alarm` | km/h (whatever unit the page shows), `wind_alarm` > `wind_warn` | The limits on the gust in style `pro` (amber, red; defaults: the source's `wind_limit`, else 50 and 75) |
+| `units` | `metric`, `imperial` | The units of the picture and the text version (see "Display units"). Without it: metric |
+| `temperature_unit`, `wind_unit`, `pressure_unit`, `rain_unit`, `distance_unit` | `c`/`f`; `kmh`/`mph`/`kn`/`ms`; `hpa`/`inhg`/`mmhg`; `mm`/`in`; `km`/`mi` | One quantity in another unit; each wins over `units` |
 | `alerts` | `true` (default) | The border in the alert colour while there is an unacknowledged problem |
 | `hours` | `6`, `12`, `24` (default), `48` | The span of the history graphs the page starts with (see "The span of the graphs") |
 
@@ -49,7 +51,7 @@ The options are checked when the configuration is saved or imported.
 
 **Pages > New page > Weather page** (or Edit on a weather page made before) has a form for these options: the style, the
 source, up to three fallbacks, the forecast source and note, the place name, hour format, graph span, the wind limits
-(style `pro`), latitude and longitude, and the alert border. Only weather sources are offered. The list **What the picture
+(style `pro`), the display units, latitude and longitude, and the alert border. Only weather sources are offered. The list **What the picture
 can show** names, for each card, the chosen sources that fill it; a card no chosen source can feed is greyed out with the
 reason, and so are the graph span, wind limits and forecast note when they would have no effect. This follows what each
 source declares (its `weather_fields`), narrowed by options that switch part of it off (a `weatherflow` source in mode
@@ -63,8 +65,9 @@ under the form are the page's text version. Pages managed by the configuration f
 ## Where the values come from
 
 Only the **weather data contract** (`docs/weather-contract.md`) of the two sources: any weather source works. Values are
-converted to the units of the design (deg C, km/h, hPa, mm, km); a source in other units (deg F, mph, inHg, in, mi) is converted,
-a unit that is not known leaves the value out. Nothing is guessed:
+read into one set of units (deg C, km/h, hPa, mm, km; a source in deg F, mph, inHg, in or mi is converted), where the
+thresholds and colours are decided, and shown in the page's display units. A unit that is not known leaves the value out.
+Nothing is guessed:
 
 - A missing field shows `---`.
 - A card that has no data at all (lightning on a source without a lightning sensor, the forecast without a `forecast`
@@ -79,6 +82,33 @@ Extra facts that a source may publish and the scene uses when they are there (al
 table), `wind_2min`, `wind_10min_max`, `wind_10min_min`, `wind_now`, `lightning_3h`, `outlook`, `sunrise_ts`, `sunset_ts`
 (`weatherflow` publishes them). The contract has no list of strikes, so the lightning card marks the last strike only. The
 time span of the history graphs is the `hours` option and the display's keys (below), as far as the source keeps history.
+
+## Display units
+
+The picture and the text version are metric (°C, km/h, hPa, mm, km) unless the page says otherwise, whatever units the
+source sends. `units: imperial` gives °F, mph, inHg, inches and miles; a single option changes one quantity, for example
+a metric page with the wind in knots:
+
+```yaml
+graphics: {scene: weather, source: roof, wind_unit: kn}
+```
+
+| Quantity | Option | Scales and rounding |
+|---|---|---|
+| Temperature | `temperature_unit: c` or `f` | thermometers -10..40 °C or 10..110 °F; readings with one decimal |
+| Wind | `wind_unit: kmh`, `mph`, `kn`, `ms` | dials 0..100 km/h, 0..60 mph or kn, 0..30 m/s; whole numbers, m/s with one decimal |
+| Pressure | `pressure_unit: hpa`, `inhg`, `mmhg` | barometers 950..1050 hPa, 28..31 inHg, 710..790 mmHg; inHg with two decimals |
+| Rain | `rain_unit: mm` or `in` | gauge 5 to 500 mm or 0.25 to 20 in; inches with two decimals |
+| Distance (lightning) | `distance_unit: km` or `mi` | rings to 40 km or 25 mi |
+
+- Thresholds do not change with the unit: a gale is 62 km/h (39 mph), close lightning is within 10 km (6 mi), heavy rain
+  starts at the same amount, and the colours follow. `wind_warn` and `wind_alarm` are always given in km/h.
+- Style `pro` keeps the codes of its professional panels: the METAR-style line has temperatures in °C and wind in KT
+  (MPS with `wind_unit: ms`), pressure as `Q` in hPa (`A` in inHg with `pressure_unit: inhg`); the wind barbs are in
+  knots; the pressure of the station plot is the coded hPa group. The plot's temperatures follow the temperature unit
+  when the page names one (without one they are in the source's unit, as before).
+- Weather boxes on ordinary pages (and the boxes of a weather page on a text display) show the source's own units: these
+  options are for the full-screen picture and its built-in text version.
 
 ## The span of the graphs (6, 12, 24, 48 h)
 
@@ -120,4 +150,3 @@ right of the METAR line (gust at or over the limits, lightning within 10 km, rai
 - The picture keeps its 16:9 proportions at any size: it is centred with dark bars (1280x720, 3840x2160, 1280x1024, ...).
   While the key bar shows (display keyboard hints), the picture fits in the space above it instead of being covered.
   Below 480x270 pixels it says `display too small`.
-- Units are metric only for now (`km/h`, `hPa`, `mm`, `deg C`).

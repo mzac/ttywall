@@ -6,10 +6,12 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
+from ttywall.core import wxunits
+
 STYLES = ("dashboard", "pro")
 HOUR_FORMATS = ("inherit", "24h", "12h")
 KEYS = ("scene", "style", "source", "forecast", "fallback", "title", "forecast_label", "tz", "hour_format", "latitude", "longitude",
-        "wind_warn", "wind_alarm", "alerts", "hours")
+        "wind_warn", "wind_alarm", "alerts", "hours", "units", *wxunits.OPTION_KEYS)
 SPANS = (6, 12, 24, 48)              # hours of history the graphs show (#623); the display's keys step through them
 DEFAULT_SPAN = 24
 MAX_FALLBACK = 3                     # sources that fill the fields the page's source lacks (#587)
@@ -63,6 +65,7 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
     hours = g.get("hours", DEFAULT_SPAN)
     if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours not in SPANS:
         raise ValueError(f"{where}.hours: one of {', '.join(str(h) for h in SPANS)} (the time span of the graphs)")
-    return {"style": style, "source": src.strip(), "forecast": (fc or "").strip(), "fallback": fallback, "title": title.strip(),
+    units = wxunits.normalise(g, where)
+    return {"units": units, "style": style, "source": src.strip(), "forecast": (fc or "").strip(), "fallback": fallback, "title": title.strip(),
             "forecast_label": label.strip(), "tz": tz, "hour_format": hf, "latitude": lat, "longitude": lon,
             "wind_warn": warn, "wind_alarm": alarm, "alerts": bool(g.get("alerts", True)), "hours": int(hours)}

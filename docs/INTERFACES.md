@@ -1846,7 +1846,10 @@ Page option `graphics: {scene: weather, style: dashboard|pro, source, forecast?,
 forecast source, fed by `ViewerRegistry._graphics_weather` whenever a source's `last_ok`/state changes), `set_alert`, `set_banner`,
 `set_hints`, `set_help`, `set_motion(bool)`, `set_motion_scale(0..1)`; `wants_motion` is true while the picture has a windsock. The
 scene never sees a source, only facts, through `render/gfx/weatherdata.py` (`dash_data`, `pro_data`: the contract in the units of
-the design, missing = None, implausible readings = None). Drawing: `wxcanvas.py` (canvas, palette, icons, windsock), `wxdash.py`,
+the design, missing = None, implausible readings = None). Display units (#587): the data stays in the design units (thresholds,
+colours, bands); `core/wxunits.py` (`Units`, made from the normalised option tuple `units`: temperature, wind, pressure, rain,
+distance, `""` = not set; in the data as `d["u"]`) converts each value once where the cards and `render/weathertext.py` write
+it or place it on a fixed scale, and holds the scales per unit. The default returns values untouched. Drawing: `wxcanvas.py` (canvas, palette, icons, windsock), `wxdash.py`,
 `wxpro.py` (`make_data`, `draw_static`, `sock_spec`; a card that raises is replaced by `---`). The viewers key of the pump is
 `("weather", options, fps, bandwidth)`; `Keyboard.picture` answers `"clock"` (page keys only). The text version is the page's boxes,
 or `render/weathertext.py` for a page without boxes.

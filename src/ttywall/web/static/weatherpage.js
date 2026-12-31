@@ -7,6 +7,13 @@
   var STYLES = [['dashboard', 'dashboard: big cards'], ['pro', 'pro: instruments, meteogram, observation table']];
   var HOURS = [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']];
   var SPANS = ['6', '12', '24', '48'];
+  var PRESETS = [['', 'metric (°C, km/h, hPa, mm, km)'], ['metric', 'metric, set in this page'], ['imperial', 'imperial (°F, mph, inHg, in, mi)']];
+  // one quantity of its own: empty follows "Units" above
+  var UNITS = [['temperature_unit', 'Temperature', [['c', '°C'], ['f', '°F']]],
+    ['wind_unit', 'Wind', [['kmh', 'km/h'], ['mph', 'mph'], ['kn', 'knots'], ['ms', 'm/s']]],
+    ['pressure_unit', 'Pressure', [['hpa', 'hPa'], ['inhg', 'inHg'], ['mmhg', 'mmHg']]],
+    ['rain_unit', 'Rain', [['mm', 'mm'], ['in', 'inches']]],
+    ['distance_unit', 'Distance', [['km', 'km'], ['mi', 'miles']]]];
   var HISTORY = ['temp_history', 'pressure_history', 'wind_history'];
   var DEFAULTS = { style: 'dashboard', hour_format: 'inherit', hours: '24' };
   var NUMBERS = ['hours', 'wind_warn', 'wind_alarm', 'latitude', 'longitude'];
@@ -40,6 +47,8 @@
       dom.forecast_label = input('forecast note', { type: 'text', maxlength: '24' });
       dom.hour_format = select('hour format', HOURS);
       dom.hours = select('graph span', SPANS.map(function (h) { return [h, h + ' hours']; }));
+      dom.units = select('units', PRESETS);
+      UNITS.forEach(function (u) { dom[u[0]] = select(u[1].toLowerCase() + ' unit', [['', 'as above']].concat(u[2])); });
       dom.wind_warn = number('wind warning km/h', 1, 500);
       dom.wind_alarm = number('wind alarm km/h', 1, 500);
       dom.latitude = number('latitude', -90, 90);
@@ -52,6 +61,9 @@
       row([field('Forecast from', dom.forecast), field('Forecast note', dom.forecast_label), why(dom.forecast_label)]);
       row([field('Place name', dom.title), field('Hour format', dom.hour_format)]);
       row([field('Graph span', dom.hours), why(dom.hours)]);
+      root.appendChild(el('h4', { text: 'Units of the picture' }));
+      row([field('Units', dom.units)]);
+      row(UNITS.map(function (u) { return field(u[1], dom[u[0]]); }));
       row([field('Wind warning (km/h)', dom.wind_warn), field('alarm', dom.wind_alarm), why(dom.wind_warn)]);
       dom.wind_alarm.why = dom.wind_warn.why;
       row([field('Latitude', dom.latitude), field('Longitude', dom.longitude), el('span', { class: 'dim', text: 'only for sunrise and sunset' })]);
@@ -59,13 +71,13 @@
       root.appendChild(el('h4', { text: 'What the picture can show' }));
       dom.panels = el('ul', { class: 'wx-panels', 'aria-label': 'cards of the weather page' });
       root.appendChild(dom.panels);
-      root.appendChild(el('p', { class: 'dim', text: 'The picture uses °C, km/h, hPa, mm and km, converted from the source. A fallback in other units than the source is not mixed in.' }));
+      root.appendChild(el('p', { class: 'dim', text: 'The picture converts what the source gives to these units. The wind limits above are always km/h. A fallback in other units than the source is not mixed in.' }));
       root.appendChild(dom.note);
       controls().forEach(function (n) { n.addEventListener('change', function () { refresh(); o.onChange(); }); });
     }
     function controls() {
       return [dom.style, dom.source, dom.forecast, dom.title, dom.forecast_label, dom.hour_format, dom.hours, dom.wind_warn,
-        dom.wind_alarm, dom.latitude, dom.longitude, dom.alerts].concat(dom.fallback);
+        dom.wind_alarm, dom.latitude, dom.longitude, dom.alerts, dom.units].concat(UNITS.map(function (u) { return dom[u[0]]; }), dom.fallback);
     }
 
     function info(id) { return data.sources.filter(function (s) { return s.id === id; })[0]; }
@@ -140,7 +152,9 @@
         title: dom.title.value.trim(), forecast_label: dom.forecast_label.value.trim(), hour_format: dom.hour_format.value,
         hours: dom.hours.value, wind_warn: dom.wind_warn.value.trim(), wind_alarm: dom.wind_alarm.value.trim(),
         latitude: dom.latitude.value.trim(), longitude: dom.longitude.value.trim(), alerts: dom.alerts.checked,
+        units: dom.units.value,
       };
+      UNITS.forEach(function (u) { v[u[0]] = dom[u[0]].value; });
       return v;
     }
 
@@ -163,6 +177,8 @@
           dom[k].value = g[k] === undefined || g[k] === null ? '' : String(g[k]);
         });
         dom.alerts.checked = g.alerts !== false;
+        dom.units.value = g.units || '';
+        UNITS.forEach(function (u) { dom[u[0]].value = g[u[0]] || ''; });
         controls().forEach(function (n) { n.disabled = locked; });
         initial = values();
         dom.note.textContent = (data.sources.length ? '' : 'There is no weather source yet: add one under Sources first. ') +

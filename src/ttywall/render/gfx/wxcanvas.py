@@ -180,6 +180,10 @@ class C:
     def tw(self, s, size, bold=False):
         return self.F(size, bold).getlength(s) / self.K
 
+    def fit(self, s, size, width, bold=False):
+        """``size``, or the smaller one at which ``s`` is ``width`` wide."""
+        return min(size, size * width / max(1e-6, self.tw(s, size, bold)))
+
     def mono(self, x, y, s, size, fill, anchor="ls", bold=False):
         self.d.text(self.pt(x, y), s, font=self.MF(size, bold), fill=fill, anchor=anchor)
         return self.MF(size, bold).getlength(s) / self.K
