@@ -153,6 +153,23 @@ async def test_packets_heard_while_waiting_count_once(cloud):
         await h.stop()
 
 
+async def test_several_stations_wait_for_the_hub_that_picks_one(cloud):
+    zone, now, day = EVENING_WEST
+    cloud.tz, cloud.n_stations = zone, 2
+    p, h = mk(cloud, saved(now, day), now, mode="both")
+    h.start()
+    try:
+        await h.until(lambda: p.api_error, 8)
+        assert p.rain["day"] == day                          # nothing heard yet: the station is not known, no roll-over
+        hub = fk.FakeHub(p.port)
+        hub.send(fk.obs_st(now - 60, rain=0.5, temp=30.0))
+        await h.until(lambda: h.last.facts.get("rain_today") == 4.5, 8)
+        hub.close()
+        assert p.tzname == zone and p.rain["day"] == day and p.acc["tlo"][0] == 5.0
+    finally:
+        await h.stop()
+
+
 async def test_stopped_while_waiting_leaves_the_state_alone(cloud):
     zone, now, day = EVENING_WEST
     cloud.gate = asyncio.Event()

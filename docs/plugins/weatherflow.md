@@ -248,7 +248,8 @@ source can also use WeatherFlow's cloud API (issue #608):
   time zone from `/stations` is used (where the day starts, and the times shown). It is kept in the plugin state, so
   after a restart the day is read in the right zone before the cloud has answered. When no zone is saved yet, no day is
   rolled over and packets are kept back until the cloud answers or fails (at most a minute). If it fails, the server's
-  zone is used; when the station's zone replaces it later the running day keeps its totals. Set `elevation` (sea-level pressure) yourself: it is not taken from the cloud.
+  zone is used; when the station's zone replaces it later the running day keeps its totals. Set `elevation`
+  (sea-level pressure) yourself: it is not taken from the cloud.
 - **Failures.** A rejected token (401/403) makes the source `auth_failed` (re-enter the token). 429, 5xx, timeouts: an
   item "Tempest cloud" (info) with the reason, retried with back-off up to 5 minutes; in `both` mode the UDP data keeps
   flowing and only the forecast goes stale. The facts `api_ok`, `api_error`, `forecast_ts` and `backfilled` show the state.

@@ -419,6 +419,8 @@ class WeatherFlowPlugin(Plugin):
             return serial in self.accept_serials or (hub is not None and hub in self.accept_serials)
         if self.hub is None:
             self.hub = hub or serial
+            if self.api_wake is not None and not self.station:
+                self.api_wake.set()       # the hub may tell which of the token's stations this is: ask again now
         return hub == self.hub or serial == self.hub
 
     def on_datagram(self, data: bytes, addr: Any = None) -> None:
@@ -1146,7 +1148,10 @@ class WeatherFlowPlugin(Plugin):
             except Exception as e:
                 msg = self.api.clean(str(e) or type(e).__name__)[:120]
                 log.warning("tempest cloud API: %s", msg)
-                self._zone_known()             # no answer: the server's zone has to do
+                # no answer: the server's zone has to do. Several stations and no hub heard yet is no failure: the
+                # first packet picks the station (at most ZONE_WAIT, see run)
+                if not (self.mode == "both" and self.hub is None and isinstance(e, ValueError)):
+                    self._zone_known()
                 self._api_note(msg)
                 delay = min(delay * 2, 300.0)
             try:
