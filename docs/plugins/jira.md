@@ -3,7 +3,8 @@
 Shows open Jira and Jira Service Management (JSM) issues next to the monitoring sources: one queue per JQL search,
 the priority as severity, and, for JSM, the state of the SLA clocks. Works with Jira Cloud and Jira Data Center /
 Server. Read-only: a closed list of paths, `GET` for the search and `myself` and, on Cloud, one `POST` to
-`/rest/api/3/search/approximate-count`, which only counts the issues of a query.
+`/rest/api/3/search/approximate-count`, which only counts the issues of a query. With SLA field names it also `GET`s the
+field list.
 
 ## The account to create
 
@@ -30,7 +31,7 @@ site).
 | `email` | string |  | **Account email.** Cloud only: the account the API token belongs to |
 | `queues` | list of text |  | **Queues.** One per line: name / options / JQL, e.g. incidents / title=Incidents warn=5 / project = OPS AND statusCategory != Done. Options: title max (1-100) warn crit oldest=4h show=ids/titles/counts count_only=yes. ORDER BY created ASC is added when the JQL has no ORDER BY |
 | `show` | `ids` / `titles` / `counts` | `"ids"` | **What to show.** ids: key, priority, age; titles adds the summary (only then requested); counts: only per queue |
-| `sla_fields` | list of text |  | **SLA fields.** Jira Service Management: one custom field id per line (customfield_10030). A breached SLA counts as a problem, one close to breaching as a warning |
+| `sla_fields` | list of text |  | **SLA fields.** Jira Service Management: one SLA field per line, by name (Time to resolution) or by custom field id (customfield_10030). A breached SLA counts as a problem, one close to breaching as a warning |
 | `sla_warn_within` | string | `"30m"` | **SLA at risk within.** e.g. 30m or 2h *Advanced.* |
 | `acked_when` | `assigned` / `never` | `"assigned"` | **Counts as acknowledged.** assigned: an issue somebody is assigned to does not flash (not when its SLA is at stake) *Advanced.* |
 | `on_hold_statuses` | list of text |  | **On-hold statuses.** One status name per line (Waiting for customer). An issue in one of them counts as acknowledged and its SLA is not judged *Advanced.* |
@@ -99,16 +100,28 @@ not flash) unless `acked_when` is `never` or its SLA is at stake.
 
 ## SLA (Jira Service Management)
 
-JSM exposes each SLA as a custom field on the request. Give the field ids in `sla_fields` (one per line, e.g.
-`customfield_10030`; find them in Jira's field list or in `GET /rest/api/3/field`). For each listed issue the running
+JSM exposes each SLA as a custom field on the request. Name the fields in `sla_fields`, one per line: the field name as
+Jira shows it (`Time to resolution`; case does not matter) or its id (`customfield_10030`). Names are looked up in
+Jira's field list (`GET /rest/api/{2,3}/field`), which is read only when a name is configured and kept for an hour; where
+several fields share a name, the SLA fields are used. A name the account cannot see (or a field list it may not read) is
+left out, the fact `sla_fields_missing` counts such names and Test lists them. For each listed issue the running
 cycle of every field is read: **breached** (or a negative remaining time) is `sla_breached` (crit), a remaining time of
 `sla_warn_within` (default 30m) or less is `sla_risk` (warn). A paused clock and cycles already finished are not
 problems. The worst field wins. Label `sla` (`breached` / `risk`) on the item, detail text "SLA breached", facts
-`sla_breached` and `sla_risk` (issues among the listed ones). Only issues that are listed (up to `max`) are judged, so
-keep `max` large enough for the SLA queue. Per queue the facts `<queue>_sla_breached` and `<queue>_sla_risk` count the
-same among that queue's listed issues. Issues in a status named in `on_hold_statuses` (e.g. Waiting for customer; case does
+`sla_breached` and `sla_risk` (issues among the listed ones). Only issues that are listed (up to `max`) become items
+and flash, so keep `max` large enough for the SLA queue.
+
+Per queue the facts `<queue>_sla_breached` and `<queue>_sla_risk` count the whole queue. When every issue of the queue was
+read, they come from those issues. Otherwise (more issues than `max`, or `count_only`) Jira counts them with the JSM SLA
+functions (`cf[10030] = breached()`, `running()`, `paused()`, `remaining("30m")`), so a queue's count can be higher than
+the source totals. That is one query, and a second one when the first finds something (Cloud: the approximate count,
+Data Center: a search for the total only). If Jira refuses it (the account is no agent, or an `on_hold_statuses` name
+does not exist in Jira), the queue is not asked again for an hour; a listed queue then counts its listed issues only and
+a `count_only` queue has no SLA facts. These queries are not yet tried against a real site.
+
+Issues in a status named in `on_hold_statuses` (e.g. Waiting for customer; case does
 not matter) count as acknowledged even with `acked_when: never`, their SLA is not judged, and they carry the label
-`state: on_hold` and "on hold" in the detail. A queue that failed or is `count_only` gets no per-queue SLA facts. Without `sla_fields` nothing about SLAs is requested.
+`state: on_hold` and "on hold" in the detail. A failed queue gets no per-queue SLA facts. Without `sla_fields` nothing about SLAs is requested.
 
 ## What counts as a problem
 
@@ -148,4 +161,6 @@ All render from 40x8.
 ## Request rate
 
 Per poll (default every 60 seconds): one `GET` per queue on Data Center; on Cloud one, plus one count `POST` for a queue with more than
-100 issues (a `count_only` queue: the `POST` alone). Without the count endpoint up to five pages. Test uses `GET /rest/api/{2,3}/myself`.
+100 issues (a `count_only` queue: the `POST` alone). Without the count endpoint up to five pages. With `sla_fields`, one or
+two SLA counts for each queue not read in full, and with field names the field list once an hour. Test uses
+`GET /rest/api/{2,3}/myself` (and the field list).
