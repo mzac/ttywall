@@ -124,9 +124,24 @@ The strip never says "no alarms" while the page knows nothing. A card takes the 
 | Number | one value now | the number first; a bar or dial only adds to it, never replaces it |
 | Bar | a share or a position against a limit | `TRACK` behind, amber limit mark, parts of a share also differ by hatching or outline |
 | Dial or arc | a direction or a scale people know (compass, barometer) | the number inside; fixed scales, not stretched to the day's range |
-| Line or area | how a value changed | now at the right with a vertical line; 13-14 `DIM` axis labels; current value and peak beside it; estimates dashed |
+| Line or area | how a value changed | the [curve card](#the-curve-card): a "now" line with the current value at its head; estimates dashed |
 | Table | several things, the same figures | caps `DIM` column heads, numbers right-aligned, thin rules, "+N more" when cut |
 | Map | the place is the information | the bundled map (`worldmap.py`); marks differ by shape and size, age fades them; the note says what is not on it |
+
+### The curve card
+
+New pages draw a curve over time with `P.curve_card` (or `curve_parts` in a `PartsScene`), not with code of their own
+(`docs/INTERFACES.md` section 30). It has stacked shares, a typical range, a forecast and a dense trace. What it keeps
+to:
+
+- Every word and number is 20 units (axes too): it is read from across a room.
+- Measured is solid, forecast is dashed and, in a stack, dimmed. A hole in the data stays a hole, never zero.
+- The value at the head of the "now" line is shown only while the last value is current; else it says "now".
+- Series colours say what a series is, never amber or red; names stand in a legend and inside the bands of a stack,
+  and the night look dashes the lines differently.
+- The time axis is local time, 12 or 24 h; a day of a clock change is 23 or 25 hours wide.
+
+The energy page's day card (two lanes, signed bars) is its own and stays as it is.
 
 ## Motion and updates
 
