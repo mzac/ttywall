@@ -53,7 +53,8 @@ source, up to three fallbacks, the forecast source and note, the place name, hou
 can show** names, for each card, the chosen sources that fill it; a card no chosen source can feed is greyed out with the
 reason, and so are the graph span, wind limits and forecast note when they would have no effect. This follows what each
 source declares (its `weather_fields`), narrowed by options that switch part of it off (a `weatherflow` source in mode
-`udp` has no forecast; `homeassistant`, `mqtt_topic` and `rtl433` only fill what is mapped or marked). It says what a
+`udp` has no forecast; `homeassistant` fills what its weather entity and mapped sensors give, `mqtt_topic` and `rtl433`
+only what is mapped or marked). It says what a
 source can give, not what it has sent: a station without a lightning sensor still shows `---`.
 
 Saving writes only what you changed: the other keys of a page written in YAML (such as `tz`) stay as they are. The boxes

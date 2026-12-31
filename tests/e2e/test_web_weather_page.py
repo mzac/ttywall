@@ -189,6 +189,10 @@ def test_hand_made_page_keeps_its_options(base, size):
                 .then(r => r.json()).then(d => d.pages.filter(p => p.id === n)[0].page.graphics.title === 'Garden')""", arg=name)
             assert stored(pg, name)["graphics"] == {**before["graphics"], "title": "Garden", "hours": 48}
             assert stored(pg, name)["boxes"] == before["boxes"]
+            pg.wait_for_function("() => document.querySelector('#pe-status').textContent.startsWith('saved')")
+            pg.fill("[aria-label='place name']", "Not saved")          # closing asks before it drops the change
+            pg.click("#page-cancel")
+            pg.wait_for_selector(".modal[role=alertdialog]")
             assert pg.errors == [], pg.errors
         finally:
             br.close()

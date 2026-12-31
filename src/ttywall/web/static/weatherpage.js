@@ -16,12 +16,12 @@
     var el = o.el, root = o.root, g = {}, data = { sources: [], panels: {} }, dom = {}, initial = {};
 
     function select(label, options) {
-      var s = el('select', { 'aria-label': label, 'data-nodirty': true });
+      var s = el('select', { 'aria-label': label });
       (options || []).forEach(function (v) { s.appendChild(el('option', { value: v[0], text: v[1] })); });
       return s;
     }
     function input(label, attrs) {
-      var a = { 'aria-label': label, 'data-nodirty': true };
+      var a = { 'aria-label': label };
       Object.keys(attrs).forEach(function (k) { a[k] = attrs[k]; });
       return el('input', a);
     }
@@ -77,12 +77,13 @@
       ids.forEach(function (id) {
         var text = id, off = false;
         if (!info(id)) text += ' (not a weather source)';
+        else if (!info(id).fields.length) text += ' (no weather values set up)';
         else if (need && !has(id, need)) { text += ' (no forecast)'; off = id !== chosen; }
         var opt = el('option', { value: id, text: text });
         opt.disabled = off;
         s.appendChild(opt);
       });
-      s.value = chosen || (empty !== null ? '' : ids[0] || '');
+      s.value = chosen || (empty !== null ? '' : ids.filter(function (id) { return info(id).fields.length; })[0] || ids[0] || '');
     }
 
     function fallbacks() { return dom.fallback.map(function (s) { return s.value; }).filter(Boolean); }
@@ -109,6 +110,10 @@
         if (!needs.length) {
           var rise = (dom.latitude.value && dom.longitude.value) || chain.some(function (id) { return has(id, 'sunrise_ts'); });
           text = rise ? 'moon, sunrise and sunset' : 'moon only: sunrise and sunset need latitude and longitude';
+          if (key === 'sky') {
+            var uv = chain.filter(function (id) { return has(id, 'uv') || has(id, 'solar'); })[0];
+            text += uv ? '; UV and solar filled by ' + uv : '; blank: uv, solar';
+          }
         } else if (!by.length) {
           off = true;
           text = key === 'obs' ? 'the source keeps no observation history (never taken from a fallback)'
@@ -121,9 +126,9 @@
           [el('b', { text: p[1] }), ': ' + text]));
       });
       var history = chain.some(function (id) { return HISTORY.some(function (f) { return has(id, f); }); });
-      var wind = chain.some(function (id) { return has(id, 'wind_gust'); });
+      var wind = chain.some(function (id) { return has(id, 'wind') || has(id, 'wind_gust'); });
       disable(dom.hours, history ? '' : 'no chosen source keeps a history');
-      var limit = style !== 'pro' ? 'only the pro style draws wind limits' : wind ? '' : 'no chosen source provides wind gust';
+      var limit = style !== 'pro' ? 'only the pro style draws wind limits' : wind ? '' : 'no chosen source provides wind';
       disable(dom.wind_warn, limit);
       disable(dom.wind_alarm, limit);
       disable(dom.forecast_label, ahead.some(function (id) { return has(id, 'daily'); }) ? '' : 'no chosen source has a forecast');

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
+# what a Home Assistant weather.* entity can give; the other fields need a sensor mapped in ``weather_sensors``
+HA_ENTITY = frozenset({"temperature", "feels_like", "dew_point", "humidity", "pressure", "wind", "wind_gust", "wind_dir", "uv",
+                       "visibility", "cloud_cover", "condition", "condition_code", "temp_high", "temp_low", "hourly", "daily"})
 OBS_HISTORY = "obs_history"     # not a contract field: only a source with the ``obs_table`` widget keeps it, never a fallback
 
 # style -> (card key of wxdash.CARDS / wxpro.CARDS or "header", name, fields that fill it; () = drawn without a source)
@@ -45,11 +48,13 @@ def source_fields(ptype: str, declared: Iterable[str], options: Mapping[str, Any
         fields.add(OBS_HISTORY)
     if ptype == "weatherflow" and str(options.get("mode") or "udp") == "udp":
         fields -= {"hourly", "daily", "condition", "condition_code"}      # the forecast comes from the Tempest cloud
-    elif ptype == "homeassistant" and not options.get("weather_entity"):
+    elif ptype == "homeassistant":
         sensors = options.get("weather_sensors")
         mapped = {k for k, v in sensors.items() if v} if isinstance(sensors, Mapping) else set()
         if mapped & {"pressure", "pressure_station"}:
             mapped |= {"pressure_trend", "pressure_tendency"}
+        if options.get("weather_entity"):
+            mapped |= HA_ENTITY
         fields &= mapped
     elif ptype == "mqtt_topic":
         mapped = {str(line).split()[0] for line in options.get("weather") or [] if str(line).strip()}
@@ -57,6 +62,7 @@ def source_fields(ptype: str, declared: Iterable[str], options: Mapping[str, Any
             mapped.add("condition")
         fields &= mapped
     elif ptype == "rtl433":
-        if not any("weather" in str(line).split()[1:] for line in options.get("devices") or []):
+        words = [w.partition("=") for line in options.get("devices") or [] for w in str(line).split()[1:]]
+        if not any(k == "weather" and (not eq or v.lower() in ("1", "true", "yes", "on")) for k, eq, v in words):
             fields = set()
     return sorted(fields)
