@@ -59,6 +59,7 @@ async def test_metric_facts_and_request(wx):
     assert (f["temp_unit"], f["wind_unit"], f["rain_unit"], f["condition"]) == ("C", "km/h", "mm", "Partly cloudy")
     assert (f["high"], f["low"], f["place"]) == (22.0, 12.0, "Null Island")
     assert len(f["hourly"]) == 24 and f["hourly"][0]["time"].endswith("T14:00") and len(f["daily"]) == 7
+    assert [r["is_day"] for r in f["hourly"][:7]] == [True] * 6 + [False]         # 14:00 to 20:00, each hour its own (#922)
     assert f["strip"] == "21C Partly cloudy"
     assert [(i.key, i.severity) for i in snap.items] == [("current", Severity.OK)]
     assert wx.violations == [] and all(m == "GET" for m, _ in wx.requests) and len(wx.requests) == 1

@@ -172,9 +172,12 @@ class MetNoPlugin(Plugin):
                 break
             ins = d["instant"]["details"]
             n1 = d.get("next_1_hours") or d.get("next_6_hours") or {}
+            sym = str((n1.get("summary") or {}).get("symbol_code") or "")
             row = {"time": local(ts).strftime("%Y-%m-%dT%H:%M"), "temp": rnd(temp(_n(ins.get("air_temperature")))),
                    "pop": (n1.get("details") or {}).get("probability_of_precipitation"),
-                   "code": wmo_of_symbol((n1.get("summary") or {}).get("symbol_code"))}
+                   "code": wmo_of_symbol(sym)}
+            if sym.endswith(("_day", "_night")):
+                row["is_day"] = sym.endswith("_day")
             ms = _n(ins.get("wind_speed"))
             amt = _n(((d.get("next_1_hours") or {}).get("details") or {}).get("precipitation_amount"))  # one hour only
             if ms is not None:

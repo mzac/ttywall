@@ -23,7 +23,7 @@ from ttywall.plugins._weather import daylight
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.gfx.pagekit import PageScene
 from ttywall.render.gfx.scene import font
-from ttywall.render.gfx.weatherdata import Metric, condition_of
+from ttywall.render.gfx.weatherdata import Metric, condition_of, night_kind
 
 RGB = tuple[int, int, int]
 Rect = tuple[int, int, int, int]
@@ -40,7 +40,6 @@ NIGHT = (0.32, 0.27, 0.20)          # red, green, blue of the picture at night
 INK, SOFT = (244, 243, 240), (206, 205, 202)
 NIGHT_SYMBOL = (0.5, 0.42, 0.31)    # the weather symbol is dimmed less than the photo
 NIGHT_INK, NIGHT_SOFT = (150, 128, 98), (112, 95, 72)
-NIGHT_KINDS = {"sun": "moon", "partly": "partly_night"}      # the weather symbols with a sun, after dark
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -585,10 +584,7 @@ class PhotosScene(PageScene):
             return "", None
         value = Metric(view.facts).raw("temperature")
         temp = "" if value is None or not -200 < value < 200 else f"{round(value)}°".replace("-", "\u2212")
-        kind = condition_of(view.facts)[1]
-        if kind in NIGHT_KINDS and daylight(view.facts, t) is False:      # unknown: the day symbol
-            kind = NIGHT_KINDS[kind]
-        return temp, kind
+        return temp, night_kind(condition_of(view.facts)[1], daylight(view.facts, t))
 
     def _clock(self, now: datetime) -> tuple:
         twelve = self.hour_format == "12h"

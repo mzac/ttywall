@@ -57,6 +57,7 @@ async def test_contract_facts(fake):
     assert (f["wind"], f["wind_unit"], f["wind_dir"]) == (10.0, "mph", 270.0)  # "5 to 15 mph": the middle
     assert f["condition"] == "Partly Sunny" and f["condition_code"] == "partly_cloudy"
     assert len(f["hourly"]) == 24 and f["hourly"][0]["time"] == "2026-12-17T14:00:00-05:00"
+    assert [r["is_day"] for r in f["hourly"][:5]] == [True] * 4 + [False]         # 14:00 to 18:00 (#922)
     assert [d["date"] for d in f["daily"]] == ["2026-12-17", "2026-12-18", "2026-12-19"]
     assert (f["temp_high"], f["temp_low"]) == (53, 35) and f["daily"][0]["pop"] == 10
     assert wx.check_facts(f, NwsPlugin.weather_fields) == []

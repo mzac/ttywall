@@ -1147,6 +1147,8 @@ class HomeAssistantPlugin(Plugin):
                     v = _num(r.get(attr))
                     if v is not None and not (kind == "hourly" and k == "low"):
                         row[k] = float(v)
+                if kind == "hourly" and r.get("condition") in ("sunny", "clear-night"):
+                    row["is_day"] = r["condition"] == "sunny"
                 dest.append(row)
         if daily:
             out["daily"] = daily

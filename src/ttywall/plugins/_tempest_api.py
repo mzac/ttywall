@@ -192,8 +192,12 @@ def forecast_facts(body: Any, t: Any) -> dict[str, Any]:
         if ts is None:
             continue
         pop = _n(h.get("precip_probability"))
-        hourly.append({"time": datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%dT%H:%M"), "temp": rnd(_n(h.get("air_temperature"))),
-                       "pop": None if pop is None else int(pop), "code": condition_code(h.get("icon"))})
+        row = {"time": datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%dT%H:%M"), "temp": rnd(_n(h.get("air_temperature"))),
+               "pop": None if pop is None else int(pop), "code": condition_code(h.get("icon"))}
+        icon = str(h.get("icon") or "").lower()
+        if icon.endswith(("-day", "-night")):
+            row["is_day"] = icon.endswith("-day")
+        hourly.append(row)
     daily: list[dict[str, Any]] = []
     for d in body["forecast"].get("daily") or []:
         ts = _n(d.get("day_start_local")) if isinstance(d, dict) else None

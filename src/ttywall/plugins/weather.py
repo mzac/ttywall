@@ -163,6 +163,9 @@ def _hour(h: Mapping[str, Any], block: Any, rdig: int) -> dict[str, Any]:
     out = {"time": h["time"], "temp": _round(h["temperature_2m"]), "pop": h["precipitation_probability"],
            "code": h["weather_code"]}
     at = block["time"].index(h["time"])
+    day = block.get("is_day")
+    if isinstance(day, list) and at < len(day) and day[at] in (0, 1):
+        out["is_day"] = bool(day[at])
     for key, name, digits in (("feels", "apparent_temperature", 1), ("rain", "precipitation", rdig),
                               ("wind", "wind_speed_10m", 1), ("gust", "wind_gusts_10m", 1)):
         col = block.get(name)
@@ -381,7 +384,7 @@ class WeatherPlugin(Plugin):
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"
                        "pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover",
             "hourly": "temperature_2m,precipitation_probability,weather_code,pressure_msl,apparent_temperature,"
-                      "precipitation,wind_speed_10m,wind_gusts_10m",
+                      "precipitation,wind_speed_10m,wind_gusts_10m,is_day",
             "past_hours": "3",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
                      "precipitation_probability_max,sunrise,sunset",

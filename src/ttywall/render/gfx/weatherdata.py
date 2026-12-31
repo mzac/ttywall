@@ -11,7 +11,7 @@ from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
-from ttywall.core.astro import moon_phase, sun_minutes
+from ttywall.core.astro import SUNRISE_ALT, moon_phase, sun_altitude, sun_minutes, sun_point
 from ttywall.plugins import _weather as wx
 
 STALE_S = 600.0                       # an observation older than this is "stale"
@@ -23,6 +23,12 @@ TO_MM = {"mm": 1.0, "": 1.0, "in": 25.4, "cm": 10.0}
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 ICONS = {"clear": "sun", "partly_cloudy": "partly", "cloudy": "cloudy", "fog": "cloudy", "drizzle": "rain", "rain": "rain",
          "heavy_rain": "rain", "snow": "rain", "sleet": "rain", "hail": "rain", "thunderstorm": "thunder", "windy": "wind"}
+NIGHT_KINDS = {"sun": "moon", "partly": "partly_night"}      # the weather symbols with a sun, after dark
+
+
+def night_kind(kind: str | None, day: bool | None) -> str | None:
+    """The symbol ``kind`` of a current or hourly condition; ``day`` None (unknown): the day symbol."""
+    return NIGHT_KINDS.get(kind, kind) if day is False else kind
 
 
 def sane(v: float | None, lo: float, hi: float) -> float | None:
@@ -173,6 +179,18 @@ def condition_of(*facts: Mapping[str, Any]) -> tuple[str, str | None]:
     return "", None
 
 
+def _day_of_condition(f: Mapping[str, Any], fcf: Mapping[str, Any], t: float, o: Mapping[str, Any]) -> bool | None:
+    """Day or night for the header's symbol: from the source that gives the condition, else from the sun at the page's
+    place (its ``latitude``/``longitude``, else the sunrise and sunset of the page's source)."""
+    day = wx.daylight(f if condition_of(f) != ("", None) else fcf, t)
+    if day is not None:
+        return day
+    lat, lon = num(o.get("latitude")), num(o.get("longitude"))
+    if lat is not None and lon is not None:
+        return sun_altitude(lat, lon, sun_point(t)) >= SUNRISE_ALT
+    return wx.daylight(f, t)
+
+
 def _trend_per_hour(series: Sequence[float], hours: float) -> float | None:
     if len(series) < 3 or hours <= 0:
         return None
@@ -289,6 +307,7 @@ def common(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: floa
     days = daily_rows(fcf, fm, t, tz)
     today = datetime.fromtimestamp(t, zone(tz)).date()
     cond, icon = condition_of(f, fcf)
+    icon = night_kind(icon, _day_of_condition(f, fcf, t, o))
     d: dict[str, Any] = {
         "place": str(o.get("title") or "Weather")[:40], "clock": clock_text(t, tz, str(o.get("hour_format") or "24h")),
         "weekday": weekday, "date": datestr, "live": live, "age": age, "obs_ts": obs,

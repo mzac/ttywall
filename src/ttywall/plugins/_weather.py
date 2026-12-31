@@ -10,7 +10,9 @@ published (``LEGACY``) and :func:`get` reads either.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Iterable, Mapping
+from zoneinfo import ZoneInfo
 
 # field -> (unit fact or "", what it is). The unit fact is published next to the value.
 FIELDS: dict[str, tuple[str, str]] = {
@@ -67,7 +69,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "temp_low": ("temp_unit", "today's low"),
     "temp_high_time": ("", "time of the high, HH:MM local"),
     "temp_low_time": ("", "time of the low, HH:MM local"),
-    "hourly": ("", "forecast hours: list of {time, temp, pop, code}, optionally feels, rain, wind, gust"),
+    "hourly": ("", "forecast hours: list of {time, temp, pop, code}, optionally feels, rain, wind, gust, is_day"),
     "daily": ("", "forecast days: list of {date, high, low, rain, pop, code}"),
     "temp_history": ("temp_unit", "evenly spaced list ending now (meteogram)"),
     "pressure_history": ("pressure_unit", "evenly spaced list ending now"),
@@ -144,6 +146,24 @@ def daylight(facts: Mapping[str, Any], t: float) -> bool | None:
     if not (rise < sset and abs(t - rise) < 2 * 86400):
         return None
     return rise <= t < sset
+
+
+def daylight_hour(facts: Mapping[str, Any], row: Mapping[str, Any], tz: str) -> bool | None:
+    """``daylight`` for one row of the source's ``hourly`` forecast: the row's own ``is_day``, else the row's time of day
+    against ``sunrise_ts``/``sunset_ts`` (of a day near it; a time without a zone is in ``tz``). ``None``: unknown."""
+    if isinstance(row.get("is_day"), bool):
+        return row["is_day"]
+    rise, sset = (facts.get(n) for n in ("sunrise_ts", "sunset_ts"))
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (rise, sset)):
+        return None
+    try:
+        dt = datetime.fromisoformat(str(row.get("time")).replace("Z", "+00:00"))
+        t = (dt if dt.tzinfo else dt.replace(tzinfo=ZoneInfo(tz or "UTC"))).timestamp()
+    except Exception:  # noqa: BLE001 - no time, or an unknown zone name
+        return None
+    if not (0 < sset - rise < 86400 and abs(t - rise) < 3 * 86400):
+        return None
+    return (t - rise) % 86400 < sset - rise          # the sun moves a few minutes a day at most: near enough
 
 
 def alias(facts: dict[str, Any]) -> dict[str, Any]:
