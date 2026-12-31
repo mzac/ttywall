@@ -251,6 +251,8 @@ class NwsPlugin(Plugin):
         for ts, p in series[cur_i:cur_i + hours]:
             row = {"time": ts.isoformat(), "temp": temp(_celsius(p.get("temperature"), p.get("temperatureUnit"))),
                    "pop": _percent(p.get("probabilityOfPrecipitation")), "code": wmo_of_text(p.get("shortForecast"))}
+            if isinstance(p.get("isDaytime"), bool):
+                row["is_day"] = p["isDaytime"]
             for name, key in (("wind", "windSpeed"), ("gust", "windGust")):
                 v = speed(_speed(p.get(key)))
                 if v is not None:

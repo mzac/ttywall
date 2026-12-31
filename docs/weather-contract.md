@@ -44,15 +44,19 @@ Rules:
 | `sunrise_ts`, `sunset_ts`, `day_length_change` | | today's sunrise and sunset (epoch) and the day length against yesterday in minutes (`weather`: tomorrow's against today's) |
 | `moonrise_ts`, `moonset_ts` | | today's moonrise and moonset (epoch); a widget with a place works them out when missing |
 | `temp_high`, `temp_low`, `temp_high_time`, `temp_low_time` | `temp_unit` | today's extremes and their times |
-| `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` (optionally `feels`, `rain`, `wind`, `gust`, for the forecast graphs; `weather`, `metno` (rain and wind) and Home Assistant fill them) and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
+| `hourly`, `daily` | | forecast lists: `{time, temp, pop, code}` (optionally `is_day`, this hour's own day or night, and `feels`, `rain`, `wind`, `gust`, for the forecast graphs; `weather`, `metno` (rain and wind) and Home Assistant fill them) and `{date, high, low, rain, pop, code}`; `time`/`date` are ISO text, local or with a zone (moved to the displays' zone), `code` a condition code (a WMO number is accepted) |
 | `temp_history`, `pressure_history`, `wind_history`, `rain_history` | as above | evenly spaced lists ending now |
 | `wind_dir_history` | | the same, wind directions in degrees (`null` where unknown), for the wind trace |
 | `temp_history_long`, `pressure_history_long`, `wind_history_long`, `wind_dir_history_long`, `rain_history_long`, `history_long_hours` | as above | optional: the same lists over a longer time (`weatherflow`: 48 h, one point per 10 minutes), all ending now, equally long, covering `history_long_hours`. A graph that shows a span longer than `history_hours` (the display's `-` / `+` keys, `graphics.hours`) uses them; a source without them shows its `history_hours` and says "(all kept)" |
 
 Day or night: `ttywall.plugins._weather.daylight(facts, t)` answers for a symbol that has a sun. It reads the fact
 `is_day` (`weather`; `metno` from its symbol; `nws` from the current period; Home Assistant only for `sunny` and `clear-night`), then `sun_up`
-(`weatherflow`), then `sunrise_ts`/`sunset_ts`. A source with none of them is unknown, and the day symbol stays. The
-clock panel of the photo page (`layout: frame`) uses it; the weather pages' symbols do not yet.
+(`weatherflow`), then `sunrise_ts`/`sunset_ts`. A source with none of them is unknown, and the day symbol stays. It is used for
+every symbol of the current condition: the clock panel of the photo page (`layout: frame`), the `today` box and the header
+of the weather page (there the source that gives the condition answers, else the sun at the page's `latitude`/`longitude`,
+else the page's source). The hours of the `forecast_strip` box use `daylight_hour(facts, row, tz)`: the row's `is_day`
+(`weather`, `metno`, `nws`, the Tempest forecast; Home Assistant only for `sunny` and `clear-night`), else the row's time
+of day against `sunrise_ts`/`sunset_ts`. Daily forecast symbols are always the day ones.
 
 Aliases (older name -> contract name): `apparent` -> `feels_like`, `high`/`low` -> `temp_high`/`temp_low`,
 `lightning_1h` -> `lightning_count`, `lightning_last_ts` -> `lightning_time`, `tendency_code` -> `pressure_tendency`.

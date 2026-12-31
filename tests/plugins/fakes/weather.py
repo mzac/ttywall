@@ -27,6 +27,7 @@ def forecast(days: int = 7, hours: int = 24, imperial: bool = False, past: int =
                     "weather_code": 2, "pressure_msl": 1016.3, "wind_speed_10m": 14.4 if not imperial else 8.9,
                     "wind_direction_10m": 315, "wind_gusts_10m": 31.0 if not imperial else 19.3},
         "hourly": {"time": htimes, "temperature_2m": [t(20 + (n % 6) - n // 8) for n in range(-past, hours)],
+                   "is_day": [int(6 <= (NOW_HOUR + n) % 24 < 20) for n in range(-past, hours)],
                    "precipitation_probability": [min(100, max(0, n) * 5) for n in range(-past, hours)],
                    "weather_code": [CODES[n % len(CODES)] for n in range(-past, hours)],
                    "pressure_msl": [round(1016.3 + 0.5 * min(n, 0), 1) for n in range(-past, hours)],

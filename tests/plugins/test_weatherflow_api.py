@@ -95,7 +95,7 @@ def test_forecast_mapping_units_and_dates():
     out = ta.forecast_facts(fc.forecast(), lambda c: c * 9 / 5 + 32)
     assert out["condition"] == "Partly Cloudy" and out["condition_code"] == "partly_cloudy" and out["forecast_credit"] == "Tempest"
     h0, d0 = out["hourly"][0], out["daily"][0]
-    assert h0 == {"time": "2027-01-15T09:00", "temp": 50.0, "pop": 0, "code": "clear"}      # +60 min offset, F
+    assert h0 == {"time": "2027-01-15T09:00", "temp": 50.0, "pop": 0, "code": "clear", "is_day": True}      # +60 min offset, F
     assert (d0["high"], d0["low"], d0["date"], d0["pop"]) == (68.0, 50.0, "2027-01-15", 0)
     assert len(out["hourly"]) == 48 and len(out["daily"]) == 10
     with pytest.raises(ValueError):

@@ -388,7 +388,7 @@ class WxBox:
                 d[key] = round((v - mid) / 60)
 
     def _forecast(self, d: dict, f: Mapping[str, Any], view: SourceView | None) -> None:
-        from ttywall.render.gfx.weatherdata import ICONS, WEEKDAYS
+        from ttywall.render.gfx.weatherdata import ICONS, WEEKDAYS, night_kind
 
         hourly = self.o.get("mode") == "hourly"
         raw = f.get("hourly" if hourly else "daily")
@@ -408,7 +408,10 @@ class WxBox:
             code = it.get("code")
             if isinstance(code, int) and not isinstance(code, bool):
                 code = wx.condition_from_wmo(code)
-            cols.append((label, ICONS.get(str(code)), _round(WW.num(it.get("high")), 0), _round(WW.num(it.get("low")), 0),
+            kind = ICONS.get(str(code))
+            if hourly:      # each hour has its own day or night; a day's symbol stays the day one
+                kind = night_kind(kind, wx.daylight_hour(f, it, view.tz if view is not None else "UTC"))
+            cols.append((label, kind, _round(WW.num(it.get("high")), 0), _round(WW.num(it.get("low")), 0),
                          _round(WW.num(it.get("pop")), 0), _round(WW.num(it.get("temp")), 0)))
         cnt = WW.num(self.o.get("count"))
         d.update(cols=tuple(cols), unit=unit, fahr=unit.upper().startswith("F"), count=int(cnt) if cnt else None)
@@ -466,7 +469,7 @@ class WxBox:
                     break
 
     def _today(self, d: dict, f: Mapping[str, Any], g: Any, view: SourceView | None) -> None:
-        from ttywall.render.gfx.weatherdata import ICONS
+        from ttywall.render.gfx.weatherdata import ICONS, night_kind
 
         unit = str(f.get("temp_unit") or "").replace("°", "").strip()[:4]
         code = wx.get(f, "condition_code")
@@ -476,7 +479,8 @@ class WxBox:
         hi = g("temp_high") if g("temp_high") is not None else WW.num(first.get("high"))
         lo = g("temp_low") if g("temp_low") is not None else WW.num(first.get("low"))
         rain = g("rain_today")
-        d.update(icon=ICONS.get(str(code)), cond=cond, temp=_round(g("temperature"), 0), hi=_round(hi, 0), lo=_round(lo, 0),
+        day = wx.daylight(f, view.now) if view is not None else None
+        d.update(icon=night_kind(ICONS.get(str(code)), day), cond=cond, temp=_round(g("temperature"), 0), hi=_round(hi, 0), lo=_round(lo, 0),
                  unit=unit, fahr=unit.upper().startswith("F"), pop=_round(WW.num(first.get("pop")), 0), rain=_round(rain, 1),
                  rain_unit=str(f.get("rain_unit") or "mm")[:8], rise=None, set=None)
         sun: dict[str, Any] = {}
