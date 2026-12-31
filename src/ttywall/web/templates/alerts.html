@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% from "_forms.html" import head %}
 <h1>Alerts</h1>
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so alert behaviour is managed outside the web interface.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
@@ -39,30 +40,24 @@
 <label title="Empty: a mute is never broken.">A new crit ends the mute after <input type="number" id="mute-break" min="1" step="1" placeholder="never"><span class="unit">minutes</span></label>
 </fieldset>
 </section>
-<p class="actions" id="alerts-savebar">
-<button type="submit" id="alerts-save" class="primary">Save</button>
-<span id="alerts-dirty" class="dim" hidden>Unsaved changes on Flashing and Acknowledge and mute</span>
-</p>
+<div class="savebar" id="alerts-savebar"><button type="submit" id="alerts-save" class="primary">Save</button><span class="savebar-state" role="status" id="alerts-dirty"></span><button type="button" class="link savebar-discard" hidden>Discard</button></div>
 </form>
 
 <section id="tab-overrides" data-tabpanel="overrides" role="tabpanel" aria-labelledby="tabl-overrides" hidden>
 {{ lock_p }}
 <h2>Overrides</h2>
 <p class="dim">Exceptions to the Flashing tab for one source or one display.</p>
-<h3>Sources</h3>
-<p><button type="button" id="ov-source-add">Add a source override</button></p>
+{{ head("Sources", "ov-source-add", "Add a source override", 3) }}
 <table id="ov-sources" class="cards"><thead><tr><th data-sort="id">Source</th><th data-sort="behaviour">Behaviour</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
-<h3>Displays</h3>
-<p><button type="button" id="ov-display-add">Add a display override</button></p>
+{{ head("Displays", "ov-display-add", "Add a display override", 3) }}
 <table id="ov-displays" class="cards"><thead><tr><th data-sort="id">Display</th><th data-sort="behaviour">Behaviour</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
 </section>
 
 <section id="tab-rules" data-tabpanel="rules" role="tabpanel" aria-labelledby="tabl-rules" hidden>
 <div id="rules-form" data-doc="{{ rules|tojson|forceescape }}" data-locked="{{ 'yes' if rules_locked or readonly else 'no' }}" data-sources="{{ sources|tojson|forceescape }}">
 {% if rules_locked %}<p class="warn"><span class="lock">&#128274;</span> Managed by the configuration file (<code>rules:</code>); change it there.</p>{% endif %}
-<h2>Rules</h2>
+{{ head("Rules", "rule-add", "Add a rule") }}
 <p class="dim">Rules change what the sources report. All matching rules apply in # column order; sorting only changes the view.</p>
-<p><button type="button" id="rule-add">Add a rule</button></p>
 <table id="rule-rows" class="cards"><thead><tr><th data-sort="id">#</th><th data-sort="when">When</th><th data-sort="then">Then</th><th><span class="sr">Actions</span></th></tr></thead><tbody></tbody></table>
 </div>
 </section>
@@ -76,7 +71,7 @@
 {% for sev in ("crit", "warn", "unknown") %}<div class="now-row"><label>{{ sev }} <select id="ovs-{{ sev }}"><option value="">as on the Flashing tab</option><option value="until_ack">until acknowledged</option><option value="calm_after">then solid after&hellip;</option><option value="none">never</option></select></label>
 <label class="minbox" id="ovs-{{ sev }}-wrap" hidden><span class="sr">{{ sev }}: solid after minutes</span><input id="ovs-{{ sev }}-min" type="number" min="1" step="1" value="5"><span class="unit">minutes</span></label></div>{% endfor %}
 </fieldset>
-<p class="modal-actions"><button type="button" id="ovs-cancel">Cancel</button> <button type="submit" id="ovs-save" class="primary">Save override</button></p>
+<p class="modal-actions"><button type="button" id="ovs-cancel">Cancel</button> <button type="submit" id="ovs-save" class="primary">Save</button></p>
 </form>
 </section>
 <section id="ov-display-box" hidden>
@@ -85,7 +80,7 @@
 <label>Display <select id="ovd-display"></select></label>
 <label class="inline"><input type="checkbox" id="ovd-never"> never flash on this display</label>
 <label>Whole-screen signal <select id="ovd-signal"><option value="">as on the Flashing tab</option><option value="border">border (header and footer)</option><option value="header">header bar only</option><option value="none">none</option></select></label>
-<p class="modal-actions"><button type="button" id="ovd-cancel">Cancel</button> <button type="submit" id="ovd-save" class="primary">Save override</button></p>
+<p class="modal-actions"><button type="button" id="ovd-cancel">Cancel</button> <button type="submit" id="ovd-save" class="primary">Save</button></p>
 </form>
 </section>
 
@@ -106,7 +101,7 @@
 <div class="now-row"><label title="{title} and {key} are replaced">Rename to <input id="rule-rename" type="text" placeholder="{title} (lab)" autocomplete="off"></label>
 <label title="A duration such as 90s, 5m, 1h; a bare number is seconds">Only after it lasted <input id="rule-for" type="text" placeholder="5m" autocomplete="off"></label></div>
 </fieldset>
-<p class="modal-actions"><button type="button" id="rule-cancel">Cancel</button> <button type="submit" id="rule-save" class="primary">Save rule</button></p>
+<p class="modal-actions"><button type="button" id="rule-cancel">Cancel</button> <button type="submit" id="rule-save" class="primary">Save</button></p>
 </form>
 </section>
 </div>

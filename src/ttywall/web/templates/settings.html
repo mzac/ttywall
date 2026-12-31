@@ -4,7 +4,7 @@
 {% macro general_lock() %}{% if general_locked %}<p class="warn"><span class="lock">&#128274;</span> These settings are managed by the configuration file (its <code>general:</code> section or a top-level <code>timezone:</code> key). To edit them here, delete those from the file and restart ttywall: the file-managed copy is removed and this form unlocks (enter the values again).</p>{% endif %}{% endmacro %}
 {#- Several forms save into the one "general" settings section (#757): each sends only its own keys (PATCH), config.js -#}
 {% set glocked = 'yes' if general_locked or readonly else 'no' %}
-{% macro savebar() %}<div class="savebar"><button type="submit" class="primary">Save</button><span class="savebar-state" role="status"></span><button type="button" class="link savebar-discard" hidden>Discard</button></div>{% endmacro %}
+{% from "_forms.html" import head, savebar %}
 <h1>Settings</h1>
 {% if readonly %}<p class="warn">Read-only: TTYWALL_CONFIG_READONLY is set, so settings are managed outside the web interface.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>
@@ -113,7 +113,8 @@
 <label data-tip="The prefix Home Assistant listens on for discovery (default homeassistant).">Discovery prefix <input id="m-discovery_prefix" placeholder="homeassistant"></label>
 <label data-tip="Part of the topics and device identifiers: change it only to run several ttywall servers on one broker.">Instance <input id="m-instance" placeholder="ttywall"></label>
 <p class="note" id="mqtt-test-result" role="status"></p>
-<p><button type="submit">Save MQTT</button> <button type="button" id="mqtt-test" title="connect once with what is in the form, then disconnect">Test</button> <button type="button" id="mqtt-clear-password">Clear stored password</button> <button type="button" id="mqtt-disable">Remove MQTT settings</button></p>
+<p><button type="button" id="mqtt-test" title="connect once with what is in the form, then disconnect">Test</button> <button type="button" id="mqtt-clear-password">Clear stored password</button> <button type="button" id="mqtt-disable">Remove MQTT settings</button></p>
+{{ savebar() }}
 </form>
 </section>
 
@@ -151,7 +152,7 @@
 <label class="inline"><input type="checkbox" id="bs-enabled"> make a backup every day</label>
 <label data-tip="A daily backup is made at this time.">At (HH:MM, in the time zone of General: {{ current_timezone }}) <input id="bs-time" placeholder="03:00" maxlength="5"></label>
 <label data-tip="Older scheduled backups are deleted; backups you made by hand are kept.">Keep the last <input id="bs-keep" type="number" min="1" max="365"> scheduled backups</label>
-<p><button type="submit">Save schedule</button></p>
+{{ savebar() }}
 </form>
 <h3>Restore</h3>
 <p>Restoring replaces ALL settings, users, displays and secrets with the backup's. The file is checked first; a safety backup of the current state is made; ttywall then restarts. Sessions end: sign in again.</p>
@@ -165,8 +166,7 @@
 
 <section id="tab-users" data-tabpanel="users" role="tabpanel" aria-labelledby="tabl-users">
 <div class="subsection">
-  <h2>Users</h2>
-  <p><button type="button" id="user-add">Add a local user</button></p>
+  {{ head("Users", "user-add", "Add a local user") }}
   <table id="users-table"><thead><tr><th data-sort="id">Name</th><th data-sort="role">Role</th><th data-sort="status">Status</th><th data-sort="login">Last sign-in</th><th></th></tr></thead><tbody></tbody></table>
 </div>
 <div class="subsection">
@@ -183,9 +183,8 @@
 </section>
 
 <section id="tab-tokens" data-tabpanel="tokens" role="tabpanel" aria-labelledby="tabl-tokens" hidden>
-<h2>API tokens</h2>
+{{ head("API tokens", "token-add", "Create a token") }}
   <p class="muted">Tokens are sent as <code>Authorization: Bearer ...</code>. Scope <code>read</code> changes nothing, <code>control</code> adds acknowledge, mute and display commands, <code>admin</code> everything. A token is shown once.</p>
-  <p><button type="button" id="token-add">Create a token</button></p>
   <table id="tokens-table"><thead><tr><th data-sort="id">Name</th><th data-sort="prefix">Prefix</th><th data-sort="scope">Scope</th><th data-sort="created">Created</th><th data-sort="used">Last used</th><th data-sort="expires">Expires</th><th></th></tr></thead><tbody></tbody></table>
 <h3>AI assistants (MCP)</h3>
 {{ general_lock() }}
@@ -206,9 +205,8 @@
 {% include "_webhooks_section.html" %}
 
 <section id="tab-viewer-keys" data-tabpanel="viewer-keys" role="tabpanel" aria-labelledby="tabl-viewer-keys" hidden>
-<h2>SSH viewer keys</h2>
+{{ head("SSH viewer keys", "vk-add", "Add a viewer key") }}
   <p class="muted" id="vk-note">Public keys allowed to watch the dashboard over SSH (the optional viewer, off unless <code>server.ssh.listen</code> is set). A key is view only unless you give it a keyboard: <code>navigate</code> changes pages, <code>operate</code> also acknowledges problems.</p>
-  <p><button type="button" id="vk-add">Add a viewer key</button></p>
   <table id="vk-table"><thead><tr><th data-sort="id">Name</th><th data-sort="type">Type</th><th data-sort="fp">Fingerprint</th><th data-sort="added">Added</th><th data-sort="keyboard">Keyboard</th><th></th></tr></thead><tbody></tbody></table>
 </section>
 </div>

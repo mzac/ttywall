@@ -1,0 +1,15 @@
+{#- The shared parts of the form pattern (#760); the pattern is written down in docs/INTERFACES.md 37.
+    head: the heading of a list with its one Add button on the right.
+    savebar: the bar of a page form (static/forms.js: TTYForms.track).
+    empty_row: the row of a list with nothing in it: a sentence and the first step (the list's Add button). -#}
+{%- macro head(title, id, label, level=2, cls="", attrs="") -%}
+<div class="sec-head"><h{{ level }}>{{ title }}</h{{ level }}><button type="button" id="{{ id }}" class="primary{{ ' ' ~ cls if cls }}"{% if attrs %} {{ attrs|safe }}{% endif %}>{{ label }}</button></div>
+{%- endmacro %}
+
+{%- macro savebar(extra_class="", state_id="") -%}
+<div class="savebar{{ ' ' ~ extra_class if extra_class }}"><button type="submit" class="primary{{ ' ' ~ extra_class if extra_class }}">Save</button><span class="savebar-state" role="status"{% if state_id %} id="{{ state_id }}"{% endif %}></span><button type="button" class="link savebar-discard" hidden>Discard</button></div>
+{%- endmacro %}
+
+{%- macro empty_row(cols, text, add="", label="") -%}
+<tr class="none"><td colspan="{{ cols }}" class="empty"><p>{{ text }}</p>{% if add %}<button type="button" data-empty-add="{{ add }}">{{ label }}</button><p class="empty-why" hidden></p>{% endif %}</td></tr>
+{%- endmacro %}

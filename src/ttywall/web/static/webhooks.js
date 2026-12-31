@@ -42,7 +42,7 @@
     var tb = document.querySelector('#hooks-table tbody');
     tb.textContent = '';
     if (!list.length) {
-      var tr0 = el('tr', null, 'none'), td0 = el('td', 'no webhooks yet', 'empty'); td0.colSpan = 5; tr0.appendChild(td0); tb.appendChild(tr0);
+      window.TTYForms.empty(tb, 5, 'no webhooks yet: another system calls one to show a page, a camera or a message', data.readonly ? '' : '#hook-new', 'Add a webhook');
     }
     list.forEach(function (h) {
       var tr = document.createElement('tr'), d = h.doc, last = h.deliveries[0];
@@ -297,7 +297,6 @@
   function openEdit(h) {
     editing = h ? h.id : null;
     var d = h ? h.doc : {};
-    $('edit-box').hidden = false;
     $('edit-title').textContent = h ? 'Edit ' + h.id : 'Add a webhook';
     $('f-id').value = h ? h.id : ''; $('f-id').disabled = !!h;
     $('f-title').value = d.title || '';
@@ -309,7 +308,14 @@
     $('f-help').textContent = '';
     loadCameras();
     if (!toForm(true)) { setMode('json'); if ((d.rules || []).length) $('f-help').textContent = 'These rules use something the form cannot show, so they stay in the JSON editor.'; }
-    $('edit-box').scrollIntoView({ block: 'nearest' });
+    var opened = typed();
+    window.TTYModal.openBox($('edit-box'), { wide: true, focus: h ? $('f-title') : $('f-id'), dirty: function () { return typed() !== opened; } });
+  }
+  // what the editor holds, the same in the form and the JSON view: switching views is not a change
+  function typed() {
+    var rules;
+    try { rules = JSON.stringify(currentRules()); } catch (e) { rules = $('f-rules').value + [].map.call($('rules-list').querySelectorAll('input,select,textarea'), function (n) { return n.value; }).join('\u0001'); }
+    return [$('f-id').value, $('f-title').value, $('f-ips').value, $('f-rate').value, $('f-enabled').checked, rules].join('\u0001');
   }
   function openTest(h) {
     testing = h.id;
@@ -349,7 +355,7 @@
   });
   var add = $('hook-new');
   if (add) add.addEventListener('click', function () { openEdit(null); });
-  $('f-cancel').addEventListener('click', function () { $('edit-box').hidden = true; });
+  $('f-cancel').addEventListener('click', function () { window.TTYModal.close($('edit-box')); });
   $('secret-close').addEventListener('click', function () { $('secret-box').hidden = true; $('secret-url').textContent = ''; });
   $('secret-copy').addEventListener('click', function () { if (navigator.clipboard) navigator.clipboard.writeText($('secret-url').textContent.replace(/^Signing secret: /, '').split(' ')[0]); });
   $('hook-form').addEventListener('submit', function (ev) {
@@ -364,7 +370,7 @@
     var id = editing || $('f-id').value.trim();
     if (!id) { err(new Error('give the webhook an id')); return; }
     api('PUT', 'webhooks/' + encodeURIComponent(id), doc).then(function (r) {
-      $('edit-box').hidden = true;
+      window.TTYModal.close($('edit-box'), true);
       if (r.secret) showSecret(r);
       load();
     }, err);

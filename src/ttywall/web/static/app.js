@@ -61,9 +61,9 @@
   function unmarkFields() { [].forEach.call(document.querySelectorAll('[data-field-err]'), unmark); }
   function showError(e) { var el = $('form-error'); unmarkFields(); if (el) { el.textContent = visible(e.message || e); if (window.TTYModal && window.TTYModal.isOpen()) el.scrollIntoView({ block: 'nearest' }); } markField(e); }
   function cell(tr, text, cls) { var td = document.createElement('td'); td.textContent = visible(text); if (cls) td.className = cls; tr.appendChild(td); return td; }
-  function fill(tbody, rows, cols, build) {
+  function fill(tbody, rows, cols, build, none) {
     tbody.textContent = '';
-    if (!rows.length) { var tr = document.createElement('tr'); var td = cell(tr, 'nothing here', 'empty'); td.colSpan = cols; tbody.appendChild(tr); return; }
+    if (!rows.length) { var tr = document.createElement('tr'); tr.className = 'none'; var td = cell(tr, none, 'empty'); td.colSpan = cols; tbody.appendChild(tr); return; }
     rows.forEach(function (r) { tbody.appendChild(build(r)); });
   }
 
@@ -95,7 +95,7 @@
   if (uf) uf.addEventListener('submit', function (ev) {
     ev.preventDefault();
     api('POST', 'users', { name: $('nu-name').value, password: $('nu-password').value, role: $('nu-role').value }).then(
-      function () { location.reload(); }, showError);
+      function () { window.TTYForms.reload(); }, showError);
   });
   var out = $('logout');
   if (out) out.addEventListener('click', function () { api('POST', 'auth/logout', {}).then(function () { location.href = 'login'; }, function () { location.href = 'login'; }); });
@@ -193,7 +193,7 @@
           b.dataset.act = a[1]; b.textContent = a[0]; ta.appendChild(b);
         });
         tr.appendChild(ta); return tr;
-      });
+      }, 'no pairing requests');
       if (window.TTYSort && !typing) {  // #361: sortable and filterable; rows are rebuilt every 3 s
         if (reqSort) reqSort.apply();
         else reqSort = window.TTYSort.attach({ table: $('requests'), key: 'requests', tab: 'add', filter: true, num: { size: 1 }, visible: rowText });
@@ -388,7 +388,7 @@
       var td = document.createElement('td');
       if (!x.acked) { var b = document.createElement('button'); b.type = 'button'; b.className = 'ack'; b.dataset.key = x.key; b.textContent = 'Acknowledge'; td.appendChild(b); }
       tr.appendChild(td); return tr;
-    });
+    }, 'no open problems');
   }
 
   // issues #199 and #229: one helper for sortable, filterable tables (Sources, Pages, Dashboards, Themes, Schedules ...).

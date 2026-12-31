@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% from "_forms.html" import head %}
 <h1>Pages</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
@@ -10,9 +11,8 @@
 {{ sidenav(menus) }}
 <div class="sidenav-body">
 <section>
-<h2>Themes</h2>
+{{ head("Themes", "theme-new", "New theme", 2, "cfg") }}
 <p class="dim">A theme is 16 palette colours, a role mapping and a line style. The built-in ones cannot be changed: copy one to make your own. Set a theme per dashboard or per display.</p>
-<p><button type="button" id="theme-new" class="cfg">New theme</button></p>
 <table id="themes"><thead><tr><th data-sort="id">Name</th><th>Palette</th><th data-sort="lines">Lines</th><th></th></tr></thead><tbody></tbody></table>
 </section>
 
@@ -32,7 +32,7 @@
 <button type="button" id="prev-go">Refresh preview</button></p>
 <p class="dim" id="prev-info"></p>
 <pre id="preview" class="mirror" aria-label="preview of the theme"></pre>
-<p><button type="submit" class="cfg">Save theme</button> <button type="button" id="theme-cancel">Cancel</button></p>
+<p class="modal-actions"><button type="button" id="theme-cancel">Cancel</button> <button type="submit" class="cfg primary">Save</button></p>
 </form>
 </section>
 </div>

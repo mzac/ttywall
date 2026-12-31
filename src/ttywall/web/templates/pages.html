@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% from "_forms.html" import head %}
 <h1>Pages</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
@@ -10,8 +11,8 @@
 {{ sidenav(menus, {"Pages": "pages-tabs"}) }}
 
 <section id="tab-pages" data-tabpanel="pages" role="tabpanel" aria-labelledby="tabl-pages">
+{{ head("Pages", "page-new", "New page", 2, "cfg", 'aria-haspopup="dialog"') }}
 <p class="dim">A page is a grid of boxes. Widgets draw into their box; Edit shows the server's own rendering of the page at any display size, Open shows it live in a new tab.</p>
-<p class="actions"><button type="button" id="page-new" class="cfg primary" aria-haspopup="dialog">New page</button></p>
 <p id="page-chips" class="actions" role="group" aria-label="show"><button type="button" class="chip" data-chip="all" aria-pressed="true">All <span data-chipn></span></button><button type="button" class="chip" data-chip="unused" aria-pressed="false">Not used <span data-chipn></span></button> <button type="button" id="page-pickall" class="cfg" hidden></button> <button type="button" id="page-delunused" class="cfg danger" hidden></button></p>
 <table id="pages" class="cards"><thead><tr><th data-sort="id">Name</th><th data-sort="title">Title</th><th data-sort="grid">Grid</th><th data-sort="boxes">Boxes</th><th data-sort="used">Used by</th><th data-sort="origin">Origin</th><th></th></tr></thead><tbody></tbody></table>
 
@@ -141,15 +142,15 @@
 <table class="form" id="page-boxes"><thead><tr><th>Widget</th><th>x</th><th>y</th><th>width</th><th>height</th><th>Title</th><th>Options (JSON)</th><th></th></tr></thead><tbody></tbody></table>
 </details>
 </div>
-<p class="pe-save"><button type="button" id="page-apply" class="cfg" title="save and keep editing">Apply</button> <button type="submit" class="cfg" title="save and close">Save and close</button> <button type="button" id="page-cancel">Close</button></p>
+<p class="pe-save"><button type="button" id="page-cancel">Close</button> <button type="button" id="page-apply" class="cfg" title="save and keep editing">Apply</button> <button type="submit" class="cfg primary" title="save and close">Save and close</button></p>
 </div>
 </div>
 </form>
 </section>
 </section>
 <section id="tab-dashboards" data-tabpanel="dashboards" role="tabpanel" aria-labelledby="tabl-dashboards" hidden>
+{{ head("Dashboards", "dash-new", "New dashboard", 2, "cfg") }}
 <p class="dim">A dashboard is an ordered list of pages with rotation settings and a theme. Assign one to a display with its Settings button under <a href="displays">Displays</a>.</p>
-<p><button type="button" id="dash-new" class="cfg">New dashboard</button></p>
 <table id="dashboards" class="cards"><thead><tr><th data-sort="id">Name</th><th data-sort="pages">Pages</th><th data-sort="every">Every</th><th data-sort="hold">Hold on crit</th><th data-sort="theme">Theme</th><th></th></tr></thead>
 <tbody></tbody></table>
 
@@ -180,7 +181,7 @@
 <h3>Custom keys</h3>
 <p class="field-help">On a display with a keyboard, a key can go to one of this dashboard's pages, switch the dashboard, toggle the screen or rotation, or identify. Built-in keys (a, A, b, d, m, n, p, q, r, s, 0-9, arrows, F1, F5) cannot be bound; F6 and f6 are the same key.</p>
 <div id="dash-keys" class="keytable"></div>
-<p><button type="submit" class="cfg">Save dashboard</button> <button type="button" id="dash-cancel">Cancel</button></p>
+<p class="modal-actions"><button type="button" id="dash-cancel">Cancel</button> <button type="submit" class="cfg primary">Save</button></p>
 </form>
 </section>
 

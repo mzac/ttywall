@@ -2149,3 +2149,26 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   those tiles; night dimming and the 4x4 ordered dither for rgb565 are applied there. The text version is
   `render/phototext.py` (`[photos] 12 of 348`). The page editor preview uses a drawn placeholder hub
   (`web/gfxpreview.py`).
+
+## 37. Web forms: Save, unsaved changes, Add, empty states (#760)
+
+One pattern for every page with something to change. Shared parts: `web/templates/_forms.html` (macros `head`,
+`savebar`, `empty_row`), `web/static/forms.js` (`TTYForms`), `web/static/modal.js`. Use them, do not copy them.
+
+- **Save.** The button says "Save". A form on the page has the bar `savebar()` (Save, the number of unsaved changes,
+  Discard) and `TTYForms.track(form, onDiscard)`; one form, one bar. A dialog or editor ends with
+  `<p class="modal-actions">`: Cancel, then the primary Save at the right (extra buttons such as Test or Preview before
+  Cancel). Buttons that name a different act keep its name (Add user, Create, Post, Start; the page editor's Apply and
+  Save and close). A switch that acts at once is a button with its state beside it, not part of a saved form.
+- **Unsaved changes.** Closing a dialog with changes asks "Discard changes?" (`modal.js`). Leaving or reloading the
+  page asks when a tracked form or an open dialog has changes (the one `beforeunload` listener in `forms.js`; do not
+  add another). After saving from a dialog reload with `TTYForms.reload()`. A field the page fills in later is followed
+  by `commit()` (page form) or `TTYModal.rebase()` (dialog).
+- **Add.** The list's heading with its one primary button on the right (`head()`): "New <thing>" for what is built in
+  an editor (page, dashboard, theme, schedule, wall), "Add <a thing>" for what is connected or registered (source,
+  user, webhook, rule), "Create" for a secret shown once (token). It opens a dialog (a choice of kind comes first, as
+  tiles).
+- **Empty list.** Not a bare table: `empty_row()` / `TTYForms.empty()` give a sentence "no <things> yet: what they are
+  for" and the button for the first step, which presses the heading's button (so it follows its permission; disabled =
+  no button, the button's title is shown instead). The column headers are hidden while the list is empty. Lists that
+  only report (problems, incidents, sessions) have the sentence and no button.

@@ -95,7 +95,7 @@
     var k = el('textarea', { rows: '6', 'aria-label': 'private key PEM', spellcheck: 'false', autocomplete: 'off', style: 'width:100%;font-family:monospace' });
     var body = el('div', {}, [el('label', {}, ['Certificate (PEM, with the chain if any)', c]), el('label', {}, ['Private key (PEM, not stored in the settings, not shown again)', k])]);
     var m, foot = el('p', { 'class': 'modal-actions' });
-    foot.appendChild(btn('Cancel', function () { TTYModal.close(m, true); }));
+    foot.appendChild(btn('Cancel', function () { TTYModal.close(m); }));
     foot.appendChild(document.createTextNode(' '));
     var derr = el('p', { 'class': 'error', role: 'alert' });
     body.appendChild(derr);

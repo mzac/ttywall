@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
+{% from "_forms.html" import empty_row %}
 {#- #757: the switch of the built-in self source (general.self_source); the class picks the look of Disable and Enable -#}
 {% macro self_switch(act, look, label) %}{% if readonly or general_locked %}<button type="button" disabled title="{{ 'read-only: TTYWALL_CONFIG_READONLY' if readonly else 'managed by the configuration file' }}">{{ label }}</button>
 {%- else %}<button type="button" class="src {{ look }}" data-act="{{ act }}">{{ label }}</button>{% endif %}{% endmacro %}
@@ -7,13 +8,9 @@
 {% if readonly %}<p class="warn">Sources cannot be changed here: TTYWALL_CONFIG_READONLY is set, so the configuration is managed outside the web interface.</p>{% endif %}
 {% for t, why in refused.items() %}<p class="warn">Source type {{ t }} was refused: {{ why }}</p>{% endfor %}
 <p class="error" id="form-error" role="alert"></p>
-<section id="add-source">
-<h2>Add a source</h2>
-<p class="actions"><button type="button" id="new-source" aria-haspopup="dialog"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Add a source...</button>
-<span class="note">{{ types|length }} source types: search by name, kind or what you want to watch</span></p>
-</section>
 <section>
-<h2>Configured sources</h2>
+<div class="sec-head"><h2>Configured sources</h2><button type="button" id="new-source" class="primary" aria-haspopup="dialog"{% if readonly %} disabled title="read-only: TTYWALL_CONFIG_READONLY"{% endif %}>Add a source</button></div>
+<p class="note">{{ types|length }} source types: search by name, kind or what you want to watch</p>
 <p class="actions"><label>Filter <input id="src-filter" type="search" placeholder="name, type, category, state or error" autocomplete="off" aria-controls="sources-admin" aria-describedby="src-count"></label>
 <span id="src-count" class="note" role="status"></span></p>
 {% set tcat = {} %}{% for t in types %}{% set _ = tcat.update({t.type: t}) %}{% endfor %}
@@ -48,7 +45,7 @@
 <button type="button" class="src" data-act="{{ 'disable' if d.enabled else 'enable' }}">{{ "Disable" if d.enabled else "Enable" }}</button>
 <button type="button" class="src" data-act="rename">Rename</button>
 <button type="button" class="src" data-act="delete">Delete</button>{% endif %}</td></tr>
-{% else %}{% if not builtin and not builtin_off %}<tr><td colspan="10" class="empty">no sources yet: add one above</td></tr>{% endif %}{% endfor %}</tbody></table>
+{% else %}{% if not builtin and not builtin_off %}{{ empty_row(10, "no sources yet: a source collects the status that pages show", "#new-source", "Add a source") }}{% endif %}{% endfor %}</tbody></table>
 <p id="src-none" class="empty" hidden>no sources match <button type="button" id="src-clear">Clear</button></p>
 <p id="test-result" class="note" role="status"></p>
 </section>

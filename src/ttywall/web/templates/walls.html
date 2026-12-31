@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
+{% from "_forms.html" import head %}
 <h1>Displays</h1>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
@@ -12,9 +13,8 @@
 <p class="dim">A wall shows one page across a grid of displays (a 2x2 of Raspberry Pis, or one PC with several monitors, one client per console). Off unless you add a wall. Pages on the members follow the lead, the display at the top left. <a href="help?doc=video-wall">How it works</a></p>
 
 <section>
-<h2>Walls</h2>
+{{ head("Walls", "wall-new", "New wall", 2, "cfg") }}
 <table id="walls"><thead><tr><th>Wall</th><th>Grid</th><th>Page</th><th>Members</th><th>Size</th><th></th></tr></thead><tbody></tbody></table>
-<p class="actions"><button type="button" id="wall-new" class="cfg">New wall</button></p>
 </section>
 
 <section id="wall-edit" hidden>
@@ -29,7 +29,7 @@
 <label>Bezel rows <input id="w-bz-rows" type="number" min="0" max="20" value="0" aria-label="cells hidden between screens on top of each other"></label></p>
 <p class="dim">The page: "follow the lead" shows what the display at the top left shows. Bezel: cells hidden between two screens, so a line that crosses the gap keeps its shape.</p>
 <div id="w-grid" class="wall-grid" role="group" aria-label="displays in the wall"></div>
-<p><button type="submit" class="cfg">Save wall</button> <button type="button" id="wall-preview-btn">Preview</button> <button type="button" id="wall-cancel">Cancel</button></p>
+<p class="modal-actions"><button type="button" id="wall-preview-btn">Preview</button> <button type="button" id="wall-cancel">Cancel</button> <button type="submit" class="cfg primary">Save</button></p>
 </form>
 </section>
 

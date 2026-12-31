@@ -1,5 +1,6 @@
 <section id="tab-webhooks" data-tabpanel="webhooks" role="tabpanel" aria-labelledby="tabl-webhooks" hidden>
-<h2>Webhooks</h2>
+{% from "_forms.html" import head %}
+{% if data.readonly %}<h2>Webhooks</h2>{% else %}{{ head("Webhooks", "hook-new", "Add a webhook", 2, "cfg") }}{% endif %}
 <p class="dim">Other systems (UniFi Protect, Alertmanager, Uptime Kuma, Grafana, scripts) call a secret URL with a JSON body; the rules of the
 webhook decide what the displays do. The URL is shown once when the webhook is made or its secret renewed. Needs the app's own port (not Home Assistant ingress).
 Documentation: <code>docs/webhooks.md</code>.</p>
@@ -14,7 +15,6 @@ Documentation: <code>docs/webhooks.md</code>.</p>
 </section>
 
 <table id="hooks-table" class="cards"><thead><tr><th>Id</th><th>Rules</th><th>Last delivery</th><th>Security</th><th></th></tr></thead><tbody></tbody></table>
-{% if not data.readonly %}<p><button type="button" id="hook-new" class="cfg primary">Add a webhook</button></p>{% endif %}
 </section>
 
 <section id="edit-box" hidden>
@@ -45,7 +45,7 @@ Documentation: <code>docs/webhooks.md</code>.</p>
 <p><label>Rules (JSON list) <textarea id="f-rules" rows="14" cols="80" spellcheck="false" aria-label="rules"></textarea></label></p>
 <p>Each rule: <code>when</code> (a condition or a list of them, all must hold: <code>path == "value"</code>, <code>!=</code>, <code>in [..]</code>, <code>exists</code>, <code>[*]</code> for any element), <code>do</code> (<code>page</code>, <code>dashboard</code>, <code>screen</code>, <code>identify</code>, <code>camera</code>, <code>message</code>, <code>problem</code>, <code>clear</code>), <code>displays</code>, <code>for</code>, <code>cooldown</code>. The form covers these; use JSON for anything it cannot show (it tells you when).</p>
 </div>
-<p class="actions"><button type="submit" class="cfg primary">Save</button> <button type="button" id="f-cancel" class="cfg">Cancel</button></p>
+<p class="modal-actions"><button type="button" id="f-cancel" class="cfg">Cancel</button> <button type="submit" class="cfg primary">Save</button></p>
 </form>
 </section>
 
