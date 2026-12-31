@@ -22,6 +22,7 @@ from urllib.parse import quote
 import aiohttp
 
 import ttywall.core.astro as astro
+import ttywall.plugins._openmeteo as om
 import ttywall.plugins._tides as td
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_WHITE, C_YELLOW, ProblemsWidget, draw_big, fmt_age, notice,
@@ -29,8 +30,7 @@ from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_WHITE, C_YELLOW, P
 
 PROVIDERS = ("noaa", "chs", "model")
 BASE = {"noaa": "https://api.tidesandcurrents.noaa.gov", "chs": "https://api-iwls.dfo-mpo.gc.ca",
-        "model": "https://marine-api.open-meteo.com"}
-CUSTOMER_URL = "https://customer-marine-api.open-meteo.com"
+        "model": om.HOSTS["marine"]}
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
 NOAA_DATUMS = ["MLLW", "MLW", "MSL", "MTL", "MHW", "MHHW", "NAVD", "STND", "IGLD", "LWD", "CRD"]
 MAX_BYTES = 4_000_000
@@ -258,12 +258,12 @@ class TidesPlugin(Plugin):
     async def _model(self, ctx: Context, today_of: Callable[[str], date]) -> dict[str, Any]:
         lat, lon = self._place(ctx)
         key = ctx.secret("api_key")
-        base = str(ctx.config.get("url") or (CUSTOMER_URL if key else BASE["model"])).rstrip("/")
+        host, extra = om.endpoint("marine", key)
+        base = str(ctx.config.get("url") or host).rstrip("/")
         params = {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "hourly": "sea_level_height_msl",
                   "past_days": "1", "forecast_days": str(TEN_DAYS), "timeformat": "unixtime",
                   "timezone": str(ctx.config.get("timezone") or "auto")}
-        if key:
-            params["apikey"] = key
+        params.update(extra)
         body = await self._get(ctx, "Open-Meteo", f"{base}/v1/marine", params)
         tz = self._zone(ctx, td.clean_name(body.get("timezone"), 64) or "UTC")
         block = body["hourly"]

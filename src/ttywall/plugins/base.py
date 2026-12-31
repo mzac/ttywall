@@ -91,6 +91,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "linear": "ttywall.plugins.linear:LinearPlugin",
     "logql": "ttywall.plugins.logql:LogqlPlugin",
     "longhorn": "ttywall.plugins.longhorn:LonghornPlugin",
+    "marine": "ttywall.plugins.marine:MarinePlugin",
     "matrix": "ttywall.plugins.matrix:MatrixPlugin",
     "mattermost": "ttywall.plugins.mattermost:MattermostPlugin",
     "metno": "ttywall.plugins.metno:MetNoPlugin",

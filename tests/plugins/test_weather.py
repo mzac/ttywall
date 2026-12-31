@@ -49,7 +49,25 @@ def test_schema_is_valid_and_strict():
                 {"id": "w", "type": "weather", "key": "x"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(WeatherPlugin, bad)
-    assert WeatherPlugin.api == 1 and set(WeatherPlugin.secrets) == {"location", "alert_area"}
+    assert WeatherPlugin.api == 1 and set(WeatherPlugin.secrets) == {"location", "api_key", "alert_area"}
+
+
+async def test_a_customer_key_is_sent_to_open_meteo_only(wx, monkeypatch):
+    """#785: the commercial key. With the default URL it goes to the customer host; a server of your own keeps its URL."""
+    import ttywall.plugins._openmeteo as om
+    monkeypatch.setitem(om.HOSTS, "customer_forecast", wx.url)
+    h = Harness(WeatherPlugin(), {"nws_url": wx.url, "alerts": "nws"}, secrets={"location": LOC, "api_key": "ZZ-KEY"})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    sent = {p.split("?")[0]: p for _, p in wx.requests}
+    assert "apikey=ZZ-KEY" in sent["/v1/forecast"] and "apikey" not in sent["/alerts/active"]
+    assert "ZZ-KEY" not in str(dict(snap.facts)) + str(snap.items)
+    own = Harness(WeatherPlugin(), {"url": "http://mirror.example.com"}, secrets={"api_key": "ZZ-KEY"})
+    assert own.plugin._open_meteo(own.ctx, "forecast", "url", "https://api.open-meteo.com") == (
+        "http://mirror.example.com", {"apikey": "ZZ-KEY"})
+    await own.sessions.close()
 
 
 async def test_metric_facts_and_request(wx):

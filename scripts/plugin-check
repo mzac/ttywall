@@ -52,6 +52,7 @@ ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 # built-ins may use these (yaml: a core dependency); one per line, sorted, so plugin PRs do not conflict
 BUILTIN_ONLY_IMPORTS = {
     "ttywall.core.astro",
+    "ttywall.core.shore",
     "ttywall.core.skycalc",
     "ttywall.core.skycatalogue",
     "ttywall.plugins._adsb",
@@ -80,6 +81,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._irc",
     "ttywall.plugins._modbus",
     "ttywall.plugins._mqtt",
+    "ttywall.plugins._ndbc",
     "ttywall.plugins._openmeteo",
     "ttywall.plugins._orbit",
     "ttywall.plugins._phd2",
@@ -112,6 +114,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._weather_pro",
     "ttywall.plugins.kubernetes",
     "ttywall.plugins.promql",
+    "ttywall.plugins.tides",
     "ttywall.plugins.weather",
     "yaml",
 }
