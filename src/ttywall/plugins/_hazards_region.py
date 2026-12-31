@@ -21,6 +21,7 @@ class RegionWidget:
     list does not depend on the location secret. Options: ``region``, ``max`` (rows)."""
 
     size_hints = SizeHints((32, 4), (80, 20), None, "both")
+    shows_credit = False    # USGS, public domain: the source's credit is for GDACS
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "region": {"enum": list(quakeopts.REGIONS), "default": "world", "title": "Region"},
         "max": {"type": "integer", "minimum": 1, "maximum": 100, "title": "Most rows"}}}

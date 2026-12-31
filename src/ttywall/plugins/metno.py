@@ -129,6 +129,7 @@ class MetNoPlugin(Plugin):
             raise ValueError(f"unexpected answer from MET Norway ({type(e).__name__})") from None
         t, u = facts["temperature"], facts["temp_unit"]
         facts["strip"] = f"{ow._fmt(t)}{u} {facts['condition']}"
+        facts.update(credit="MET Norway", licence="CC BY 4.0", credit_required=True)     # #805
         return Snapshot(items=(Item("current", str(facts["place"]), Severity.OK, facts["strip"],
                                     labels={"kind": "weather"}),), facts=facts)
 

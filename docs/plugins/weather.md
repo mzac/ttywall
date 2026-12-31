@@ -89,6 +89,8 @@ colours map the same way, and without a colour a warning is `severe`, a watch or
 
 **Terms and attribution.**
 
+Boxes of this source carry the credit "Open-Meteo.com, CC BY 4.0" on their bottom line when it fits (always in the details view, `i`).
+
 - Environment Canada: [ECCC Data Server End-use Licence](https://eccc-msc.github.io/open-data/en/licence/); the
   content of an alert must not be altered. ttywall shows the alert's name and area as published (not the long text),
   and "Data Source: Environment and Climate Change Canada" on the `current` widget; each item says ECCC and the time

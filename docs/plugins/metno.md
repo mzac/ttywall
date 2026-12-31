@@ -9,7 +9,7 @@ fields another source lacks. Read-only: one `GET` per poll, nothing else.
 
 MET Norway's terms ask for an identifying User-Agent (ttywall sends one without personal data), at most four decimals
 in the coordinates and not more than a few requests per hour: the default poll is every 30 minutes, and the data
-changes hourly anyway; an `interval` under 5 minutes is refused. Data is licensed CC BY 4.0 and NLOD: credit "MET Norway" when you show it publicly.
+changes hourly anyway; an `interval` under 5 minutes is refused. Data is licensed CC BY 4.0 and NLOD: credit "MET Norway" when you show it publicly. ttywall prints this credit on the bottom line of the boxes when it fits, and in the details view (`i`).
 
 ## The account to create: none
 

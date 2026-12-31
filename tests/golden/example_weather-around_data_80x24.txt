@@ -20,7 +20,7 @@
 │WARN  Synthetic Warning 1  28d  Synthetic Warning 1 issued for node1 County   │
 │                                                                              │
 │                                                                              │
-└──────────────────────────────────────────────────────────────────────────────┘
+└────────────────────────────────────────────────── Open-Meteo.com, CC BY 4.0 ─┘
  ALERT  display desk-1 (80x24)   screen on   flash on   sources 17/17 fresh     
 --- fg
 77777777777777777777777777777777777777777777777777777777777777777777ffffffffffff

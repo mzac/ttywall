@@ -11,6 +11,8 @@ personal is read, stored or sent. Documents with a DOCTYPE or entity declaration
 
 **Nothing is a problem by default.** Rows are `ok` until you set `warn_kp` / `crit_kp` or `warn_xray` / `crit_xray`.
 
+The source states the credit "HAMQSL.com": boxes that do not already print it carry it on their bottom line when it fits, and the details view (`i`) always shows it.
+
 ## The account to create
 
 None. The ttywall host must reach `https://www.hamqsl.com` (or the mirror in `url`). A 401/403 is an ordinary failure,

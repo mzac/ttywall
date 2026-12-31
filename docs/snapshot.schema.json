@@ -22,6 +22,9 @@
             "type": "number"
           },
           {
+            "type": "boolean"
+          },
+          {
             "type": "string"
           },
           {
@@ -34,7 +37,7 @@
         ]
       },
       "maxProperties": 500,
-      "description": "Values for widgets: a number, text (cut at 240) or a list of numbers (at most 2000)."
+      "description": "Values for widgets: a number, text (cut at 240), true/false or a list of numbers (at most 2000). credit, licence and credit_required name the data's provider."
     },
     "partial": {
       "type": "boolean",

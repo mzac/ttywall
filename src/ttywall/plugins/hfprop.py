@@ -162,7 +162,7 @@ class HfPropPlugin(Plugin):
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
         doc = await self._fetch(ctx)
-        facts: dict[str, Any] = {}
+        facts: dict[str, Any] = {"credit": "HAMQSL.com", "credit_required": True}     # #805: they ask to be named
         items: list[Item] = []
         for key, tag, lo, hi in (("sfi", "solarflux", 0, 1000), ("ssn", "sunspots", 0, 1000), ("a", "aindex", 0, 400),
                                  ("k", "kindex", 0, 9), ("k_night", "kindexnt", 0, 9), ("solarwind", "solarwind", 0, 3000),

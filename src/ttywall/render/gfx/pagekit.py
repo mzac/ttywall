@@ -19,6 +19,7 @@ from typing import Any, Callable, Hashable, Iterable, Sequence
 
 from PIL import Image, ImageDraw
 
+from ttywall.core.credit import credit_of
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.gfx.scene import font, scene_colours
 
@@ -221,6 +222,11 @@ def header(c: wx.C, title: str, clock: str, weekday: str, date: str, *, live: bo
 
 
 def footer(c: wx.C, text: str, y: float = 1064) -> None:
+    """The footer line: the credit of the page's source (#805, ``PageScene.credit``) first, then the page's notes. A
+    note that already names the credit is left as it is."""
+    credit = getattr(c, "credit", None)
+    if credit is not None and credit.text not in text:
+        text = f"{credit.line}  ·  {text}"
     c.text(32, y, fit(c, text, 14, 1856), 14, wx.DIM)
 
 
@@ -245,6 +251,7 @@ class PageScene:
         self.too_small = self.size[0] < MIN_W or self.size[1] < MIN_H
         self.builds = 0
         self._view: Any = None
+        self._credit: Any = None
         self._banner: tuple = ()
         self._help: tuple | None = None
         self._hints: tuple = ((), "", "")
@@ -261,6 +268,10 @@ class PageScene:
 
     def draw(self, c: wx.C, model: Any) -> None:
         raise NotImplementedError
+
+    def credit(self, view: Any) -> Any:
+        """The ``core.credit.Credit`` the footer prints; None for a page that shows nothing of the credited data."""
+        return None if view is None else credit_of(view.facts)
 
     # ---- inputs (called under the pump lock)
     def palette(self) -> bytes:
@@ -297,6 +308,7 @@ class PageScene:
         out = Image.new("RGB", self.size, wx.BG)
         try:
             c = canvas(pw, ph, s)
+            c.credit = self._credit
             self.draw(c, model)
             out.paste(c.done(pw, ph), ((w - pw) // 2, (h - ph) // 2))
         except Exception:   # noqa: BLE001 a bug in a card must not stop the pump
@@ -319,8 +331,9 @@ class PageScene:
         bar = self._bar_height() if any(self._hints) else 0
         if self._model_key != int(t):       # nothing on these pages is finer than a second; the pump asks 15 times a second
             self._model, self._model_key = self.model(self._view, t), int(t)
+            self._credit = self.credit(self._view)
         model = self._model
-        key = (model, bar)
+        key = (model, bar, self._credit)
         if self._base is None or key != self._base_key:
             self._base, self._base_key = self._draw_base(model, bar), key
             self._out = None
@@ -370,10 +383,11 @@ class PartsScene(PageScene):
             x, y, rw, rh = rect
             x0, y0, x1, y1 = round(x * s), round(y * s), round((x + rw) * s), round((y + rh) * s)
             hit = self._parts.get(name)
-            full = (key, bar)
+            full = (key, bar, self._credit)
             if hit is None or hit[0] != full:
                 try:
                     c = wx.C(scale=s * ss / wx.SS, origin=(x, y), size=(rw, rh), bg=wx.BG)
+                    c.credit = self._credit
                     draw(c)
                     hit = (full, c.done(max(1, x1 - x0), max(1, y1 - y0)))
                 except Exception:   # noqa: BLE001 a bug in one card must not stop the pump

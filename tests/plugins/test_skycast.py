@@ -66,6 +66,7 @@ async def test_facts_without_a_seeing_provider(fake):
     """Default: Open-Meteo only. No seeing value anywhere, the jet stream is only the jet stream."""
     snap = await poll(fake)
     f = snap.facts
+    assert (f["credit"], f["licence"], f["credit_required"]) == ("Open-Meteo.com CC BY 4.0", "CC BY 4.0", True)     # #805
     h = f["hourly"]
     assert len(h["t"]) == 96 and all(t % HOUR == 0 for t in h["t"]) and h["t"][0] <= NOW
     assert h["t"][0] % 86400 == 12 * HOUR          # from the noon before this night

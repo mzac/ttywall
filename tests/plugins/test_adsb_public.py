@@ -248,6 +248,7 @@ async def test_widgets_show_the_attribution(fake, make):
     h = make(input="adsb_lol")
     snap = await h.plugin.poll(h.ctx)
     view = view_of(snap)
+    assert snap.facts["licence"] == "ODbL" and snap.facts["credit_required"] is True     # #805
     for name, w, height in (("list", 80, 24), ("stats", 80, 12), ("radar", 80, 24), ("radar", 160, 45),
                             ("list", 40, 8)):
         out = render(AdsbPlugin.widgets[name]({}), view, w, height, LINUX_BLOCKS)

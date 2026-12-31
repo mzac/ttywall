@@ -253,10 +253,12 @@ def test_location_as_grid_square():
 async def test_gdacs_is_off_by_default(hz):
     snap = await poll(hz)
     assert hz.count("gdacs") == 0 and "disasters" not in snap.facts
+    assert "credit" not in snap.facts
 
 
 async def test_gdacs_events_levels_distance_and_no_position(hz):
     snap = await poll(hz, quakes=False, space=False, gdacs=True)
+    assert "GDACS" in snap.facts["credit"] and snap.facts["credit_required"] is True     # #805
     k = by_key(snap)
     assert list(k) == ["gdacs/TC2", "gdacs/FL1"]  # green, ended long ago, earthquake and the broken one are out
     assert all(i.severity is Severity.OK for i in snap.items)

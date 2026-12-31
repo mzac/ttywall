@@ -269,11 +269,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 18)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 19)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 18)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 19)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring and metrics', 'servers': 'Servers and virtual machines', 'storage': 'Storage and backup', 'containers': 'Containers and Kubernetes', 'network': 'Network', 'dns': 'DNS and domains', 'security': 'Security and updates', 'cloud': 'Cloud and status pages', 'ticketing': 'Tickets and on-call', 'code': 'Code and builds', 'chat': 'Chat', 'time': 'Calendar and time', 'home': 'Smart home and sensors', 'energy': 'Energy and power', 'cameras': 'Cameras', 'media': 'Media', 'weather': 'Weather and nature', 'transport': 'Transport', 'space': 'Space and radio', 'generic': 'Generic and scripts', 'builtin': 'Built in'}`: the source type groups: key to label |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -403,9 +403,23 @@ assert event.removed == ("disk/nas1!old",)
 | `Item.since` | When it entered this severity (epoch seconds). Give the source's own timestamp when it has one; `None` lets the store use "now", which is right for the first sighting. |
 | `Item.upstream_ack` | True when the source says it is acknowledged or in a downtime: shown as acknowledged, never flashes. |
 | `Item.labels` | `{str: str}` for user rules and grouping (`host`, `namespace`, `kind`). |
-| Facts | `key -> number, string or list of numbers` for widgets. Never a secret and never a raw API answer; keep only what a widget shows. |
+| Facts | `key -> number, string, true/false or list of numbers` for widgets. Never a secret and never a raw API answer; keep only what a widget shows. |
 | `partial=False` | Replaces the instance's whole item and fact set. The default; use it unless you stream. |
 | `partial=True` | Merges items and facts by key and deletes the keys in `removed`. |
+
+**Open data: say who to name** (plugin API 1.19). If the provider of your data asks for a credit, publish the facts
+`credit` (short text, at most 80 characters, e.g. `"Energy-Charts.info"`), `licence` (optional SPDX id or short name,
+`"CC BY 4.0"`) and `credit_required` (`True` when the terms oblige the wall to show it; never make it a user option).
+ttywall shows them in the details view, prints a required credit on the bottom line of your boxes when it fits whole,
+and puts it first in the footer of a full-screen page; you draw nothing. A widget that shows none of the credited data
+sets `shows_credit = False` on its class. The exact rule: INTERFACES 30.1.
+
+```python test
+from ttywall.plugin_api import Snapshot
+
+snap = Snapshot(facts={"credit": "Example Open Data", "licence": "CC BY 4.0", "credit_required": True})
+assert snap.facts["credit_required"] is True
+```
 
 Keys must be unique inside one snapshot. When the source can report several things for one object (two health
 messages from the same check), number them in the order the source lists them (`health/<check>`, `health/<check>/2`)

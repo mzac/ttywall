@@ -51,6 +51,7 @@ async def test_healthy_facts_and_items_nothing_is_a_problem(hq):
     snap = await poll(hq)
     k = by_key(snap)
     assert snap.facts["sfi"] == 142 and snap.facts["ssn"] == 96 and snap.facts["a"] == 8 and snap.facts["k"] == 3
+    assert snap.facts["credit"] == "HAMQSL.com" and snap.facts["credit_required"] is True     # #805
     assert snap.facts["xray"] == "C2.3" and snap.facts["solarwind"] == 412.5
     assert snap.facts["bz"] == -3.1 and "muf" not in snap.facts and "k_night" not in snap.facts  # "No Report" is absent
     assert snap.facts["band_80m_40m_day"] == 1 and snap.facts["band_30m_20m_day"] == 2 and snap.facts["band_12m_10m_night"] == 0

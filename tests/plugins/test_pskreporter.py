@@ -83,6 +83,7 @@ async def test_both_directions_bands_distances_and_nothing_is_a_problem(hq):
                           "spot/heard_by/20m/X3TEST", "spot/heard/20m/X4TEST"}
     assert all(i.severity is Severity.OK for i in snap.items)
     f = snap.facts
+    assert f["credit"] == "PSK Reporter" and f["credit_required"] is True     # #805
     assert (f["heard_by"], f["heard"], f["reports"], f["bands"]) == (3, 1, 4, 2)
     assert (f["heard_by_20m"], f["heard_20m"], f["heard_by_40m"], f["best_band"]) == (2, 1, 1, "20m")
     assert f["farthest_call"] == "X2TEST/P" and f["farthest_km"] > 2000 and f["farthest_call_heard"] == "X4TEST"

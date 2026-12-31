@@ -1973,6 +1973,36 @@ the `starlink.status` pixel box in `plugins/_starlink_box.py`): options `source`
 history facts are parallel lists, one entry per poll (failed polls included), placed by `history_at`; a step of more
 than 2.5 `interval`s or a `null` breaks the line.
 
+### 30.1 Credit and licence of a source (#805; `core/credit.py`, `render/creditline.py`)
+
+A source names its data provider with three facts, cleaned like every text from a source:
+
+| Fact | |
+|---|---|
+| `credit` | Who to name, one line, at most 80 characters (cut with `~`). |
+| `licence` | Optional SPDX id or short name, at most 40 characters. |
+| `credit_required` | True when the provider's terms oblige the wall to show it. No user option hides it. |
+
+The line is `credit, licence`, or `credit` alone when it already names the licence. The rule:
+
+- **Details view** (`i` on a box): `credit` and `licence` of every source the box shows, required or not.
+- **Boxes on a text page** (source widgets, groups, `value`, `template` and the weather boxes; status boxes such as
+  `problems`, `strip`, `timeline` and `sla` show none): a required credit goes on the bottom border, right aligned;
+  on a box without a border, on its last row when that row is empty (a pixel box
+  without a border gives up its last row for it, when it has more than its smallest height). It is never cut: when the line does not fit the
+  credit alone is tried, else the box still renders and the details view shows it. Several credits are joined with
+  ` · `, as many as fit whole. Nothing is added when the widget printed the credit's words itself.
+- **A widget that shows none of the credited data** sets the class attribute `shows_credit = False` (the earthquake
+  and space weather boxes of `hazards`, whose credit is for the GDACS events): no line, nothing in the details view.
+  A comparing group is judged by the widget's class like any other box.
+- **Full-screen source pages**: `pagekit.footer` puts the line of the page's source (`PageScene.credit(view)`,
+  required or not) before the page's notes, unless a note already names the credit; a scene that shows nothing of the
+  credited data returns None (`quakes`). Companion sources and the scenes that are not `PageScene`s (`weather`,
+  `radar`, `cameras`, `clock`) do not print it from these facts.
+
+Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `hazards` (with `gdacs`), `adsb`
+(public feeds).
+
 ## 31. Sun and moon (`core/astro.py`, #783)
 
 Standard library only, no I/O, pure functions. Times are epoch seconds, angles degrees, east longitude positive.

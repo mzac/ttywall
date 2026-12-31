@@ -418,6 +418,7 @@ class HazardsPlugin(Plugin):
             except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
                 continue
         ordered = [t[2] for t in sorted(found.values(), key=lambda t: (-t[0], -t[1]))]
+        facts.update(credit=GDACS_CREDIT, licence="CC BY 4.0", credit_required=True)     # #805
         facts["disasters"] = len(ordered)
         facts["disasters_red"] = sum(1 for i in ordered if i.labels["level"] == "red")
         near = [int(i.labels["distance_km"]) for i in ordered if i.labels["distance_km"]]
@@ -486,6 +487,7 @@ class QuakesWidget:
     """Magnitude, distance (rounded, never a position), age and place, newest first. Options: ``max`` (rows)."""
 
     size_hints = SizeHints((32, 4), (80, 20), None, "both")
+    shows_credit = False    # USGS, public domain: the source's credit is for GDACS
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "max": {"type": "integer", "minimum": 1, "maximum": 100, "title": "Most rows"}}}
 
@@ -518,6 +520,7 @@ class SpaceWidget(PixelSpace):
     whose client shows pixel boxes it is a picture (``plugins/_space_box.py``). Options: ``pixels``."""
 
     size_hints = SizeHints((32, 4), (60, 14), None, "both")
+    shows_credit = False    # NOAA SWPC, public domain
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
         "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
                    "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}}}
