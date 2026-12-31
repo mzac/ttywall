@@ -363,6 +363,11 @@ class SettingsStore:
                 raise ConfigError(f"a page named {new!r} exists already")
             self.validate_object("pages", new, cur.doc)
             changed: list[tuple[str, ObjectRow, Any]] = []
+            was, now_ = f"page:{old}", f"page:{new}"  # the screensaver that shows the page (#905)
+
+            def swap_saver(v: Any) -> Any:
+                return now_ if v == was else v
+
             for kind in ("dashboards", "display_configs", "schedules", "webhooks"):
                 for o in self.list_objects(kind):
                     if not isinstance(o.doc, dict):
@@ -374,6 +379,14 @@ class SettingsStore:
                             if isinstance(do, dict) and do.get("page") == old:
                                 do["page"] = new
                     elif kind in ("dashboards", "display_configs"):
+                        sv = d.get("screensaver")
+                        if sv == was:
+                            d["screensaver"] = now_
+                        elif isinstance(sv, dict):
+                            if sv.get("style") == was:
+                                sv["style"] = now_
+                            if isinstance(sv.get("playlist"), list):
+                                sv["playlist"] = [swap_saver(x) for x in sv["playlist"]]
                         for key in ("pages", "rotate_pages"):
                             if isinstance(d.get(key), list):
                                 d[key] = [swap(p) for p in d[key]]
@@ -386,6 +399,8 @@ class SettingsStore:
                         st = d.get("set")
                         if isinstance(st, dict) and st.get("page") == old:
                             st["page"] = new
+                        if isinstance(st, dict) and st.get("screensaver") == was:
+                            st["screensaver"] = now_
                     if d != o.doc:
                         if o.locked:
                             raise LockedError(f"{kind}/{o.id} names this page and is managed by the configuration file")

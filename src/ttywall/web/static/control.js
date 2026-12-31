@@ -15,7 +15,9 @@
     polylines: 'bouncing polylines', ant: 'ant (Langton)', sort: 'sorting bars', scribe: 'scribe', orb: 'orb', random: 'random' };
   var WHY_NOT = { problem: 'something needs attention', message: 'a message is showing', key: 'the keyboard is in use',
     other: 'the display is busy or its screen is off', waiting: 'waiting for the quiet time', not_connected: 'not connected',
-    failed: 'it failed on this session', not_installed: 'this saver is not installed on the server' };
+    failed: 'it failed on this session', not_installed: 'this saver is not installed on the server',
+    no_page: 'there is no such page', page_unfit: 'this display cannot show the page' };
+  function saverName(s) { return SAVERS[s] || (s.indexOf('page:') === 0 ? 'page: ' + s.slice(5) : s); }
 
   function visible(s) {
     return String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, '\ufffd').replace(/[\u202a-\u202e\u2066-\u2069\u200e\u200f]/g, '\u00b7');
@@ -249,9 +251,9 @@
       if (!bright.dataset.touched) bright.value = cmd.brightness === undefined ? '' : cmd.brightness;
 
       var ss = eff.screensaver || { style: 'off' };
-      setText(saver.now, 'Now: ' + (ss.style === 'off' ? 'off' : (SAVERS[ss.style] || ss.style) + ', '
+      setText(saver.now, 'Now: ' + (ss.style === 'off' ? 'off' : saverName(ss.style) + ', '
         + (ss.showing ? 'showing' : 'not showing (' + (WHY_NOT[ss.reason] || ss.reason) + ')')) + by('screensaver'));
-      fill(saverSel, [['', '(as set: ' + (SAVERS[(d.screensaver || {}).style || 'off'] || d.screensaver.style) + ')']].concat((x.screensavers || []).map(function (s) { return [s, SAVERS[s] || s]; })), cmd.screensaver || '');
+      fill(saverSel, [['', '(as set: ' + saverName((d.screensaver || {}).style || 'off') + ')']].concat((x.screensavers || []).map(function (s) { return [s, saverName(s)]; })), cmd.screensaver || '');
 
       var note = x.camera, cams = x.cameras || [];
       setText(cam.now, note ? 'Now: ' + note.name + (note.until ? ' until ' + note.until : ' until cleared') : 'Now: no camera shown by a command');

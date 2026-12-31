@@ -130,6 +130,8 @@ class GfxPump:
         self._g_on = g_on
         self.need_key = True
         self._last_img: Any = None           # the picture of the last render, to spot a scene that returned it again
+        self.status: tuple | None = None     # the line of a page shown as screensaver (render/gfx/status.py), #905
+        self._last_status: tuple | None = None
         self.inflight: int | None = None
         self.sent_at = 0.0
         self._idle = False
@@ -212,6 +214,10 @@ class GfxPump:
         self.last_ack_ms = float(ms)
         self.last_rtt_ms = (self._clock() - self.sent_at) * 1000.0
         self._rtt = self.last_rtt_ms if not self._rtt else 0.7 * self._rtt + 0.3 * self.last_rtt_ms
+
+    def set_status(self, status: "tuple[str, bool, bool, int] | None") -> None:
+        """``(text, alert, at the top, shift)`` to draw over every picture, or None."""
+        self.status = status
 
     def with_scene(self, fn: Callable[[Any], Any]) -> Any:
         """Run ``fn(scene)`` while no render is going on (alerts, facts)."""
@@ -334,9 +340,14 @@ class GfxPump:
             if hasattr(self.scene, "max_fps"):
                 self.scene.max_fps = self.fps          # a box never moves faster than the pictures go out
             img = self.scene.render(t)
-            if img is self._last_img and not key:
+            status = self.status
+            if img is self._last_img and status == self._last_status and not key:
                 return [], b"", time.perf_counter() - t0       # the very same picture (a steady scene): nothing to diff
-            self._last_img = img
+            self._last_img, self._last_status = img, status
+            if status is not None:
+                from ttywall.render.gfx.status import draw_status
+
+                img = draw_status(img, *status)
             if self.rotate:
                 img = rotate_picture(img, self.rotate)
             pal = night.palette(self.scene.palette(), lk) if key and not self.truecolour else b""

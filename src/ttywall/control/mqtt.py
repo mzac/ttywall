@@ -31,7 +31,7 @@ from ttywall.control.metrics import Metrics
 from ttywall.core.clientver import update_text
 from ttywall.core.schedules import fmt_hhmm, parse_hhmm
 from ttywall.core.screensaver import INTERRUPT_CHOICES as SS_INTERRUPTS, interrupt_label as ss_interrupt_label, \
-    parse_playlist as ss_parse_playlist, playlist_text as ss_playlist_text
+    page_of as ss_page_of, parse_playlist as ss_parse_playlist, playlist_text as ss_playlist_text
 from ttywall.core.screensaver import styles as ss_styles, effective as ss_effective, settings as ss_settings
 from ttywall.core.dashboards import effective_bell, effective_look, effective_motion, effective_vt_lock, effective_dashboard, effective_mode, effective_theme_name, schedules_enabled
 from ttywall.core.severity import Severity
@@ -354,7 +354,7 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             state_topic=n.d_entity_state(d, "bell"), options=["off", "once", "repeat"], icon="mdi:bell-ring",
             entity_category="config")
         add("select", dev, dev_block, "screensaver", "Screensaver", both, command_topic=n.d_entity_set(d, "screensaver"),
-            state_topic=n.d_entity_state(d, "screensaver"), options=list(ss_styles()), icon="mdi:monitor-star",
+            state_topic=n.d_entity_state(d, "screensaver"), options=list(ss_styles(config.pages)), icon="mdi:monitor-star",
             entity_category="config")
         for ent_, label, mx in (("ss_after", "Screensaver after", 1440), ("ss_resume_after", "Screensaver resume after", 1440)):
             add("number", dev, dev_block, ent_, f"{label} (minutes)", both, command_topic=n.d_entity_set(d, ent_),
@@ -742,7 +742,10 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         out.append((n.d_entity_state(d, "night"), lk.night, True))
         out.append((n.d_entity_state(d, "brightness"), str(lk.brightness), True))
         out.append((n.d_entity_state(d, "bell"), effective_bell(config, ds, d), True))
-        out.append((n.d_entity_state(d, "screensaver"), ss_effective(config, ds, d)[0], True))
+        style = ss_effective(config, ds, d)[0]
+        if ss_page_of(style) and style not in ss_styles(config.pages):
+            style = "off"  # a deleted page: the select has no such option, and the display shows no saver
+        out.append((n.d_entity_state(d, "screensaver"), style, True))
         sset = ss_settings(config, d, ds)
         out.append((n.d_entity_state(d, "ss_after"), f"{sset.after:g}", True))
         out.append((n.d_entity_state(d, "ss_resume_after"), f"{sset.resume_after:g}", True))
@@ -849,7 +852,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity == "ss_playlist":
         if not p:
             return Command(entity, display, "")  # empty: back to the configured playlist
-        names = ss_parse_playlist(p)
+        names = ss_parse_playlist(p, config.pages)
         return None if names is None else Command(entity, display, ss_playlist_text(names, 10_000))
     if entity in ("ss_after", "ss_resume_after", "ss_every"):
         try:
@@ -886,7 +889,7 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
     if entity == "bell":
         return Command(entity, display, p) if p in ("off", "once", "repeat") else None
     if entity == "screensaver":
-        return Command(entity, display, p) if p in ss_styles() else None
+        return Command(entity, display, p) if p in ss_styles(config.pages) else None
     if entity in ("bell_quiet_from", "bell_quiet_to"):
         if not p:
             return Command(entity, display, "")  # empty: back to the configured time

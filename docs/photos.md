@@ -9,6 +9,9 @@ A page with `graphics: {scene: photos}` shows the photos of one source, one at a
 
 **Everyone who can see the display sees the photos.** Give the page only photos that were meant for the wall.
 
+To show photos only while the wall is idle, use the page as
+[screensaver](screensavers.md#a-page-as-screensaver) (`page:<name>`).
+
 ## The page
 
 In the web interface: Pages > **New page** > **Photo page**. In YAML:

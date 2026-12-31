@@ -44,6 +44,22 @@ The photos of one or more albums of an [Immich](https://immich.app) server (3.2 
 With a self-signed certificate set `ca_file` or `fingerprint` (the certificate's SHA-256) instead of turning
 verification off.
 
+## Photos as a screensaver
+
+The wall shows its dashboard, and the photos when nothing needs attention.
+
+1. Set up the source and make the photo page as above (steps 1 to 8), but do **not** put the page on the dashboard.
+2. Set the display to [graphics mode](../display-device.md).
+3. Displays > the display > **Screensaver**: Style **page: <your photo page>**, "Start after" for example `10` minutes.
+   Save.
+4. To try it now, open the display's **Control** dialog, choose the page under Screensaver and press **Use**: it shows
+   after 30 quiet seconds. A key on the display ends it.
+
+A problem or a message brings the dashboard back. Tick **Open problems: run anyway** to keep the photos up
+while known problems are open: the status line then says how many, and a new or worse one still ends the saver. To show
+photos only in the evening, use a schedule with `screensaver: "page:family"` instead. The photos are fetched only
+while they are on screen. All rules: [screensavers](../screensavers.md#a-page-as-screensaver).
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->

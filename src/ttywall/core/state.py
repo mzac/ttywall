@@ -440,6 +440,16 @@ class Store:
         self._bump()
         self._dirty_save()
 
+    def rename_saver_page(self, old: str, new: str) -> None:
+        """A commanded or scheduled screensaver (and a commanded playlist) that shows page ``old`` (#905)."""
+        was, now = f"page:{old}", f"page:{new}"
+        for state in self._display.values():
+            if isinstance(state.get("ss_playlist"), str):
+                names = [x.strip() for x in state["ss_playlist"].split(",")]
+                if was in names:
+                    state["ss_playlist"] = ",".join(now if x == was else x for x in names)
+        self.rename_display_value("screensaver", was, now)
+
     def rename_schedule(self, old: str, new: str) -> None:
         """Who set a display property: ``schedule <id>`` (``ended``)."""
         for prov in self._prov.values():

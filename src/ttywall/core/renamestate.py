@@ -9,7 +9,8 @@ from typing import Any, Iterable
 
 
 def move_runtime(kind: str, old: str, new: str, *, store: Any, webhooks: Any = None) -> None:
-    """``kind``: ``plugins``, ``dashboards``, ``themes`` or ``schedules``; other kinds have no runtime state."""
+    """``kind``: ``plugins``, ``dashboards``, ``themes``, ``schedules`` or ``pages`` (as a
+    screensaver, #905); other kinds have no runtime state."""
     if kind == "plugins":
         from ttywall.core import timers
 
@@ -24,6 +25,8 @@ def move_runtime(kind: str, old: str, new: str, *, store: Any, webhooks: Any = N
         store.rename_display_value("theme", old, new)
     elif kind == "schedules":
         store.rename_schedule(old, new)
+    elif kind == "pages":
+        store.rename_saver_page(old, new)
 
 
 def move_renamed(renames: Iterable[tuple[str, str, str]], *, store: Any, webhooks: Any = None) -> None:

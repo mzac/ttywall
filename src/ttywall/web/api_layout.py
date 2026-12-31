@@ -20,6 +20,7 @@ from typing import Any
 from aiohttp import web
 
 from ttywall.config import ConfigError, plugins_with_builtin
+from ttywall.core.screensaver import page_of
 from ttywall.core import pagelayout as PL
 from ttywall.core.dashboards import FONT_NAME, font_cell, grid_for_font
 from ttywall.render import fontpreview as FP
@@ -59,7 +60,8 @@ def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
     ``{page: [{"kind": dashboard|display|key|schedule|webhook|wall, "id": ..., "detail": ...}]}``. A display counts through
     the pages it can show (``Config.page_names_for``: its dashboard, else its own list; a display with neither
     shows every page and is not counted, so it cannot hide pages used nowhere else), a custom key through
-    ``keys:`` on a dashboard or ``displays.<id>.keyboard.keys``, a schedule through ``set.page``. Disabled
+    ``keys:`` on a dashboard or ``displays.<id>.keyboard.keys``, a schedule through ``set.page``, a screensaver
+    through its ``page:<name>`` style. Disabled
     objects count too (re-enabling them needs the page); their detail says so. Pages that do not exist are
     left in (the caller only looks up its own)."""
     out: dict[str, list[dict[str, str]]] = {}
@@ -77,6 +79,13 @@ def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
             add(p, "dashboard", did, f"dashboard {did}", o.enabled)
         for key, p in _key_pages(o.doc.get("keys")):
             add(p, "key", did, f"key {key} on dashboard {did}", o.enabled)
+    for did, o in dashes.items():
+        add(page_of(o.doc.get("screensaver")), "dashboard", did, f"screensaver of dashboard {did}", o.enabled)
+    for o in ctx.settings.list_objects("display_configs"):
+        sv = o.doc.get("screensaver") if isinstance(o.doc, dict) else None
+        if isinstance(sv, dict):
+            for style in [sv.get("style"), *(sv.get("playlist") or [])]:
+                add(page_of(style), "display", o.id, f"screensaver of display {o.id}", o.enabled)
     for o in ctx.settings.list_objects("display_configs"):
         d = o.doc if isinstance(o.doc, dict) else {}
         dash = dashes.get(d.get("dashboard")) if isinstance(d.get("dashboard"), str) else None
@@ -92,6 +101,8 @@ def page_usage(ctx) -> dict[str, list[dict[str, str]]]:
     for o in ctx.settings.list_objects("schedules"):
         st = o.doc.get("set") if isinstance(o.doc, dict) else None
         add(st.get("page") if isinstance(st, dict) else None, "schedule", o.id, f"schedule {o.id}", o.enabled)
+        add(page_of(st.get("screensaver")) if isinstance(st, dict) else None, "schedule", o.id,
+            f"screensaver of schedule {o.id}", o.enabled)
     for o in ctx.settings.list_objects("webhooks"):  # rules that show the page (#525)
         for r in (o.doc.get("rules") or []) if isinstance(o.doc, dict) else []:
             do = r.get("do") if isinstance(r, dict) else None
@@ -1025,7 +1036,7 @@ SAVER_PREVIEW_TICKS = 60  # ticks run before the picture is drawn, so streams an
 
 @require("admin")
 async def screensaver_preview(request: web.Request) -> web.Response:
-    """A screensaver drawn as the display would show it (#537): ``style`` (a saver name), size (``cols``/``rows`` or
+    """A screensaver drawn as the display would show it (#537): ``style`` (a saver name or ``page:<name>``), size (``cols``/``rows`` or
     ``display``), optional ``theme``. Server-rendered cells, the same code as the display; nothing is sent anywhere.
     ``pixel`` is set for a display (or ``mode``) in graphics mode that draws this saver itself, see ``_pixel_picture``."""
     from ttywall.core import screensaver as ss
@@ -1034,8 +1045,9 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     body = await read_json(request)
     style = body.get("style")
-    if style not in ss.available():
-        raise ApiError(422, "invalid", "style is one of: " + ", ".join(ss.available()))
+    pages = ss.page_styles(ctx.config_getter().pages)
+    if style not in ss.available() and style not in pages:
+        raise ApiError(422, "invalid", "style is one of: " + ", ".join(ss.available() + pages))
     cols, rows = _size(body, ctx)
     if cols < savers.Saver.min_size[0] or rows < savers.Saver.min_size[1] + 1:
         raise ApiError(422, "invalid", f"a screensaver needs at least {savers.Saver.min_size[0]}x{savers.Saver.min_size[1] + 1}")
@@ -1048,6 +1060,8 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     else:
         theme = _theme_arg(ctx, body)
     profile = T.apply_profile(LINUX, theme)
+    if style in pages:  # a page as screensaver (#905): its text version with the status line; no pictures are fetched
+        return _page_saver_preview(ctx, body, style, cols, rows, theme, profile)
     density = 1.0
     saved: dict = {}
     if body.get("display") is not None:  # the display's byte budget thins the saver there: show it as it will look
@@ -1085,6 +1099,27 @@ async def screensaver_preview(request: web.Request) -> web.Response:
     grid = T.recolour(grid, theme.remap())
     return web.json_response({"cols": cols, "rows": rows, "lines": grid_runs(grid), "palette": list(theme.palette),
                               "theme": theme.id, "style": style, "pixel": _pixel_picture(ctx, body, style, theme)})
+
+
+def _page_saver_preview(ctx: Any, body: dict, style: str, cols: int, rows: int, theme: Any, profile: Any) -> web.Response:
+    from ttywall.core import screensaver as ss
+    from ttywall.render import savers
+    from ttywall.render import widgets as W
+    from ttywall.render.info import HeaderInfo
+    from ttywall.render.layout import render_page
+
+    cfg = ctx.config_getter()
+    name, t = ss.page_of(style), ctx.store.clock()
+    info = HeaderInfo(display_id=str(body.get("display") or ""), page_name=name, page_index=0, page_count=1, now=float(int(t)),
+                      timezone=cfg.timezone, time_format=cfg.time_format)
+    grid = render_page(ctx.store, name, cols, rows, profile, 0, info).copy()
+    line = Grid(cols, 1)
+    clock = W.format_hhmm(t, cfg.timezone, cfg.time_format)
+    savers.status_row(line, 0, 0, f"{clock}  all clear since {clock}")
+    grid.cp[:cols], grid.fg[:cols], grid.bg[:cols], grid.attrs[:cols] = line.cp, line.fg, line.bg, line.attrs
+    grid = T.recolour(grid, theme.remap())
+    return web.json_response({"cols": cols, "rows": rows, "lines": grid_runs(grid), "palette": list(theme.palette),
+                              "theme": theme.id, "style": style, "pixel": None})
 
 
 def _pixel_picture(ctx: Any, body: dict, style: str, theme: Any) -> dict | None:

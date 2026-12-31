@@ -10,10 +10,13 @@
   // #89: a setting may name an external saver this server does not have (any more): keep it selectable, so that
   // saving something else does not drop it
   function dropKept(root) { Array.prototype.forEach.call(root.querySelectorAll('[data-kept]'), function (e) { e.remove(); }); }
+  function keptLabel(v) {   // a page screensaver (#905) whose page is gone, or an external saver that is not installed
+    return v.indexOf('page:') === 0 ? 'page: ' + v.slice(5) + ' (no such page)' : v + ' (not installed)';
+  }
   function keepSaver(sel, v) {
     dropKept(sel);
     sel.value = v;
-    if (sel.value !== v) { var o = document.createElement('option'); o.value = v; o.textContent = v + ' (not installed)'; o.dataset.kept = '1'; sel.appendChild(o); sel.value = v; }
+    if (sel.value !== v) { var o = document.createElement('option'); o.value = v; o.textContent = keptLabel(v); o.dataset.kept = '1'; sel.appendChild(o); sel.value = v; }
   }
   function keepPlaylist(before, list) {
     var box = before.parentNode;
@@ -23,7 +26,7 @@
       var l = document.createElement('label'), c = document.createElement('input');
       l.className = 'inline'; l.dataset.kept = '1';
       c.type = 'checkbox'; c.className = 'assign-ss-pl'; c.value = v;
-      l.appendChild(c); l.appendChild(document.createTextNode(' ' + v + ' (not installed)'));
+      l.appendChild(c); l.appendChild(document.createTextNode(' ' + keptLabel(v)));
       box.insertBefore(l, before);
     });
   }
@@ -3532,7 +3535,7 @@
         if (sv.style && sv.style !== 'off' && sv.style !== 'random') keepSaver($('assign-ss-pstyle'), sv.style);
         var ssn = (info.effective && info.effective.screensaver) || null;
         $('assign-ss-info').textContent = visible('0 minutes = only by a schedule or a command (MQTT select, API). A problem, a message or any key ends it at once (unless unticked under Ends on). The time stays on a status line.' +
-          (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', message: 'a message is showing', key: 'the keyboard is in use', other: 'the display is busy or its screen is off', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session', not_installed: 'this saver is not installed on the server' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
+          (ssn && ssn.style !== 'off' ? ' Now: ' + (ssn.showing ? 'showing ' + ssn.style : 'not showing (' + ({ problem: 'something needs attention', message: 'a message is showing', key: 'the keyboard is in use', other: 'the display is busy or its screen is off', waiting: 'waiting for the quiet time', not_connected: 'not connected', failed: 'it failed on this session', not_installed: 'this saver is not installed on the server', no_page: 'there is no such page', page_unfit: 'this display cannot show the page' }[ssn.reason] || ssn.reason) + ')') + '.' : ''));
         var bp = info.bell_pattern || {}, bpDef = { count: 3, every: 60, max: 10 };
         ['count', 'every', 'max'].forEach(function (k) { $('assign-bp-' + k).value = bp[k] != null && bp[k] !== bpDef[k] ? bp[k] : ''; });
         var bq = info.bell_quiet || {};
@@ -3613,7 +3616,7 @@
     var ssPixelNote = function () {     // which styles a graphics display draws in pixels (#793)
       var st = $('assign-ss-style').value, px = ['rain', 'starfield', 'wireframe', 'bounce', 'clock', 'fireworks', 'snow',
         'life', 'pipes', 'maze', 'aquarium', 'flyby', 'boids', 'polylines', 'ant', 'sort', 'fire', 'plasma', 'scribe', 'orb'];
-      $('assign-ss-pixels').textContent = st === 'off' ? '' : st === 'random' ? 'In graphics mode the display draws all built-in styles in pixels; savers of your own stay text.' :
+      $('assign-ss-pixels').textContent = st === 'off' ? '' : st.indexOf('page:') === 0 ? 'Shows that page, streamed like any page (in pixels where the page has graphics), with the time on a status line. Frame rate and bandwidth are those of the display; the fields above for text savers do not apply.' : st === 'random' ? 'In graphics mode the display draws all built-in styles in pixels; savers of your own stay text.' :
         px.indexOf(st) >= 0 ? 'A display in graphics mode draws this one in pixels (frame rate and bandwidth cap apply to text only).' : 'This one is always drawn as text.';
     };
     $('assign-ss-style').addEventListener('change', ssPixelNote);

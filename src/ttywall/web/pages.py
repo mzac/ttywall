@@ -18,6 +18,7 @@ from markupsafe import Markup
 from aiohttp import web
 
 from ttywall import __version__
+from ttywall.core import screensaver as ss
 from ttywall.core.screensaver import installed as external_savers, option_schemas as external_saver_options
 from ttywall.config import builtin_self_wanted, fallback_timezone
 from ttywall.core.keyboard import key_rules
@@ -469,7 +470,13 @@ async def displays_page(request: web.Request) -> web.Response:
                   clock_warn=clock_warn_seconds(cfg),
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
                   upgrade_cmd=_server_urls(ctx, request).get("upgrade_command"),
-                  page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names())
+                  page_names=list(cfg.pages), dashboard_names=list(cfg.dashboards), theme_names=cfg.theme_names(),
+                  saver_pages=_saver_pages(cfg))
+
+
+def _saver_pages(cfg) -> list[str]:
+    """The pages a screensaver may show (``page:<name>``, #905)."""
+    return [ss.page_of(x) for x in ss.page_styles(cfg.pages)]
 
 
 @require("admin")
@@ -480,7 +487,8 @@ async def pages_page(request: web.Request) -> web.Response:
     for o in ctx.settings.list_objects("display_configs"):
         if o.id in assign:
             assign[o.id]["dashboard"] = o.doc.get("dashboard")
-    return render(request, "pages.html", title="Pages", page="pages", layout=_layout(ctx), assign=assign)
+    return render(request, "pages.html", title="Pages", page="pages", layout=_layout(ctx), assign=assign,
+                  saver_pages=_saver_pages(ctx.config_getter()))
 
 
 def _layout_displays(ctx) -> list[dict[str, Any]]:
@@ -541,7 +549,7 @@ async def schedules_page(request: web.Request) -> web.Response:
     data = {"schedules": object_docs(ctx, "schedules"), "displays": _layout_displays(ctx),
             "dashboards": list(cfg.dashboards), "pages": list(cfg.pages), "themes": cfg.theme_names(),
             "timezone": cfg.timezone, "readonly": ctx.readonly}
-    return render(request, "schedules.html", title="Schedules", page="schedules", data=data)
+    return render(request, "schedules.html", title="Schedules", page="schedules", data=data, saver_pages=_saver_pages(cfg))
 
 
 def _webhooks_data(request: web.Request) -> dict:

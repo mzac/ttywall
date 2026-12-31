@@ -1090,6 +1090,8 @@ class Keyboard:
             ks.gfx = GfxView(*ks.gfx.view()[:3], sweep=ks.gfx.sweep)
         g = ks.gfx
         pump = getattr(v, "gfx_pump", None)
+        if self.reg.page_saver_of(v):  # the picture is the screensaver's page, not the radar this view belongs to (#905)
+            pump = None
         if g.sel and pump is not None:
             ready, cs = pump.with_scene(lambda sc: sc.track_state(g.sel))
             if cs is not None:
