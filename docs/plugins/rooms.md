@@ -49,6 +49,7 @@ plugins:
 ```
 
 A room with an address reads that feed; a room without one takes the sessions of the schedule room of the same name.
+When the schedule has no room of that name the row says "Not read", and Test names the row.
 Up to 24 rooms. The feeds are read four at a time, so one slow feed does not hold up the others.
 
 ## Privacy
@@ -61,6 +62,7 @@ use" before it leaves the plugin, so the title is in no item, fact, page or expo
 
 With `allday: notice` (the default) an all-day entry of today is a note ("All day: Lift out of order (Main Hall)") and
 the room's state comes from its timed events. Use `allday: booking` when an all-day entry means the room is taken.
+All-day entries of a `busy_only` room are not listed as notes, because the note would have no words.
 
 ## When a feed fails
 

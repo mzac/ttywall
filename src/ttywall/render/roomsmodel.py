@@ -50,6 +50,13 @@ def when(epoch: float, board: Board, hour_format: str = "24h") -> str:
     return f"tomorrow {text}" if (d - today).days == 1 else f"{d:%a} {text}"
 
 
+def until(epoch: float, board: Board, hour_format: str = "24h") -> str:
+    """The end of something that is on: with the weekday when that is later than the coming night."""
+    tz = zone(board.tz)
+    text = clock(epoch, tz, hour_format)
+    return text if epoch <= board.day_end + 6 * 3600 else f"{datetime.fromtimestamp(epoch, tz):%a} {text}"
+
+
 def _num(v: Any) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 

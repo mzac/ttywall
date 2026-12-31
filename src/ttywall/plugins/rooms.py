@@ -221,6 +221,11 @@ class RoomsPlugin(Plugin):
                 raise errors[0]
             specs = [(name, bool(cfg.get("busy_only")), "") for name in schedule.rooms[:MAX_ROOMS]]
 
+        known = {r.casefold() for r in schedule.rooms} if schedule else set()
+        if strict and schedule:
+            for n, (name, _, url) in enumerate(specs, start=1):
+                if not url and name.casefold() not in known:
+                    raise ValueError(f"room {n}: the schedule has no room of this name")
         by_name: dict[str, list[Event]] = {}
         for t in schedule.talks if schedule else ():
             by_name.setdefault(t.room.casefold(), []).append((t.uid, t.title, t.start, t.end, False, t.speakers))
@@ -239,14 +244,17 @@ class RoomsPlugin(Plugin):
                 failing += 1 if isinstance(res, Exception) else 0
             else:
                 stale, at = schedule_stale, schedule_at
-                events = None if schedule is None else [e for e in by_name.get(name.casefold(), [])
-                                                        if e[3] > lo and e[2] < hi]
+                # a room the schedule does not name (a typing error, a renamed room) is unknown, never "free"
+                events = None if name.casefold() not in known else [e for e in by_name.get(name.casefold(), [])
+                                                                    if e[3] > lo and e[2] < hi]
             read = events is not None
             live += 1 if read and not stale else 0
             if read:
                 fetched.append(at)
             facts_rooms.append({"id": str(i), "name": name, "read": read, "stale": stale, "since": int(at)})
             events = sorted(events or [], key=lambda e: (e[2], e[1]))
+            if busy_only and cfg.get("allday") != "booking":
+                events = [e for e in events if not e[4]]        # a note without its words would only say "In use"
             if len(events) > MAX_PER_ROOM:              # keep what is on and what comes
                 events = [e for e in events if e[3] > now][:MAX_PER_ROOM]
             for uid, title, start, end, allday, speakers in events:
@@ -352,7 +360,7 @@ def _state(board: M.Board, row: R.Row) -> tuple[str, int]:
 
 
 def _until(board: M.Board, row: R.Row, hf: str) -> str:
-    return "" if row.until is None else f"until {M.clock(row.until, M.zone(board.tz), hf)}"
+    return "" if row.until is None else f"until {M.until(row.until, board, hf)}"
 
 
 def _next(board: M.Board, row: R.Row, hf: str) -> str:
@@ -396,7 +404,7 @@ class RoomsWidget(_RoomsWidget):
         state_w = min(12, max(len(_state(board, r)[0]) for r in board.rows))
         head = 1 if w >= 90 and canvas.h >= len(board.rows) + 2 else 0
         x = name_w + 1 + state_w + 1
-        until_w = 15 if hf == "12h" else 12
+        until_w = max([15 if hf == "12h" else 12] + [len(_until(board, r, hf)) + 1 for r in board.rows])
         wide = w >= 90
         longest = max([len(r.now.title) for r in board.rows if r.now] + [12])
         now_w = max(0, min((w - x - until_w) * 9 // 20, longest + 2)) if wide else 0

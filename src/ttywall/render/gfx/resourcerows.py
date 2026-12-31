@@ -131,7 +131,7 @@ def row(c: wx.C, y: float, h: float, r: R.Row, board: M.Board, ax: Axis, hf: str
             done = ax.x(ax.now) - x0
             if done > 12:
                 c.rect(x0, by, min(done, w), bh, NOW_DONE, r=10)
-            label = f"until {M.clock(s.end, tz, hf)}"
+            label = "all day" if s.detail == "all day" else f"until {M.until(s.end, board, hf)}"
             if x0 + w - ax.x(ax.now) > max(170, c.tw(label, 24) + 36):
                 c.text(ax.x(ax.now) + 22, by + bh / 2, label, 24, wx.TXT, anchor="lm")
             continue
@@ -152,12 +152,11 @@ def row(c: wx.C, y: float, h: float, r: R.Row, board: M.Board, ax: Axis, hf: str
 def _now_column(c: wx.C, y: float, h: float, r: R.Row, board: M.Board, hf: str, old: bool) -> None:
     room = BAR_X - NOW_X - 24
     small = h < 120
-    tz = M.zone(board.tz)
     if r.state == R.UNKNOWN:
         c.text(NOW_X, y + h * 0.5, "Not read", 30 if small else 36, wx.DIM, bold=True)
-        c.text(NOW_X, y + h * 0.5 + (28 if small else 36), "the calendar cannot be read", 20 if small else 24, wx.DIM)
+        c.text(NOW_X, y + h * 0.5 + (28 if small else 36), "no data for this room", 20 if small else 24, wx.DIM)
         return
-    until = "" if r.until is None else f"until {M.clock(r.until, tz, hf)}"
+    until = "" if r.until is None else f"until {M.until(r.until, board, hf)}"
     if r.now is None:
         word = board.free_text
         size = c.fit(word, 36 if small else 44, room, True)

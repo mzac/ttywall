@@ -195,6 +195,34 @@ async def test_schedule_rooms_pick_order_and_credit(fake):
         await poll(fake, plugin=RoomsPlugin(), schedule_url=fake.schedule_url)
 
 
+async def test_a_room_the_schedule_does_not_name_is_unknown(fake):
+    plugin = RoomsPlugin(now=lambda: datetime(2026, 10, 24, 8, 30, tzinfo=timezone.utc).timestamp())
+    snap = await poll(fake, "Hall A", "Hal B", plugin=plugin, schedule_url=fake.schedule_url)
+    assert [r["read"] for r in snap.facts["rooms"]] == [True, False]
+    h = harness(fake, "Hall A", "Hal B", plugin=plugin, schedule_url=fake.schedule_url)
+    try:
+        with pytest.raises(ValueError, match="room 2"):
+            await h.plugin.test(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+async def test_busy_only_room_has_no_wordless_note(fake):
+    assert not board(await poll(fake, "Hall", busy_only=True)).notices
+    fake.feeds["hall"] = ics(("hire", "20261112", "20261113", "Hired for a party"))
+    b = board(await poll(fake, "Hall", busy_only=True, allday="booking"))
+    assert b.rows[0].state == "busy" and b.rows[0].now.title == "In use"
+
+
+async def test_an_end_on_another_day_names_the_day(fake):
+    fake.feeds["hall"] = ics(("expo", "20261112T080000Z", "20261114T170000Z", "Exhibition"))
+    snap = await poll(fake, "Hall")
+    for w, h in ((40, 8), (120, 20)):
+        assert "Sat 17:00" in render(RoomsWidget(), view_of(snap, NOW), w, h, LINUX)
+    b = board(snap)
+    assert M.until(b.day_end + 3600, b) == "01:00"
+
+
 async def test_test_button_names_a_broken_feed(fake):
     h = harness(fake, "Hall", "Studio")
     try:
