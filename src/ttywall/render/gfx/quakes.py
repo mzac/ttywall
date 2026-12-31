@@ -70,7 +70,7 @@ class QuakesScene(P.PageScene):
                 parts.append(f"LARGEST M{top.mag:.1f}")
             strip = "  ·  ".join(parts)
         P.header(c, self.title, clock_text(when, self.hour_format), f"{when:%A}", f"{when.day} {when:%B}",
-                 live=not m.reason, info=" · ".join(x for x in (label, span) if x), strip=strip, alarms=alarms[:6],
+                 live=not m.reason, live_word=m.reason, info=" · ".join(x for x in (label, span) if x), strip=strip, alarms=alarms[:6],
                  quiet="no alarms")
         self._map(c, m, now)
         self._list(c, m, now)

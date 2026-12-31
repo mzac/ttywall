@@ -668,6 +668,8 @@ def _draw_box(
         mark.credits = credits_of(store, _box_sources(store, box))
         if not mark.credits:
             return
+        if any(getattr(p.widget, "pixel_credit", False) for p in pixel_marks[pn:]):
+            return      # the picture prints it: once is enough (the details view still has it)
         bordered = not (box.appearance is not None and box.appearance.border == "none")
         # A picture that covers the last row of a box without a border would hide the credit: it gives up that row.
         over = next((p for p in pixel_marks[pn:] if not bordered and p.y + p.h == canvas.y + canvas.h), None)

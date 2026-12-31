@@ -243,7 +243,7 @@ class TonightScene(P.PartsScene):
     def parts(self, model: Any) -> list[tuple[str, Rect, Hashable, Callable[[wx.C], None]]]:
         m = model[0]
         out: list[tuple[str, Rect, Hashable, Callable[[wx.C], None]]] = [
-            ("header", (0, 0, 1920, 116), (m.clock, m.weekday, m.date, m.live, m.info, m.strip, m.alarms),
+            ("header", (0, 0, 1920, 116), (m.clock, m.weekday, m.date, m.live, m.state_word, m.info, m.strip, m.alarms),
              lambda c: self._header(c, m)),
             ("footer", (0, 1048, 1920, 24), (), lambda c: P.footer(c, FOOT))]
         if m.reason:
@@ -268,8 +268,8 @@ class TonightScene(P.PartsScene):
         return out
 
     def _header(self, c: wx.C, m: M.Model) -> None:
-        P.header(c, self.title or "Tonight", m.clock, m.weekday, m.date, live=m.live, info=m.info, strip=m.strip,
-                 alarms=m.alarms, quiet="")
+        P.header(c, self.title or "Tonight", m.clock, m.weekday, m.date, live=m.live, live_word=m.state_word, info=m.info,
+                 strip=m.strip, alarms=m.alarms, quiet="")
 
     def _notice(self, c: wx.C, r: Rect, reason: str) -> None:
         x, y, w, h = r

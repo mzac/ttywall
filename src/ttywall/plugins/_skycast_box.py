@@ -12,6 +12,7 @@ class _PixelSky:
     changes only with the picture; None (the text is drawn) without a forecast or with ``pixels: off``."""
 
     pixels = "auto"
+    pixel_credit = True     # every picture names the providers itself: no credit on the border too (INTERFACES 30.1)
     _model: Any = None
 
     def _build(self, view: Any, env: Any, now: float) -> Any:

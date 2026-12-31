@@ -1991,7 +1991,9 @@ The line is `credit, licence`, or `credit` alone when it already names the licen
   on a box without a border, on its last row when that row is empty (a pixel box
   without a border gives up its last row for it, when it has more than its smallest height). It is never cut: when the line does not fit the
   credit alone is tried, else the box still renders and the details view shows it. Several credits are joined with
-  ` · `, as many as fit whole. Nothing is added when the widget printed the credit's words itself.
+  ` · `, as many as fit whole. Nothing is added when the widget printed the credit's words itself, or when the box is
+  drawn as a picture that does (the class attribute `pixel_credit = True` of a built-in widget: the `skycast` boxes,
+  whose pictures name the providers at every size); text displays and the mirror keep the rule above.
 - **A widget that shows none of the credited data** sets the class attribute `shows_credit = False` (the earthquake
   and space weather boxes of `hazards`, whose credit is for the GDACS events): no line, nothing in the details view.
   A comparing group is judged by the widget's class like any other box.

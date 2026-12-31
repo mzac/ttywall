@@ -101,6 +101,7 @@ class Model:
     sequence: Sequence_ | None = None
     frame: Frame | None = None
     alarms: tuple[tuple[str, str], ...] = ()
+    word: str = ""                          # ``reason`` in a few words, for the header
 
 
 def num(v: Any) -> float | None:
@@ -152,16 +153,18 @@ def build(view: Any, t: float, *, tz: str = "UTC", hour_format: str = "24h", sou
     base = dict(source=text(view.source_id if view is not None else source), clock=hm(now, twelve),
                 weekday=now.strftime("%A"), date=f"{now.day} {now.strftime('%B %Y')}", tz=text(tz, 32))
     if view is None:
-        return Model("there is no source with this id", **base)
+        return Model("there is no source with this id", word="source not found", **base)
     last = view.status.last_ok
     age = None if last is None else max(0, int((t - last) // 5) * 5)
     state = view.status.state.value
     if state != "fresh" or last is None:
         word = {"auth_failed": "sign-in failed", "failed": "the source cannot be read"}.get(state, "data is stale")
-        return Model(word if last is not None or state != "stale" else "waiting for the first data", age=age, **base)
+        if last is None and state == "stale":
+            return Model("waiting for the first data", word="waiting for data", age=age, **base)
+        return Model(word, word=word.removeprefix("the "), age=age, **base)
     f = view.facts
     if not any(str(k).startswith("adapters.") for k in f):
-        return Model("this is not an observatory source", age=age, **base)
+        return Model("this is not an observatory source", word="not an observatory source", age=age, **base)
     elapsed = max(0.0, t - last)
     levels = {i.key: i.severity.label for i in view.items}
     alpaca_down = f.get("adapters.alpaca") == "down"
