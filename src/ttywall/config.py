@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "rooms"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
@@ -668,6 +668,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},
                             "wind_alarm": {"type": "number", "minimum": 1, "maximum": 500},
                             "hours": {"enum": [6, 12, 24, 36, 48]},
+                            "turn": {"type": "integer", "minimum": 5, "maximum": 120},   # scene rooms: page turn
                             "show_position": {"type": "boolean"},  # satellites: mark the observer on the map (#775)
                             # #832: scene icinga (core/icingaopts.py)
                             "group_checks": {"type": "integer", "minimum": 2, "maximum": 50},

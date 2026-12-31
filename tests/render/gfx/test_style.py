@@ -19,7 +19,7 @@ from ttywall.render import gfx
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 
-from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, quakes_data,
+from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, quakes_data, rooms_data,
                               satellites_data, starlink_data,
                               tides_data, tonight_data, transit_data, weather_data)
 
@@ -34,11 +34,11 @@ SMALL_TEXT = {"starlink": 12, "satellites": 12, "observatory": 11, "tonight": 11
 OWN_LOOKS = {"radar", "cameras", "clock", "photos"}
 DATA = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
         "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
-        "onthisday": onthisday_data, "tides": tides_data}
+        "onthisday": onthisday_data, "tides": tides_data, "rooms": rooms_data}
 PAGES = [*DATA, "weather", "weather-pro"]
 
 # the modules that draw full pages (not the kit itself: wxcanvas, pagekit, and wx for the weather boxes)
-PAGE_MODULES = ("icinga", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
+PAGE_MODULES = ("icinga", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
                 "skycast", "spacebox", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
 # the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
 OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",
@@ -55,6 +55,8 @@ OWN_COLOURS = {
     "tonight": ("#090c12 #0a180e #131927 #161c26 #1b212d #1b2335 #242e44 #262f40 #2e3a52 #321e18 #3a80ba "
                 "#3e4658 #4e581e #606c82 #687284 #788498 #96a2b8 #96d7ff #b2de6e #c8cedc #f096c8 #ffce6e"),
     "quakes": "#171e2a",
+    # the approved resource rows of #811: identity blue of "on now" and its shades (none is a state colour)
+    "resourcerows": "#0e121a #161c26 #181e29 #1b4270 #1c283c #2668b0",
     # the approved seascape of #786: sky, water, sand and tide colours of its own (none is a state colour)
     "tides": "#060c12 #0b0e15 #10263c #124068 #131b2a #14304a #185686 #19202c #1b273c #60523a #68ccff #e2d6b4",
     "skycast": "#181f18",

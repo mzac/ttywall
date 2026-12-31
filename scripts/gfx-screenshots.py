@@ -170,13 +170,17 @@ def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
-    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, satellites_data,
+    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, rooms_data, satellites_data,
                                   starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
         sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style=style, title="Northfield", tz="UTC")
         sc.set_data(weather_data.full(), None)
         return sc.render(weather_data.T)
+    if scene == "rooms":
+        sc = gfx.make_scene("rooms", 1920, 1080, fmt="xrgb8888", source="rooms", title="Riverside Centre")
+        sc.set_data(rooms_data.view())
+        return sc.render(rooms_data.NOW)
     if scene == "tides":  # several sources, and the page's own title
         now, options, view, companions = tides_data.page()
         sc = gfx.make_scene("tides", 1920, 1080, fmt="xrgb8888", **options)
