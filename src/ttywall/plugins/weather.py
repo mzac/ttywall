@@ -1,6 +1,7 @@
 """weather plugin: current conditions, forecast and official alerts (docs/plugins/weather.md).
 
-Read-only: one ``GET <url>/v1/forecast`` of Open-Meteo (public, no key) per poll, and with ``alerts: nws`` one
+Read-only: one ``GET <url>/v1/forecast`` of Open-Meteo (no key needed; a commercial customer key is the optional secret
+``api_key``) per poll, and with ``alerts: nws`` one
 ``GET <nws_url>/alerts/active?point=<lat>,<lon>`` of the US National Weather Service (public, a User-Agent without
 personal data is required). ``alerts: canada`` and ``alerts: meteoalarm`` read Environment Canada and MeteoAlarm
 instead (``_weather_alerts.py``); those two are never told the place. Nothing else is ever requested.
@@ -12,8 +13,6 @@ and NWS and never put in facts, items, logs or error texts (the fallback place n
 from __future__ import annotations
 
 import asyncio
-import fnmatch
-import hashlib
 import math
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -21,20 +20,21 @@ from typing import Any, Callable, Mapping
 
 import aiohttp
 
+import ttywall.plugins._openmeteo as om
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_alerts as wa
 import ttywall.plugins._weather_pro as wpro
-from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
                                      ProblemsWidget, draw_big, notice, parse_location, private_url, spark, draw_range_bars, temp_colour)
 
 DEFAULT_URL = "https://api.open-meteo.com"
-DEFAULT_NWS_URL = "https://api.weather.gov"
+DEFAULT_NWS_URL = wa.DEFAULT_NWS_URL
 DEFAULT_AIR_URL = "https://air-quality-api.open-meteo.com"
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"  # NWS asks for an identifying agent; no personal data
-SEV_CHOICES = ["ok", "info", "warn", "crit"]
-ALERT_DEFAULTS = {"extreme": "crit", "severe": "warn", "moderate": "info", "minor": "info"}
-MAX_ALERTS = 20
+SEV_CHOICES = wa.SEV_CHOICES
+ALERT_DEFAULTS = wa.ALERT_DEFAULTS
+MAX_ALERTS = wa.MAX_ALERTS
 # forecast thresholds (all opt-in): key -> (title, contract hourly field, unit fact, side, warn option, crit option)
 THRESHOLDS = (
     ("heat", "Heat forecast", "temp", "temp_unit", "max", "warn_temp_above", "crit_temp_above"),
@@ -318,6 +318,7 @@ class WeatherPlugin(Plugin):
     secrets = {"location": "The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945, or a grid square (locator, such "
                            "as JJ00aa; 6 or more characters are better for local weather) (required; write-only, "
                            "sent only to Open-Meteo and, with alerts: nws, to NWS)",
+               "api_key": "An Open-Meteo customer API key (needed for commercial use); requests then go to the customer hosts",
                "alert_area": "For alerts: meteoalarm: your warning area, as the area code (EMMA_ID, such as XX001) or the "
                              "area name as MeteoAlarm writes it; several separated by ';' (write-only, matched here, "
                              "never sent)"}
@@ -335,6 +336,8 @@ class WeatherPlugin(Plugin):
     async def _get(self, ctx: Context, what: str, url: str, params: Mapping[str, str], accept: str) -> Any:
         with private_url(what):  # the query is the place
             async with ctx.http().get(url, params=params, headers={"User-Agent": USER_AGENT, "Accept": accept}) as r:
+                if r.status == 400 and "apikey" in params and b"API key" in await r.read():
+                    raise AuthError(f"{what} rejected the API key")
                 if r.status != 200:
                     reason = ""
                     if what == "Open-Meteo":
@@ -353,6 +356,14 @@ class WeatherPlugin(Plugin):
                     return await r.json(content_type=None)
                 except ValueError:
                     raise ValueError(f"{what} answered non-JSON") from None
+
+    @staticmethod
+    def _open_meteo(ctx: Context, kind: str, option: str, default: str) -> tuple[str, dict[str, str]]:
+        """``(base URL, extra parameters)``: with the ``api_key`` secret the customer host, unless the URL option names
+        another server (which then gets the key too)."""
+        host, extra = om.endpoint(kind, ctx.secret("api_key"))
+        url = str(ctx.config.get(option) or default).rstrip("/")
+        return (host if url == default else url), extra
 
     async def run(self, ctx: Context) -> None:
         """The default loop, except that Canada and MeteoAlarm alerts are re-read every few minutes in between the
@@ -392,8 +403,8 @@ class WeatherPlugin(Plugin):
             "precipitation_unit": "inch" if units == "imperial" else "mm",
             "forecast_days": str(days), "forecast_hours": str(hours),
         }
-        base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
-        body = await self._get(ctx, "Open-Meteo", f"{base}/v1/forecast", params, "application/json")
+        base, extra = self._open_meteo(ctx, "forecast", "url", DEFAULT_URL)
+        body = await self._get(ctx, "Open-Meteo", f"{base}/v1/forecast", {**params, **extra}, "application/json")
         try:
             facts = self._facts(body, units, wind, hours, days, cfg.get("name"))
         except (KeyError, TypeError, AttributeError, ValueError) as e:
@@ -530,10 +541,10 @@ class WeatherPlugin(Plugin):
         key = "us_aqi" if scale == "us" else "european_aqi"
         cur = ("pm10,pm2_5,ozone,nitrogen_dioxide,sulphur_dioxide,alder_pollen,birch_pollen,olive_pollen,grass_pollen,"
                "mugwort_pollen,ragweed_pollen")
-        base = str(ctx.config.get("air_url") or DEFAULT_AIR_URL).rstrip("/")
+        base, extra = self._open_meteo(ctx, "air", "air_url", DEFAULT_AIR_URL)
         try:
             body = await self._get(ctx, "Open-Meteo air quality", f"{base}/v1/air-quality",
-                                   {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "current": f"{key},{cur}"},
+                                   {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "current": f"{key},{cur}", **extra},
                                    "application/json")
             c = body["current"]
             if not isinstance(c, dict):
@@ -553,7 +564,7 @@ class WeatherPlugin(Plugin):
                    "pollen_tree": total("alder_pollen", "birch_pollen", "olive_pollen"),
                    "pollen_grass": total("grass_pollen"), "pollen_weed": total("mugwort_pollen", "ragweed_pollen")}
             return {k: x for k, x in out.items() if x is not None}
-        except ConnectionError as e:
+        except (ConnectionError, AuthError) as e:
             return {"air_error": str(e)}
         except (KeyError, TypeError, AttributeError, ValueError):
             return {"air_error": "Open-Meteo air quality answered something unexpected"}
@@ -565,33 +576,12 @@ class WeatherPlugin(Plugin):
         try:
             body = await self._get(ctx, "NWS", f"{base}/alerts/active", {"point": f"{lat:.4f},{lon:.4f}"},
                                    "application/geo+json")
-            feats = body["features"]
-            if not isinstance(feats, list):
-                raise ValueError("list expected")
-            out: dict[str, Item] = {}
-            only, ignore = ([str(x).strip().casefold() for x in ctx.config.get(k) or [] if str(x).strip()]
-                            for k in ("nws_events", "nws_events_ignore"))
-            for f in feats:
-                p = f["properties"]
-                if str(p.get("status") or "Actual") != "Actual":
-                    continue  # tests and exercises
-                name = str(p["event"]).casefold()
-                if (only and not any(fnmatch.fnmatchcase(name, g) for g in only)) or any(
-                        fnmatch.fnmatchcase(name, g) for g in ignore):
-                    continue
-                level = sev.get(str(p.get("severity") or "").lower(), "info")
-                if level == "ok":
-                    continue
-                aid = hashlib.sha1(str(p.get("id") or f.get("id") or p["event"]).encode()).hexdigest()[:12]
-                head = str(p.get("headline") or p.get("event"))
-                out[aid] = Item(f"alert/{aid}", str(p["event"])[:60], Severity.parse(level), head[:200],
-                                since=_when(p.get("effective") or p.get("sent")),
-                                labels={"kind": "alert", "nws_severity": str(p.get("severity") or "")[:16]})
+            out = wa.nws_items(body, sev, ctx.config.get("nws_events") or [], ctx.config.get("nws_events_ignore") or [])
         except ConnectionError as e:
             return [], str(e)
         except (KeyError, TypeError, AttributeError, ValueError):
             return [], "NWS answered something unexpected"
-        return sorted(out.values(), key=lambda i: (-int(i.severity), i.key))[:MAX_ALERTS], ""
+        return out, ""
 
     async def test(self, ctx: Context) -> str:
         snap = await self.poll(ctx)

@@ -1,6 +1,8 @@
-"""Weather alerts of Environment Canada and MeteoAlarm for the ``weather`` source (docs/plugins/weather.md).
+"""Official weather alerts: the US National Weather Service (the ``weather`` and ``marine`` sources) and Environment
+Canada and MeteoAlarm (``weather``; docs/plugins/weather.md).
 
-Both feeds are public, keyless and read with plain ``GET``, and neither is told where you are:
+All are public, keyless and read with plain ``GET``. NWS is asked for the alerts at a point (the caller fetches, the
+answer is read here); the other two are never told where you are:
 
 - Canada: the ``weather-alerts`` collection of MSC GeoMet is read for the whole country and the place is matched
   against the alert polygons here.
@@ -17,6 +19,7 @@ behind, publish their delay disclaimer).
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import hashlib
 import json
 import re
@@ -27,6 +30,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from ttywall.plugin_api import Context, Item, Severity
 
+DEFAULT_NWS_URL = "https://api.weather.gov"
+SEV_CHOICES = ["ok", "info", "warn", "crit"]
+ALERT_DEFAULTS = {"extreme": "crit", "severe": "warn", "moderate": "info", "minor": "info"}   # CAP severity -> ours
+MAX_ALERTS = 20
 DEFAULT_CANADA_URL = "https://api.weather.gc.ca"
 DEFAULT_METEOALARM_URL = "https://feeds.meteoalarm.org"
 CANADA_PAGE = 500
@@ -248,6 +255,45 @@ def _meteoalarm_items(raw: bytes, country: str, areas: set[str], sev: Mapping[st
                      "meteoalarm")
         out[item.key] = item
     return list(out.values())
+
+
+def severity_option(description: str, order: int = 10) -> dict[str, Any]:
+    """The schema of an ``alert_severity`` option (CAP severity -> ours, ``ok`` hides)."""
+    return {"type": "object", "additionalProperties": False, "title": "Alert severity mapping",
+            "description": description,
+            "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k} for k, d in ALERT_DEFAULTS.items()},
+            "x-ttywall": {"order": order, "advanced": True}}
+
+
+def worst_first(items: list[Item]) -> list[Item]:
+    return sorted(items, key=lambda i: (-int(i.severity), i.key))[:MAX_ALERTS]
+
+
+def nws_items(body: Any, sev: Mapping[str, str], only: list[str] = [], ignore: list[str] = []) -> list[Item]:
+    """The items of an answer of NWS ``/alerts/active``. ``only`` and ``ignore`` are event names (``*`` allowed);
+    ignore wins. A malformed answer raises KeyError, TypeError, AttributeError or ValueError."""
+    feats = body["features"]
+    if not isinstance(feats, list):
+        raise ValueError("list expected")
+    only, ignore = ([str(x).strip().casefold() for x in g if str(x).strip()] for g in (only, ignore))
+    out: dict[str, Item] = {}
+    for f in feats:
+        p = f["properties"]
+        if str(p.get("status") or "Actual") != "Actual":
+            continue  # tests and exercises
+        name = str(p["event"]).casefold()
+        if (only and not any(fnmatch.fnmatchcase(name, g) for g in only)) or any(
+                fnmatch.fnmatchcase(name, g) for g in ignore):
+            continue
+        level = sev.get(str(p.get("severity") or "").lower(), "info")
+        if level == "ok":
+            continue
+        aid = hashlib.sha1(str(p.get("id") or f.get("id") or p["event"]).encode()).hexdigest()[:12]
+        head = str(p.get("headline") or p.get("event"))
+        out[aid] = Item(f"alert/{aid}", str(p["event"])[:60], Severity.parse(level), head[:200],
+                        since=when(p.get("effective") or p.get("sent")),
+                        labels={"kind": "alert", "nws_severity": str(p.get("severity") or "")[:16]})
+    return worst_first(list(out.values()))
 
 
 def source_line(provider: str, country: str) -> str:

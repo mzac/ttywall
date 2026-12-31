@@ -3,12 +3,14 @@
 ![Weather page](../images/weather.webp)
 
 Shows the weather at one place: current conditions, the next hours and the next days, from
-[Open-Meteo](https://open-meteo.com/) (public, **no account and no key**). It can also show the
+[Open-Meteo](https://open-meteo.com/) (public, **no account and no key** for non-commercial use). It can also show the
 official weather alerts of the US National Weather Service, Environment Canada or MeteoAlarm (Europe), see
 [Weather alerts](#weather-alerts); off by default. Read-only: it only issues `GET` requests.
 
 Open-Meteo's free service is for non-commercial use with fair-use limits; one poll every 15 minutes (the default)
 is far below them, and its "current" values update at that rate anyway. Use `url` for your own Open-Meteo server.
+A shop or other business needs a [paid plan](https://open-meteo.com/en/pricing): put its key in the secret `api_key`
+and the requests go to the `customer-` hosts of Open-Meteo.
 
 ## The account to create: none
 
@@ -150,6 +152,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 | Secret | Description | Bootstrap file |
 |---|---|---|
 | `location` | The place as 'lat,lon' in decimal degrees, e.g. 48.8584,2.2945, or a grid square (locator, such as JJ00aa; 6 or more characters are better for local weather) (required; write-only, sent only to Open-Meteo and, with alerts: nws, to NWS) | `location_file: /path` or `location_env: VARIABLE` |
+| `api_key` | An Open-Meteo customer API key (needed for commercial use); requests then go to the customer hosts | `api_key_file: /path` or `api_key_env: VARIABLE` |
 | `alert_area` | For alerts: meteoalarm: your warning area, as the area code (EMMA_ID, such as XX001) or the area name as MeteoAlarm writes it; several separated by ';' (write-only, matched here, never sent) | `alert_area_file: /path` or `alert_area_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
