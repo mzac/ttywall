@@ -396,6 +396,15 @@ def uv_card(c, x, y, w, h, d):
     c.text(x + w - 26, y + 254, f"{frac * 100:.0f}% clear-sky", 12, DIM, anchor="rs")
 
 
+def sun_countdown(rise: float, sset: float, now: float) -> tuple[int, str] | None:
+    """(minutes, words) of the sun card's last line: to sunrise before it, the daylight left until sunset, then nothing.
+    All in minutes after local midnight."""
+    if now < rise:
+        return max(1, int(rise - now)), "to sunrise"
+    left = int(sset - now)
+    return (left, "of daylight left") if left > 0 else None
+
+
 def sun_moon_card(c, x, y, w, h, d):
     c.card(x, y, w, h, "Sun & moon", SUN)
     mx, my, mr = x + w - 72, y + 118, 38
@@ -430,10 +439,11 @@ def sun_moon_card(c, x, y, w, h, d):
     c.text(ax + rx_, ay + 30, _hm(sset), 22, SOFT, anchor="rs")
     c.caps(x + 26, ay + 52, "rise", 12, DIM)
     c.caps(ax + rx_, ay + 52, "set", 12, DIM, anchor="r")
-    left = int(sset - now)
-    if 0 < left:
-        s = f"{left // 60} h {left % 60:02d} min"
-        c.value(x + 26, y + h - 22, s, "of daylight left", 28, fill=SUN, usize=16, gap=10)
+    count = sun_countdown(rise, sset, now)
+    if count:
+        left, words = count
+        c.value(x + 26, y + h - 22, f"{left // 60} h {left % 60:02d} min", words, 28, fill=SUN if now >= rise else SOFT,
+                usize=16, gap=10)
     moon(c, mx, my, mr, d["moon_lit"], d["moon_waxing"])
     c.text(mx, my + mr + 38, f"{d['moon_lit'] * 100:.0f}%", 26, MOON, anchor="ms")
     c.text(mx, my + mr + 60, d["moon_name"], 14, LABEL, anchor="ms")
