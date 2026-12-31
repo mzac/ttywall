@@ -3,6 +3,11 @@ the ``CameraHub``. A source offers a list of photos (``Plugin.photos``, no I/O) 
 (``Plugin.picture``, plugin API 1.18); the hub runs one slideshow per (source, order, duration), so displays with the
 same settings show the same photo and it is fetched once.
 
+Pairs (#905 step 3): a display whose layout may show two photos at once (``auto``, ``pair``) names the shape of its
+screen (``pair``, width / height). Its slideshow then puts two upright photos (two wide ones on an upright screen)
+into one frame: the partner is taken from the next ``PAIR_AHEAD`` photos and does not get a turn of its own, so every
+photo is still shown once. Displays of another shape, or of another layout, have their own slideshow.
+
 Privacy: pictures and the list live in MEMORY ONLY and only while a display shows them; 30 s after the last one they
 are forgotten. What stays is which ids were shown (random strings, so that a page in a rotation goes on where it was),
 also in memory only. Nothing here reaches the database, the state, MQTT, an export or a backup, and no log line holds
@@ -20,7 +25,7 @@ import random
 import time
 from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from ttywall.plugins.base import AuthError, Photo
@@ -42,6 +47,32 @@ ATTEMPTS = 3                         # pictures tried one after the other before
 BACKOFF_START, BACKOFF_MAX, AUTH_WAIT = 5.0, 60.0, 900.0
 MEMORIES = 32                        # shows whose position is remembered after their pictures are gone
 ORDERS = ("shuffle", "newest", "oldest", "chronological")
+
+CROP_MAX = 0.18                      # the owner's rule: at most this much of a photo is cut away to fill a place
+PANORAMA = 2.4                       # this wide (or 1 / this tall) is always shown whole, never paired
+MIN_LONG = 200                       # a photo smaller than this on its long side is left out
+PAIR_MIN_LONG = 600                  # a smaller one is not paired (it would be enlarged too much)
+NEARLY_SQUARE = 1.05                 # up to this a photo still counts as upright (and from 1 / this as wide)
+PAIR_AHEAD = 5                       # how far ahead the partner of a pair is looked for
+
+
+def lost_by_filling(iw: int, ih: int, w: float, h: float) -> float:
+    """The share of a photo that is cut away when it fills a place of w x h."""
+    a, b = iw / ih, w / h
+    return 1.0 - min(a, b) / max(a, b)
+
+
+def is_panorama(iw: int, ih: int) -> bool:
+    return max(iw, ih) >= PANORAMA * min(iw, ih)
+
+
+def pairable(iw: int, ih: int, screen: float) -> bool:
+    """Would a photo of iw x ih share a screen of shape ``screen`` (width / height) with another one: upright (on an
+    upright screen: wide), not filling the screen by itself, neither a panorama nor tiny."""
+    if max(iw, ih) < PAIR_MIN_LONG or is_panorama(iw, ih) or lost_by_filling(iw, ih, screen, 1.0) <= CROP_MAX:
+        return False
+    return iw / ih <= NEARLY_SQUARE if screen >= 1.0 else iw / ih >= 1.0 / NEARLY_SQUARE
+
 
 _pool: ThreadPoolExecutor | None = None
 
@@ -86,16 +117,26 @@ def decode(data: bytes) -> Any:
     return img
 
 
+def _nbytes(image: Any) -> int:
+    return image.size[0] * image.size[1] * 4       # Pillow keeps RGB in four bytes a pixel
+
+
 @dataclass(frozen=True)
 class PhotoFrame:
     image: Any                       # PIL.Image, RGB, never modified
     photo: Photo
     seq: int
     new: bool = False                # shown for the first time since it was added to the source
+    partner: Any = None              # the second picture of a pair
+    partner_photo: Photo | None = None
+
+    @property
+    def photos(self) -> tuple[Photo, ...]:
+        return (self.photo,) if self.partner_photo is None else (self.photo, self.partner_photo)
 
     @property
     def nbytes(self) -> int:
-        return self.image.size[0] * self.image.size[1] * 4       # Pillow keeps RGB in four bytes a pixel
+        return _nbytes(self.image) + (0 if self.partner is None else _nbytes(self.partner))
 
 
 @dataclass
@@ -114,6 +155,8 @@ class _Pick:
     position: int
     new: bool
     before: Any = None               # the cursor before this pick (ordered), for untake
+    partner: tuple[str, str, int] | None = None     # (id, where it was taken from, place there)
+    passed: tuple[str, ...] = ()     # partners of earlier photos passed over on the way to this one (ordered)
 
 
 def _sort_key(order: str, p: Photo) -> tuple[float, str]:
@@ -134,6 +177,7 @@ class Sequence:
         self.fresh: list[str] = []            # added since the first listing, shown next
         self.cursor: tuple[float, str] | None = None
         self.last = ""
+        self.skip: set[str] = set()           # ordered: taken early as a partner, not due again this round
         self._keys: list[tuple[float, str]] = []
 
     def update(self, photos: dict[str, Photo]) -> None:
@@ -147,11 +191,13 @@ class Sequence:
         self.fresh = [i for i in self.fresh if i in ids]
         self.fresh += sorted(new, key=lambda i: (photos[i].added or photos[i].taken, i))
         self.remaining = [i for i in self.remaining if i in ids]
+        self.skip &= ids
         self.seen = ids
 
     def take(self, total: int) -> _Pick | None:
         if not self.seen:
             return None
+        passed: list[str] = []
         if self.fresh:
             i, new, before = self.fresh.pop(0), True, self.cursor
         else:
@@ -165,19 +211,59 @@ class Sequence:
                 i = self.remaining.pop(0)
             else:
                 k = 0 if self.cursor is None else bisect.bisect_right(self._keys, self.cursor)
-                self.cursor = self._keys[k if k < len(self._keys) else 0]
-                i = self.cursor[1]
+                for _ in range(len(self._keys) + 1):
+                    self.cursor = self._keys[k % len(self._keys)]
+                    i = self.cursor[1]
+                    if i not in self.skip:
+                        break
+                    self.skip.discard(i)
+                    passed.append(i)
+                    k = k % len(self._keys) + 1
         self.last = i
         if self.order == "shuffle":
             pos = total - len(self.remaining)
         else:
             pos = next((n for n, k in enumerate(self._keys, 1) if k[1] == i), 0)
-        return _Pick(i, max(1, min(total, pos)), new, before)
+        return _Pick(i, max(1, min(total, pos)), new, before, passed=tuple(passed))
+
+    def upcoming(self, n: int) -> list[str]:
+        """The ids that come next, at most ``n``, in this round only (nothing is taken)."""
+        out = list(self.fresh[:n])
+        if self.order == "shuffle":
+            rest: Any = self.remaining
+        else:
+            k = 0 if self.cursor is None else bisect.bisect_right(self._keys, self.cursor)
+            rest = (i for _key, i in self._keys[k:k + n + len(self.skip)] if i not in self.skip)
+        for i in rest:
+            if len(out) >= n:
+                break
+            if i not in out:
+                out.append(i)
+        return out
+
+    def claim(self, i: str) -> tuple[str, str, int]:
+        """Take one of the ``upcoming`` ids early (the second photo of a pair): it has had its turn."""
+        for where, ids in (("fresh", self.fresh), ("remaining", self.remaining)):
+            if i in ids:
+                n = ids.index(i)
+                del ids[n]
+                return i, where, n
+        self.skip.add(i)
+        return i, "skip", 0
 
     def untake(self, p: _Pick) -> None:
         """A pick that was not shown goes back to the front."""
-        if self.seen is None or p.id not in self.seen:
+        if self.seen is None:
             return
+        if p.partner is not None:
+            i, where, n = p.partner
+            if where == "skip":
+                self.skip.discard(i)
+            elif i in self.seen:
+                (self.fresh if where == "fresh" else self.remaining).insert(n, i)
+        if p.id not in self.seen:
+            return
+        self.skip.update(i for i in p.passed if i in self.seen)      # they have had their turn: pass them again
         if p.new:
             self.fresh.insert(0, p.id)
         elif self.order == "shuffle":
@@ -200,6 +286,8 @@ class _Show:
     held: "deque[tuple[PhotoFrame, int]]" = field(default_factory=lambda: deque(maxlen=HELD))
     since: float = 0.0
     last_want: float = 0.0
+    pair: float = 0.0                     # the screen's shape when two photos may share a frame, else 0
+    ahead: "dict[str, tuple[Photo, Any]]" = field(default_factory=dict)   # looked at for a pair, not yet shown
     retry_at: float = 0.0
     backoff: float = BACKOFF_START
     task: asyncio.Task | None = None
@@ -233,24 +321,31 @@ class PhotoHub:
         self.provider, self.clock, self.linger, self.on_frame = provider, clock, linger, on_frame
         self.autorun = autorun
         self._rnd = rnd or random.Random()
-        self._shows: dict[tuple[str, str, float], _Show] = {}
-        self._memory: OrderedDict[tuple[str, str, float], tuple[Any, Sequence]] = OrderedDict()
+        self._shows: dict[tuple, _Show] = {}
+        self._memory: OrderedDict[tuple, tuple[Any, Sequence]] = OrderedDict()
         self._reaper: asyncio.Task | None = None
         self._logged: set[tuple[str, str]] = set()
         self._seq = 0
 
     # ---- demand ------------------------------------------------------------------------------------------
 
-    def want(self, source: str, order: str, duration: float) -> PhotoState:
-        """Demand for one slideshow (call on every render pass that shows it). Never blocks."""
-        key = (source, order, float(duration))
+    @staticmethod
+    def key(source: str, order: str, duration: float, pair: float = 0.0) -> tuple:
+        base = (source, order, float(duration))
+        return (*base, round(float(pair), 2)) if pair else base
+
+    def want(self, source: str, order: str, duration: float, pair: float = 0.0) -> PhotoState:
+        """Demand for one slideshow (call on every render pass that shows it). Never blocks. ``pair``: the shape
+        (width / height) of a screen that may show two photos at once, 0 = one at a time."""
+        key = self.key(source, order, duration, pair)
         now = self.clock()
         s = self._shows.get(key)
         if s is None:
             if len(self._shows) >= MAX_SHOWS:
                 return PhotoState(error="too many slideshows")
             token, seq = self._memory.pop(key, (None, None))
-            s = self._shows[key] = _Show(source, order, float(duration), seq or Sequence(order, self._rnd), token=token)
+            s = self._shows[key] = _Show(source, order, float(duration), seq or Sequence(order, self._rnd), token=token,
+                                         pair=round(float(pair), 2))
             s.since = s.last_want = now
             if self.autorun:
                 loop = asyncio.get_running_loop()
@@ -264,18 +359,29 @@ class PhotoHub:
             self._reaper = asyncio.get_running_loop().create_task(self._reap_loop(), name="photo-reaper")
         return s.state
 
-    def peek(self, source: str, order: str, duration: float) -> PhotoState:
-        """What is known without fetching anything: the running show, else only how many photos the source lists."""
-        s = self._shows.get((source, order, float(duration)))
-        if s is not None and s.state.count is not None:
-            return s.state
+    def peek(self, source: str, order: str, duration: float, pair: float = 0.0) -> PhotoState:
+        """What is known without fetching anything: the running show (of this shape, else any with these settings),
+        else only how many photos the source lists."""
+        key = self.key(source, order, duration, pair)
+        shows = [self._shows.get(key)] if key in self._shows else []
+        shows += [s for k, s in self._shows.items() if k[:3] == key[:3]]
+        for s in shows:
+            if s is not None and s.state.count is not None:
+                return s.state
         src = self.provider(source)
         lst = self._listing(src) if src is not None else None
         return PhotoState(count=None if lst is None else len(lst))
 
     def held_bytes(self) -> int:
-        frames = {id(f): f.nbytes for s in self._shows.values() for f in self._frames(s)}
-        return sum(frames.values())
+        images = {}
+        for s in self._shows.values():
+            for f in self._frames(s):
+                images[id(f.image)] = _nbytes(f.image)
+                if f.partner is not None:
+                    images[id(f.partner)] = _nbytes(f.partner)
+            for _photo, image in s.ahead.values():
+                images[id(image)] = _nbytes(image)
+        return sum(images.values())
 
     @staticmethod
     def _frames(s: _Show) -> list[PhotoFrame]:
@@ -319,13 +425,15 @@ class PhotoHub:
             s.next = None
         s.photos = photos
         s.seq.update(photos)
-        if s.next is not None and s.next[0].photo.id not in photos:
+        if s.next is not None and any(p.id not in photos for p in s.next[0].photos):
+            s.seq.untake(s.next[1])                          # the one of a pair that stays gets its turn back
             s.next = None
-        kept = [(f, pos) for f, pos in s.held if f.photo.id in photos]
+        s.ahead = {i: a for i, a in s.ahead.items() if i in photos}
+        kept = [(f, pos) for f, pos in s.held if all(p.id in photos for p in f.photos)]
         s.held.clear()
         s.held.extend(kept)
         s.state.count = len(photos)
-        if s.state.frame is not None and s.state.frame.photo.id not in photos:
+        if s.state.frame is not None and any(p.id not in photos for p in s.state.frame.photos):
             s.state.frame, s.state.position = None, 0        # removed photos disappear at once
         s.retry_at = 0.0
         if had_fresh != s.seq.fresh or s.state.frame is None:
@@ -333,20 +441,38 @@ class PhotoHub:
 
     # ---- pictures ----------------------------------------------------------------------------------------
 
-    def _cached(self, source: str, photo: Photo) -> PhotoFrame | None:
+    def _cached(self, source: str, photo: Photo) -> Any:
+        """The decoded picture of a photo, when a slideshow of the source holds it."""
         for s in self._shows.values():
             if s.source == source:
                 for f in self._frames(s):
                     if f.photo == photo:
+                        return f.image
+                    if f.partner_photo == photo:
+                        return f.partner
+                held = s.ahead.get(photo.id)
+                if held is not None and held[0] == photo:
+                    return held[1]
+        return None
+
+    def _same_frame(self, source: str, photo: Photo, partner: Photo | None) -> PhotoFrame | None:
+        for s in self._shows.values():
+            if s.source == source:
+                for f in self._frames(s):
+                    if f.photo == photo and f.partner_photo == partner:
                         return f
         return None
 
     def _make_room(self, need: int) -> None:
         while self.held_bytes() + need > MAX_MEMORY:
             victim = max((s for s in self._shows.values() if s.held), key=lambda s: len(s.held), default=None)
-            if victim is None:
+            if victim is not None:
+                victim.held.popleft()
+                continue
+            looked = next((s for s in self._shows.values() if s.ahead), None)
+            if looked is None:
                 return
-            victim.held.popleft()
+            looked.ahead.pop(next(iter(looked.ahead)))
 
     async def _fetch(self, s: _Show, photo: Photo) -> Any:
         src = self.provider(s.source)
@@ -355,6 +481,52 @@ class PhotoHub:
         data = await asyncio.wait_for(src.plugin.picture(src.ctx, photo.id), FETCH_TIMEOUT)
         return await asyncio.get_running_loop().run_in_executor(_decoder_pool(), decode, data)
 
+    def _failed(self, s: _Show, e: BaseException) -> str:
+        kind = _kind(e)
+        if (s.source, kind) not in self._logged:        # the kind only: a message may hold a URL or an id
+            self._logged.add((s.source, kind))
+            log.warning("a photo of source %s could not be shown (%s)", s.source, kind)
+        return kind
+
+    async def _image(self, s: _Show, photo: Photo) -> Any:
+        img = self._cached(s.source, photo)
+        if img is None:
+            img = await self._fetch(s, photo)
+            self._make_room(_nbytes(img))
+            self._logged = {k for k in self._logged if k[0] != s.source or k[1] == "list"}
+        if max(img.size) < MIN_LONG:
+            raise DecodeError("picture too small")
+        return img
+
+    async def _partner(self, s: _Show, first: str) -> tuple[Photo, Any] | None:
+        """A second photo for the frame among the next few. The sizes a source names only say which to look at first:
+        the picture itself decides. One that does not suit is kept until its turn, so it is fetched once."""
+        ids = [i for i in s.seq.upcoming(PAIR_AHEAD) if i != first and i in s.photos]
+        s.ahead = {i: a for i, a in s.ahead.items() if i in ids or i == first}
+
+        def unlikely(i: str) -> bool:
+            p = s.photos[i]
+            return bool(p.width and p.height) and not pairable(p.width, p.height, s.pair)
+
+        for i in sorted(ids, key=unlikely):
+            photo = s.photos.get(i)
+            if photo is None:
+                continue
+            try:
+                img = await self._image(s, photo)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 it is skipped here and tried again when it is its turn
+                if self._failed(s, e) in DOWN:
+                    return None
+                continue
+            if i not in s.photos:                               # removed while it was fetched
+                continue
+            if pairable(*img.size, s.pair):
+                return photo, img
+            s.ahead[i] = (photo, img)
+        return None
+
     async def _prepare(self, s: _Show) -> tuple[PhotoFrame, _Pick] | None:
         failed: list[tuple[_Pick, str]] = []
         for _ in range(min(ATTEMPTS, len(s.photos))):
@@ -362,29 +534,36 @@ class PhotoHub:
             if pick is None:
                 break
             photo = s.photos[pick.id]
-            frame = self._cached(s.source, photo)
+            partner: tuple[Photo, Any] | None = None
+            try:
+                img = await self._image(s, photo)
+                if s.pair and pick.id in s.photos and pairable(*img.size, s.pair):
+                    partner = await self._partner(s, pick.id)
+            except asyncio.CancelledError:
+                s.seq.untake(pick)
+                raise
+            except Exception as e:  # noqa: BLE001 anything a source does is a failure of that picture
+                kind = self._failed(s, e)
+                failed.append((pick, kind))
+                if kind == "auth":
+                    break
+                continue
+            if pick.id not in s.photos:                     # removed while it was fetched
+                continue
+            s.ahead.pop(pick.id, None)
+            second = None
+            if partner is not None and partner[0].id in s.photos:
+                second = partner[0]
+                s.ahead.pop(second.id, None)
+                new = pick.new or second.id in s.seq.fresh
+                pick = replace(pick, partner=s.seq.claim(second.id), new=new)
+            frame = self._same_frame(s.source, photo, second)
             if frame is None:
-                try:
-                    img = await self._fetch(s, photo)
-                except asyncio.CancelledError:
-                    s.seq.untake(pick)
-                    raise
-                except Exception as e:  # noqa: BLE001 anything a source does is a failure of that picture
-                    kind = _kind(e)
-                    if (s.source, kind) not in self._logged:        # the kind only: a message may hold a URL or an id
-                        self._logged.add((s.source, kind))
-                        log.warning("a photo of source %s could not be shown (%s)", s.source, kind)
-                    failed.append((pick, kind))
-                    if kind == "auth":
-                        break
-                    continue
-                if pick.id not in s.photos:                     # removed while it was fetched
-                    continue
                 self._seq += 1
-                frame = PhotoFrame(img, photo, self._seq)
-                self._make_room(frame.nbytes)
-                self._logged = {k for k in self._logged if k[0] != s.source or k[1] == "list"}
-            frame = PhotoFrame(frame.image, photo, frame.seq, pick.new) if frame.new != pick.new else frame
+                frame = PhotoFrame(img, photo, self._seq, pick.new,
+                                   partner[1] if second is not None else None, second)
+            elif frame.new != pick.new:
+                frame = replace(frame, new=pick.new)
             s.state.error, s.backoff = "", BACKOFF_START
             return frame, pick
         if failed:
@@ -411,7 +590,7 @@ class PhotoHub:
 
     # ---- the task of one slideshow -----------------------------------------------------------------------
 
-    async def tick(self, key: tuple[str, str, float]) -> None:
+    async def tick(self, key: tuple) -> None:
         """One step of a slideshow: read the list, show what is due, prepare the next picture."""
         s = self._shows.get(key)
         if s is None or self.clock() - s.last_want > ACTIVE:
@@ -431,11 +610,11 @@ class PhotoHub:
             self._show(s, frame, pick.position)
         elif due and s.state.error and s.held:           # the source cannot deliver: go round the ones we have
             frame, position = s.held.popleft()
-            self._show(s, PhotoFrame(frame.image, frame.photo, frame.seq), position)
+            self._show(s, replace(frame, new=False), position)
         if s.state.frame is not None and s.next is None and self.clock() >= s.retry_at:
             s.next = await self._prepare(s)
 
-    async def _run(self, key: tuple[str, str, float]) -> None:
+    async def _run(self, key: tuple) -> None:
         while key in self._shows:
             try:
                 await self.tick(key)
@@ -452,8 +631,9 @@ class PhotoHub:
         s.state.frame, s.state.position, s.state.count, s.state.error = None, 0, None, ""
         s.next, s.listing, s.photos = None, None, {}
         s.held.clear()
+        s.ahead.clear()
 
-    def _stop(self, key: tuple[str, str, float]) -> None:
+    def _stop(self, key: tuple) -> None:
         s = self._shows.pop(key, None)
         if s is None:
             return
@@ -466,7 +646,7 @@ class PhotoHub:
             self._memory.popitem(last=False)
         self._clear(s)
 
-    def reap(self) -> list[tuple[str, str, float]]:
+    def reap(self) -> list[tuple]:
         """Forget what nobody wanted for ``linger`` seconds: the pictures and the list go."""
         now = self.clock()
         gone = [k for k, s in self._shows.items() if now - s.last_want > self.linger]

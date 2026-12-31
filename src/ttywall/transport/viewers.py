@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
-from ttywall.core import pagescenes
+from ttywall.core import pagescenes, photoopts
 from ttywall.core import dashboards as dash
 from ttywall.core.keyboard import VIEWER_PREFIX  # noqa: F401  re-exported: registry id of an SSH pty viewer (#266)
 from ttywall.core.camentry import MIN_INTERVAL, VIDEO_MAX_CAMERAS, VIDEO_MIN_INTERVAL, CamEntry, parse_entry, parse_grid, reading_order
@@ -2374,7 +2374,8 @@ class ViewerRegistry:
         photos = None
         if scene_name == "photos" and view is not None:   # asked only while the screen is on: that is the demand
             ask = self.photos.want if v.screen_on else self.photos.peek
-            photos = ask(src, opts["order"], opts["duration"])
+            pair = v.gfx["w"] / v.gfx["h"] if opts["layout"] in photoopts.PAIRING and v.gfx else 0.0
+            photos = ask(src, opts["order"], opts["duration"], pair)
 
         def apply(scene: Any) -> None:
             scene.set_alert(crit, warn, muted, flash=flash, unknown=unknown)

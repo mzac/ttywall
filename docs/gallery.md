@@ -34,6 +34,10 @@ Full-screen graphics pages.
 <td align="center" valign="top"><a href="images/photos.webp"><img src="../src/ttywall/web/static/preview-photos.webp" width="300" alt="Photos"></a><br><sub><a href="photos.md">Photos</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/photos-pair.webp"><img src="images/photos-pair.webp" width="300" alt="Photos, two side by side"></a><br><sub><a href="photos.md">Photos, two side by side</a></sub></td>
+<td align="center" valign="top"><a href="images/photos-frame.webp"><img src="images/photos-frame.webp" width="300" alt="Photo frame"></a><br><sub><a href="photos.md">Photo frame with clock and weather</a></sub></td>
+</tr>
+<tr>
 <td align="center" valign="top"><a href="images/night-red.webp"><img src="images/night-red.webp" width="300" alt="Red night look"></a><br><sub><a href="display-device.md">Red night look</a></sub></td>
 </tr>
 </table>
