@@ -20,7 +20,7 @@
   }
 
   function dialog(templates, readonly, done) {
-    var body = el('div', 'tpl-form'), err = el('p', 'error'), foot = el('div', 'actions');
+    var body = el('div', 'tpl-form'), err = el('p', 'error'), foot = el('div', 'modal-actions');
     err.setAttribute('role', 'alert');
     var tsel = el('select'); tsel.id = 'tpl-pick'; tsel.setAttribute('aria-label', 'template');
     templates.forEach(function (t, i) { var o = el('option', null, t.title); o.value = String(i); tsel.appendChild(o); });
@@ -33,7 +33,7 @@
     body.appendChild(tl); body.appendChild(desc); body.appendChild(nl); body.appendChild(roles); body.appendChild(err); body.appendChild(result);
     var go = el('button', 'primary', 'Create pages'); go.type = 'button'; go.id = 'tpl-go';
     var cancel = el('button', null, 'Cancel'); cancel.type = 'button'; cancel.id = 'tpl-cancel';
-    foot.appendChild(go); foot.appendChild(cancel);
+    foot.appendChild(cancel); foot.appendChild(go);
 
     function cur() { return templates[Number(tsel.value)]; }
     function fill() {
@@ -57,7 +57,7 @@
     fill();
     if (readonly) { go.disabled = true; go.title = 'read-only: TTYWALL_CONFIG_READONLY'; result.textContent = 'The configuration is read-only (TTYWALL_CONFIG_READONLY): no pages can be created here.'; }
     var m = TTYModal.open({ title: 'New pages from a template', body: body, footer: foot, wide: false });
-    cancel.addEventListener('click', function () { TTYModal.close(m, true); });
+    cancel.addEventListener('click', function () { TTYModal.close(m); });
     go.addEventListener('click', function () {
       var chosen = {};
       roles.querySelectorAll('select').forEach(function (s) { if (s.value) chosen[s.dataset.role] = s.value; });

@@ -77,6 +77,7 @@ def test_tls_change_buttons(tmp_path):
                     if shots:
                         page.screenshot(path=f"{shots}/tls-own-error-{name}.png", full_page=True)
                     page.locator(".modal-actions").get_by_role("button", name="Cancel").click()
+                    page.get_by_role("button", name="Discard changes").click()   # typed text: Cancel asks first
                     assert "Staged next certificate" not in panel.inner_text()
                     panel.get_by_role("button", name="Stage a new self-signed certificate").click()
                     panel.get_by_role("button", name="Activate").click()

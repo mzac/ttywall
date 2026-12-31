@@ -36,7 +36,7 @@
     fields.forEach(function (x) { f.appendChild(x); });
     f.appendChild(err);
     var ok = el('button', okText, 'primary'); ok.type = 'submit';
-    var cancel = btn('Cancel', function () { window.TTYModal.close(m, true); });
+    var cancel = btn('Cancel', function () { window.TTYModal.close(m); });
     foot.appendChild(cancel); foot.appendChild(document.createTextNode(' ')); foot.appendChild(ok); f.appendChild(foot);
     var m = window.TTYModal.open({ title: title, body: f });
     f.addEventListener('submit', function (ev) {

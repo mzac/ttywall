@@ -1069,7 +1069,7 @@
         if (mb) out.mute_breakthrough = durMinutes(mb); else delete out.mute_breakthrough;
         delete out.flash_decay;   // sources/displays overrides pass through untouched (they save in their own dialogs)
       } catch (e) { toField(e); return; }
-      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved.'); doc = out; bar.commit(sent); }, function (e) { e.field = alertsId(e.field); toField(e); });
+      api('PUT', 'settings/problems', { settings: out }).then(function () { note('save-result', 'Saved.'); doc = out; bar.commit(sent); bar.show('Saved.'); }, function (e) { e.field = alertsId(e.field); toField(e); });
     });
     $('flash-now').addEventListener('click', function () {
       var on = this.dataset.on !== 'yes';

@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
 {% from "_sidenav.html" import sidenav %}
-{% from "_forms.html" import empty_row %}
 <h1>Displays</h1>
 {% if plaintext %}<p class="warn">Displays may connect over plain HTTP (the API key travels unencrypted). Turn it off under general.allow_plaintext_displays.</p>{% endif %}
 <p class="error" id="form-error" role="alert"></p>

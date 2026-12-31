@@ -143,11 +143,11 @@ def test_alerts_tabs(srv, size):
             pg.select_option("#flash-warn", "calm_after")
             assert pg.is_visible("#calm-warn")
             pg.fill("#calm-warn", "7")
-            assert pg.is_visible("#alerts-dirty")
+            assert "unsaved change" in pg.inner_text("#alerts-dirty")
             shot(pg, f"alerts-after-flashing-{sfx}")
             pg.click("#alerts-save")
             pg.wait_for_selector("#save-result:has-text('Saved')")
-            assert pg.is_hidden("#alerts-dirty")
+            assert pg.inner_text("#alerts-dirty") == "Saved." and pg.is_hidden("#alerts-savebar .savebar-discard")
             pg.reload()
             assert pg.input_value("#flash-warn") == "calm_after" and pg.input_value("#calm-warn") == "7"
 

@@ -48,6 +48,18 @@ def test_save_add_and_empty_states(base, size):  # noqa: F811
             pg.wait_for_selector("#wall-edit", state="hidden")
             assert not pg.evaluate(ASKS)
 
+            # a configuration that is managed outside: no first step that would be refused, but the reason
+            def managed(route):
+                r = route.fetch()
+                body = r.text()
+                assert '"locked": false' in body
+                route.fulfill(response=r, body=body.replace('"locked": false', '"locked": true'))
+            pg.route("**/walls", lambda rt: managed(rt) if rt.request.resource_type == "document" else rt.continue_())
+            pg.goto(base + "walls")
+            pg.wait_for_selector("#walls td.empty .empty-why:has-text('configuration file')")
+            assert pg.is_disabled("#wall-new") and pg.is_hidden("#walls td.empty button")
+            pg.unroute("**/walls")
+
             # a page form: the bar counts, Discard undoes, leaving asks
             pg.goto(base + "settings#mqtt")
             pg.wait_for_load_state("load")

@@ -123,6 +123,10 @@
   function save(walls, done) {
     return api('PUT', 'settings/walls', { settings: walls }).then(function () { $('save-result').textContent = done; return load(); }, err);
   }
+  if (data.locked || data.readonly) {   // the server refuses the change: no dialog, and the empty list says why
+    $('wall-new').disabled = true;
+    $('wall-new').title = data.readonly ? 'read-only: TTYWALL_CONFIG_READONLY' : 'managed by the configuration file';
+  }
   $('wall-new').addEventListener('click', function () { edit(null); });
   $('wall-cancel').addEventListener('click', function () { window.TTYModal.close($('wall-edit')); });
   Array.prototype.forEach.call(['w-rows', 'w-cols'], function (id) { $(id).addEventListener('change', function () { drawGrid(readGrid()); }); });
