@@ -13,7 +13,7 @@ None. For a room, take the calendar's read-only feed address (ICS): the "secret 
 publish link of Outlook, a Nextcloud share link, or the export link of your booking system. **The address grants read
 access, so it is stored as a secret** and never shown, logged or returned.
 
-For a conference, give `schedule_url`: the frab `schedule.json` that [pretalx](https://pretalx.com) publishes per
+For a conference, give `schedule_url`: the frab `schedule.json` that [pretalx](https://github.com/pretalx/pretalx) publishes per
 event at `https://<server>/<event>/schedule/export/schedule.json`. It is public once the organiser has published the
 schedule; no token is sent.
 
