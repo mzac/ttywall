@@ -511,3 +511,8 @@ def test_cheap_afterglow_follows_the_load_with_hysteresis():
         p._load = load
         p._set_cheap_fade()
         assert p.scene.cheap_fade is want
+
+
+def test_status_borders_are_cleaned():
+    assert _clean_status({"borders": ["dashed", "wavy", 3, "heavy"]})["borders"] == ["heavy", "dashed"]
+    assert _clean_status({"borders": "heavy"})["borders"] == []

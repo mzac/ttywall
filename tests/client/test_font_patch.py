@@ -7,6 +7,9 @@ import struct
 
 import pytest
 
+from ttywall.render import fontpreview
+
+CONSOLE_DIR = fontpreview.CONSOLE_DIR
 BLOCKS = "▀▄▌▐▓▁▂▃▅▆▇"
 LEGACY = "☺☻↕↨∟☼⌐⌠⌡⇔⇕⇐⇑⇓⌂"
 
@@ -134,3 +137,78 @@ def test_patched_font_file_and_system_font(tt, tmp_path, monkeypatch):
     assert tt.system_font(str(conf)) == "Uni2-Terminus32x16"
     conf.write_text('CODESET="Uni2"\nFONTFACE="Nope"\nFONTSIZE="8x16"\n')
     assert tt.system_font(str(conf)) == ""
+
+
+# ---- heavy and dashed borders (#543) ----
+
+HEAVY, DASHED = "━┃┏┓┗┛", "╌╎"
+
+
+@pytest.mark.parametrize("path", sorted(CONSOLE_DIR.glob("*.psf.gz")), ids=lambda p: p.name)
+def test_borders_fit_every_bundled_font_without_losing_a_character(tt, path):
+    raw = path.read_bytes()
+    before, old = _map(tt, raw)
+    assert tt.font_borders(raw) == []  # stock: drawn with the light glyphs
+    data, ok = tt.patch_font(raw)
+    after, new = _map(tt, data)
+    assert ok and tt.font_borders(data) == ["heavy", "dashed"]
+    assert set(before) - set(after) <= set(tt.DONORS)  # nothing else is gone ...
+    changed = set(tt.BLOCKS + tt.EXTRA) | {0x25BE, 0x25B8} | {cp for s in tt.BORDERS.values() for cp in s}
+    for cp in set(before) & set(after) - changed:  # ... or looks different
+        assert new["glyphs"][after[cp]] == old["glyphs"][before[cp]], hex(cp)
+    for ch in HEAVY + DASHED:
+        assert sum(map(bool, new["table"][after[ord(ch)]])) == 1, ch
+    assert tt.patch_font(data)[0] == data
+
+
+@pytest.mark.parametrize("name", ["Uni2-Terminus16", "Uni2-Terminus12x6", "Uni2-TerminusBold32x16"])
+def test_border_shapes_join_the_neighbouring_cells(tt, name):
+    f = fontpreview.read_psf((CONSOLE_DIR / f"{name}.psf.gz").read_bytes())
+    data, _ = tt.patch_font((CONSOLE_DIR / f"{name}.psf.gz").read_bytes())
+    g = fontpreview.read_psf(data)
+
+    def px(font, ch):
+        b = font.bitmap(ord(ch))
+        return {(x, y) for y in range(font.h) for x in range(font.w) if font.pixel(b, x, y)}
+
+    def right(s):
+        return {y for x, y in s if x == g.w - 1}
+
+    def bottom(s):
+        return {x for x, y in s if y == g.h - 1}
+
+    assert px(g, "─") < px(g, "━") and px(g, "│") < px(g, "┃")
+    assert px(g, "╌") < px(g, "─") and px(g, "╎") < px(g, "│")
+    assert right(px(g, "┏")) == {y for x, y in px(g, "━") if x == 0}
+    assert right(px(g, "━")) == {y for x, y in px(g, "┓") if x == 0}
+    assert bottom(px(g, "┏")) == {x for x, y in px(g, "┃") if y == 0}
+    assert bottom(px(g, "┃")) == {x for x, y in px(g, "┗") if y == 0}
+    for ch in HEAVY + DASHED:  # the preview draws what the client loads
+        lit = fontpreview.glyph_pixels(f, ch)
+        assert {(x, y) for y in range(f.h) for x in range(f.w) if lit(x, y)} == px(g, ch), ch
+
+
+def test_borders_left_out_whole_when_there_is_no_room(tt):
+    f = tt._psf_read(psf1())
+    for i, g in enumerate(f["glyphs"]):  # every slot its own bitmap: only the legacy symbols can go
+        g[0:2] = i.to_bytes(2, "big")
+        f["table"][i] = f["table"][i] or [0xE000 + i]
+    f["table"][300] = [ord("│")]
+    f["glyphs"][199] = bytearray(7) + b"\xff" + bytearray(8)  # real lines for the dashes to cut
+    f["glyphs"][300] = bytearray(b"\x10" * 16)
+    data, ok = tt.patch_font(tt._psf_write(f))
+    assert ok and tt.font_borders(data) == ["dashed"]  # 15 legacy slots - 13 for blocks and triangles = 2
+    assert ord("┏") not in _map(tt, data)[0]
+
+
+def test_spare_slots_keep_the_erase_slot_and_the_characters_of_donors(tt):
+    """Slot 32 is what the kernel erases with; a donor that looks like another character must not take it along."""
+    f = tt._psf_read(psf1())
+    for i, g in enumerate(f["glyphs"]):
+        g[0:2] = i.to_bytes(2, "big")
+        f["table"][i] = f["table"][i] or [0xE000 + i]
+    f["glyphs"][0] = f["glyphs"][32] = bytearray(16)
+    assert 32 not in [i for i, _ in tt._spare_slots(f, [])]
+    f["glyphs"][400] = bytearray(f["glyphs"][5])
+    assert (400, 5) in tt._spare_slots(f, [])
+    assert tt._spare_slots(f, [5]) == []

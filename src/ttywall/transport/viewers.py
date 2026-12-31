@@ -572,7 +572,7 @@ class ViewerRegistry:
         g = status.get("glyphs")
         base = v.base_profile or v.profile
         if g in ("blocks", "basic") and base.name.startswith("linux"):
-            want = profile_for_term("linux", g)
+            want = profile_for_term("linux", g, status.get("borders"))
             if want.name != base.name:
                 # the console font changed its glyph coverage (a font the client could not patch, or could):
                 # lay out with the glyphs it has, in full

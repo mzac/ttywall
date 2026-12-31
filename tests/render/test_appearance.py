@@ -12,7 +12,9 @@ from ttywall.core.state import Item, Snapshot, Store
 from ttywall.render import widgets as W
 from ttywall.render.appearance import check_appearance, parse_appearance
 from ttywall.render.layout import render_page
-from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM, XTERM_ASCII
+from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM, XTERM_ASCII, profile_for_term
+
+LINUX_BORDERS = profile_for_term("linux", "blocks", ["heavy", "dashed"])  # a client that patched them in (#543)
 
 STYLES = ("single", "double", "heavy", "rounded", "ascii", "dashed", "none")
 
@@ -243,7 +245,18 @@ def test_page_default_is_checked_on_write():
         build_config({"pages": {"p": {"appearance": {"border": "wavy"}, "boxes": []}}})
 
 
-@pytest.mark.parametrize("profile", [XTERM, LINUX, LINUX_BLOCKS], ids=lambda p: p.name)
+def test_border_glyphs_only_where_the_client_has_them():
+    assert profile_for_term("linux", "blocks", []) is LINUX_BLOCKS
+    assert profile_for_term("linux", "blocks", "heavy") is LINUX_BLOCKS
+    assert profile_for_term("linux", "basic", ["heavy"]) is LINUX
+    heavy = profile_for_term("linux", "blocks", ["heavy", "wavy"])
+    assert heavy.name == "linux-blocks+heavy" and heavy.glyphs.dashed is None
+    for style, corner in (("heavy", "┏"), ("dashed", "╌")):
+        assert corner in "\n".join(one({"border": style}, profile=LINUX_BORDERS).text_lines())
+        assert corner not in "\n".join(one({"border": style}, profile=LINUX_BLOCKS).text_lines())
+
+
+@pytest.mark.parametrize("profile", [XTERM, XTERM_ASCII, LINUX, LINUX_BLOCKS, LINUX_BORDERS], ids=lambda p: p.name)
 def test_golden_all_styles_240x67(profile):
     """Every border style on one 240x67 page, per profile (#543): the font-dependent fallbacks show here."""
     boxes = [{"widget": "k8s.nodes", "at": [i % 3, i // 3, 1, 1], "title": st.upper(),
