@@ -57,8 +57,20 @@ def fit_size(c: wx.C, text: str, size: float, room: float, bold: bool = False, l
     """``text`` and the size to draw it with in ``room``: first smaller (down to ``least``), then cut."""
     w = c.tw(text, size, bold)
     if w > room:
-        size = max(size * least, size * room / w)
+        small = size * least
+        size = max(small, size * room / w)
+        while size > small and c.tw(text, size, bold) > room:    # widths do not scale exactly with the size
+            size = max(small, size - 0.25)
     return P.fit(c, text, size, room, bold), size
+
+
+def shortest(c: wx.C, texts: Sequence[str], size: float, room: float) -> tuple[str, float]:
+    """``fit_size`` of the first of ``texts`` (longest first) that is not cut; of the last one when all would be."""
+    for text in texts:
+        out, s = fit_size(c, text, size, room)
+        if out == text:
+            break
+    return out, s
 
 
 def eye(c: wx.C, x: float, y: float, s: float) -> None:
@@ -903,19 +915,26 @@ def _pass_card(c: wx.C, x: float, y: float, w: float, h: float, p: SM.BoxPass, f
     base = mid + (full * 0.75 - step * (2 if three else 1)) / 2        # baseline of the name: the block is centred
     c.text(tx, base, name, size, wx.TXT, bold=True)
     when = f"{tilde}{p.rise}"
-    last = f"lasts {p.length} min"
+    point = compass(p.rise_az)
+    under = tw - (30 if p.visible else 0)                             # the last line leaves room for the eye
+    lasts = [f"lasts {p.length} min"]
     if three:
-        text = f"{when}  from {compass(p.rise_az)}"
-        if arc and c.tw(text, (line + 2) * 0.7) > tw:          # the foot of the arc names the direction too
-            text = when
-        sub, ss = fit_size(c, text, line + 2, tw)
-        c.text(tx, base + step, sub, ss, wx.TXT)
+        texts = [f"{when}  from {point}", f"{when}  {point}"]
+        if arc:
+            texts.append(when)                                        # the foot of the arc names the direction too
+        sub, ss = shortest(c, texts, line + 2, tw)
         if not arc:
-            last = f"{p.max_el}°  ·  {p.length} min"
-    else:
-        last = f"{when}  ·  {p.length} min" if arc else f"{when}  {p.max_el}° {compass(p.rise_az)}"
+            lasts = [f"{p.max_el}°  ·  {p.length} min", f"{p.max_el}°"]
+            if sub not in texts:                                      # no room beside the time: the line below has it
+                sub, ss = shortest(c, [when], line + 2, tw)
+                lasts = [f"{point}  {x}" for x in lasts] + [point]
+        c.text(tx, base + step, sub, ss, wx.TXT)
+    elif arc:
+        lasts = [f"{when}  ·  {p.length} min", when]
+    else:                                                             # direction first when it cannot follow the time
+        lasts = [f"{when}  {p.max_el}° {point}", f"{when}  {point}", f"{point}  {when}"]
     y1 = base + step * (2 if three else 1)
-    sub, ss = fit_size(c, last, line, tw - (30 if p.visible else 0))
+    sub, ss = shortest(c, lasts, line, under)
     c.text(tx, y1, sub, ss, wx.SOFT)
     if p.visible:
         ex = tx + c.tw(sub, ss) + 20

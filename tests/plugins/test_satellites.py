@@ -457,3 +457,16 @@ def test_pass_times_with_am_and_pm():
     at = [datetime(2026, 1, 1, h, 5) for h in (0, 1, 12, 23)]
     assert [pass_time(t, "12h") for t in at] == ["12:05 AM", "1:05 AM", "12:05 PM", "11:05 PM"]
     assert [pass_time(t, "24h") for t in at] == ["00:05", "01:05", "12:05", "23:05"]
+
+
+async def test_passes_text_never_cuts_the_direction(cs):
+    """#918: the text table shows the direction whole or drops the column."""
+    snap, now = await _view(cs)
+    view = view_of(snap, now=now)
+    w = SatellitesPlugin.widgets["passes"]({})
+    for width in range(30, 121):
+        lines = render(w, view, width, 12, LINUX_BLOCKS).split("--- fg")[0].splitlines()
+        col = lines[0].find("FROM")
+        if col >= 0:
+            assert all(x[col:col + 4].strip() in ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+                       for x in lines[1:7]), (width, lines[:7])

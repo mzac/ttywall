@@ -182,3 +182,29 @@ def test_the_text_version_of_the_tonight_page_has_no_pictures():
     for extra in ({}, {"conditions": "wx"}):
         boxes = pagescenes.text_boxes({"scene": "tonight", "source": "sky", **extra})
         assert [b["options"].get("pixels") for b in boxes if b["widget"] == "sky.altitude"] == ["off"]
+
+
+@pytest.mark.parametrize("clock", ["24h", "12h"])
+def test_pass_cards_never_cut_the_direction(monkeypatch, clock):
+    """#918: a narrow card said "from…"; the text is shortened in steps and keeps where the pass rises."""
+    from ttywall.render.gfx import satellites as G
+
+    view = S.view()
+    view.facts["time_format"] = clock
+    drawn, cards, real = [], [], G._pass_card
+
+    def card(c, x, y, w, h, p, *a):
+        del drawn[:]
+        real(c, x, y, w, h, p, *a)
+        cards.append((p, [t[0] for t in drawn]))
+
+    monkeypatch.setattr(G, "_pass_card", card)
+    drawn = drawn_text(monkeypatch, lambda: None)
+    for height in (96, 250, 300, 400):
+        for width in range(230, 1301, 6):
+            del cards[:]
+            picture(passes(), view, S.NOW, (width, height))
+            assert cards
+            for p, texts in cards:
+                assert G.compass(p.rise_az) in " ".join(texts).split(), (width, height, texts)
+                assert not [t for t in texts if t.endswith("…") and not p.name.startswith(t[:-1])], (width, height, texts)
