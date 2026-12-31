@@ -1,5 +1,5 @@
 """Fake Jira REST API (synthetic data, GET only): Cloud /rest/api/3/search/jql (nextPageToken), Data Center
-/rest/api/2/search (startAt/total) and /myself."""
+/rest/api/2/search (startAt/total), /field and /myself."""
 
 from __future__ import annotations
 
@@ -42,12 +42,19 @@ class FakeJira(FakeBase):
         self.jqls: list[str] = []
         self.counted: list[str] = []  # JQL of every approximate count
         self.no_count = False  # a site without the count endpoint
+        self.fields: list[dict[str, Any]] = []  # the field list
+        self.no_fields = 0  # HTTP status the field list is refused with
+        self.field_reads = 0
+        self.sla_counts: tuple[int, int] | None = None  # (breached or at risk, breached) of an SLA query
+        self.sla_jqls: list[str] = []
+        self.sla_status = 0  # HTTP status an SLA count fails with
 
     def allowed(self, method: str, path: str) -> bool:
         if method == "POST":
             return path == "/rest/api/3/search/approximate-count"
         return method == "GET" and path in ("/rest/api/3/search/jql", "/rest/api/2/search", "/rest/api/3/myself",
-                                            "/rest/api/2/myself")
+                                            "/rest/api/2/myself", "/rest/api/3/field",
+                                            "/rest/api/2/field")
 
     def _auth_ok(self, request: web.Request) -> bool:
         a = request.headers.get("Authorization", "")
@@ -63,6 +70,20 @@ class FakeJira(FakeBase):
         p = request.path
         if p.endswith("/myself"):
             return web.json_response({"accountId": "x", "displayName": "SECRET-ACCOUNT-NAME"})
+        if p.endswith("/field"):
+            self.field_reads += 1
+            if self.no_fields:
+                return web.json_response({}, status=self.no_fields)
+            return web.json_response(self.fields)
+        jql = (await request.json())["jql"] if request.method == "POST" else request.query["jql"]
+        if "cf[" in jql:  # an SLA count
+            self.sla_jqls.append(jql)
+            if self.sla_status:
+                return web.json_response({}, status=self.sla_status, headers={"Retry-After": "30"})
+            if self.sla_counts is None:
+                return web.json_response({"errorMessages": ["no such field"]}, status=400)
+            n = self.sla_counts[0 if "remaining(" in jql else 1]
+            return web.json_response({"count": n} if request.method == "POST" else {"total": n, "issues": []})
         if request.method == "POST":
             jql = (await request.json())["jql"]
             self.counted.append(jql)

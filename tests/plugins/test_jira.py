@@ -13,7 +13,7 @@ from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import AuthError, Severity
 import ttywall.plugins._tickets as T
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.jira import JiraPlugin, sla_state, without_order
+from ttywall.plugins.jira import JiraPlugin, match_fields, sla_jql, sla_state, without_order
 
 NOW = 1_800_000_000.0
 QUEUES = ["incidents | title=Incidents warn=5 | project = OPS AND statusCategory != Done"]
@@ -73,7 +73,8 @@ def test_schema_and_check_config():
            {k: v for k, v in ok.items() if k != "email"},  # Cloud needs the email
            {k: v for k, v in ok.items() if k != "queues"},
            {**ok, "queues": ["nopipes"]}, {**ok, "queues": ["a | max=500 | project = A"]},
-           {**ok, "sla_fields": ["10030"]}, {**ok, "sla_warn_within": "soon"}, {**ok, "priority_map": ["x = p9"]},
+           {**ok, "sla_fields": ["10030"]}, {**ok, "sla_fields": ["customfield_x"]}, {**ok, "sla_fields": ["  "]},
+           {**ok, "sla_warn_within": "soon"}, {**ok, "priority_map": ["x = p9"]},
            {**ok, "flavour": "server"}, {**ok, "bogus": 1}]
     for b in bad:
         with pytest.raises(jsonschema.ValidationError):
@@ -339,3 +340,129 @@ async def test_on_hold_and_per_queue_sla(jira):
     snap = await poll(plugin(), jira, queues=QUEUES, sla_fields=[SLA], on_hold_statuses=["Waiting for customer"],
                       acked_when="never")
     assert by_key(snap)["ticket/OPS-42"].upstream_ack
+
+
+# ---- SLA fields by name, counts by JQL --------------------------------------------------------------------------
+
+def field(fid: str, name: str, custom: str = "com.atlassian.servicedesk:sd-sla-field") -> dict:
+    return {"id": fid, "name": name, "custom": True, "schema": {"custom": custom}}
+
+
+def test_match_fields():
+    fields = [field(SLA, "Time to resolution"), field("customfield_10099", "Time to resolution", "x:textfield"),
+              field("customfield_10031", "Odd", "x:textfield"), {"id": "customfield_10032", "name": "Bare"}, {"id": "summary", "name": "Summary"}, "junk"]
+    assert match_fields(["time to RESOLUTION", "Odd", "Bare", "Summary", "nope"], fields) == {
+        "time to RESOLUTION": [SLA], "Bare": ["customfield_10032"]}
+    with pytest.raises(ValueError):
+        match_fields(["a"], {"values": []})
+
+
+def test_sla_jql():
+    both, breached = sla_jql("project = A OR project = B ORDER BY created", [SLA], 1800, ['Wait "x"'])
+    c = "cf[10030]"
+    assert breached == (f"(project = A OR project = B) AND (({c} = breached() AND ({c} = running() OR {c} = paused())))"
+                        ' AND status not in ("Wait \\"x\\"")')
+    assert f'{c} = running() AND {c} <= remaining("30m")' in both and "!=" not in both
+    assert sla_jql("order by created", [SLA], 60, [])[1].startswith("((cf[10030]")
+
+
+async def test_sla_fields_by_name_are_looked_up_once(jira):
+    jira.fields = [field(SLA, "Time to resolution")]
+    p = plugin()
+    t = [NOW]
+    p.now = lambda: t[0]
+    for _ in range(2):
+        snap = await poll(p, jira, queues=QUEUES, sla_fields=["time to resolution", SLA, "Gone"])
+    assert jira.field_reads == 1 and snap.facts["sla_breached"] == 1 and snap.facts["sla_fields_missing"] == 1
+    assert jira.fields_seen[-1].split(",").count(SLA) == 1 and "resolution" not in jira.fields_seen[-1]
+    assert jira.sla_jqls == [] and jira.violations == []  # everything was read: nothing to count
+    t[0] += 3601
+    await poll(p, jira, queues=QUEUES, sla_fields=["Time to resolution"])
+    assert jira.field_reads == 2
+    await poll(plugin(), jira, queues=QUEUES, sla_fields=[SLA])
+    assert jira.field_reads == 2  # ids need no list
+
+
+async def test_sla_field_list_refused_leaves_the_sla_out(jira):
+    jira.fields = [field(SLA, "Time to resolution")]
+    for status in (403, 404, 500):
+        jira.no_fields = status
+        snap = await poll(plugin(), jira, queues=QUEUES, sla_fields=["Time to resolution"])
+        assert "sla_breached" not in snap.facts and "incidents_sla_breached" not in snap.facts
+        assert snap.facts["incidents_open"] == 4 and snap.facts["sla_fields_missing"] == 1
+
+
+async def test_test_button_names_a_missing_sla_field(jira):
+    p = plugin()
+    cfg = {"url": jira.url, "flavour": jira.flavour, "email": EMAIL, "queues": QUEUES, "sla_fields": ["Gone"]}
+    h = Harness(p, cfg, {"token": TOKEN})
+    try:
+        assert (await p.test(h.ctx)).endswith("SLA field not found: Gone")
+    finally:
+        await h.sessions.close()
+
+
+async def test_sla_counted_by_jira_for_a_queue_not_read_in_full(jira):
+    jira.sla_counts = (12, 9)
+    lines = ["cut | max=1 | project = OPS", "num | count_only=yes | project = OPS", "all | | project = HELP"]
+    snap = await poll(plugin(), jira, queues=lines, sla_fields=[SLA])
+    for q in ("cut", "num"):
+        assert (snap.facts[f"{q}_sla_breached"], snap.facts[f"{q}_sla_risk"]) == (9, 3)
+    assert snap.facts["all_sla_breached"] == 0 and len(jira.sla_jqls) == 4  # two each, none for the full queue
+    assert jira.violations == []
+    jira.sla_counts, jira.sla_jqls = (0, 0), []
+    snap = await poll(plugin(), jira, queues=lines[1:2], sla_fields=[SLA])
+    assert snap.facts["num_sla_breached"] == 0 and len(jira.sla_jqls) == 1
+
+
+async def test_sla_count_refused_is_left_out_and_not_repeated(jira):
+    p = plugin()
+    lines = ["cut | max=1 | project = OPS", "num | count_only=yes | project = OPS"]
+    for _ in range(2):
+        snap = await poll(p, jira, queues=lines, sla_fields=[SLA])  # sla_counts None: HTTP 400
+    assert snap.facts["cut_sla_breached"] == 1  # from the listed issue, as before
+    assert "num_sla_breached" not in snap.facts and snap.facts["num_open"] == 4
+    assert len(jira.sla_jqls) == 2
+
+
+async def test_failed_field_list_refresh_keeps_the_known_sla_fields(jira):
+    """A breached SLA must not resolve (and flash again later) because the hourly refresh failed."""
+    jira.fields = [field(SLA, "Time to resolution")]
+    p = plugin()
+    t = [NOW]
+    p.now = lambda: t[0]
+    await poll(p, jira, queues=QUEUES, sla_fields=["Time to resolution"])
+    jira.no_fields = 500
+    t[0] += 3601
+    snap = await poll(p, jira, queues=QUEUES, sla_fields=["Time to resolution"])
+    assert jira.field_reads == 2 and snap.facts["sla_breached"] == 1 and "sla_fields_missing" not in snap.facts
+
+
+@pytest.mark.parametrize("status", [429, 502])
+async def test_failed_sla_count_keeps_the_poll_and_the_last_count(jira, status):
+    p = plugin()
+    t = [NOW]
+    p.now = lambda: t[0]
+    lines = ["cut | max=1 | project = OPS", "num | count_only=yes | project = OPS"]
+    jira.sla_counts = (12, 9)
+    await poll(p, jira, queues=lines, sla_fields=[SLA])
+    jira.sla_status, jira.sla_jqls = status, []
+    snap = await poll(p, jira, queues=lines, sla_fields=[SLA])
+    assert "rate_limited" not in snap.facts and snap.facts["num_open"] == 4
+    assert snap.facts["cut_sla_breached"] == snap.facts["num_sla_breached"] == 9
+    assert len(jira.sla_jqls) == (1 if status == 429 else 2)  # nothing more is asked after a 429
+    jira.sla_status = 0
+    jira.sla_counts = (5, 5)
+    t[0] += 301  # tried again after minutes, not an hour
+    snap = await poll(p, jira, queues=lines, sla_fields=[SLA])
+    assert snap.facts["num_sla_breached"] == 5
+
+
+async def test_sla_count_timeout_does_not_fail_the_poll(jira, monkeypatch):
+    p = plugin()
+
+    async def slow(ctx, jql):
+        raise TimeoutError
+    monkeypatch.setattr(p, "_count_query", slow)
+    snap = await poll(p, jira, queues=["num | count_only=yes | project = OPS"], sla_fields=[SLA])
+    assert snap.facts["num_open"] == 4 and "num_sla_breached" not in snap.facts

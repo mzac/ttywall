@@ -1,6 +1,6 @@
 """jira plugin: Jira and Jira Service Management issues by JQL, with SLA (docs/plugins/jira.md). Read-only: a closed
-allow-list, checked before every request: ``GET`` of the search endpoints and ``myself``, and on Cloud the one ``POST``
-``/rest/api/3/search/approximate-count`` (it only counts the issues of a JQL query)."""
+allow-list, checked before every request: ``GET`` of the search endpoints, the field list and ``myself``, and on Cloud
+the one ``POST`` ``/rest/api/3/search/approximate-count`` (it only counts the issues of a JQL query)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import re
 import time
 from datetime import date, datetime, timezone
 from typing import Any, Mapping
+
+import aiohttp
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
 import ttywall.plugins._tickets as T
@@ -21,6 +23,13 @@ PAGE = 100  # issues per request on Cloud (the largest page with fields)
 COUNT_CAP = 500  # Cloud's search has no total: count up to this many (5 pages), then say "500+"
 GRACE_POLLS = 3  # a rate-limited poll keeps the last good answer for this many intervals
 SLA_FIELD_RE = r"^customfield_\d{3,8}$"
+# a field id, or a field name (not a bare number and not a mistyped id)
+SLA_ENTRY_RE = r"^(customfield_\d{3,8}|(?!customfield_)(?!\s*\d*\s*$)[^\x00-\x1f]+)$"
+FIELDS_TTL = 3600  # how long the ids found for SLA field names are kept
+FIELDS_RETRY = 300  # after a field list that could not be read
+COUNT_PAUSE = 300  # after an SLA count that failed on the way (timeout, HTTP 5xx, 429)
+COUNT_KEEP = 3600  # how long the last good SLA counts stand in for failed ones
+COUNT_RETRY = 3600  # a queue whose SLA counts Jira refused is not asked again before this
 COUNT_PATH = "/rest/api/3/search/approximate-count"
 GROUPS = {"project": "project", "component": "components", "issuetype": "issuetype"}  # group_by -> Jira field
 EXPIRY_WARN = 14 * 86400
@@ -30,6 +39,7 @@ ALLOWED = (
     re.compile(r"^/rest/api/3/search/jql$"),  # Cloud
     re.compile(r"^/rest/api/2/search$"),  # Data Center / Server
     re.compile(r"^/rest/api/[23]/myself$"),
+    re.compile(r"^/rest/api/[23]/field$"),  # the field list, to find SLA fields by name
 )
 POSTABLE = re.compile(r"^/rest/api/3/search/approximate-count$")  # a read; the only POST
 
@@ -73,6 +83,44 @@ def sla_state(value: Any, warn_within_ms: float) -> str:
     return ""
 
 
+def match_fields(names: list[str], fields: Any) -> dict[str, list[str]]:
+    """SLA field names -> custom field ids from Jira's field list (case does not matter). Where several fields share a
+    name, the SLA ones win. A name that matches nothing, or only fields of another type, is absent from the result."""
+    if not isinstance(fields, list):
+        raise ValueError("unexpected answer from Jira (field list)")
+    found: dict[str, list[tuple[str, str]]] = {}
+    for f in fields:
+        if not isinstance(f, dict):
+            continue
+        fid, name, schema = str(f.get("id") or ""), str(f.get("name") or ""), f.get("schema")
+        if re.match(SLA_FIELD_RE, fid):
+            kind = str(schema.get("custom") or "").lower() if isinstance(schema, dict) else ""
+            if "sla" in kind or not kind:
+                found.setdefault(name.strip().casefold(), []).append((kind, fid))
+    out: dict[str, list[str]] = {}
+    for name in names:
+        hits = found.get(name.strip().casefold())
+        if hits:
+            out[name] = [fid for kind, fid in hits if kind or not any(h[0] for h in hits)]
+    return out
+
+
+def sla_jql(query: str, ids: list[str], within_s: float, on_hold: list[str]) -> tuple[str, str]:
+    """(issues of ``query`` with a breached SLA or one about to breach, those with a breached one): the same rules as
+    ``sla_state``, in the SLA functions of Jira Service Management. No negations: those drop issues without the field."""
+    breached, risk = [], []
+    for fid in ids:
+        c = f"cf[{fid.removeprefix('customfield_')}]"
+        breached.append(f"({c} = breached() AND ({c} = running() OR {c} = paused()))")
+        risk.append(f'({c} = running() AND {c} <= remaining("{max(1, int(within_s // 60))}m"))')
+    base = without_order(query)
+    head = f"({base})" if base.strip() else ""
+    held = ", ".join('"' + x.replace("\\", "\\\\").replace('"', '\\"') + '"' for x in on_hold)
+    tail = [f"status not in ({held})"] if held else []
+    return tuple(" AND ".join(p for p in [head, f"({' OR '.join(c)})", *tail] if p)
+                 for c in (breached + risk, breached))
+
+
 class RateLimited(Exception):
     """Jira answered 429. Not an authentication failure."""
 
@@ -114,11 +162,12 @@ class JiraPlugin(Plugin):
                      "description": "ids: key, priority, age; titles adds the summary (only then requested); "
                                     "counts: only per queue", "x-ttywall": {"order": 5}},
             "sla_fields": {"type": "array", "maxItems": 5,
-                           "items": {"type": "string", "pattern": SLA_FIELD_RE},
+                           "items": {"type": "string", "maxLength": 100, "pattern": SLA_ENTRY_RE},
                            "title": "SLA fields",
-                           "description": "Jira Service Management: one custom field id per line "
-                                          "(customfield_10030). A breached SLA counts as a problem, one close to "
-                                          "breaching as a warning", "x-ttywall": {"order": 6}},
+                           "description": "Jira Service Management: one SLA field per line, by name (Time to "
+                                          "resolution) or by custom field id (customfield_10030). A breached SLA "
+                                          "counts as a problem, one close to breaching as a warning",
+                           "x-ttywall": {"order": 6}},
             "sla_warn_within": {"type": "string", "default": "30m", "pattern": r"^\s*\d+(\.\d+)?\s*[smhd]?\s*$",
                                 "title": "SLA at risk within", "description": "e.g. 30m or 2h",
                                 "x-ttywall": {"order": 7, "advanced": True}},
@@ -169,6 +218,9 @@ class JiraPlugin(Plugin):
         self._history: dict[str, list[int]] = {}
         self._not_before = 0.0  # Retry-After of the last 429
         self._last: tuple[Snapshot, float] | None = None
+        self._named: tuple[tuple[str, ...], dict[str, list[str]], float] | None = None  # names, their ids, until
+        self._no_sla_count: dict[str, float] = {}  # queue name -> do not ask Jira to count before
+        self._sla_seen: dict[str, tuple[tuple[int, int], float]] = {}  # queue name -> last good SLA counts, when
 
     # ---- configuration --------------------------------------------------------------------------------------
 
@@ -248,7 +300,70 @@ class JiraPlugin(Plugin):
 
     # ---- queues ---------------------------------------------------------------------------------------------
 
-    def _fields(self, ctx: Context, show: str, count_only: bool) -> str:
+    async def _sla_ids(self, ctx: Context) -> tuple[list[str], list[str]]:
+        """(custom field ids of ``sla_fields``, the names Jira's field list does not have). The list is only read when
+        a name is configured, and kept for an hour. When it cannot be read, the ids found before stay in use (a
+        breached SLA must not resolve because of it); without any, the named fields are left out."""
+        entries = [str(x).strip() for x in ctx.config.get("sla_fields") or []]
+        names = tuple(x for x in entries if not re.match(SLA_FIELD_RE, x))
+        known: dict[str, list[str]] = {}
+        if names:
+            if self._named is not None and self._named[0] == names:
+                known = self._named[1]
+            if self._named is None or self._named[0] != names or self._named[2] <= self.now():
+                ttl = FIELDS_RETRY
+                try:
+                    status, body = await self._get(ctx, f"/rest/api/{3 if self._cloud(ctx) else 2}/field")
+                    if status == 200:
+                        known, ttl = match_fields(list(names), body), FIELDS_TTL
+                except (AuthError, OSError, aiohttp.ClientError, ValueError):
+                    pass  # a wrong token fails on the searches anyway
+                self._named = (names, known, self.now() + ttl)
+        ids: list[str] = []
+        for x in entries:
+            ids += [i for i in ([x] if x not in names else known.get(x, [])) if i not in ids]
+        return ids, [x for x in names if x not in known]
+
+    async def _count_query(self, ctx: Context, jql: str) -> int | None:
+        """How many issues a query of ours has, or None when Jira refuses it. Raises when the request failed."""
+        try:
+            if self._cloud(ctx):
+                status, body = await self._get(ctx, COUNT_PATH, body={"jql": jql})
+                n = body.get("count") if status == 200 and isinstance(body, dict) else None
+            else:
+                status, body = await self._get(ctx, "/rest/api/2/search",
+                                               {"jql": jql, "fields": "key", "startAt": "0", "maxResults": "0"})
+                n = body.get("total") if status == 200 and isinstance(body, dict) else None
+        except AuthError:
+            return None
+        return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
+
+    async def _sla_counts(self, ctx: Context, res: T.QueueResult, ids: list[str]) -> tuple[int, int] | None:
+        """(breached, at risk) of a whole queue as Jira counts them: one query, a second one only when the first
+        finds something. A failed request never fails the poll: the last good counts stand in for a while."""
+        q = res.queue
+        seen = self._sla_seen.get(q.name)
+        last = seen[0] if seen and self.now() - seen[1] < COUNT_KEEP else None
+        if max(self._no_sla_count.get(q.name, 0.0), self._not_before) > self.now():
+            return last
+        on_hold = [str(x).strip() for x in ctx.config.get("on_hold_statuses") or [] if str(x).strip()]
+        within = T.parse_duration(ctx.config.get("sla_warn_within") or "30m")
+        both, breached_jql = sla_jql(q.query, ids, within, on_hold)
+        try:
+            stake = await self._count_query(ctx, both)
+            breached = await self._count_query(ctx, breached_jql) if stake else stake
+        except (RateLimited, OSError, aiohttp.ClientError, ValueError):
+            self._no_sla_count[q.name] = self.now() + COUNT_PAUSE
+            return last
+        if stake is None or breached is None:
+            self._no_sla_count[q.name] = self.now() + COUNT_RETRY
+            self._sla_seen.pop(q.name, None)
+            return None
+        counts = breached, max(0, stake - breached)
+        self._sla_seen[q.name] = counts, self.now()
+        return counts
+
+    def _fields(self, ctx: Context, show: str, count_only: bool, sla_fields: list[str]) -> str:
         if count_only:
             return "key"
         f = ["priority", "assignee", "created", "project"]
@@ -259,7 +374,7 @@ class JiraPlugin(Plugin):
             f.append(group)
         if show == "titles":
             f.append("summary")  # not requested in any other mode
-        f += [str(x) for x in ctx.config.get("sla_fields") or []]
+        f += sla_fields
         return ",".join(f)
 
     def _ticket(self, raw: Any, show: str, o: T.Options, pmap: Mapping[str, str], sla_fields: list[str],
@@ -348,11 +463,11 @@ class JiraPlugin(Plugin):
             token = str(nxt)
         return issues[: q.max], len(issues), "" if last else "capped"
 
-    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str]) -> tuple[T.QueueResult, str]:
+    async def _queue(self, ctx: Context, q: T.Queue, o: T.Options, pmap: Mapping[str, str],
+                     sla_fields: list[str]) -> tuple[T.QueueResult, str]:
         show = T.effective_show(q, o)
-        sla_fields = [str(x) for x in ctx.config.get("sla_fields") or []]
         warn_ms = T.parse_duration(ctx.config.get("sla_warn_within") or "30m") * 1000
-        issues, total, count = await self._search(ctx, q, self._fields(ctx, show, q.count_only))
+        issues, total, count = await self._search(ctx, q, self._fields(ctx, show, q.count_only, sla_fields))
         if total < 0:
             return T.QueueResult(q, error="query rejected (HTTP 400)"), ""
         on_hold = frozenset(str(x).strip().lower() for x in ctx.config.get("on_hold_statuses") or [] if str(x).strip())
@@ -385,8 +500,9 @@ class JiraPlugin(Plugin):
         facts: dict[str, Any] = {}
         results = []
         taken: set[str] = set()
+        sla_ids, missing = await self._sla_ids(ctx)
         for q in queues:
-            res, count = await self._queue(ctx, q, o, pmap)
+            res, count = await self._queue(ctx, q, o, pmap, sla_ids)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
@@ -395,14 +511,23 @@ class JiraPlugin(Plugin):
                 facts[f"{q.name}_{count}"] = 1
         T.totals(results, facts)
         T.record_history(self._history, results, facts)
-        if ctx.config.get("sla_fields"):
+        if missing:
+            facts["sla_fields_missing"] = len(missing)
+        if sla_ids:
             facts["sla_breached"] = sum(1 for i in items if i.labels.get("sla") == "breached")
             facts["sla_risk"] = sum(1 for i in items if i.labels.get("sla") == "risk")
-            for res in results:  # per queue, from the listed tickets; a failed queue gets no facts (not a false 0)
-                if res.error or res.queue.count_only:
+            for res in results:  # per queue; a failed queue gets no facts (not a false 0)
+                if res.error:
                     continue
-                for word, key in (("breached", "sla_breached"), ("risk", "sla_risk")):
-                    facts[f"{res.queue.name}_{key}"] = sum(1 for t in res.tickets if t.sla == word)
+                q = res.queue
+                listed = [sum(1 for t in res.tickets if t.sla == word) for word in ("breached", "risk")]
+                counted = None
+                if q.count_only or res.total > len(res.tickets):  # not all read: Jira has to count
+                    counted = await self._sla_counts(ctx, res, sla_ids)
+                if counted is None and q.count_only:
+                    continue
+                for n, key in enumerate(("sla_breached", "sla_risk")):
+                    facts[f"{q.name}_{key}"] = max(listed[n], counted[n] if counted else 0)
         expiry = self._expiry_item(ctx, o, now)
         if expiry:
             items.append(expiry)
@@ -423,4 +548,7 @@ class JiraPlugin(Plugin):
         status, body = await self._get(ctx, "/rest/api/3/myself" if self._cloud(ctx) else "/rest/api/2/myself")
         if status != 200 or not isinstance(body, dict):
             raise ValueError("unexpected answer from Jira (myself)")
-        return "connected; " + ("Jira Cloud" if self._cloud(ctx) else "Jira Data Center") + ", credentials accepted"
+        _, missing = await self._sla_ids(ctx)
+        note = f"; SLA field not found: {', '.join(missing)}" if missing else ""
+        return ("connected; " + ("Jira Cloud" if self._cloud(ctx) else "Jira Data Center")
+                + ", credentials accepted" + note)
