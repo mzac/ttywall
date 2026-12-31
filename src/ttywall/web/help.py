@@ -41,10 +41,10 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "steps": ["Pair a new display with the code shown on its console (Add display).", "Pick pages or a dashboard for a display.",
                   "Control changes a display now (screen, page, theme, camera); Settings is what it does by default.",
                   "Walls and schedules are in the side menu; pages and dashboards are made under Pages."],
-        "links": [("Pages", "displays#pages"), ("Schedules", "schedules"), ("Messages", "messages")], "doc": "display-device.md"},
+        "links": [("Pages", "pages"), ("Schedules", "schedules"), ("Messages", "messages")], "doc": "display-device.md"},
     "pages": {
         "about": "What the displays can show: pages, dashboards (pages in rotation) and themes.",
-        "steps": ["Make a page, or start from a template; the page editor arranges boxes on it.",
+        "steps": ["New page offers every kind of page and the templates; the page editor arranges boxes on it.",
                   "Put pages in a dashboard to rotate through them.", "Pick the page or dashboard of a display under Displays."],
         "links": [("Displays", "displays"), ("Themes", "themes"), ("Sources", "sources")], "doc": "examples.md"},
     "walls": {
@@ -55,7 +55,7 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
     "themes": {
         "about": "Colours for the displays: built-in looks and your own palettes.",
         "steps": ["Pick a look and check the preview.", "Copy a theme to make your own.", "Assign a theme to a display or a dashboard."],
-        "links": [("Pages", "displays#pages"), ("Displays", "displays")], "doc": "architecture.md"},
+        "links": [("Pages", "pages"), ("Displays", "displays")], "doc": "architecture.md"},
     "timers": {
         "about": "Countdowns, timers and stopwatches that can be shown on a page.",
         "steps": ["Start a quick timer, or add a countdown, timer or stopwatch under its heading in the menu.",

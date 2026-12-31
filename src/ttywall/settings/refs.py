@@ -22,7 +22,7 @@ class SourceInUse(ConfigError):
 
 # Links into the web interface. Relative, without a leading slash (every page is one level below the application root),
 # so that they stay inside a path prefix (Home Assistant ingress, a reverse proxy sub-path). All of them are made here.
-DASHBOARDS_LINK = "displays#dashboards"
+DASHBOARDS_LINK = "pages#dashboards"
 RULES_LINK = "alerts#rules"
 OVERRIDES_LINK = "alerts#overrides"
 
@@ -30,7 +30,7 @@ OVERRIDES_LINK = "alerts#overrides"
 def page_link(page_id: str, box: int | None = None) -> str:
     """Opens page ``page_id`` in the page editor, at box number ``box`` (from 1) if given."""
     at = f"&box={box}" if box is not None else ""
-    return f"displays?page={quote(page_id, safe='')}{at}#pages"
+    return f"pages?page={quote(page_id, safe='')}{at}#pages"
 
 
 def _widget_source(widget: Any) -> str | None:

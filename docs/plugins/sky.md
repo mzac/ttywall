@@ -72,7 +72,7 @@ The `sky.tonight` box as a picture:
 
 ## The Tonight page
 
-A full-screen planning page for graphics displays (Dashboards > Pages > **New Tonight page**): the time to darkness and
+A full-screen planning page for graphics displays (Pages > **New page** > **Tonight page**): the time to darkness and
 the Moon, the night chart (twilight steps, the Moon, the brightest planet and up to five targets), the sky conditions
 hour by hour on the same time axis, and the targets.
 

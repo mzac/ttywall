@@ -473,7 +473,7 @@ more; with the default 500 kB/s the page picks half resolution by itself (`resol
 rather than queueing. Pictures are never stored on the device or the server (memory only) and anyone who can see the
 display sees them. On a display with a keyboard a camera page also has Up/Down (highlight a tile), Enter (full
 screen), Esc (back), Up/Down in full screen (previous/next camera); `?` lists them. The pages are set up in the web
-interface (Pages > New camera page) and a camera can be shown on any page by command (`docs/plugins/camera.md`).
+interface (Pages > New page > Camera page) and a camera can be shown on any page by command (`docs/plugins/camera.md`).
 
 **Pixel boxes on text pages (#149).** A text page can contain boxes that are pixels (a camera box, `<source>.camera`, in
 a page's `boxes`). The kernel console still draws the text and the client writes the pixels of the boxes into the
@@ -568,7 +568,7 @@ lamp is `{label: NTP LOCK, source: ntp, fact: lock, on: locked, colour: green}` 
 `ON AIR` lamp from Home Assistant reads the entity's state fact: `{label: ON AIR, source: ha, fact:
 "entity/input_boolean.on_air/state", on: "on", colour: red}`; for a `binary_sensor` with a device class that fact is the
 word the source shows (`Open`, `Detected`, ...), so set `on` to that word.
-In the web interface, **Pages > New clock page** (or a clock page's Edit) has a clock form: style, face,
+In the web interface, **Pages > New page > Clock page** (or a clock page's Edit) has a clock form: style, face,
 seconds, date and the other switches, the preset and a colour picker per part (picking a colour gives that part its own;
 unticking it follows the preset again), and a picture of the clock as a graphics display shows it now. Zones, lamps and the
 countdown are set in the YAML (Settings > Import/Export) or the API; the form keeps them as they are. The text version (text displays, the mirror, `/view`) is generated when the
@@ -817,7 +817,7 @@ Displays > Control (also on the Overview, for administrators) changes one displa
 
 ## Page preview as a graphics display shows it
 
-The page editor (Displays > Pages > Edit) has **Preview: Text | Graphics**. Text is the default: the cells a text display
+The page editor (Pages > Edit) has **Preview: Text | Graphics**. Text is the default: the cells a text display
 shows. Graphics is the picture a graphics display shows, drawn by the server with the code the display gets: the pixel
 boxes (clock, camera, graphs) over the console font, or the page's scene (radar, cameras, studio clock, weather,
 departure board, energy, Starlink, satellites, HF propagation, earthquake map). A page or box that cannot be drawn in pixels shows as

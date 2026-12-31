@@ -69,7 +69,8 @@ def test_satellites_page(base, size, name):
             pg.fill("#username", "admin"); pg.fill("#password", PW)
             pg.keyboard.press("Enter")
             pg.wait_for_url(lambda u: not u.endswith("/login"))
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
+            pg.click("#page-new")
             pg.click("#page-newsatellites")
             pg.wait_for_selector(".modal.modal-editor #pe-boardform [aria-label='page source']")
             assert pg.input_value("#page-kind") == "satellites" and pg.is_hidden("#pe-selgroup")
@@ -89,7 +90,7 @@ def test_satellites_page(base, size, name):
                 .then(r => r.json()).then(d => d.pages.filter(p => p.id === n)[0].page)""", name)
             assert doc["graphics"] == {"scene": "satellites", "source": "orbit", "title": "Above us",
                                        "show_position": True}, doc
-            pg.goto(base + f"displays?page={name}#pages")
+            pg.goto(base + f"pages?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='heading']")
             assert pg.is_checked("[aria-label='show_position']")
             assert pg.input_value("[aria-label='heading']") == "Above us" and pg.input_value("#page-kind") == "satellites"

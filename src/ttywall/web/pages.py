@@ -39,7 +39,7 @@ STATIC = Path(__file__).parent / "static"
 # The top bar (#755): nine entries in two groups, "use it" then "set it up": (href, label, level needed to see it)
 NAV_GROUPS = (("Use", (("./", "Overview", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
                        ("timers", "Timers", "read"))),
-              ("Set up", (("displays", "Displays", "admin"), ("displays#pages", "Pages", "admin"),
+              ("Set up", (("displays", "Displays", "admin"), ("pages", "Pages", "admin"),
                           ("sources", "Sources", "admin"), ("alerts", "Alerts", "admin"),
                           ("settings", "Settings", "admin"))))
 NAV = tuple(e for _, entries in NAV_GROUPS for e in entries)
@@ -49,7 +49,7 @@ NAV = tuple(e for _, entries in NAV_GROUPS for e in entries)
 SIDE_MENUS: dict[str, tuple[tuple[str, str, str, str], ...]] = {
     "Displays": (("", "displays", "displays", "Displays"), ("", "displays", "add", "Add display"),
                  ("", "walls", "", "Walls"), ("", "schedules", "", "Schedules")),
-    "Pages": (("", "displays", "pages", "Pages"), ("", "displays", "dashboards", "Dashboards"),
+    "Pages": (("", "pages", "pages", "Pages"), ("", "pages", "dashboards", "Dashboards"),
               ("", "themes", "", "Themes")),
     "Alerts": (("", "alerts", "flashing", "Flashing"), ("", "alerts", "ack-mute", "Acknowledge and mute"),
                ("", "alerts", "overrides", "Overrides"), ("", "alerts", "rules", "Rules")),
@@ -71,8 +71,7 @@ SCRIPT_COUNTS = {"overrides": "ov-count", "rules": "rule-count"}
 
 
 def nav_entry(page: str) -> str | None:
-    """The top-bar entry a page belongs to. The "displays" page holds Displays and Pages: app.js moves the mark
-    by the URL hash."""
+    """The top-bar entry a page belongs to."""
     if page == "incidents":   # the incident history (#543): reached from Problems
         return "Problems"
     if page == "syslog":      # the log of one source (#138): under Sources, without a menu of its own
@@ -85,7 +84,7 @@ def nav_entry(page: str) -> str | None:
 
 def side_menus(page: str, counts: dict[str, int] | None = None,
                only: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
-    """The side menus of a page (two for "displays": the script shows the one of the URL hash)."""
+    """The side menu of a page."""
     counts = counts or {}
     out = []
     for entry, items in SIDE_MENUS.items():
@@ -103,10 +102,6 @@ def side_menus(page: str, counts: dict[str, int] | None = None,
                          "count_id": SCRIPT_COUNTS.get(key, "") if here else ""})
         out.append({"entry": entry, "items": rows, "tabs": [r for r in rows if r["tab"]],
                     "links": [r for r in rows if not r["tab"]]})
-    for m in out[1:]:
-        m["hidden"] = True
-    if out:
-        out[0]["hidden"] = False
     return out
 
 
@@ -190,8 +185,6 @@ def render(request: web.Request, template: str, status: int = 200, **kw: Any) ->
     mode = ctx.auth.reauth_mode(p) if p is not None and not ingress and not proxy_user else None
     allowed = {h for _, entries in groups for h, _ in entries} | {p for m in menus for _, p, _, _ in SIDE_MENUS[m["entry"]]}
     helps = [(kw.get("title", ""), help_for(page, allowed))]
-    if page == "displays":   # also the Pages entry: app.js shows the text of the one the URL hash says
-        helps.append(("Pages", help_for("pages", allowed)))
     body = request.app[JINJA].get_template(template).render(
         user=p, csrf=p.csrf if p else None, groups=groups, entry=entry, menus=menus, admin=admin,
         counts=ctx.store.counts() if ready else None, warn_count=len(warn) if admin else 0,
@@ -327,7 +320,7 @@ def first_run_checklist(ctx) -> list[dict[str, Any]]:
         paired = 0
     return [
         {"label": "Add a source", "href": "sources", "done": count("plugins") > 0},
-        {"label": "Make a page", "href": "displays#pages", "done": count("pages") > 0},
+        {"label": "Make a page", "href": "pages", "done": count("pages") > 0},
         {"label": "Pair a display", "href": "displays", "done": paired > 0},
     ]
 
@@ -438,8 +431,21 @@ def clock_warn_seconds(cfg) -> float:
     return min(on) if on else (0.0 if vals else 60.0)
 
 
+def _layout(ctx) -> dict[str, Any]:
+    """What the scripts of the Pages page and of a display's settings work with (config.js ``layout-data``)."""
+    cfg = ctx.config_getter()
+    return {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
+            "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
+            "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules(),
+            "sources": [r.id for r in ctx.settings.list_objects("plugins")],
+            "appearance_schema": APPEARANCE_SCHEMA, "defaults_schema": DEFAULTS_SCHEMA,  # the box look form of the page editor (#92)
+            "timezone": cfg.timezone}  # the schedule timeline shows times in the server's zone (issue #359)
+
+
 @require("admin")
 async def displays_page(request: web.Request) -> web.Response:
+    if "page" in request.query:   # an old link into the page editor (/displays?page=<id>#pages, #761); the hash stays
+        raise web.HTTPFound("pages?" + request.rel_url.raw_query_string)
     ctx = request.app[CTX]
     docs = display_docs(ctx)
     cfgs = {o.id: o for o in ctx.settings.list_objects("display_configs")}
@@ -458,12 +464,7 @@ async def displays_page(request: web.Request) -> web.Response:
                                       **({"throttled": d["throttled"]} if d.get("throttled") is not None else {})},
                            **{k: d[k] for k in ("mode", "games", "night", "brightness", "messages", "bell", "bell_pattern", "bell_quiet", "lock_vt", "motion", "jitter", "header", "fps", "bandwidth", "graphics", "keyboard", "screensaver") if k in d}}
     cfg = ctx.config_getter()
-    layout = {"dashboards": object_docs(ctx, "dashboards"), "pages": object_docs(ctx, "pages"),
-              "widgets": widget_docs(ctx), "themes": theme_docs(ctx), "displays": _layout_displays(ctx),
-              "page_names": list(cfg.pages), "readonly": ctx.readonly, "key_rules": key_rules(),
-              "sources": [r.id for r in ctx.settings.list_objects("plugins")],
-              "appearance_schema": APPEARANCE_SCHEMA, "defaults_schema": DEFAULTS_SCHEMA,  # the box look form of the page editor (#92)
-              "timezone": cfg.timezone}  # the schedule timeline shows times in the server's zone (issue #359)
+    layout = _layout(ctx)
     return render(request, "displays.html", title="Displays", page="displays", displays=docs, layout=layout,
                   clock_warn=clock_warn_seconds(cfg),
                   plaintext=cfg.allow_plaintext_displays, assign=assign,
@@ -473,7 +474,13 @@ async def displays_page(request: web.Request) -> web.Response:
 
 @require("admin")
 async def pages_page(request: web.Request) -> web.Response:
-    raise web.HTTPFound("displays#pages")  # displays, dashboards and pages are one top-menu entry
+    ctx = request.app[CTX]
+    # what the dashboard editor needs of the displays: the warning about a go-to key that a display uses itself
+    assign = {d["id"]: {k: d.get(k) for k in ("name", "dashboard", "keyboard")} for d in display_docs(ctx)}
+    for o in ctx.settings.list_objects("display_configs"):
+        if o.id in assign:
+            assign[o.id]["dashboard"] = o.doc.get("dashboard")
+    return render(request, "pages.html", title="Pages", page="pages", layout=_layout(ctx), assign=assign)
 
 
 def _layout_displays(ctx) -> list[dict[str, Any]]:
@@ -493,7 +500,7 @@ def _layout_displays(ctx) -> list[dict[str, Any]]:
 
 @require("admin")
 async def dashboards_page(request: web.Request) -> web.Response:
-    raise web.HTTPFound("displays#dashboards")
+    raise web.HTTPFound("pages#dashboards")
 
 
 @require("read")

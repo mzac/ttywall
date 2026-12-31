@@ -118,7 +118,7 @@
       if (!data.pages.length) links.appendChild(el('span', 'dim', 'none'));
       data.pages.forEach(function (p, i) {
         if (i) links.appendChild(document.createTextNode(', '));
-        if (admin) { var l = el('a', null, p); l.href = 'displays?page=' + encodeURIComponent(p) + '#pages'; links.appendChild(l); } else links.appendChild(el('span', null, p));
+        if (admin) { var l = el('a', null, p); l.href = 'pages?page=' + encodeURIComponent(p) + '#pages'; links.appendChild(l); } else links.appendChild(el('span', null, p));
       });
     }
     function load() {

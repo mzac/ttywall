@@ -3,6 +3,13 @@
 // The header button cycles auto -> light -> dark -> auto.
 (function () {
   'use strict';
+  // #761: pages and dashboards moved from /displays to /pages; the server never sees the hash of an old link, so it is
+  // forwarded here, before anything draws
+  function moved() {
+    if (/\/displays$/.test(location.pathname) && /^#(pages|dashboards)(&|$)/.test(location.hash)) location.replace('pages' + location.search + location.hash);
+  }
+  moved();
+  window.addEventListener('hashchange', moved);
   var KEY = 'ttywall-theme', root = document.documentElement, NEXT = { auto: 'light', light: 'dark', dark: 'auto' };
   var mem = null;  // used when localStorage is not available (private mode): lasts for this page only
   function saved() {

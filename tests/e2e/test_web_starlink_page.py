@@ -66,7 +66,8 @@ def test_starlink_page(base, size, name):
             pg.fill("#username", "admin"); pg.fill("#password", PW)
             pg.keyboard.press("Enter")
             pg.wait_for_url(lambda u: not u.endswith("/login"))
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
+            pg.click("#page-new")
             pg.click("#page-newstarlink")
             pg.wait_for_selector(".modal.modal-editor #pe-boardform [aria-label='page source']")
             assert pg.input_value("#page-kind") == "starlink" and pg.is_hidden("#pe-selgroup")
@@ -82,7 +83,7 @@ def test_starlink_page(base, size, name):
             doc = pg.evaluate("""n => fetch('api/v1/pages', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
                 .then(r => r.json()).then(d => d.pages.filter(p => p.id === n)[0].page)""", name)
             assert doc["graphics"] == {"scene": "starlink", "source": "dish", "title": "Uplink"}, doc
-            pg.goto(base + f"displays?page={name}#pages")
+            pg.goto(base + f"pages?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='heading']")
             assert pg.input_value("[aria-label='heading']") == "Uplink" and pg.input_value("#page-kind") == "starlink"
             assert not errors, errors

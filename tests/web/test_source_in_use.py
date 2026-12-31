@@ -31,7 +31,7 @@ async def test_delete_refused_with_references_then_allowed(wenv):  # noqa: F811
     r = await e.client.get("/api/v1/plugins/clk/references", headers=e.hdr())
     refs = (await r.json())["references"]
     assert r.status == 200 and len(refs) == 3
-    assert sorted(x["link"] for x in refs) == ["alerts#rules", "displays#dashboards", "displays?page=home&box=1#pages"]
+    assert sorted(x["link"] for x in refs) == ["alerts#rules", "pages#dashboards", "pages?page=home&box=1#pages"]
     assert e.settings.get_object("plugins", "clk") is not None
     e.settings.set_section("rules", [], actor="t")
     e.settings.put_object("pages", "home", {"title": "Home", "grid": {"cols": 12, "rows": 12}, "boxes": []}, actor="t")
@@ -103,7 +103,7 @@ async def test_remove_boxes_is_one_transaction_audited_and_in_history(wenv):  # 
     d = await r.json()
     assert d["boxes"] == 2 and d["can_remove_boxes"] is True
     assert all(x["removable"] for x in d["references"])
-    assert any(x["link"] == "displays?page=home&box=1#pages" for x in d["references"])
+    assert any(x["link"] == "pages?page=home&box=1#pages" for x in d["references"])
     rev = e.settings.revision
     r = await e.client.delete("/api/v1/plugins/clk?remove_boxes=1", headers=e.hdr())
     assert r.status == 200
@@ -197,7 +197,7 @@ async def test_missing_sources_listed_in_system_info_and_about(wenv):  # noqa: F
     assert [(m["id"], m["source"], m["box_index"]) for m in d["missing_sources"]] == [("p1", "gone", 0)]
     html = await (await e.client.get("/about")).text()
     assert "1 box points at missing sources" in html
-    assert 'href="displays?page=p1&amp;box=1#pages"' in html
+    assert 'href="pages?page=p1&amp;box=1#pages"' in html
     assert (await e.client.get("/readyz")).status == ready  # a broken box is not a readiness problem
     e.settings.put_object("plugins", "gone", {"id": "gone", "type": "clock"}, actor="t")
     d = await (await e.client.get("/api/v1/system/info", headers=e.hdr())).json()

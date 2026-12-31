@@ -86,7 +86,8 @@ def test_photo_page(base, size, name):
             pg.fill("#username", "admin"); pg.fill("#password", PW)
             pg.keyboard.press("Enter")
             pg.wait_for_url(lambda u: not u.endswith("/login"))
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
+            pg.click("#page-new")
             pg.click("#page-newphotos")
             source = "#pe-boardform [aria-label='page source']"
             pg.wait_for_function("s => document.querySelector(s) && document.querySelector(s).value === 'album'", arg=source)
@@ -122,7 +123,7 @@ def test_photo_page(base, size, name):
             assert doc["graphics"] == {"scene": "photos", "source": "album", "layout": "frame", "order": "newest",
                                        "caption": "date", "duration": 45, "weather": "home", "hour_format": "12h",
                                        "background": "mat-dark", "night_from": "22:00", "night_to": "07:00"}, doc
-            pg.goto(base + f"displays?page={name}#pages")
+            pg.goto(base + f"pages?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='Layout']")
             assert pg.input_value("[aria-label='Order']") == "newest" and pg.input_value(source) == "album"
             pg.wait_for_function("() => document.querySelector(\"[aria-label='weather source']\").value === 'home'")

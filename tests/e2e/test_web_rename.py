@@ -41,7 +41,7 @@ def test_rename_from_the_lists(base, size, request):  # noqa: F811
             pg.reload()
             rename(pg, f"tr[data-id='clk-{tag}']", f"new-{tag}", "Nothing else names it", tag)
             pg.wait_for_selector(f"tr[data-id='new-{tag}']")
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             old = "night" if tag == "desktop" else "Day"
             rename(pg, f"#dashboards tbody tr[data-id='{old}']", f"dash-{tag}", "becomes", tag)
             pg.wait_for_selector(f"#dashboards tbody tr[data-id='dash-{tag}']")

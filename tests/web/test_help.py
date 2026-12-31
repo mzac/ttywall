@@ -8,7 +8,7 @@ from ttywall.web.pages import NAV
 
 def test_every_nav_page_has_help():
     for href, label, _lvl in NAV:
-        page = {"./": "overview", "displays#pages": "pages"}.get(href, href)
+        page = {"./": "overview", "pages": "pages"}.get(href, href)
         assert help_for(page) is not None, label
 
 

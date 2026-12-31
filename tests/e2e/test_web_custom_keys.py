@@ -93,7 +93,7 @@ def test_custom_keys_in_the_browser(server, size):
             ctx, pg = _login(br, base, size)
             w = Watch(pg)
             # ---- the dashboard editor ----------------------------------------------------------------------
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             pg.click("#dash-new")
             dash = f"keys{tag}"
             pg.fill("#dash-id", dash)
@@ -203,7 +203,7 @@ def test_dashboard_save_keeps_header_overrides(server):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = _login(br, base, SIZES[0])
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             put = """b => fetch('/api/v1/dashboards/hdr', {method: 'PUT', credentials: 'same-origin',
                 headers: {'Content-Type': 'application/json',
                           'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},

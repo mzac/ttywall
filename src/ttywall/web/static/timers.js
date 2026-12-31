@@ -339,7 +339,7 @@
       var shows = b.own ? (b.timers.length ? 'timers ' + b.timers.join(', ') : 'all of ' + b.source) : '';
       if (b.kinds.length) shows += ' (' + b.kinds.join(', ') + ' only)';
       if (b.from.length) shows += (shows ? ' and ' : '') + 'from ' + b.from.join(', ');
-      tb.appendChild(el('tr', {}, [cell('Page', [el('a', { href: 'displays#pages', text: b.page })]), cell('Box', [b.source + '.' + b.widget]),
+      tb.appendChild(el('tr', {}, [cell('Page', [el('a', { href: 'pages', text: b.page })]), cell('Box', [b.source + '.' + b.widget]),
         cell('Shows', [shows]), cell('Displays', [b.displays.join(', ') || 'none'])]));
     });
     if (!data.boxes.length) emptyRow(tb, 4, 'no page has a timer box yet');

@@ -405,25 +405,27 @@ async def test_file_managed_and_read_only(tmp_path):
     e.settings.close()
 
 
-async def test_the_new_pages_render_and_the_old_pages_and_dashboards_urls_lead_to_displays(wenv):
+async def test_the_pages_page_renders_and_the_old_urls_lead_to_it(wenv):
     e = wenv
     await seed(e)
     await call(e, "put", "schedules/night", {"start": "23:00", "end": "07:00", "set": {"screen": "off"}})
-    for path, needle in (("/displays", "New dashboard"), ("/displays", "New page"), ("/themes", "New theme"), ("/schedules", "New schedule"),
+    for path, needle in (("/pages", "New dashboard"), ("/pages", "New page"), ("/themes", "New theme"), ("/schedules", "New schedule"),
                          ("/displays", "static/control.js")):
         r = await e.client.get(path)
         text = await r.text()
         assert r.status == 200 and needle in text, path
         assert 'id="layout-data"' in text or path == "/displays"
-    for old, new in (("/pages", "displays#pages"), ("/dashboards", "displays#dashboards")):
+    assert 'id="page-new"' not in await (await e.client.get("/displays")).text()
+    for old, new in (("/displays?page=main&box=1", "pages?page=main&box=1"),
+                     ("/displays?page=a%26b", "pages?page=a%26b"), ("/dashboards", "pages#dashboards")):
         r = await e.client.get(old, allow_redirects=False)
         assert r.status == 302 and r.headers["Location"] == new
-    r = await e.client.get("/displays")
+    r = await e.client.get("/pages")
     text = await r.text()
     # data reaches the page as JSON inside a script element: no way to break out of it
     e.settings.put_object("pages", "xss", {"title": "</script><script>alert(1)</script>", "boxes": []}, actor="t")
-    r = await e.client.get("/displays")
-    assert "<script>alert(1)" not in await r.text()
+    for path in ("/pages", "/displays"):
+        assert "<script>alert(1)" not in await (await e.client.get(path)).text()
     assert PRESET  # (kept: the fixture logs in with the preset password)
 
 

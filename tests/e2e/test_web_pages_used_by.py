@@ -22,7 +22,7 @@ def test_pages_used_by(base, size, request):  # noqa: F811
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
             pg.wait_for_selector("#pages tbody tr[data-id]")
             cell = lambda pid: pg.inner_text(f"#pages tbody tr[data-id='{pid}'] td[data-label='Used by']")  # noqa: E731
             assert cell("zeta").strip() == "Not used"

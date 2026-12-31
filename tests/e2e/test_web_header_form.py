@@ -20,7 +20,7 @@ def test_header_form(server, size):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = _login(br, base, size)
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             pg.click("#dash-new")
             dash = f"hdr{tag}"
             pg.fill("#dash-id", dash)
@@ -35,7 +35,7 @@ def test_header_form(server, size):
             got = pg.evaluate("fetch('/api/v1/dashboards').then(r => r.json())")
             assert next(o["doc"] for o in got["dashboards"] if o["id"] == dash)["header"] == \
                 {"clock": "left", "date": False, "spinner": True}
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             pg.locator("#dashboards tbody tr", has_text=dash).locator("button:has-text('Edit')").click()
             assert pg.input_value("#dash-hdr-clock") == "left" and pg.input_value("#dash-hdr-date") == "off"
             assert pg.input_value("#dash-hdr-seconds") == ""
@@ -48,7 +48,7 @@ def test_header_form(server, size):
                  'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
                 body: JSON.stringify(Object.assign({}, o.doc, {kpi: kpi}))})).then(r => r.status)""", [dash, kpi])
             assert st in (200, 201)
-            pg.goto(base + "displays#dashboards"); pg.reload()  # the same URL: load the new layout data
+            pg.goto(base + "pages#dashboards"); pg.reload()  # the same URL: load the new layout data
             pg.locator("#dashboards tbody tr", has_text=dash).locator("button:has-text('Edit')").click()
             pg.select_option("#dash-hdr-clock", "right")
             with pg.expect_navigation():
