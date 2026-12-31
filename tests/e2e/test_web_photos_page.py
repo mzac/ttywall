@@ -115,6 +115,13 @@ def test_photo_page(base, size, name):
             shot(pg, name)
             pg.locator("#pe-boardform").scroll_into_view_if_needed()
             shot(pg, name + "-form")
+            for layout in ("collage", "polaroids", "filmstrip"):
+                pg.select_option("#pe-boardform [aria-label='Layout']", layout)
+                before = pg.get_attribute("#preview-img", "src")
+                pg.wait_for_function("s => document.querySelector('#preview-img').getAttribute('src') !== s", arg=before)
+                pg.locator("#preview-img").scroll_into_view_if_needed()
+                shot(pg, f"{name}-{layout}")
+            pg.select_option("#pe-boardform [aria-label='Layout']", "frame")
             pg.click("#page-form button[type=submit]")
             pg.wait_for_selector(".modal.modal-editor", state="hidden")
             doc = pg.evaluate("""n => fetch('api/v1/pages', {credentials: 'same-origin', headers: {Accept: 'application/json'}})

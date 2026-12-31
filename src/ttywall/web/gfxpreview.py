@@ -28,7 +28,8 @@ from ttywall.config import DisplayConfig
 from ttywall.control.metrics import Metrics
 from ttywall.core.cameras import CameraState
 from ttywall.core.dashboards import FONT_NAME, font_cell
-from ttywall.core.photos import PhotoFrame, PhotoState
+from ttywall.core import photowall
+from ttywall.core.photos import PhotoFrame, PhotoState, Tile
 from ttywall.plugins.base import Photo
 from ttywall.render import themes as T
 from ttywall.render.cells import Grid
@@ -65,20 +66,39 @@ class _PlaceholderHub:
 
 
 class _PlaceholderPhotos:
-    """Stands in for the photo hub: a drawn landscape, never a photo of a source."""
+    """Stands in for the photo hub: drawn landscapes, never a photo of a source."""
 
-    def want(self, source: str, order: str, duration: float, pair: float = 0.0) -> Any:
-        from PIL import Image, ImageDraw
-
-        img = Image.new("RGB", (1440, 960), (110, 150, 196))
-        d = ImageDraw.Draw(img)
-        d.ellipse([1080, 130, 1240, 290], fill=(244, 214, 130))
-        d.polygon([(0, 640), (360, 300), (700, 640), (960, 420), (1440, 700), (1440, 960), (0, 960)], fill=(78, 102, 88))
-        d.polygon([(0, 760), (540, 620), (1440, 820), (1440, 960), (0, 960)], fill=(52, 72, 58))
-        d.text((720, 200), "placeholder picture", fill=(255, 255, 255), anchor="mm", font=_placeholder_font())
-        return PhotoState(PhotoFrame(img, Photo("placeholder", taken=1718000000.0), 1), 12, 3)
+    def want(self, source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> Any:
+        taken = 1718000000.0
+        img = _landscape(0)
+        if not wall:
+            return PhotoState(PhotoFrame(img, Photo("placeholder", taken=taken), 1), 12, 3)
+        small = [_landscape(n) for n in range(1, photowall.PLACES[wall] + 1)]
+        tiles = [Tile(p, Photo(f"placeholder{n}", taken=taken + 2_600_000 * n), n, slot=n) for n, p in enumerate(small)]
+        if wall == "collage":
+            boxes = photowall.arrange(tuple(t.image.size for t in tiles), round(pair or 1.78, 2))[0]
+            tiles = [dataclasses.replace(t, box=b) for t, b in zip(tiles, boxes)]
+        frame = PhotoFrame(img, Photo("placeholder", taken=taken), 1, wall=wall, tiles=tuple(tiles))
+        return PhotoState(frame, 12, 3)
 
     peek = want
+
+
+def _landscape(n: int) -> Any:
+    """A drawn landscape with the words "placeholder picture"; ``n`` varies the colours and the shape."""
+    from PIL import Image, ImageDraw
+
+    w, h = ((1440, 960), (960, 1440), (1440, 1080))[n % 3]
+    sky = ((110, 150, 196), (206, 150, 120), (96, 128, 160), (150, 170, 190), (80, 112, 170))[n % 5]
+    img = Image.new("RGB", (w, h), sky)
+    d = ImageDraw.Draw(img)
+    sx, sy = w / 1440, h / 960
+    d.ellipse([1080 * sx, 130 * sy, 1080 * sx + 160, 130 * sy + 160], fill=(244, 214, 130))
+    for points, colour in ((((0, 640), (360, 300), (700, 640), (960, 420), (1440, 700), (1440, 960), (0, 960)), (78, 102, 88)),
+                           (((0, 760), (540, 620), (1440, 820), (1440, 960), (0, 960)), (52, 72, 58))):
+        d.polygon([(x * sx, y * sy) for x, y in points], fill=colour)
+    d.text((w / 2, 200 * sy), "placeholder picture", fill=(255, 255, 255), anchor="mm", font=_placeholder_font())
+    return img
 
 
 def _placeholder_font() -> Any:

@@ -8,6 +8,11 @@ screen (``pair``, width / height). Its slideshow then puts two upright photos (t
 into one frame: the partner is taken from the next ``PAIR_AHEAD`` photos and does not get a turn of its own, so every
 photo is still shown once. Displays of another shape, or of another layout, have their own slideshow.
 
+Walls (``collage``, ``polaroids``, ``filmstrip``): the slideshow of such a display holds several photos in one frame
+(``PhotoFrame.tiles``, ``core/photowall.py``) and each step changes as little as it can: the oldest print, one tile of
+the collage, or the large photo of the filmstrip with its strip moving up. Tile pictures are reduced before they are
+kept.
+
 Privacy: pictures and the list live in MEMORY ONLY and only while a display shows them; 30 s after the last one they
 are forgotten. What stays is which ids were shown (random strings, so that a page in a rotation goes on where it was),
 also in memory only. Nothing here reaches the database, the state, MQTT, an export or a backup, and no log line holds
@@ -28,6 +33,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
+from ttywall.core import photowall as W
+from ttywall.core.photowall import CROP_MAX, is_panorama, lost_by_filling
 from ttywall.plugins.base import AuthError, Photo
 
 log = logging.getLogger(__name__)
@@ -48,22 +55,10 @@ BACKOFF_START, BACKOFF_MAX, AUTH_WAIT = 5.0, 60.0, 900.0
 MEMORIES = 32                        # shows whose position is remembered after their pictures are gone
 ORDERS = ("shuffle", "newest", "oldest", "chronological")
 
-CROP_MAX = 0.18                      # the owner's rule: at most this much of a photo is cut away to fill a place
-PANORAMA = 2.4                       # this wide (or 1 / this tall) is always shown whole, never paired
 MIN_LONG = 200                       # a photo smaller than this on its long side is left out
 PAIR_MIN_LONG = 600                  # a smaller one is not paired (it would be enlarged too much)
 NEARLY_SQUARE = 1.05                 # up to this a photo still counts as upright (and from 1 / this as wide)
 PAIR_AHEAD = 5                       # how far ahead the partner of a pair is looked for
-
-
-def lost_by_filling(iw: int, ih: int, w: float, h: float) -> float:
-    """The share of a photo that is cut away when it fills a place of w x h."""
-    a, b = iw / ih, w / h
-    return 1.0 - min(a, b) / max(a, b)
-
-
-def is_panorama(iw: int, ih: int) -> bool:
-    return max(iw, ih) >= PANORAMA * min(iw, ih)
 
 
 def pairable(iw: int, ih: int, screen: float) -> bool:
@@ -88,8 +83,8 @@ class DecodeError(ValueError):
     """The bytes are not a picture we accept (the message never quotes them)."""
 
 
-def decode(data: bytes) -> Any:
-    """An upright RGB ``PIL.Image`` of at most ``MAX_SIDE`` without any metadata, from JPEG, PNG or WebP bytes."""
+def decode(data: bytes, side: int = 0) -> Any:
+    """An upright RGB ``PIL.Image`` of at most ``MAX_SIDE`` (and ``side`` on its long side, when given) without any metadata, from JPEG, PNG or WebP bytes."""
     from PIL import Image, ImageOps
 
     if len(data) > MAX_BYTES:
@@ -109,6 +104,8 @@ def decode(data: bytes) -> Any:
         img = img.convert("RGB")
         if img.size[0] > MAX_SIDE[0] or img.size[1] > MAX_SIDE[1]:
             img.thumbnail(MAX_SIDE, Image.Resampling.BICUBIC, reducing_gap=2.0)
+        if side and max(img.size) > side:
+            img.thumbnail((side, side), Image.Resampling.BICUBIC, reducing_gap=2.0)
     except DecodeError:
         raise
     except Exception:  # noqa: BLE001 Pillow raises many things; none of their messages are worth showing
@@ -122,6 +119,19 @@ def _nbytes(image: Any) -> int:
 
 
 @dataclass(frozen=True)
+class Tile:
+    """One photo of a wall (collage, polaroids) or of the strip of a filmstrip."""
+
+    image: Any
+    photo: Photo
+    serial: int                      # when it came on: the lowest is the oldest
+    slot: int = 0                    # polaroids: which of the places
+    box: "W.Box | None" = None       # collage: its place, as fractions of the screen
+    new: bool = False
+    pick: "_Pick | None" = None      # filmstrip: how to give it back when it was never the large one
+
+
+@dataclass(frozen=True)
 class PhotoFrame:
     image: Any                       # PIL.Image, RGB, never modified
     photo: Photo
@@ -129,14 +139,24 @@ class PhotoFrame:
     new: bool = False                # shown for the first time since it was added to the source
     partner: Any = None              # the second picture of a pair
     partner_photo: Photo | None = None
+    wall: str = ""                   # collage, polaroids or filmstrip; "" = one photo or a pair
+    tiles: tuple[Tile, ...] = ()     # filmstrip: the small ones (``image`` is the large one); else all photos shown
 
     @property
     def photos(self) -> tuple[Photo, ...]:
-        return (self.photo,) if self.partner_photo is None else (self.photo, self.partner_photo)
+        if self.wall in ("collage", "polaroids") and self.tiles:
+            return tuple(t.photo for t in self.tiles)
+        first = (self.photo,) if self.partner_photo is None else (self.photo, self.partner_photo)
+        return first + tuple(t.photo for t in self.tiles)
+
+    @property
+    def images(self) -> tuple[Any, ...]:
+        both = (self.image,) if self.partner is None else (self.image, self.partner)
+        return both + tuple(t.image for t in self.tiles)
 
     @property
     def nbytes(self) -> int:
-        return _nbytes(self.image) + (0 if self.partner is None else _nbytes(self.partner))
+        return sum(_nbytes(i) for i in {id(i): i for i in self.images}.values())
 
 
 @dataclass
@@ -282,7 +302,10 @@ class _Show:
     token: Any = None                     # the source's configuration: another one is another library
     listing: Any = None                   # the list object last seen
     photos: dict[str, Photo] = field(default_factory=dict)
-    next: tuple[PhotoFrame, _Pick] | None = None
+    next: "tuple[PhotoFrame, int, tuple[_Pick, ...]] | None" = None     # frame, position, the picks it took
+    wall: str = ""                        # collage, polaroids, filmstrip or ""
+    shown: PhotoFrame | None = None       # a wall: what was last on the screen (kept while a removed photo goes)
+    serial: int = 0                       # of the last tile that came on
     held: "deque[tuple[PhotoFrame, int]]" = field(default_factory=lambda: deque(maxlen=HELD))
     since: float = 0.0
     last_want: float = 0.0
@@ -330,14 +353,17 @@ class PhotoHub:
     # ---- demand ------------------------------------------------------------------------------------------
 
     @staticmethod
-    def key(source: str, order: str, duration: float, pair: float = 0.0) -> tuple:
+    def key(source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> tuple:
         base = (source, order, float(duration))
+        if wall:
+            return (*base, round(float(pair) or 1.78, 2), wall)
         return (*base, round(float(pair), 2)) if pair else base
 
-    def want(self, source: str, order: str, duration: float, pair: float = 0.0) -> PhotoState:
+    def want(self, source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> PhotoState:
         """Demand for one slideshow (call on every render pass that shows it). Never blocks. ``pair``: the shape
-        (width / height) of a screen that may show two photos at once, 0 = one at a time."""
-        key = self.key(source, order, duration, pair)
+        (width / height) of a screen that may show two photos at once, 0 = one at a time. ``wall``: ``collage``,
+        ``polaroids`` or ``filmstrip``, then ``pair`` is the screen's shape."""
+        key = self.key(source, order, duration, pair, wall)
         now = self.clock()
         s = self._shows.get(key)
         if s is None:
@@ -345,24 +371,24 @@ class PhotoHub:
                 return PhotoState(error="too many slideshows")
             token, seq = self._memory.pop(key, (None, None))
             s = self._shows[key] = _Show(source, order, float(duration), seq or Sequence(order, self._rnd), token=token,
-                                         pair=round(float(pair), 2))
+                                         pair=key[3] if len(key) > 3 else 0.0, wall=wall)
             s.since = s.last_want = now
             if self.autorun:
                 loop = asyncio.get_running_loop()
                 s.task = loop.create_task(self._run(key), name=f"photos:{source}")
         if now - s.last_want > ACTIVE and s.next is not None and now - s.since >= s.duration:
-            frame, pick = s.next                 # back after a pause (a page rotation): start with the photo that is
+            frame, position, _picks = s.next     # back after a pause (a page rotation): start with the photo that is
             s.next = None                        # due, not with the old one for half a second
-            self._show(s, frame, pick.position)
+            self._show(s, frame, position)
         s.last_want = now
         if self.autorun and (self._reaper is None or self._reaper.done()):
             self._reaper = asyncio.get_running_loop().create_task(self._reap_loop(), name="photo-reaper")
         return s.state
 
-    def peek(self, source: str, order: str, duration: float, pair: float = 0.0) -> PhotoState:
+    def peek(self, source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> PhotoState:
         """What is known without fetching anything: the running show (of this shape, else any with these settings),
         else only how many photos the source lists."""
-        key = self.key(source, order, duration, pair)
+        key = self.key(source, order, duration, pair, wall)
         shows = [self._shows.get(key)] if key in self._shows else []
         shows += [s for k, s in self._shows.items() if k[:3] == key[:3]]
         for s in shows:
@@ -376,9 +402,8 @@ class PhotoHub:
         images = {}
         for s in self._shows.values():
             for f in self._frames(s):
-                images[id(f.image)] = _nbytes(f.image)
-                if f.partner is not None:
-                    images[id(f.partner)] = _nbytes(f.partner)
+                for image in f.images:
+                    images[id(image)] = _nbytes(image)
             for _photo, image in s.ahead.values():
                 images[id(image)] = _nbytes(image)
         return sum(images.values())
@@ -388,6 +413,8 @@ class PhotoHub:
         out = [s.state.frame] if s.state.frame is not None else []
         if s.next is not None:
             out.append(s.next[0])
+        if s.shown is not None and s.shown is not s.state.frame:
+            out.append(s.shown)
         return out + [f for f, _pos in s.held]
 
     # ---- the list ----------------------------------------------------------------------------------------
@@ -421,13 +448,13 @@ class PhotoHub:
             return
         had_fresh = list(s.seq.fresh)
         if s.next is not None and (set(photos) - set(s.photos)) and s.photos:
-            s.seq.untake(s.next[1])                          # a new photo goes first
-            s.next = None
+            self._untake(s)                                  # a new photo goes first
         s.photos = photos
+        if not photos:
+            s.shown = None
         s.seq.update(photos)
         if s.next is not None and any(p.id not in photos for p in s.next[0].photos):
-            s.seq.untake(s.next[1])                          # the one of a pair that stays gets its turn back
-            s.next = None
+            self._untake(s)                                  # the one of a pair that stays gets its turn back
         s.ahead = {i: a for i, a in s.ahead.items() if i in photos}
         kept = [(f, pos) for f, pos in s.held if all(p.id in photos for p in f.photos)]
         s.held.clear()
@@ -439,6 +466,13 @@ class PhotoHub:
         if had_fresh != s.seq.fresh or s.state.frame is None:
             self._changed()
 
+    def _untake(self, s: _Show) -> None:
+        """The prepared frame is not shown: what it took goes back, the last first."""
+        if s.next is not None:
+            for pick in reversed(s.next[2]):
+                s.seq.untake(pick)
+            s.next = None
+
     # ---- pictures ----------------------------------------------------------------------------------------
 
     def _cached(self, source: str, photo: Photo) -> Any:
@@ -446,6 +480,8 @@ class PhotoHub:
         for s in self._shows.values():
             if s.source == source:
                 for f in self._frames(s):
+                    if f.wall in ("collage", "polaroids"):
+                        continue                          # reduced pictures
                     if f.photo == photo:
                         return f.image
                     if f.partner_photo == photo:
@@ -459,7 +495,7 @@ class PhotoHub:
         for s in self._shows.values():
             if s.source == source:
                 for f in self._frames(s):
-                    if f.photo == photo and f.partner_photo == partner:
+                    if not f.wall and f.photo == photo and f.partner_photo == partner:
                         return f
         return None
 
@@ -474,12 +510,12 @@ class PhotoHub:
                 return
             looked.ahead.pop(next(iter(looked.ahead)))
 
-    async def _fetch(self, s: _Show, photo: Photo) -> Any:
+    async def _fetch(self, s: _Show, photo: Photo, side: int = 0) -> Any:
         src = self.provider(s.source)
         if src is None:
             raise ConnectionError("the source is not running")
         data = await asyncio.wait_for(src.plugin.picture(src.ctx, photo.id), FETCH_TIMEOUT)
-        return await asyncio.get_running_loop().run_in_executor(_decoder_pool(), decode, data)
+        return await asyncio.get_running_loop().run_in_executor(_decoder_pool(), decode, data, *((side,) if side else ()))
 
     def _failed(self, s: _Show, e: BaseException) -> str:
         kind = _kind(e)
@@ -527,7 +563,9 @@ class PhotoHub:
             s.ahead[i] = (photo, img)
         return None
 
-    async def _prepare(self, s: _Show) -> tuple[PhotoFrame, _Pick] | None:
+    async def _prepare(self, s: _Show) -> "tuple[PhotoFrame, int, tuple[_Pick, ...]] | None":
+        if s.wall:
+            return await self._prepare_wall(s)
         failed: list[tuple[_Pick, str]] = []
         for _ in range(min(ATTEMPTS, len(s.photos))):
             pick = s.seq.take(len(s.photos))
@@ -565,20 +603,255 @@ class PhotoHub:
             elif frame.new != pick.new:
                 frame = replace(frame, new=pick.new)
             s.state.error, s.backoff = "", BACKOFF_START
-            return frame, pick
-        if failed:
-            if all(kind in DOWN for _p, kind in failed):
-                for pick, _kind_ in reversed(failed):
-                    s.seq.untake(pick)
-            s.state.error = failed[-1][1]
-            s.retry_at = self.clock() + (AUTH_WAIT if failed[-1][1] == "auth" else s.backoff)
-            s.backoff = min(s.backoff * 2, BACKOFF_MAX)
-            self._changed()
+            return frame, pick.position, (pick,)
+        self._give_up(s, failed)
         return None
+
+    def _give_up(self, s: _Show, failed: list[tuple[_Pick, str]]) -> None:
+        """Nothing could be prepared: say so and wait."""
+        if not failed:
+            return
+        if all(kind in DOWN for _p, kind in failed):
+            for pick, _kind_ in reversed(failed):
+                s.seq.untake(pick)
+        s.state.error = failed[-1][1]
+        s.retry_at = self.clock() + (AUTH_WAIT if failed[-1][1] == "auth" else s.backoff)
+        s.backoff = min(s.backoff * 2, BACKOFF_MAX)
+        self._changed()
+
+    # ---- walls (collage, polaroids, filmstrip) -------------------------------------------------------------
+
+    async def _take(self, s: _Show, n: int, on: set[str], wall: str, side: int,
+                    failed: list[tuple[_Pick, str]]) -> "tuple[list[tuple[_Pick, Photo, Any]], tuple | None]":
+        """Up to ``n`` further photos that are not on the screen and may have a place, with their pictures; and, for a
+        screen on which none may, the first of the others (to be shown whole)."""
+        got: list[tuple[_Pick, Photo, Any]] = []
+        other: tuple | None = None
+        again: list[_Pick] = []
+        passed: list[_Pick] = []                             # no place for them here
+        used, size = set(on), 0
+        for _ in range(min(2 * len(s.photos), n + 8)):
+            if len(got) >= n:
+                break
+            pick = s.seq.take(len(s.photos))
+            if pick is None:
+                break
+            photo = s.photos[pick.id]
+            if pick.id in used:
+                if all(p.id != pick.id for p in again):
+                    again.append(pick)
+                continue
+            used.add(pick.id)
+            if other is not None and photo.width and photo.height and not W.eligible(wall, photo.width, photo.height):
+                passed.append(pick)                          # the listing says enough: no fetch
+                continue
+            try:
+                if side:
+                    img = await self._fetch(s, photo, side)
+                    self._make_room(size + _nbytes(img))
+                    if self.held_bytes() + size + _nbytes(img) > MAX_MEMORY:
+                        s.seq.untake(pick)                   # the bound: fewer tiles
+                        break
+                    if max(img.size) < MIN_LONG:
+                        raise DecodeError("picture too small")
+                else:
+                    img = await self._image(s, photo)
+            except asyncio.CancelledError:
+                for p, _photo, _img in reversed(got):
+                    s.seq.untake(p)
+                s.seq.untake(pick)
+                raise
+            except Exception as e:  # noqa: BLE001 anything a source does is a failure of that picture
+                kind = self._failed(s, e)
+                failed.append((pick, kind))
+                if kind in DOWN:
+                    break
+                continue
+            if pick.id not in s.photos:
+                continue
+            if W.eligible(wall, *img.size):
+                got.append((pick, photo, img))
+                size += _nbytes(img)
+            elif other is None:
+                other = (pick, photo, img)
+            else:
+                passed.append(pick)
+        if not got:                                          # ``other`` alone is shown: the rest keep their turn
+            for pick in reversed(passed):
+                s.seq.untake(pick)
+        if got:                                              # the source failed after some: they keep their turn
+            for pick, kind in reversed(failed):
+                if kind in DOWN:
+                    s.seq.untake(pick)
+        if s.seq.order == "shuffle":
+            for pick in reversed(again):
+                s.seq.untake(pick)
+        return got, other
+
+    def _tile(self, s: _Show, pick: _Pick, photo: Photo, img: Any, slot: int = 0, keep: bool = False) -> Tile:
+        s.serial += 1
+        return Tile(img, photo, s.serial, slot, new=pick.new, pick=pick if keep else None)
+
+    def _wall_frame(self, s: _Show, image: Any, photo: Photo, tiles: "tuple[Tile, ...]", new: bool = False) -> PhotoFrame:
+        self._seq += 1
+        return PhotoFrame(image, photo, self._seq, new, wall=s.wall, tiles=tiles)
+
+    @staticmethod
+    def _arranged(s: _Show, tiles: list[Tile], newest_goes: bool = False) -> list[Tile]:
+        """A collage's places: when too much would be cut, one tile fewer (down to ``W.FEWEST``): the oldest goes, or
+        the last taken when the collage is filled."""
+        tiles = sorted(tiles, key=lambda t: t.serial)[-W.PLACES["collage"]:]
+        while len(tiles) > 1:
+            boxes, worst = W.arrange(tuple(t.image.size for t in tiles), s.pair)
+            if worst <= CROP_MAX or len(tiles) <= W.FEWEST:
+                return [replace(t, box=b) for t, b in zip(tiles, boxes)]
+            tiles = tiles[:-1] if newest_goes else tiles[1:]
+        return [replace(t, box=None) for t in tiles]
+
+    async def _prepare_wall(self, s: _Show) -> "tuple[PhotoFrame, int, tuple[_Pick, ...]] | None":
+        """The next state of a collage or of the polaroids (``_prepare_strip`` for a filmstrip), or None when nothing
+        on the screen has to change."""
+        if s.wall == "filmstrip":
+            return await self._prepare_strip(s)
+        old = s.shown
+        tiles = [replace(t, photo=s.photos[t.photo.id], new=False) for t in (old.tiles if old else ())
+                 if t.photo.id in s.photos]
+        # the same screen again, without the "new" mark, or without the photos that were removed
+        stale = old is not None and bool(tiles) and (len(tiles) != len(old.tiles) or any(t.new for t in old.tiles))
+        places = min(W.PLACES[s.wall], len(s.photos))
+        want = places - len(tiles)
+        on = {t.photo.id for t in tiles}
+        failed: list[tuple[_Pick, str]] = []
+        got, other = [], None
+        if any(i not in on for i in s.photos):
+            got, other = await self._take(s, max(1, want), on, s.wall, W.TILE_SIDE[s.wall], failed)
+            got = [g for g in got if g[1].id in s.photos]
+        tiles = [t for t in tiles if t.photo.id in s.photos]
+        position = s.state.position
+        picks: list[_Pick] = []
+        # a collage that had to leave a place empty does not move every tile at each step to fill it again
+        fill = want > 0 and (s.wall == "polaroids" or old is None or len(tiles) < len(old.tiles) or not old.tiles
+                             or len(s.photos) <= W.PLACES["collage"])
+        if got:
+            if fill:                                          # places to fill
+                free = [i for i in range(W.PLACES[s.wall]) if i not in {t.slot for t in tiles}]
+                added = [self._tile(s, pick, photo, img, slot=slot) for (pick, photo, img), slot in zip(got, free)]
+                tiles += added
+                if s.wall == "collage":
+                    # a first collage takes fewer; later the oldest goes, so that every photo gets its turn
+                    tiles = self._arranged(s, tiles, newest_goes=len(added) == len(tiles))
+                    # what did not fit comes first next time
+                    kept = {t.photo.id for t in tiles}
+                    for pick, photo, _img in reversed(got):
+                        if photo.id not in kept:
+                            s.seq.untake(pick)
+                    got = [g for g in got if g[1].id in kept]
+                picks = [pick for pick, _photo, _img in got]
+            else:
+                pick, photo, img = got[0]
+                picks = [pick]
+                oldest = min(tiles, key=lambda t: t.serial)
+                tile = self._tile(s, pick, photo, img)
+                if s.wall == "polaroids":
+                    tiles[tiles.index(oldest)] = replace(tile, slot=oldest.slot)
+                else:
+                    fits = [t for t in tiles if t.box is not None
+                            and W.lost_by_filling(*img.size, *W.box_shape(t.box, s.pair)) <= CROP_MAX]
+                    # one tile changes; only when the photo fits none, or a tile has stayed too long, all move
+                    if fits and tile.serial - oldest.serial <= 2 * len(tiles):
+                        out = min(fits, key=lambda t: t.serial)
+                        tiles[tiles.index(out)] = replace(tile, box=out.box)
+                    else:
+                        if len(tiles) >= W.PLACES["collage"]:
+                            tiles.remove(oldest)
+                        tiles = self._arranged(s, tiles + [tile])
+            position = picks[-1].position if picks else position
+        elif not tiles and other is not None:                 # nothing may have a tile: one photo, whole
+            pick, photo, img = other
+            s.state.error, s.backoff = "", BACKOFF_START
+            frame = self._wall_frame(s, img, photo, (), pick.new)
+            return frame, pick.position, (pick,)
+        elif not stale:
+            if failed:
+                self._give_up(s, failed)
+            elif any(i not in on for i in s.photos):
+                s.retry_at = self.clock() + s.duration        # nothing else suits this layout
+            return None
+        if not tiles:
+            return None
+        if failed and not got:
+            self._give_up(s, failed)
+        else:
+            s.state.error, s.backoff = "", BACKOFF_START
+        if s.wall == "collage" and not picks and len(tiles) != len(old.tiles if old else ()):
+            tiles = self._arranged(s, tiles)                  # one was removed
+        elif s.wall == "polaroids":                           # the places are counted from the number of prints
+            tiles = [replace(t, slot=i) for i, t in enumerate(sorted(tiles, key=lambda t: t.slot))]
+        newest = max(tiles, key=lambda t: t.serial)
+        return self._wall_frame(s, newest.image, newest.photo, tuple(tiles)), position, tuple(picks)
+
+    async def _prepare_strip(self, s: _Show) -> "tuple[PhotoFrame, int, tuple[_Pick, ...]] | None":
+        """A filmstrip: the strip is a queue of the photos that will be large next. A newly added photo goes in front."""
+        old = s.shown
+        queue = [replace(t, photo=s.photos[t.photo.id]) for t in (old.tiles if old else ()) if t.photo.id in s.photos]
+        current = old.photo.id if old is not None and old.photo.id in s.photos else None
+        if len(s.photos) == 1 and current is not None and not old.new and not old.tiles:
+            return None                                       # one photo: nothing moves
+        picks: list[_Pick] = []
+        failed: list[tuple[_Pick, str]] = []
+        big: tuple | None = None                              # (photo, image, position, new)
+        if not s.seq.fresh:
+            while queue and big is None:
+                # a panorama had its turn in the strip: it is not shown large while another photo waits
+                k = next((n for n, t in enumerate(queue) if not is_panorama(*t.image.size)), 0)
+                tile = queue[k]
+                del queue[:k + 1]
+                pick = tile.pick
+                try:
+                    img = await self._image(s, tile.photo)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    if self._failed(s, e) in DOWN:
+                        s.state.error = _kind(e)
+                        s.retry_at = self.clock() + s.backoff
+                        s.backoff = min(s.backoff * 2, BACKOFF_MAX)
+                        self._changed()
+                        return None
+                    continue
+                if tile.photo.id in s.photos:
+                    big = (tile.photo, img, pick.position if pick else 0, False)
+        if big is None:
+            got, other = await self._take(s, 1, {t.photo.id for t in queue}, "filmstrip", 0, failed)
+            first = got[0] if got else other
+            if first is None:
+                self._give_up(s, failed)
+                return None
+            pick, photo, img = first
+            picks.append(pick)
+            big = (photo, img, pick.position, pick.new)
+        photo, img, position, new = big
+        queue = [t for t in queue if t.photo.id != photo.id and t.photo.id in s.photos]
+        length = min(W.PLACES["filmstrip"], len(s.photos) - 1)
+        queue = queue[:length]
+        if len(queue) < length:
+            on = {photo.id} | {t.photo.id for t in queue}
+            got, other = await self._take(s, length - len(queue), on, "strip", W.TILE_SIDE["filmstrip"], failed)
+            for pick, tile_photo, tile_img in got:
+                if tile_photo.id in s.photos and len(queue) < length:
+                    picks.append(pick)
+                    queue.append(self._tile(s, pick, tile_photo, tile_img, keep=True))
+        if photo.id not in s.photos:
+            return None
+        queue = [t for t in queue if t.photo.id in s.photos]
+        s.state.error, s.backoff = "", BACKOFF_START
+        return self._wall_frame(s, img, photo, tuple(queue), new), position, tuple(picks)
 
     def _show(self, s: _Show, frame: PhotoFrame, position: int) -> None:
         old = s.state.frame
-        if old is not None and old.image is not frame.image:
+        if s.wall:
+            s.shown = frame
+        elif old is not None and old.image is not frame.image:
             s.held.append((old, s.state.position))
         s.state.frame, s.state.position = frame, position
         s.since = self.clock()
@@ -602,12 +875,12 @@ class PhotoHub:
             ready = s.next or (await self._prepare(s) if self.clock() >= s.retry_at else None)
             s.next = None
             if ready is not None:
-                self._show(s, ready[0], ready[1].position)
+                self._show(s, ready[0], ready[1])
         due = s.state.frame is not None and self.clock() - s.since >= s.duration
         if due and s.next is not None:
-            frame, pick = s.next
+            frame, position, _picks = s.next
             s.next = None
-            self._show(s, frame, pick.position)
+            self._show(s, frame, position)
         elif due and s.state.error and s.held:           # the source cannot deliver: go round the ones we have
             frame, position = s.held.popleft()
             self._show(s, replace(frame, new=False), position)
@@ -629,7 +902,7 @@ class PhotoHub:
 
     def _clear(self, s: _Show) -> None:
         s.state.frame, s.state.position, s.state.count, s.state.error = None, 0, None, ""
-        s.next, s.listing, s.photos = None, None, {}
+        s.next, s.listing, s.photos, s.shown = None, None, {}, None
         s.held.clear()
         s.ahead.clear()
 
@@ -639,8 +912,11 @@ class PhotoHub:
             return
         if s.task is not None:
             s.task.cancel()
-        if s.next is not None:
-            s.seq.untake(s.next[1])
+        self._untake(s)
+        if s.wall == "filmstrip" and s.shown is not None:
+            for tile in reversed(s.shown.tiles):             # the strip was never large: it comes again
+                if tile.pick is not None:
+                    s.seq.untake(tile.pick)
         self._memory[key] = (s.token, s.seq)      # ids only
         while len(self._memory) > MEMORIES:
             self._memory.popitem(last=False)

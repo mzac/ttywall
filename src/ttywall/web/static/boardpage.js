@@ -6,7 +6,7 @@
   // one entry per scene: the widgets a source must have, the title a page gets without one, extra fields
   var SCENES = {
     photos: { name: 'photo page', widgets: [], photos: true, title: 'Photos', number: ['duration', 'Seconds per photo (empty: 30, at least 10)', 10, 3600],
-      selects: [['layout', 'Layout', [['auto', 'auto: fill, two side by side or whole, by the photo'], ['fit', 'fit: the whole photo'], ['fill', 'fill: cropped to the screen'], ['pair', 'pair: two upright photos side by side'], ['frame', 'frame: photo with clock, date and weather']]],
+      selects: [['layout', 'Layout', [['auto', 'auto: fill, two side by side or whole, by the photo'], ['fit', 'fit: the whole photo'], ['fill', 'fill: cropped to the screen'], ['pair', 'pair: two upright photos side by side'], ['frame', 'frame: photo with clock, date and weather'], ['collage', 'collage: three to five photos, one tile changes at a time'], ['polaroids', 'polaroids: prints on a dark table'], ['filmstrip', 'filmstrip: one large and the next five small']]],
         ['background', 'Around a whole photo', [['blur', 'a blurred copy'], ['black', 'black'], ['mat', 'a light mat with a frame line'], ['mat-dark', 'a dark mat with a frame line']]],
         ['order', 'Order', [['shuffle', 'shuffle'], ['newest', 'newest first'], ['oldest', 'oldest first'], ['chronological', 'by date taken']]], ['caption', 'Caption', [['none', 'none'], ['date', 'month and year']]],
         ['hour_format', 'Clock (layout frame)', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]],

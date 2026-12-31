@@ -27,9 +27,9 @@ pages:
 |---|---|---|
 | `source` | the id of a source with photos | required |
 | `title` | heading of the text version, at most 40 characters | the page name |
-| `layout` | `auto`, `fit`, `fill`, `pair`, `frame` (below) | `auto` |
+| `layout` | `auto`, `fit`, `fill`, `pair`, `frame`, `collage`, `polaroids`, `filmstrip` (below) | `auto` |
 | `background` | around a whole photo: `blur` (a darkened, blurred copy of it), `black`, `mat` (a light mat with a thin frame line), `mat-dark` | `blur` |
-| `duration` | seconds per photo (or pair), 10 to 3600 | `30` |
+| `duration` | seconds per photo (or pair; with several at once, seconds between changes), 10 to 3600 | `30` |
 | `order` | `shuffle` (every photo once before a new round), `newest` / `oldest` (by when it was added to the source), `chronological` (by date taken) | `shuffle` |
 | `caption` | `none`, or `date` (month and year the photo was taken) | `none` |
 | `weather` | layout `frame`: the id of a source with the [weather data](weather-contract.md) (temperature and symbol) | none |
@@ -49,10 +49,36 @@ A photo is never cut by more than 18 % to fill a place; if more would be lost, i
 | `fill` | Cropped to the screen when at most 18 % is lost, else whole. |
 | `pair` | Two upright photos side by side (upright screen: two wide ones stacked); a photo without a partner is shown whole. |
 | `frame` | The photo with a panel beside it (below it on an upright screen) for a large clock in hours and minutes, the date and, with `weather`, the temperature and a symbol. |
+| `collage` | Three to five photos edge to edge with a narrow gap, arranged so that as little as possible is cut. One tile changes at a time. |
+| `polaroids` | Up to four white-bordered prints, turned a little, on a dark table. The oldest is replaced, one at a time. The border is empty; `caption: date` writes the month and year in it. |
+| `filmstrip` | One photo large and the next five small beside it (below it on an upright screen), a little darker. At each step the next one moves up. |
 
 ![Two upright photos side by side](images/photos-pair.webp)
 
 ![The frame layout: photo, clock, date and weather](images/photos-frame.webp)
+
+![Collage](images/photos-collage.webp)
+
+![Polaroid prints on a table](images/photos-polaroids.webp)
+
+![Filmstrip: one large photo and the next five](images/photos-filmstrip.webp)
+
+### Several photos at once
+
+- **Collage.** All orders of the photos are tried in a fixed set of arrangements and the one that cuts least wins. A
+  new photo takes the oldest tile it fits (at most 18 % cut), so only that tile is sent. All tiles move only when it
+  fits none, or when a tile has stayed much longer than the others. If five would cut more than 18 %, four or three are
+  shown; if even three would, a photo that does not suit its tile is whole in it, on its own blur.
+- **Panoramas** have no tile and no print. In a filmstrip they are small ones only. Photos too small for their place
+  (under 600 pixels on the long side for a tile, under 280 on the short side for a print) are left out too. An album
+  with nothing else is shown one at a time, whole.
+- **Few photos.** None: "No photos". One photo: a collage or filmstrip shows it on the whole screen, polaroids lay one
+  print in the middle. Two: two tiles, two prints, or a large one and one small one. Prints are centred until there
+  are four. A short filmstrip leaves its last places dark and repeats nothing. When everything is on the screen,
+  nothing changes (a filmstrip still goes round).
+- A newly added photo comes at the next change, with the "NEW" mark on its own tile or print. `background` applies only
+  where one photo is shown whole. A removed photo goes at once.
+- Displays of the same shape with the same source, order, duration and layout show the same.
 
 - A pair takes half the screen each when neither photo loses more than 18 % that way (3:4 phone photos do), else both
   are shown whole, at the same height. The photo taken early as the second one does not come again in that round.
@@ -92,6 +118,24 @@ night, the whole picture) with a fixed 4x4 pattern. Measured on test pictures (w
 | two photos side by side, whole | 0.78 MB | 0.84 MB | 1.27 MB |
 | frame with panel | 0.83 MB | 0.85 MB | 1.09 MB |
 | frame at night | 0.38 MB | 0.52 MB | 1.20 MB |
+
+### Bytes and server time of the layouts with several photos
+
+Measured with 16 photos of different shapes (1440 pixels on the long side), 1920x1080, 16-bit framebuffer, 20 changes,
+as compressed for the wire. Server time is the processor time to compose and encode one change on a desktop-class x86
+server; a small board takes several times longer.
+
+| Layout | first picture | per change, mean (range) | server time per change | decoded pictures held |
+|---|---|---|---|---|
+| `auto` (one photo, for comparison) | 0.7 MB | 1.38 MB (0.7 to 2.3) | 80 ms | 43 MB |
+| `collage` | 1.5 MB | 0.55 MB (0.1 to 2.2; the large values are rearrangements) | 60 ms | 26 MB |
+| `polaroids` | 1.0 MB | 0.18 MB (0.12 to 0.24) | 130 ms (0.5 s for the first picture) | 23 MB |
+| `filmstrip` | 0.9 MB | 1.37 MB (0.9 to 2.1; the large photo changes) | 80 ms | 20 MB |
+
+An upright screen is about the same; at night each is about a third smaller. So at 30 s per change `polaroids` needs
+about 6 kB/s and `collage` 18 kB/s. The decoded pictures stay inside the bound of 192 MB for all slideshows together:
+the pictures of tiles and prints are reduced to 1280 pixels on the long side, those of the strip to 640, and a wall
+shows fewer rather than go over it.
 
 ## Privacy
 

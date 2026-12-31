@@ -36,6 +36,11 @@ Full-screen graphics pages.
 <tr>
 <td align="center" valign="top"><a href="images/photos-pair.webp"><img src="images/photos-pair.webp" width="300" alt="Photos, two side by side"></a><br><sub><a href="photos.md">Photos, two side by side</a></sub></td>
 <td align="center" valign="top"><a href="images/photos-frame.webp"><img src="images/photos-frame.webp" width="300" alt="Photo frame"></a><br><sub><a href="photos.md">Photo frame with clock and weather</a></sub></td>
+<td align="center" valign="top"><a href="images/photos-collage.webp"><img src="images/photos-collage.webp" width="300" alt="Photo collage"></a><br><sub><a href="photos.md">Photo collage</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/photos-polaroids.webp"><img src="images/photos-polaroids.webp" width="300" alt="Polaroid prints"></a><br><sub><a href="photos.md">Polaroids</a></sub></td>
+<td align="center" valign="top"><a href="images/photos-filmstrip.webp"><img src="images/photos-filmstrip.webp" width="300" alt="Filmstrip"></a><br><sub><a href="photos.md">Filmstrip</a></sub></td>
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/night-red.webp"><img src="images/night-red.webp" width="300" alt="Red night look"></a><br><sub><a href="display-device.md">Red night look</a></sub></td>

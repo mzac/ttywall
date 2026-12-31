@@ -6,8 +6,9 @@ import re
 from typing import Any, Mapping
 
 from ttywall.core.photos import ORDERS
+from ttywall.core.photowall import WALLS
 
-LAYOUTS = ("auto", "fit", "fill", "pair", "frame")
+LAYOUTS = ("auto", "fit", "fill", "pair", "frame", *WALLS)
 PAIRING = ("auto", "pair")              # layouts that may show two photos at once
 BACKGROUNDS = ("blur", "black", "mat", "mat-dark")
 CAPTIONS = ("none", "date")
