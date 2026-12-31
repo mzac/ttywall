@@ -67,7 +67,8 @@ def test_departure_board_page(base, size, name):
             pg.fill("#username", "admin"); pg.fill("#password", PW)
             pg.keyboard.press("Enter")
             pg.wait_for_url(lambda u: not u.endswith("/login"))
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
+            pg.click("#page-new")
             pg.click("#page-newtransit")
             pg.wait_for_selector(".modal.modal-editor #pe-boardform [aria-label='page source']")
             assert pg.input_value("#page-kind") == "transit" and pg.is_hidden("#pe-selgroup")
@@ -84,7 +85,7 @@ def test_departure_board_page(base, size, name):
             doc = pg.evaluate("""n => fetch('api/v1/pages', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
                 .then(r => r.json()).then(d => d.pages.filter(p => p.id === n)[0].page)""", name)
             assert doc["graphics"] == {"scene": "transit", "source": "bus", "title": "Buses", "stops": ["1042", "2210"]}, doc
-            pg.goto(base + f"displays?page={name}#pages")
+            pg.goto(base + f"pages?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='heading']")
             assert pg.input_value("[aria-label='heading']") == "Buses" and pg.input_value("#page-kind") == "transit"
             assert pg.input_value("[aria-label='stops']") == "1042, 2210"
@@ -105,7 +106,8 @@ def test_energy_page(base):
                 pg.fill("#username", "admin"); pg.fill("#password", PW)
                 pg.keyboard.press("Enter")
                 pg.wait_for_url(lambda u: not u.endswith("/login"))
-                pg.goto(base + "displays#pages")
+                pg.goto(base + "pages")
+                pg.click("#page-new")
                 pg.click("#page-newenergy")
                 pg.wait_for_selector(".modal.modal-editor #pe-boardform [aria-label='page source']")
                 assert pg.input_value("#page-kind") == "energy" and pg.input_value("[aria-label='page source']") == "solar1"

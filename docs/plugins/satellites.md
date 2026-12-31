@@ -135,7 +135,7 @@ Optional, per display: on a display in graphics mode ([display device](../displa
 sky plot and a countdown, the next passes on a time lane, and a world map with day and night. Text displays stay as
 they are.
 
-In the web interface: **Pages > New satellites page**. In YAML:
+In the web interface: **Pages > New page > Satellites page**. In YAML:
 
 ```yaml
 pages:

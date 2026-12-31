@@ -67,7 +67,8 @@ def test_observatory_page(base, size, name):
             pg.fill("#username", "admin"); pg.fill("#password", PW)
             pg.keyboard.press("Enter")
             pg.wait_for_url(lambda u: not u.endswith("/login"))
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
+            pg.click("#page-new")
             pg.click("#page-newobservatory")
             pg.wait_for_selector(".modal.modal-editor #pe-boardform [aria-label='page source']")
             assert pg.input_value("#page-kind") == "observatory" and pg.is_hidden("#pe-selgroup")
@@ -87,7 +88,7 @@ def test_observatory_page(base, size, name):
                 .then(r => r.json()).then(d => d.pages.filter(p => p.id === n)[0].page)""", name)
             assert doc["graphics"] == {"scene": "observatory", "source": "obs", "title": "Dome", "stars": False,
                                        "east": "right"}, doc
-            pg.goto(base + f"displays?page={name}#pages")
+            pg.goto(base + f"pages?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='heading']")
             assert not pg.is_checked("[aria-label='stars']")
             assert pg.input_value("[aria-label='East on the chart']") == "right"

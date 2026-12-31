@@ -21,7 +21,7 @@ def test_goto_key_clash_warning(server, size):
         try:
             ctx, pg = _login(br, base, size)
             dash = f"ops{tag}"
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             pg.click("#dash-new")
             pg.fill("#dash-id", dash)
             pg.select_option("#dash-addpage", "main"); pg.click("#dash-addbtn")
@@ -70,7 +70,7 @@ def test_goto_key_clash_warning(server, size):
                 pg.wait_for_url(lambda u: True)
                 time.sleep(0.5)
 
-                pg.goto(base + "displays#dashboards")
+                pg.goto(base + "pages#dashboards")
                 pg.locator("#dashboards tbody tr", has_text=dash).locator("button:has-text('Edit')").click()
                 pg.wait_for_selector("#dash-box:not([hidden])")
                 txt = pg.inner_text("#dash-goto-warn")

@@ -96,7 +96,7 @@ The `status` box takes `pixels` (`auto` or `off`).
 Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a full-screen dish page.
 Text displays stay as they are.
 
-In the web interface: **Pages > New Starlink page**. In YAML:
+In the web interface: **Pages > New page > Starlink page**. In YAML:
 
 ```yaml
 pages:

@@ -28,7 +28,7 @@ def test_chips_open_the_object(base, size, request):  # noqa: F811
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
             pg.wait_for_selector("#pages tbody tr[data-id]", state="attached")
             assert pg.get_attribute("#pages tbody tr[data-id='mid'] a.used-dashboard >> nth=0", "href") == "#dashboards&edit=dash10"
             pg.click("#pages tbody tr[data-id='mid'] a.used-dashboard >> nth=0")
@@ -38,7 +38,7 @@ def test_chips_open_the_object(base, size, request):  # noqa: F811
             pg.click("#dash-cancel")
             assert pg.evaluate("location.hash") == "#dashboards"
             # the same links opened cold (a new tab, a pasted URL): the list sort must not eat them first
-            pg.goto(base + "displays#dashboards&edit=dash2")
+            pg.goto(base + "pages#dashboards&edit=dash2")
             pg.wait_for_selector("#dash-box:not([hidden])")
             assert pg.input_value("#dash-id") == "dash2"
             pg.goto(base + "schedules#schedule=sched2")
@@ -56,7 +56,7 @@ def test_bulk_delete_unused(base, size, request):  # noqa: F811
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
             pg.wait_for_selector("#pages tbody tr[data-id]", state="attached")
             doc = {"grid": {"cols": 12, "rows": 12}, "boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]}
             for n in ("tmp-" + tag + "-a", "tmp-" + tag + "-b"):

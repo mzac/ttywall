@@ -125,9 +125,10 @@ def _run(br, server) -> None:
     assert w.take() == []
 
     # ---- the page editor: a box table, previews rendered by the server at three sizes ---------------------------
-    pg.goto(base + "displays#pages")
-    assert "/pages" not in pg.url
+    pg.goto(base + "pages")
+    assert pg.url == base + "pages"
     pg.click("#page-new")
+    pg.click("#page-newboxes")
     pg.wait_for_selector("#page-box:not([hidden])")
     pg.fill("#page-id", "second"); pg.fill("#page-title-in", "Second page")
     pg.select_option("#pe-pick", "0")  # nothing is selected when the editor opens
@@ -343,8 +344,9 @@ def _run(br, server) -> None:
             sw = pg.evaluate("document.documentElement.scrollWidth")
             assert sw <= wd, f"{name} at {size} scrolls sideways ({sw} > {wd})"
             assert pg.evaluate(UNLABELLED) == [], name
-        pg.goto(base + "displays#pages")
+        pg.goto(base + "pages")
         pg.click("#page-new")
+        pg.click("#page-newboxes")
         pg.wait_for_selector("#prev-info:has-text('240x67')")
         assert pg.evaluate("document.documentElement.scrollWidth") <= wd, f"page editor at {size} scrolls sideways"
         shot(pg, f"page-editor-{size}")

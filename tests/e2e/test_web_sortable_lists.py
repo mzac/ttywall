@@ -95,7 +95,7 @@ def test_pages_sorted_sortable_remembered(base, size, request):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
             pg.wait_for_selector("#pages tbody tr[data-id]")
             # alphabetical, natural, case-insensitive: page2 before page10, Alpha first
             assert order(pg, "pages") == PAGE_ORDER
@@ -139,7 +139,7 @@ def test_pages_sorted_sortable_remembered(base, size, request):
             pg.evaluate("location.hash = 'pages'")
             pg.wait_for_function("location.hash.startsWith('#pages&') && location.hash.includes('sort=title')")
             # a link wins over the remembered view
-            pg.goto(base + "displays#pages&sort=boxes&dir=descending")
+            pg.goto(base + "pages#pages&sort=boxes&dir=descending")
             pg.wait_for_selector("#pages tbody tr[data-id]")
             assert order(pg, "pages")[0] == "Alpha"
             # back to the default
@@ -158,7 +158,7 @@ def test_other_lists_sorted(base, size, request):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             pg.wait_for_selector("#dashboards tbody tr[data-id]")
             assert order(pg, "dashboards") == ["dash2", "dash10", "Day", "night"]
             sort(pg, "#tab-dashboards", "dashboards", "every")

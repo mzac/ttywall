@@ -186,7 +186,7 @@ def test_delete_of_used_source_lists_pages(base, size, request):
             pg.wait_for_selector("#in-use-list")
             txt = pg.inner_text("#in-use-list")
             assert 'page "Home"' in txt and 'box "Time"' in txt and "zulu.clock" in txt
-            assert pg.get_attribute("#in-use-list a", "href") == "displays?page=home&box=1#pages"
+            assert pg.get_attribute("#in-use-list a", "href") == "pages?page=home&box=1#pages"
             shot(pg, f"sources-in-use-{tag}")
             pg.click(".modal button.primary")
             pg.wait_for_selector(".modal", state="detached")
@@ -219,7 +219,7 @@ def test_delete_source_and_remove_its_boxes(base, size, request):
             shot(pg, f"sources-remove-boxes-{tag}")
             btn.click()
             pg.wait_for_selector(f"#sources-body tr[data-id={sid}]", state="detached")
-            pg.goto(base + "displays?page=" + sid + "-page#pages")  # deep link: the editor of that page opens
+            pg.goto(base + "pages?page=" + sid + "-page#pages")  # deep link: the editor of that page opens
             pg.wait_for_selector("#page-box:visible")
             assert pg.input_value("#page-id") == sid + "-page"
             assert pg.locator("#page-boxes tbody tr.box").count() == 1  # only the problems box is left
@@ -237,7 +237,7 @@ def test_box_with_missing_source_is_marked_in_editor_and_about(base, size, reque
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "displays?page=broken&box=1#pages")
+            pg.goto(base + "pages?page=broken&box=1#pages")
             pg.wait_for_selector("#page-box:visible")
             assert pg.locator("#pe-overlay .pe-b.missing").count() == 1
             assert "source deleted" in pg.inner_text("#pe-overlay .pe-b.missing")
@@ -251,7 +251,7 @@ def test_box_with_missing_source_is_marked_in_editor_and_about(base, size, reque
             txt = pg.inner_text("main") if pg.locator("main").count() else pg.inner_text("body")
             assert "1 box points at missing sources" in txt and "ghost" in txt
             shot(pg, f"about-list-{tag}")
-            pg.click("a[href^='displays?page=broken']")
+            pg.click("a[href^='pages?page=broken']")
             pg.wait_for_selector("#page-box:visible")
             shot(pg, f"about-missing-{tag}")
             assert pg.errors == []
@@ -372,13 +372,13 @@ def test_used_by_links_stay_under_an_ingress_path_prefix(base, size, request):
             pg.click("#sources-body tr[data-id=zulu] button[data-act=delete]")
             pg.click("#in-use-list a")
             pg.wait_for_selector("#page-box:visible")
-            assert pg.url.startswith(base + prefix + "displays?page=home&box=1")
+            assert pg.url.startswith(base + prefix + "pages?page=home&box=1")
             assert pg.input_value("#page-id") == "home"
             shot(pg, f"ingress-in-use-link-{tag}")
             pg.goto(base + prefix + "about")
-            pg.click("a[href^='displays?page=broken']")
+            pg.click("a[href^='pages?page=broken']")
             pg.wait_for_selector("#page-box:visible")
-            assert pg.url.startswith(base + prefix + "displays?page=broken&box=1")
+            assert pg.url.startswith(base + prefix + "pages?page=broken&box=1")
             assert pg.input_value("#page-id") == "broken"
             assert pg.errors == []
             ctx.close()

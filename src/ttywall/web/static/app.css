@@ -226,6 +226,19 @@ select.sp-catsel { display:none; margin:0; }
 .need-tool { margin:0 0 .6rem; }
 .sp-badge-off { border-color:var(--red); color:var(--red); }
 .sp-tile.sp-off { opacity:.55; cursor:not-allowed; }
+/* the "New page" chooser (#761): the tiles of the source picker, with the example picture on top (left on phones) */
+.np-modal { width:min(68rem,100%); }
+.np-modal #new-search { margin:0; }
+.np-group { margin:.8rem 0 0; }
+.np-group[hidden], .np-tile[hidden], #new-none[hidden] { display:none; }
+.np-tile { margin:0; align-items:stretch; gap:.4rem; }
+.np-tile img, .np-blank { display:block; width:100%; height:auto; aspect-ratio:16/9; border:1px solid var(--line); border-radius:3px; }
+.np-blank { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:6%; padding:6%; box-sizing:border-box; }
+.np-blank i { border:1px solid var(--dim); border-radius:2px; }
+.np-blank i:first-child { grid-column:span 2; }
+.np-tpl i { border-style:dashed; }
+.np-text { display:flex; flex-direction:column; gap:.15rem; min-width:0; }
+@media (max-width:640px) { .np-tile { flex-direction:row; align-items:center; gap:.6rem; } .np-tile img, .np-blank { width:6.5rem; flex:none; } }
 /* #796: the full-screen page badge, the Preview button (touch) and the card with the example picture */
 .sp-cell { position:relative; display:flex; flex-direction:column; min-width:0; }
 .sp-cell > .sp-tile { flex:1 0 auto; }

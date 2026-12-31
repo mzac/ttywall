@@ -101,7 +101,7 @@ Rows come from the items (kind `departure`, `cancellation`, `alert`); the core `
 Optional, per display: on a display in graphics mode ([display device](../display-device.md)) a departure board that
 can be read from across a room. Text displays stay as they are.
 
-In the web interface: **Pages > New departure board**. In YAML:
+In the web interface: **Pages > New page > Departure board**. In YAML:
 
 ```yaml
 pages:

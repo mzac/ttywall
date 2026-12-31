@@ -55,7 +55,7 @@ day's curve with yesterday's solar as a dashed line. It works for `energy`, [`en
 [`fronius`](fronius.md), [`p1`](p1.md), [`shelly_em`](shelly_em.md), [`solaredge`](solaredge.md) and [`victron`](victron.md) sources. Text displays, the web mirror and `/view` show the
 `flow`, `today` and `power` widgets instead.
 
-In the web interface: **Pages > New energy page**. In YAML:
+In the web interface: **Pages > New page > Energy page**. In YAML:
 
 ```yaml
 pages:

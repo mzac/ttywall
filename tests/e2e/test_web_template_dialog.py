@@ -64,12 +64,13 @@ def test_add_from_template(base, size, request):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = login(br, base, size)
-            pg.goto(base + "displays#pages")
-            pg.wait_for_selector("#page-newtpl")
+            pg.goto(base + "pages")
+            pg.wait_for_selector("#page-new")
             for sid, typ in ((f"hz-{tag}", "hazards"), (f"wx-{tag}", "weather")):
                 cfg = {"name": "Home"} if typ == "weather" else {}
                 assert _post(pg, "plugins", {"id": sid, "type": typ, "config": cfg, "enabled": False}) == 201
             pg.reload()
+            pg.click("#page-new")
             pg.click("#page-newtpl")
             pg.wait_for_selector("#tpl-go")
             roles = pg.eval_on_selector_all(".tpl-roles [data-role]", "n => n.map(s => s.dataset.role)")
@@ -89,6 +90,7 @@ def test_add_from_template(base, size, request):
             shot(pg, f"template-page-{tag}")
             pg.click("#page-cancel")
             # the same name again: refused, nothing overwritten
+            pg.click("#page-new")
             pg.click("#page-newtpl")
             pg.wait_for_selector("#tpl-go")
             pg.fill("#tpl-name", f"wx{tag}")

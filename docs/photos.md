@@ -11,7 +11,7 @@ A page with `graphics: {scene: photos}` shows the photos of one source, one at a
 
 ## The page
 
-In the web interface: Dashboards > Pages > **New photo page**. In YAML:
+In the web interface: Pages > **New page** > **Photo page**. In YAML:
 
 ```yaml
 pages:

@@ -113,7 +113,7 @@ def test_side_menu(base, size, request):  # noqa: F811
                     pg.goto(base + f"{path}#{t}"); pg.reload()
                     assert shown(pg) == [t]
                 shot(pg, f"sidenav-alerts-{tag}")
-            pg.goto(base + "displays#dashboards"); shot(pg, f"sidenav-displays-{tag}")
+            pg.goto(base + "pages#dashboards"); shot(pg, f"sidenav-displays-{tag}")
             assert pg.locator("#pages-tabs [role=tablist]").get_attribute("aria-orientation") == ("vertical" if vertical else "horizontal")
             assert pg.errors == []
         finally:
@@ -144,13 +144,13 @@ def test_displays_and_pages(base, size, request):  # noqa: F811
         try:
             ctx, pg = login(br, base, size)
             for url, entry, labels, on in (
-                    ("displays#pages", "Pages", PAGES, "Pages"), ("displays#dashboards", "Pages", PAGES, "Dashboards"),
+                    ("pages", "Pages", PAGES, "Pages"), ("pages#dashboards", "Pages", PAGES, "Dashboards"),
                     ("themes", "Pages", PAGES, "Themes"), ("displays#displays", "Displays", DISPLAYS, "Displays"),
                     ("displays#add", "Displays", DISPLAYS, "Add display"), ("walls", "Displays", DISPLAYS, "Walls"),
                     ("schedules", "Displays", DISPLAYS, "Schedules"),
                     # old addresses
-                    ("pages", "Pages", PAGES, "Pages"), ("dashboards", "Pages", PAGES, "Dashboards"),
-                    ("displays#pages&sort=boxes&dir=descending", "Pages", PAGES, "Pages")):
+                    ("displays#pages", "Pages", PAGES, "Pages"), ("dashboards", "Pages", PAGES, "Dashboards"),
+                    ("pages#pages&sort=boxes&dir=descending", "Pages", PAGES, "Pages")):
                 pg.goto(base + url); pg.reload()
                 pg.wait_for_timeout(150)
                 assert menu(pg) == (labels, on), url
@@ -159,7 +159,7 @@ def test_displays_and_pages(base, size, request):  # noqa: F811
                 assert pg.evaluate("""() => { const a = document.querySelector('nav.sidemenu:not([hidden]) a.on'),
                   r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }"""), url
                 shot(pg, f"sidenav-{url.split('&')[0].replace('#', '-')}-{tag}")
-            # from the Displays entry to the Pages entry without a reload, and the keyboard inside the menu
+            # from the Displays entry to the Pages entry, and the keyboard inside the menu
             pg.goto(base + "displays")
             if size["width"] < 760:
                 pg.click("#nav-toggle")
@@ -174,7 +174,7 @@ def test_displays_and_pages(base, size, request):  # noqa: F811
                 pg.click("#help-close")
             pg.focus("#tabl-pages")
             pg.keyboard.press("ArrowDown"); assert shown(pg) == ["dashboards"]
-            pg.keyboard.press("ArrowDown"); assert shown(pg) == ["pages"]   # never into the Displays menu
+            pg.keyboard.press("ArrowDown"); assert shown(pg) == ["pages"]
             pg.keyboard.press("Tab")
             assert pg.evaluate("document.activeElement.getAttribute('href')") == "themes"
             pg.keyboard.press("Enter")
@@ -182,8 +182,8 @@ def test_displays_and_pages(base, size, request):  # noqa: F811
             # a count the page changes is changed in the menu too
             count = pg.locator("nav.sidemenu [data-count=themes]")
             assert int(count.inner_text()) == pg.locator("#themes tbody tr[data-id]").count() > 0
-            pg.click("nav.sidemenu a[href='displays#dashboards']")
-            pg.wait_for_url(base + "displays#dashboards")
+            pg.click("nav.sidemenu a[href='pages#dashboards']")
+            pg.wait_for_url(base + "pages#dashboards")
             pg.wait_for_timeout(150)
             assert shown(pg) == ["dashboards"] and menu(pg) == (PAGES, "Dashboards")
             assert pg.errors == []
@@ -198,7 +198,7 @@ def test_path_prefix_and_light_theme(base):  # noqa: F811
         try:
             ctx, pg = login(br, base, SIZES[0])
             pg.emulate_media(color_scheme="light")
-            for url in ("displays#pages", "walls", "schedules", "themes", "history", "about", "settings", "alerts"):
+            for url in ("pages", "walls", "schedules", "themes", "history", "about", "settings", "alerts"):
                 pg.goto(base + url)
                 hrefs = pg.evaluate("[...document.querySelectorAll('nav.sidemenu a')].map(a => a.getAttribute('href'))")
                 assert hrefs and not [h for h in hrefs if h.startswith("/") or "://" in h], (url, hrefs)

@@ -1310,9 +1310,9 @@
     [].forEach.call(document.querySelectorAll('nav.sidemenu [data-count="' + key + '"]'), function (c) { c.textContent = n; });
   }
 
-  // ================= sub-tabs of settings, displays (displays, add, dashboards, pages) and alerts (kept in the URL hash) =================
-  // The menus come from templates/_sidenav.html; the displays page has two (Displays and Pages, app.js shows one).
-  var st_tabs = $('settings-tabs') || $('displays-tabs') || $('alerts-tabs') || $('timers-tabs');
+  // ================= sub-tabs of settings, displays (displays, add), pages (pages, dashboards) and alerts (kept in the URL hash) =================
+  // The menus come from templates/_sidenav.html.
+  var st_tabs = $('settings-tabs') || $('displays-tabs') || $('pages-tabs') || $('alerts-tabs') || $('timers-tabs');
   if (st_tabs) {
     var st_menus = document.querySelectorAll('nav.sidemenu');
     var st_links = document.querySelectorAll('nav.sidemenu a[data-tab]');
@@ -1722,7 +1722,7 @@
     });
     return o;
   }
-  if (page === 'displays' && layout) {
+  if (page === 'pages' && layout) {
     var ro = layout.readonly;
     var dashDoc = null, dashLocked = false, dashPages = [];  // [{name, rotates, dwell}]
     function themeOpts(withEmpty) {
@@ -1964,8 +1964,8 @@
       var id = encodeURIComponent(r.id);
       if (r.kind === 'schedule') return 'schedules#schedule=' + id;
       if (r.kind === 'webhook') return 'settings#webhooks';
-      if (r.kind === 'display') return '#display=' + id + '&section=content';
-      if (r.kind === 'key' && / on display /.test(r.detail)) return '#display=' + id + '&section=keyboard';
+      if (r.kind === 'display') return 'displays#display=' + id + '&section=content';
+      if (r.kind === 'key' && / on display /.test(r.detail)) return 'displays#display=' + id + '&section=keyboard';
       return '#dashboards&edit=' + id;   // a dashboard, or a custom key on one
     }
     function usedCount(o) { return (o.used_by || []).length; }
@@ -1973,7 +1973,14 @@
       var u = o.used_by || [];
       if (!u.length) return el('span', { 'class': 'badge off unused', title: 'No dashboard, display, custom key or schedule uses this page', text: 'Not used' });
       return el('span', { 'class': 'used-by' }, u.map(function (r) {
-        return el('a', { 'class': 'badge used used-' + r.kind, href: usedHref(r), title: 'Open ' + r.detail, text: r.detail });
+        var a = el('a', { 'class': 'badge used used-' + r.kind, href: usedHref(r), title: 'Open ' + r.detail, text: r.detail });
+        // a chip in the page editor that leaves the page asks first when the form has unsaved changes
+        a.addEventListener('click', function (ev) {
+          if (a.getAttribute('href').charAt(0) === '#' || !a.closest('.modal') || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+          ev.preventDefault();
+          M.close($('page-box')).then(function (closed) { if (closed) location.href = a.href; });
+        });
+        return a;
       }));
     }
     var hashAtLoad = location.hash || '';   // the list sort rewrites the hash while the lists render: read the link first
@@ -2033,7 +2040,7 @@
       });
       if (!layout.pages.length) tb.appendChild(el('tr', {}, [el('td', { colspan: 7, 'class': 'empty', text: 'no pages yet' })]));
       asCards($('pages'), layout.pages, 'pages');
-      sortList('pages', $('pages'), { tab: 'pages', num: { grid: 1, boxes: 1, used: 1 }, filter: true, params: { show: { def: 'all', values: ['all', 'unused'] } },
+      sortList('pages', $('pages'), { tab: 'pages', first: true, num: { grid: 1, boxes: 1, used: 1 }, filter: true, params: { show: { def: 'all', values: ['all', 'unused'] } },
         visible: function (tr, view, q) {
           return (view.show !== 'unused' || tr.dataset.used === '0') &&
             (!q || ['id', 'title', 'origin', 'usedtext'].some(function (k) { return (tr.dataset[k] || '').toLowerCase().indexOf(q) >= 0; }));
@@ -3007,18 +3014,38 @@
         focus: function () { return $('page-id'); }, onEscape: escDeselect });
       preview();
     }
-    $('page-new').addEventListener('click', function () { editPage(null); });
-    $('page-newcam').addEventListener('click', function () { editPage(null, 'cameras'); });
-    $('page-newclock').addEventListener('click', function () { editPage(null, 'clock'); });
-    $('page-newtransit').addEventListener('click', function () { editPage(null, 'transit'); });
-    $('page-newenergy').addEventListener('click', function () { editPage(null, 'energy'); });
-    $('page-newquakes').addEventListener('click', function () { editPage(null, 'quakes'); });
-    $('page-newphotos').addEventListener('click', function () { editPage(null, 'photos'); });
-    $('page-newstarlink').addEventListener('click', function () { editPage(null, 'starlink'); });
-    $('page-newhfprop').addEventListener('click', function () { editPage(null, 'hfprop'); });
-    $('page-newtonight').addEventListener('click', function () { editPage(null, 'tonight'); });
-    $('page-newobservatory').addEventListener('click', function () { editPage(null, 'observatory'); });
-    $('page-newsatellites').addEventListener('click', function () { editPage(null, 'satellites'); });
+    // "New page" opens the chooser (templates/_newpage.html, #761); a tile with data-kind opens the editor ("" = boxes).
+    // The template tile has none: templates.js opens its dialog; the chooser closes first (this handler is older).
+    function chooserFilter() {
+      var words = $('new-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean), any = false;
+      Array.prototype.forEach.call(document.querySelectorAll('#new-box .np-group'), function (g) {
+        var shown = 0;
+        Array.prototype.forEach.call(g.querySelectorAll('.np-tile'), function (t) {
+          var hay = (g.querySelector('h3').textContent + ' ' + t.textContent).toLowerCase();
+          t.hidden = !words.every(function (w) { return hay.indexOf(w) >= 0; });
+          if (!t.hidden) shown++;
+        });
+        g.hidden = !shown; any = any || !!shown;
+      });
+      $('new-none').hidden = any;
+    }
+    $('page-new').addEventListener('click', function () {
+      $('new-search').value = ''; chooserFilter();
+      M.openBox($('new-box'), { wide: true, cls: 'np-modal', noError: true, dirty: function () { return false; },
+        focus: function () { return $('new-search'); } });
+    });
+    $('new-search').addEventListener('input', chooserFilter);
+    $('new-search').addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      var first = document.querySelector('#new-box .np-tile:not([hidden])'); if (first) first.click();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#new-box .np-tile'), function (t) {
+      t.addEventListener('click', function () {
+        M.close($('new-box'), true);
+        if (t.dataset.kind !== undefined) editPage(null, t.dataset.kind || undefined);
+      });
+    });
     $('page-cancel').addEventListener('click', function () { M.close($('page-box')); });
     $('pe-pick').addEventListener('change', function () { selectBox(Number($('pe-pick').value), true); });
     $('pe-deselect').addEventListener('click', function () { selectBox(-1, true); });
@@ -3179,7 +3206,7 @@
       }, function (e) { b.disabled = false; pageErr(e); });
     });
     renderDashList(); renderPageList(); hashEdit(hashAtLoad);
-    // issue #140: /displays?page=<id>&box=<n>#pages (links of the references lists) opens that page in the editor
+    // issue #140: /pages?page=<id>&box=<n>#pages (links of the references lists) opens that page in the editor
     (function () {
       var q = new URLSearchParams(location.search), want = q.get('page');
       if (!want) return;

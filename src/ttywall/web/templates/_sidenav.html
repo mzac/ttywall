@@ -15,7 +15,7 @@
 
 {%- macro sidenav(menus, ids={}, default="") -%}
 {% for m in menus %}
-<nav class="subtabs sidemenu"{% if m.entry in ids %} id="{{ ids[m.entry] }}"{% endif %} data-menu="{{ m.entry }}" aria-label="{{ m.entry }} sections"{% if default and loop.first %} data-default="{{ default }}"{% endif %}{% if m.hidden %} hidden{% endif %}>
+<nav class="subtabs sidemenu"{% if m.entry in ids %} id="{{ ids[m.entry] }}"{% endif %} data-menu="{{ m.entry }}" aria-label="{{ m.entry }} sections"{% if default and loop.first %} data-default="{{ default }}"{% endif %}>
 {% if m.tabs %}<div class="tabs" role="tablist" aria-orientation="vertical" aria-label="{{ m.entry }} sections">{{ items(m.tabs, true) }}
 </div>{% endif %}{{ items(m.links, false, m.tabs[-1].group if m.tabs else "") }}
 </nav>

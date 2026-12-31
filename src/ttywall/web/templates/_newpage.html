@@ -1,0 +1,33 @@
+{#- The chooser behind "New page" (#761), opened by config.js. A new kind of page is one line here: the id of its tile,
+    its data-kind (the graphics scene, "" = boxes), the name, one line about it, and the scene of the example picture
+    (static/preview-<scene>.webp, the same pictures as in "Add a source"). -#}
+{%- set groups = [
+  ("Start here", [
+    ("page-newboxes", "", "Boxes page", "Text widgets on a grid; every display can show it.", none),
+    ("page-newtpl", none, "From a template", "Ready-made pages and a dashboard for your sources.", none)]),
+  ("Cameras, pictures and time", [
+    ("page-newcam", "cameras", "Camera page", "Live pictures from your cameras.", "cameras"),
+    ("page-newphotos", "photos", "Photo page", "Photos, full screen.", "photos"),
+    ("page-newclock", "clock", "Clock page", "A studio clock with zones and lamps.", "clock")]),
+  ("Home, travel and network", [
+    ("page-newtransit", "transit", "Departure board", "Next departures of your stops.", "transit"),
+    ("page-newenergy", "energy", "Energy page", "Solar, battery and grid.", "energy"),
+    ("page-newstarlink", "starlink", "Starlink page", "State and history of the dish.", "starlink")]),
+  ("Earth, sky and radio", [
+    ("page-newquakes", "quakes", "Earthquake map", "Recent earthquakes on a map.", "quakes"),
+    ("page-newtonight", "tonight", "Tonight page", "Astronomy planning for tonight.", "tonight"),
+    ("page-newobservatory", "observatory", "Observatory page", "A telescope session.", "observatory"),
+    ("page-newsatellites", "satellites", "Satellites page", "Sky plot and map of passes.", "satellites"),
+    ("page-newhfprop", "hfprop", "HF propagation page", "Band conditions and the grey line.", "hfprop")])] %}
+<section id="new-box" hidden>
+<h2>New page</h2>
+<p><input id="new-search" type="search" placeholder="search: camera, clock, energy..." aria-label="search kinds of pages" autocomplete="off" data-nodirty></p>
+{% for title, kinds in groups %}<section class="sp-group np-group"><h3>{{ title }}</h3>
+<div class="sp-grid">
+{% for id, kind, name, text, scene in kinds %}<button type="button" id="{{ id }}" class="sp-tile np-tile cfg"{% if kind is not none %} data-kind="{{ kind }}"{% endif %}>
+{% if scene %}<img src="static/preview-{{ scene }}.webp?v={{ asset }}" width="480" height="270" alt="" loading="lazy">{% else %}<span class="np-blank np-{{ 'boxes' if kind is not none else 'tpl' }}" aria-hidden="true"><i></i><i></i><i></i></span>{% endif %}
+<span class="np-text"><span class="sp-title">{{ name }}</span><span class="sp-sum">{{ text }}</span></span></button>
+{% endfor %}</div></section>
+{% endfor %}<p class="dim" id="new-none" role="status" hidden>No kind of page matches.</p>
+<p class="field-help">The pictures are examples of what a graphics display shows; a text display shows the text version.</p>
+</section>

@@ -103,7 +103,7 @@ def test_remaining_tables(base, size, request):
             filt(pg, "#tab-displays", "node")
             shot(pg, f"displays-sorted-{tag}")
             # dashboards, themes, schedules: filter fields
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             pg.wait_for_selector("#dashboards tbody tr[data-id]")
             filt(pg, "#tab-dashboards", "nig")
             assert order(pg, "dashboards") == ["night"]

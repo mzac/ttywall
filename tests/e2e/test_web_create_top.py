@@ -22,8 +22,8 @@ sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 N = 30
 
 # (page, tab or None, create button, the list it creates into)
-CREATE = (("displays", "dashboards", "dash-new", "dashboards"),
-          ("displays", "pages", "page-new", "pages"),
+CREATE = (("pages", "dashboards", "dash-new", "dashboards"),
+          ("pages", "pages", "page-new", "pages"),
           ("themes", None, "theme-new", "themes"),
           ("schedules", None, "sched-new", "schedules"),
           ("alerts", "overrides", "ov-source-add", "ov-sources"),
@@ -80,9 +80,9 @@ def test_create_buttons_on_top(base, size, request):
                     document.getElementById(t)) & Node.DOCUMENT_POSITION_FOLLOWING)""", [btn, table])
                 assert before, (page, btn)
             # the long lists: the buttons are in the first screen, inside the width, and the list is long
-            for tab, btns, table in (("pages", ("page-new", "page-newcam", "page-newclock"), "pages"),
+            for tab, btns, table in (("pages", ("page-new",), "pages"),
                                      ("dashboards", ("dash-new",), "dashboards")):
-                pg.goto(base + "displays#" + tab)
+                pg.goto(base + "pages#" + tab)
                 pg.wait_for_selector(f"#{table} tbody tr[data-id]")
                 assert pg.locator(f"#{table} tbody tr[data-id]").count() == N
                 assert pg.evaluate("window.scrollY") == 0
@@ -95,9 +95,58 @@ def test_create_buttons_on_top(base, size, request):
                 shot(pg, f"create-top-{tab}-{tag}")
             # New page is the primary action and still opens the editor
             assert "primary" in pg.locator("#page-new").get_attribute("class")
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
             pg.click("#page-new")
+            pg.click("#page-newboxes")
             pg.wait_for_selector(".modal.modal-editor #page-form")
+            assert pg.errors == [], pg.errors
+            ctx.close()
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=IDS)
+def test_new_page_chooser(base, size, request):
+    """One "New page" button (#761): every kind with its example picture, searchable, a click opens the editor."""
+    tag = request.node.callspec.id
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = login(br, base, size)
+            pg.goto(base + "pages")
+            pg.click("#page-new")
+            pg.wait_for_selector(".np-modal #new-box")
+            kinds = pg.eval_on_selector_all("#new-box .np-tile[data-kind]", "l => l.map(e => e.dataset.kind)")
+            # every kind the editor offers has a tile (the Kind list of the editor is the reference)
+            offered = pg.eval_on_selector_all("#page-kind option", "l => l.map(e => e.value)")
+            assert sorted(kinds) == sorted("" if k == "boxes" else k for k in offered)
+            assert pg.evaluate("document.activeElement.id") == "new-search"
+            for img in pg.locator("#new-box img").all():
+                img.scroll_into_view_if_needed()
+            pg.wait_for_function("[...document.querySelectorAll('#new-box img')].every(i => i.complete && i.naturalWidth > 0)")
+            pg.locator("#new-box .np-group").first.scroll_into_view_if_needed()
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            assert pg.evaluate("(() => { const b = document.querySelector('.np-modal .modal-body'); return b.scrollWidth <= b.clientWidth + 1; })()")
+            shot(pg, f"new-page-chooser-{tag}")
+            pg.fill("#new-search", "no such kind")
+            assert pg.is_visible("#new-none") and pg.locator("#new-box .np-tile:visible").count() == 0
+            pg.fill("#new-search", "clock")
+            assert [t.get_attribute("id") for t in pg.locator("#new-box .np-tile:visible").all()] == ["page-newclock"]
+            pg.press("#new-search", "Enter")
+            pg.wait_for_selector(".modal.modal-editor #page-form")
+            assert pg.locator(".modal").count() == 1 and pg.input_value("#page-kind") == "clock"
+            pg.click("#page-cancel")
+            pg.wait_for_selector(".modal", state="detached")
+            assert pg.evaluate("document.activeElement.id") == "page-new"
+            # opened again it is unfiltered, and Esc closes it without a question
+            pg.click("#page-new")
+            assert pg.input_value("#new-search") == "" and pg.locator("#new-box .np-tile:visible").count() == len(kinds) + 1
+            pg.keyboard.press("Escape")
+            pg.wait_for_selector(".modal", state="detached")
+            pg.click("#page-new")
+            pg.click("#page-newtpl")
+            pg.wait_for_selector("#tpl-go")
+            assert pg.locator(".modal").count() == 1
             assert pg.errors == [], pg.errors
             ctx.close()
         finally:

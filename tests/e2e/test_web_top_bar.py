@@ -139,9 +139,9 @@ def test_administrator(base, size):
                     pg.click("#nav-toggle")
                 pg.click(f"nav.mainnav a[data-entry={label}]")
 
-            # Pages and Displays are one page: the hash moves the mark, the heading and the side menu (#756)
+            # Pages and Displays: the mark, the heading and the side menu (#756, #761)
             follow("Pages")
-            pg.wait_for_url("**/displays#pages")
+            pg.wait_for_url(base + "pages")
             assert marked(pg) == "Pages" and pg.is_visible("#tab-pages")
             assert menu(pg) == ["Pages", "Dashboards", "Themes"] and pg.inner_text("main > h1") == "Pages"
             follow("Displays")
@@ -149,7 +149,7 @@ def test_administrator(base, size):
             assert marked(pg) == "Displays"
             assert menu(pg) == ["Displays", "Add display", "Walls", "Schedules"]
             if phone:
-                assert not pg.is_visible("nav.mainnav")   # a change of the hash only still closes the menu
+                assert not pg.is_visible("nav.mainnav")
             # what left the bar is in the side menu of the entry it belongs to
             for entry, label, url in (("Displays", "Walls", "walls"), ("Displays", "Schedules", "schedules"),
                                       ("Pages", "Themes", "themes"), ("Settings", "History", "history"),

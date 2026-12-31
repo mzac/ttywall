@@ -68,7 +68,7 @@ def sign_in(br, base, size):
     pg.fill("#username", "admin"); pg.fill("#password", PW)
     pg.keyboard.press("Enter")
     pg.wait_for_url(lambda u: not u.endswith("/login"))
-    pg.goto(base + "displays#pages")
+    pg.goto(base + "pages")
     return ctx, pg
 
 
@@ -104,6 +104,7 @@ def test_text_page_with_pixel_boxes(base, size):
         try:
             ctx, pg = sign_in(br, base, size)
             pg.click("#page-new")
+            pg.click("#page-newboxes")
             pg.wait_for_selector("#preview span")
             pg.fill("#page-id", f"pic{size['width']}")
             pg.select_option("#pe-pick", "0")
@@ -160,6 +161,7 @@ def test_custom_camera_page(base, size):
         br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             ctx, pg = sign_in(br, base, size)
+            pg.click("#page-new")
             pg.click("#page-newcam")
             pg.wait_for_selector(".modal.modal-editor #pe-camform .cam-row")
             pg.fill("#page-id", f"cam{size['width']}")

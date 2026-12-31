@@ -132,25 +132,7 @@
     ev.preventDefault();
   });
   window.addEventListener('pageshow', function (ev) { if (ev.persisted) { setMenu(false); if (account) account.open = false; } });
-  // the displays page holds two entries, Displays and Pages: the URL hash says which one this is
   function hashTab() { return (location.hash || '').replace(/^#/, '').split('&')[0]; }
-  if (document.body.dataset.page === 'displays') {
-    var markEntry = function () {
-      var entry = hashTab() === 'pages' || hashTab() === 'dashboards' ? 'Pages' : 'Displays';
-      [].forEach.call(document.querySelectorAll('nav.mainnav a'), function (a) {
-        var on = a.dataset.entry === entry;
-        a.classList.toggle('on', on);
-        if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-      });
-      [].forEach.call(document.querySelectorAll('nav.sidemenu'), function (n) { n.hidden = n.dataset.menu !== entry; });
-      document.querySelector('main > h1').textContent = entry;
-      document.title = entry + ' - ttywall';
-      [].forEach.call(document.querySelectorAll('[data-help]'), function (h) { h.hidden = h.dataset.help !== entry; });
-      if ($('help-title')) $('help-title').textContent = 'Help: ' + entry;
-    };
-    window.addEventListener('hashchange', markEntry);
-    markEntry();
-  }
 
   // ---- side menu (#756): a long one is a select on narrow screens (app.css shows one or the other) ----
   [].forEach.call(document.querySelectorAll('select.sidenav-select'), function (sel) {
@@ -239,7 +221,7 @@
         rows[i].classList.add('fresh'); rows[i].scrollIntoView({ block: 'nearest' }); break;
       }
     }
-    setInterval(function () { if (!/^#(dashboards|pages)(&|$)/.test(location.hash)) refreshPairing(); }, 3000);  // not while the dashboards or pages tab is open
+    setInterval(refreshPairing, 3000);
     $('window-open').addEventListener('click', function () { api('POST', 'pairing/window', { open: true }).then(renderPairing, showError); });
     $('window-close').addEventListener('click', function () { api('POST', 'pairing/window', { open: false }).then(renderPairing, showError); });
     $('create-key').addEventListener('click', function () {
@@ -440,7 +422,8 @@
       Object.keys(P).forEach(function (k) { view[k] = typeof sv[k] === 'string' && P[k].values.indexOf(sv[k]) >= 0 ? sv[k] : P[k].def; });
     }
     try { take(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { /* private mode */ }
-    function active() { return o.hash !== false && hashParts().prefix === tab; }
+    // ``first``: the tab an address without a hash shows (/pages)
+    function active() { return o.hash !== false && (hashParts().prefix === tab || (!!o.first && !location.hash)); }
     // a link such as sources#sort=state&q=failed wins over the remembered view
     function fromHash() {
       if (!active()) return false;
@@ -505,7 +488,7 @@
         var h = new URLSearchParams({ sort: view.sort, dir: view.dir }); if (view.filter) h.set('q', view.filter);
         var plain = view.sort === DEF && view.dir === DIR && !view.filter;
         Object.keys(P).forEach(function (kk) { if (view[kk] !== P[kk].def) { h.set(kk, view[kk]); plain = false; } });
-        history.replaceState(null, '', location.pathname + location.search + (plain ? (tab ? '#' + tab : '') : '#' + (tab ? tab + '&' : '') + h.toString()));
+        if (!(plain && !location.hash)) history.replaceState(null, '', location.pathname + location.search + (plain ? (tab ? '#' + tab : '') : '#' + (tab ? tab + '&' : '') + h.toString()));
       }
     }
     ths.forEach(function (t) {

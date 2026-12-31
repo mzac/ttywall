@@ -33,7 +33,7 @@ where it is, leave the secret out or keep `radius_km` large.
 ## Earthquake map (graphics page)
 
 A full-screen page with a map of one region, a mark for each quake and the newest ones listed below
-(`graphics: {scene: quakes, source: <id>, region: europe}`; in the web interface **Displays > New earthquake map**).
+(`graphics: {scene: quakes, source: <id>, region: europe}`; in the web interface **Pages > New page > Earthquake map**).
 
 ![Earthquake map](../images/quakes.webp)
 

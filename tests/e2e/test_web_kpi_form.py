@@ -26,7 +26,7 @@ def test_kpi_form(server, size):
             ctx, pg = _login(br, base, size)
             errors = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(base + "displays#dashboards")
+            pg.goto(base + "pages#dashboards")
             pg.click("#dash-new")
             dash = f"kpi{tag}"
             pg.fill("#dash-id", dash)
@@ -73,7 +73,7 @@ def test_kpi_form(server, size):
                  "thresholds": {"warn": 50, "crit": 90}},
                 {"source": "demo", "item": "demo/disk", "label": "disk"}]
             # open again: the cells are there; remove them all and the strip goes
-            pg.goto(base + "displays#dashboards"); pg.reload()
+            pg.goto(base + "pages#dashboards"); pg.reload()
             pg.locator("#dashboards tbody tr", has_text=dash).locator("button:has-text('Edit')").click()
             assert pg.locator("#dash-kpi-cells .kpi-cell").count() == 2
             assert _cell(pg, 0).locator("[data-kpi=crit]").input_value() == "90"

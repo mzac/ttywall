@@ -67,7 +67,8 @@ def run(base, size, name):
             pg.fill("#username", "admin"); pg.fill("#password", PW)
             pg.keyboard.press("Enter")
             pg.wait_for_url(lambda u: not u.endswith("/login"))
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
+            pg.click("#page-new")
             pg.click("#page-newclock")
             pg.wait_for_selector(".modal.modal-editor #pe-clockform [aria-label='clock style']")
             pg.fill("#page-id", name)
@@ -105,7 +106,7 @@ def run(base, size, name):
             pg.wait_for_selector("#page-id:disabled")
             pg.click("#page-cancel")
             pg.reload()
-            pg.goto(base + "displays#pages")
+            pg.goto(base + "pages")
             pg.click(f"#pages tr[data-id='{name}'] button:has-text('Edit')")
             pg.wait_for_selector("#pe-clockform [aria-label='clock style']")
             assert pg.input_value("[aria-label='colour preset']") == "blue" and pg.input_value("[aria-label='clock face']") == "square"

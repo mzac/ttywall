@@ -52,7 +52,7 @@ async def test_missing_source_and_links_in_warnings(env):
     env.settings.put_object("pages", "lost", {"grid": {"cols": 12, "rows": 12},
                                               "boxes": [{"widget": "ghost.clock", "at": [0, 0, 6, 6]}]}, actor="test")
     html = await page(env)
-    assert "points at a missing source" in html and 'href="displays?page=lost&amp;box=1#pages"' in html
+    assert "points at a missing source" in html and 'href="pages?page=lost&amp;box=1#pages"' in html
     assert 'class="syswarn"' in html
 
 
@@ -61,7 +61,7 @@ def test_secret_that_needs_reentry_links_to_its_form():
             ("plugins", "a b", "token"): "sources#edit=a%20b", ("settings", "mqtt", "password"): "settings#mqtt",
             ("settings", "general", "oidc_client_secret"): "settings#sign-in",
             ("settings", "general", "metrics_token"): "settings#tokens",
-            ("webhooks", "door", "secret"): "settings#webhooks", ("pages", "main", "wifi"): "displays?page=main#pages"}.items():
+            ("webhooks", "door", "secret"): "settings#webhooks", ("pages", "main", "wifi"): "pages?page=main#pages"}.items():
         assert [h for _, h in pages._secret_link(kind, owner, name)] == [href]
     assert pages._secret_link("other", "x", "y") == []
 

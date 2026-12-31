@@ -136,7 +136,7 @@ A page with `graphics: {scene: observatory}` is a full-screen picture for graphi
 and `/view` show the `status`, `guiding` and `equipment` boxes instead (when the page has no `boxes` of its own). It is
 **read only**: nothing on it, and no key, acts on any equipment.
 
-In the web interface: **Displays > Pages > New observatory page**. In YAML:
+In the web interface: **Pages > New page > Observatory page**. In YAML:
 
 ```yaml
 pages:
