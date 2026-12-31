@@ -73,6 +73,7 @@ def pairable(iw: int, ih: int, screen: float) -> bool:
         return False
     return iw / ih <= NEARLY_SQUARE if screen >= 1.0 else iw / ih >= 1.0 / NEARLY_SQUARE
 
+
 _pool: ThreadPoolExecutor | None = None
 
 
@@ -155,6 +156,7 @@ class _Pick:
     new: bool
     before: Any = None               # the cursor before this pick (ordered), for untake
     partner: tuple[str, str, int] | None = None     # (id, where it was taken from, place there)
+    passed: tuple[str, ...] = ()     # partners of earlier photos passed over on the way to this one (ordered)
 
 
 def _sort_key(order: str, p: Photo) -> tuple[float, str]:
@@ -195,6 +197,7 @@ class Sequence:
     def take(self, total: int) -> _Pick | None:
         if not self.seen:
             return None
+        passed: list[str] = []
         if self.fresh:
             i, new, before = self.fresh.pop(0), True, self.cursor
         else:
@@ -214,13 +217,14 @@ class Sequence:
                     if i not in self.skip:
                         break
                     self.skip.discard(i)
+                    passed.append(i)
                     k = k % len(self._keys) + 1
         self.last = i
         if self.order == "shuffle":
             pos = total - len(self.remaining)
         else:
             pos = next((n for n, k in enumerate(self._keys, 1) if k[1] == i), 0)
-        return _Pick(i, max(1, min(total, pos)), new, before)
+        return _Pick(i, max(1, min(total, pos)), new, before, passed=tuple(passed))
 
     def upcoming(self, n: int) -> list[str]:
         """The ids that come next, at most ``n``, in this round only (nothing is taken)."""
@@ -259,6 +263,7 @@ class Sequence:
                 (self.fresh if where == "fresh" else self.remaining).insert(n, i)
         if p.id not in self.seen:
             return
+        self.skip.update(i for i in p.passed if i in self.seen)      # they have had their turn: pass them again
         if p.new:
             self.fresh.insert(0, p.id)
         elif self.order == "shuffle":

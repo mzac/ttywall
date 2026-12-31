@@ -103,6 +103,16 @@ async def test_a_stopped_slideshow_gives_the_pair_that_was_not_shown_back():
 
 
 @pytest.mark.asyncio
+async def test_a_partner_does_not_come_again_when_the_photo_after_it_was_given_back():
+    hub, clock = make(album("uwuwww"))
+    key = ("album1", "chronological", 30.0, WIDE)
+    assert await slides(hub, clock, key, 2) == [(0, 2), (1,)]       # 3 is ready, past the partner 2
+    clock.t += 100
+    hub.reap()                                                     # the page was away: 3 is given back
+    assert await slides(hub, clock, key, 3) == [(3,), (4,), (5,)]
+
+
+@pytest.mark.asyncio
 async def test_a_tiny_photo_is_left_out():
     plugin = FakePhotos(range(2))
     plugin.data = {photo(0).id: picture(0, (120, 90))}
