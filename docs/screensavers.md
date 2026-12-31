@@ -37,6 +37,41 @@ All use only the 16 console colours, so the theme of the display (green, amber, 
 `life` is played on half-block pixels (twice the rows) on profiles whose font has them (`xterm`, patched console font); on the stock console one cell is one pixel.
 `life`, `fire`, `plasma` and `rain` change the most cells (a `life` generation every 3 ticks; the byte cap thins them). A saver needs a display of at least 40x9 characters (one row is the status line).
 
+## A page as screensaver
+
+`page:<name>` shows a page of your own while the display is idle: a [photo page](photos.md), a clock page, a weather
+page, any page of the configuration (not a game). It does not have to be on the display's dashboard.
+
+```yaml
+displays:
+  desk-1:
+    mode: graphics
+    screensaver: { style: "page:family", after: 10 }
+```
+
+It is chosen like the other styles: in the display's settings (Style, "page: family"), as a dashboard's default, in a
+schedule (`set: { screensaver: "page:family" }`), in the MQTT select, and with the screensaver command of the API.
+It starts and ends by the same rules (`after`, `interrupt_on`, `with_problems`, `resume_after`, a key).
+
+- The server streams the page as it streams any page: in pixels on a graphics display where the page has pixels, else
+  as its text version. Nothing is kept on the display and the display client needs no update. A lost connection shows
+  DISCONNECTED as always.
+- The [status line](#the-status-line) is on it: a small plate at the top or bottom edge of a graphics page, the header or
+  footer row of a text page.
+- The page underneath stays: it is what MQTT and the API report, rotation waits, and the rest of its dwell time runs
+  when the saver ends. A page that is also in the rotation may be the saver.
+- The keyboard does not work the shown page: the first key ends the saver and is not passed on.
+- A page that does not exist (any more), or whose `min_size` is larger than the display, is not shown: the dashboard
+  stays and the web interface says why. Renaming a page in the web interface renames it here too. A video wall shows
+  no screensaver.
+- In a `playlist` a page is one more entry (`playlist: ["page:family", rain]` with `style: random`). `random` picks pages
+  only when the playlist names them; one that cannot be shown is left out.
+- `fps`, `max_kbytes`, `speed` and `pixel_fps` of the screensaver settings are for animations; a page uses the
+  display's own `fps` and `bandwidth`.
+- A still page can burn into a screen that is prone to it. A photo page changes its picture by itself.
+
+Photos as a screensaver, step by step: [docs/plugins/immich.md](plugins/immich.md#photos-as-a-screensaver).
+
 ## Drawn in pixels
 
 On a display whose mode is `graphics`, with a client that can do it, these styles are animated **on the display**, on
@@ -186,7 +221,7 @@ Per display, in the display's settings (section Screensaver), in the YAML file, 
 displays:
   desk-1:
     screensaver:
-      style: rain        # off (default) | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | polylines | ant | sort | scribe | orb | x-<name> | random
+      style: rain        # off (default) | page:<page name> | rain | starfield | wireframe | flyby | bounce | life | pipes | fire | plasma | maze | aquarium | clock | fireworks | snow | boids | polylines | ant | sort | scribe | orb | x-<name> | random
       after: 10          # minutes without a problem or a key; 0 = only by schedule or command
       fps: 5             # 1-10 frames per second at most
       max_kbytes: 32     # most it may send to this display, kB/s (5 s average), 4-128
@@ -251,6 +286,7 @@ from the display's or dashboard's setting comes back after its quiet time.
 A saver shows only when **none** of these is true; when one becomes true the next render pass is the dashboard, painted in
 full (at most about 100 ms later):
 
+- a page saver whose page is missing or does not fit the display;
 - an unacknowledged problem (warn or critical, or a stale or failed source). An acknowledged problem does not count
   (unless `blocked_by` has `acked`); a muted one does (mute is not "all clear"). With `with_problems` only a new or worse one counts;
 - a message on the board for this display;
@@ -270,7 +306,7 @@ when every source has reported again, because what happened while the server was
 known, or is a day or more ago (the line has no date), it says only "all clear". It swaps between the top and the bottom row every 10 minutes and shifts sideways a little, so it
 does not burn in. It cannot be turned off.
 
-On a display in graphics mode the page's picture stops while a saver runs, text or pixels, and comes back when it ends.
+On a display in graphics mode the page's picture stops while an animation runs, text or pixels, and comes back when it ends.
 
 ## Cost
 

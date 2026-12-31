@@ -264,7 +264,7 @@ def control_doc(ctx, did: str) -> dict[str, Any]:
     return {"commanded": {k: state[k] for k in ("dashboard", "theme", "mode", "night", "brightness", "screensaver")
                           if state.get(k) is not None},
             "pages": cfg.page_names_for(did, dashboard=state.get("dashboard")),
-            "dashboards": list(cfg.dashboards), "themes": list(cfg.theme_names()), "screensavers": list(ss_styles()),
+            "dashboards": list(cfg.dashboards), "themes": list(cfg.theme_names()), "screensavers": list(ss_styles(cfg.pages)),
             "cameras": [c.name for c in camctl.choices(cfg, ctx.store, did)],
             "camera": note(did) if note is not None else None}
 
@@ -539,8 +539,9 @@ def _run_command(ctx, c, row, cmd: str, body: dict) -> None:
         c.set_mode(row.id, value)
     elif cmd == "screensaver":  # #89: a style, "off", or null = as set; it shows after a short quiet time
         value = body.get("screensaver")
-        if value is not None and value not in ss_styles():
-            raise ApiError(400, "bad_request", 'send {"command": "screensaver", "screensaver": "' + "|".join(ss_styles()) + '"|null (as set)}')
+        styles = ss_styles(ctx.config_getter().pages)
+        if value is not None and value not in styles:
+            raise ApiError(400, "bad_request", 'send {"command": "screensaver", "screensaver": "' + "|".join(styles) + '"|null (as set)}')
         c.set_screensaver(row.id, value)
     elif cmd == "camera":
         from ttywall.core.camctl import CameraRefused

@@ -159,6 +159,21 @@ class Viewer:
     ss_block: str = ""  # what kept the saver away at the last look: problem, message, key or other
     ss_known: dict[str, int] = field(default_factory=dict)  # with_problems: the open problems already seen -> severity
     ss_started: float = 0.0  # when the showing saver started (the playlist)
+    ss_rot: tuple | None = None  # a page saver holds the rotation: (next_rotate, when it started) to put back
+
+
+@dataclass
+class PageSaver:
+    """The running saver of a ``page:<name>`` style (#905): the page is rendered and streamed as any page, so there is
+    nothing to step or draw. ``density`` and ``options`` are what the other savers are compared by."""
+
+    name: str
+    density: float = 1.0
+    options: dict = field(default_factory=dict)
+
+    @property
+    def page(self) -> str:
+        return ss.page_of(self.name) or ""
 
 
 def _default_render(*a: Any, **kw: Any) -> Grid:
@@ -978,8 +993,8 @@ class ViewerRegistry:
         """Rotation (17.2). While a page holds an unacknowledged crit (``hold_on_problem``) the display jumps to it
         and stays; otherwise the next page comes after the dwell time. A page command pauses both for one period."""
         for v in list(self._viewers.values()):
-            if not v.rotating or now < v.pause_until:
-                continue
+            if not v.rotating or now < v.pause_until or isinstance(v.saver, PageSaver):
+                continue  # a page shown as screensaver holds the rotation of the page underneath (#905)
             wall = self.wall_for(v.display_id)
             if wall is not None and (wall.page or v is not self.keyboard_host(v)):
                 continue  # the wall rotates once, as its host; a fixed page does not rotate
@@ -1046,12 +1061,13 @@ class ViewerRegistry:
                 except Exception:
                     log.exception("keyboard timers of %s failed", v.display_id)
             if not v.screen_on and v.framed:
-                if v.saver_pixels is not None:  # the client dropped its saver when it blanked (#793)
+                if v.saver_pixels is not None or isinstance(v.saver, PageSaver):  # the client dropped its saver (#793)
                     self._saver_end(v)
                 self._photos_dark(v)
                 continue  # the client blanks its own screen; nothing to draw
             if now < v.font_wait_until:
                 continue  # a console font is being loaded (sync_font)
+            swapped: tuple | None = None
             try:
                 pages = self.pages_for(v.display_id)
                 try:
@@ -1076,12 +1092,16 @@ class ViewerRegistry:
                 self.keyboard.sync_any(v)
                 if showing:
                     continue
+                shown = v.saver if isinstance(v.saver, PageSaver) else None
+                if shown is not None:  # #905: draw that page instead; page and keyboard state come back below
+                    swapped = (v.page, v.keys)
+                    v.page, v.keys, pages, idx = shown.page, None, [shown.page], 0
                 if v.keys is not None and v.keys.game is not None:  # a game (#604): the steps that are due
                     self.keyboard.game_step(v, now, banner=bool(banner))  # a dismissed or widget-only message does not pause
                 hints, kmsg, khold = self.keyboard.footer(v, now) if v.keys is not None else ((), "", "")
                 scroll = self.keyboard.scroll_for(v) if v.keys is not None else ()
                 hdr = dash.effective_header(self.config, dstate, v.display_id)
-                dash_kpi = self._dashboard_kpi(v.display_id)
+                dash_kpi = () if shown is not None else self._dashboard_kpi(v.display_id)
                 info = HeaderInfo(
                     display_id=v.display_id,
                     page_name=v.page,
@@ -1097,7 +1117,7 @@ class ViewerRegistry:
                     kpi=dash_kpi,
                     connected_since=v.connected_since or None,
                     screen_on=v.screen_on,
-                    rotating=v.rotating,
+                    rotating=v.rotating and shown is None,
                     identify=now < v.identify_until,
                     no_flash=bool(dp and dp.never_flash) or dstate.get("flash") is False,
                     screen_signal=(dp.screen_signal if dp and dp.screen_signal else self.store.policy.screen_signal),
@@ -1109,6 +1129,7 @@ class ViewerRegistry:
                 self._drop_stale_look(v, lk)
                 gfx_on = self._graphics(v, now, no_flash=info.no_flash)
                 self._apply_look(v, lk)
+                self._saver_status(v, now, shown)
                 if gfx_on and (now >= v.mirror_wanted_until or (v.mirror_grid is not None and now < v.mirror_at + 1.0)):
                     v.last_grid = None  # nobody looks at the text mirror (or it is current): no render for it
                     continue
@@ -1138,6 +1159,8 @@ class ViewerRegistry:
                     remap = theme.remap()
                     grid = themes.recolour(grid, remap)
                     cache[key[:-1]] = grid
+                if shown is not None:  # the line with the time, over the page's header or footer
+                    grid = self._with_status(grid, now, theme, banner=bool(banner))
                 if gfx_on:  # the text layout is painted when the page leaves graphics (full); the mirror keeps it
                     v.mirror_grid, v.mirror_at, v.last_grid = grid, now, None
                     continue
@@ -1147,7 +1170,7 @@ class ViewerRegistry:
                     grid = self.keyboard.layer(v, grid, now, tz=self.config.timezone, page_no=idx + 1,
                                                pages=len(pages))
                 if penv is not None:
-                    self._layer(v, grid, now, theme, info, phase)
+                    self._layer(v, grid, now, theme, info, phase, status=shown is not None)
                     self._apply_look(v, lk)
                 if jit != (0, 0):
                     grid = shift_grid(grid, *jit)  # against burn-in (#85): the whole picture one cell over
@@ -1163,6 +1186,9 @@ class ViewerRegistry:
                 v.last_key, v.last_version = key, stamp
             except Exception:
                 log.exception("render for viewer %s failed", v.display_id)
+            finally:
+                if swapped is not None:
+                    v.page, v.keys = swapped
             if v.gfx_pump is not None and v.last_grid is not None and not self._is_layer(v):
                 # the text of the page that follows is queued (the console keeps it invisibly), now G off shows it
                 self._gfx_stop(v)
@@ -1472,7 +1498,7 @@ class ViewerRegistry:
 
     def saver_state(self, display: str) -> dict[str, Any]:
         """What the screensaver of a display is doing, for the web interface: ``style`` in force, ``showing`` and
-        ``reason`` it is not (``off``, ``not_installed``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,
+        ``reason`` it is not (``off``, ``not_installed``, ``no_page``, ``page_unfit``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,
         ``failed``)."""
         st = self.store.display_state(display)
         style, _ = ss.effective(self.config, st, display)
@@ -1480,7 +1506,9 @@ class ViewerRegistry:
         out: dict[str, Any] = {"style": style, "showing": bool(v and v.saver is not None), "reason": ""}
         if style == "off":
             out["reason"] = "off"
-        elif style != "random" and not savers.known(style):
+        elif ss.page_of(style) and (why := self._page_refused(v, style)):
+            out["reason"] = why
+        elif style != "random" and not ss.page_of(style) and not savers.known(style):
             out["reason"] = "not_installed"
         elif v is None:
             out["reason"] = "not_connected"
@@ -1489,6 +1517,28 @@ class ViewerRegistry:
         elif v.saver is None:
             out["reason"] = v.ss_block if v.ss_since is None and v.ss_block else "waiting"
         return out
+
+    def _page_refused(self, v: Viewer | None, style: str) -> str:
+        """Why the page of a ``page:`` style cannot be shown: ``no_page`` (missing or deleted), ``page_unfit`` (a game,
+        or the display is smaller than the page's ``min_size``), "" when it can (#905)."""
+        name = ss.page_of(style)
+        if name not in self.config.pages:
+            return "no_page"
+        if self.config.is_game_page(name) or (v is not None and not dash.page_fits(self.config, name, v.cols, v.rows)):
+            return "page_unfit"
+        return ""
+
+    def _rotation_back(self, v: Viewer, now: float) -> None:
+        """A page saver is over: what was left of the dwell time and of a command's pause runs on, unless something set
+        the rotation clock meanwhile (a page command)."""
+        if v.ss_rot is None:
+            return
+        due, since = v.ss_rot
+        v.ss_rot = None
+        if v.next_rotate == due:
+            v.next_rotate = now + max(0.0, due - since)
+            if v.pause_until > since:
+                v.pause_until += now - since
 
     def _saver_blocked(self, v: Viewer, now: float, msgs: tuple, dstate: dict) -> set[str]:
         """What keeps a saver away (or ends it): a subset of ``problem``, ``message``, ``key`` (the three that
@@ -1523,6 +1573,8 @@ class ViewerRegistry:
         v.ss_resume = v.ss_resume or v.saver is not None
         v.saver = None
         v.last_grid, v.last_key = None, None  # the dashboard is painted in full
+        v.mirror_at = 0.0
+        self._rotation_back(v, self.clock())
         self._m_ss_on.set(0, display=v.display_id)
         self._wake.set()
 
@@ -1544,7 +1596,10 @@ class ViewerRegistry:
         """True when a saver is showing on this viewer (this pass is then fully handled). A problem, a message, a
         key or a change of setting ends it: the same pass paints the dashboard in full."""
         style, forced = ss.effective(self.config, dstate, v.display_id)
-        if style != "random" and not savers.known(style):  # "off", or an external saver this server does not have
+        if ss.page_of(style):
+            if self._page_refused(v, style):
+                style = "off"
+        elif style != "random" and not savers.known(style):  # "off", or an external saver this server does not have
             style = "off"
         if style == "off":  # the common case: no problem scan, and the quiet time starts when a saver is turned on
             v.ss_since = None
@@ -1573,20 +1628,29 @@ class ViewerRegistry:
             if (v.saver is not None and style == "random" and cfg.every > 0
                     and now - v.ss_started >= cfg.every * 60.0):
                 v.saver = None  # the playlist moves on
+            if isinstance(v.saver, PageSaver) and self._page_refused(v, v.saver.name):
+                v.saver = None  # the page was deleted or no longer fits: the playlist picks another
             if v.saver is not None and (v.saver_pixels is not None) != self._draws_pixels(v, v.saver.name):
                 v.saver = None  # the display's mode changed: from pixels to text or back
             density = savers.density_for(cfg.max_kbytes, ss.DEFAULT_KBYTES)
             if v.saver is not None and (v.ss_req != style or v.ss_size != (v.cols, v.rows) or v.saver.density != density
-                                        or v.saver.options != ss.option_values(v.saver.name, cfg.options.get(v.saver.name))[0]):
+                                        or (not isinstance(v.saver, PageSaver) and v.saver.options
+                                            != ss.option_values(v.saver.name, cfg.options.get(v.saver.name))[0])):
                 v.saver = None  # another style, size, byte budget or options: a new saver for it
             if v.saver is None:
                 name = style if style != "random" else ss.pick(cfg, int(now // (cfg.every * 60.0)) if cfg.every > 0 else int(now),
-                               savers.heavy_names())
+                               savers.heavy_names(), frozenset(
+                                   n for n in cfg.playlist if ss.page_of(n) and not self._page_refused(v, n)))
                 options, wrong = ss.option_values(name, cfg.options.get(name))
                 for why in wrong:
                     log.warning("display %s: screensaver option ignored: %s", v.display_id, why)
-                v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now),
-                                      density=density, label=v.display_id.removeprefix("viewer:"), options=options)
+                if ss.page_of(name):
+                    v.saver = PageSaver(name, density)
+                    v.ss_rot = v.ss_rot or (v.next_rotate, now)
+                else:
+                    self._rotation_back(v, now)
+                    v.saver = savers.make(name, v.cols, v.rows - 1, v.profile.glyphs, seed=int(now),
+                                          density=density, label=v.display_id.removeprefix("viewer:"), options=options)
                 pixels = self._draws_pixels(v, name)
                 if not pixels:
                     self._saver_pixels_off(v)
@@ -1594,9 +1658,13 @@ class ViewerRegistry:
                 v.ss_req, v.ss_size, v.ss_next, v.ss_sent = style, (v.cols, v.rows), now, []
                 v.ss_resume, v.ss_started = False, now
                 v.last_grid = None
-                if not pixels and (v.gfx_pump is not None or self._is_layer(v)):  # a graphics display (#792): the picture ends, text shows
+                # a graphics display (#792): the picture ends, text shows. A page saver keeps the stream: its page follows
+                if not pixels and not ss.page_of(name) and (v.gfx_pump is not None or self._is_layer(v)):
                     self._gfx_stop(v)
                 self._m_ss_on.set(1, display=v.display_id)
+            if isinstance(v.saver, PageSaver):
+                v.ss_next = now + 1.0
+                return False  # the render pass draws the page
             if v.saver_pixels is not None:
                 self._saver_tell(v, now, cfg, theme)
                 return True
@@ -1642,15 +1710,10 @@ class ViewerRegistry:
         since = self.store.clear_since
         return since if since is not None and now - since < 86400.0 else None
 
-    def _saver_grid(self, v: Viewer, now: float, theme: themes.Theme) -> Grid:
-        """One frame of the text saver: the animation and the status line."""
-        slot = int(now // 600)  # the clock row swaps between the top and the bottom every 10 minutes
-        at_top = slot % 2 == 0
-        grid = Grid(v.cols, v.rows)
+    def _status_line(self, now: float) -> tuple[str, bool]:
+        """(text, alert) of the line a saver always leaves: the clock and "all clear since", or how many problems are
+        open."""
         clock = W.format_hhmm(now, self.config.timezone, self.config.time_format)
-        v.saver.clock_text = clock
-        v.saver.date_text = W.format_date(now, self.config.timezone)
-        v.saver.draw(grid, 1 if at_top else 0)
         crit, others = self._open_counts()
         if crit or others:  # never "all clear" while something is open
             note = ", ".join(t for t, n in ((f"{crit} critical", crit), (f"{others} other" if crit else
@@ -1659,7 +1722,46 @@ class ViewerRegistry:
             since = self._all_clear_since(now)
             note = "all clear" + (f" since {W.format_hhmm(since, self.config.timezone, self.config.time_format)}"
                                   if since else "")
-        savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, f"{clock}  {note}", alert=bool(crit or others))
+        return f"{clock}  {note}", bool(crit or others)
+
+    def _with_status(self, grid: Grid, now: float, theme: themes.Theme, *, banner: bool = False) -> Grid:
+        """A copy of a page shown as screensaver (#905) with the status line in place of its header or footer row (they
+        swap every 10 minutes; always the footer while a message banner is up)."""
+        slot = int(now // 600)
+        line = Grid(grid.cols, 1)
+        text, alert = self._status_line(now)
+        savers.status_row(line, 0, (slot * 3) % 8, text, alert=alert)
+        line = themes.recolour(line, theme.remap())
+        out = grid.copy()
+        a = 0 if slot % 2 == 0 and not banner else (grid.rows - 1) * grid.cols
+        b = a + grid.cols
+        out.cp[a:b], out.fg[a:b], out.bg[a:b], out.attrs[a:b] = line.cp, line.fg, line.bg, line.attrs
+        return out
+
+    def _saver_status(self, v: Viewer, now: float, shown: PageSaver | None) -> None:
+        """The same line drawn into the pictures of a page shown as screensaver; taken away again otherwise. Pixel
+        boxes over a text page need none: the line is in the text."""
+        set_status = getattr(v.gfx_pump, "set_status", None)
+        if set_status is None:
+            return
+        status = None
+        if shown is not None and not self._is_layer(v):
+            slot = int(now // 600)
+            text, alert = self._status_line(now)
+            status = (text, alert, slot % 2 == 0 and not v.msg_banner, (slot * 3) % 8)
+        set_status(status)
+
+    def _saver_grid(self, v: Viewer, now: float, theme: themes.Theme) -> Grid:
+        """One frame of the text saver: the animation and the status line."""
+        slot = int(now // 600)  # the clock row swaps between the top and the bottom every 10 minutes
+        at_top = slot % 2 == 0
+        grid = Grid(v.cols, v.rows)
+        clock = W.format_hhmm(now, self.config.timezone, self.config.time_format)
+        line, alert = self._status_line(now)
+        v.saver.clock_text = clock
+        v.saver.date_text = W.format_date(now, self.config.timezone)
+        v.saver.draw(grid, 1 if at_top else 0)
+        savers.status_row(grid, 0 if at_top else v.rows - 1, (slot * 3) % 8, line, alert=alert)
         return themes.recolour(grid, theme.remap())
 
     # ---- savers the client draws itself (#793, docs/wire.md 2.5a) --------------------------------------------
@@ -2539,7 +2641,8 @@ class ViewerRegistry:
                 return False
         return True
 
-    def _layer(self, v: Viewer, grid: Grid, now: float, theme: Any, info: Any, phase: int) -> None:
+    def _layer(self, v: Viewer, grid: Grid, now: float, theme: Any, info: Any, phase: int, *,
+               status: bool = False) -> None:
         """Keep the pixel layer of ``v`` in step with the page's pixel boxes (S2: any change of the box list sends
         ``G`` first and a full text paint after it; the key picture follows at the pump's next tick)."""
         cw, ch = v.gfx["cell"]
@@ -2598,6 +2701,8 @@ class ViewerRegistry:
             tgrid = self._render(self.store, v.page, v.cols, v.rows, v.profile, phase, info)
             remap = theme.remap()
             v.mirror_grid = themes.recolour(tgrid, remap)
+            if status:
+                v.mirror_grid = self._with_status(v.mirror_grid, now, theme, banner=bool(info.banner))
             v.mirror_at = now
 
     def _gfx_export(self, v: Viewer) -> None:

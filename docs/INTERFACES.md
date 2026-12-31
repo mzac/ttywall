@@ -1765,7 +1765,7 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked`, and (discovery `enabled_by_default: false`)
   select `ss_interrupt_on`, text `ss_playlist`, number `ss_every`, switch `ss_allow_heavy` (same topic pattern, #556); API: assignment field `screensaver` (object or null), display command
   `screensaver`, display document fields `screensaver` and `effective.screensaver` (`style`, `showing`, `reason`:
-  `off|not_connected|failed|problem|message|key|other|waiting`).
+  `off|not_installed|no_page|page_unfit|not_connected|failed|problem|message|key|other|waiting`).
 - Pixel savers (#793, wire 2.5a): `PIXEL_SAVERS`, `SPEEDS`, `ScreensaverConfig.speed` (a text saver takes 0.5/1/2 steps a
   frame) and `.pixel_fps`. `Viewer.pixel_savers` (hello `savers`, only with caps `gfx` and `saver`), `Viewer.saver_pixels`
   (None = a text saver or none; else what the client was last told). `ViewerRegistry._draws_pixels` (style offered, `gfx`,
@@ -1792,6 +1792,16 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   point over the lit middle is made again, blended with the light there; the faint points at the sides and the ring are
   drawn on the screen outside the disc. Server (text version): `savers.Orb` with its own copy of the memory in
   `render/orbnet.py`.
+- Page savers (#905): style `page:<name>` (`core.screensaver.page_of`, `page_styles` without game pages,
+  `styles(pages)`), accepted by the settings whether the page exists or not (schema pattern, also in `playlist`,
+  dashboards and schedules). `ViewerRegistry` keeps a `PageSaver` in `Viewer.saver`; `render_pass` draws that page
+  through the normal page path (text, pixel boxes, graphics scenes, photo demand) with `v.page`, `v.keys` swapped for
+  that pass only, so page state, provenance, MQTT and API see the page underneath. Rotation is held and the rest of
+  the dwell restored (`ss_rot`). `_page_refused` -> reason `no_page` | `page_unfit` (game, `min_size`); `random` picks
+  a page only from the playlist. Status line: a row of the grid (`_with_status`) and, for a graphics scene,
+  `GfxPump.set_status` (`render/gfx/status.py`, drawn on a copy before rotation). Key ends it as any saver (#902);
+  screen off ends it. No wire or client change. `rename_page` rewrites `page:` references, `page_usage` counts them;
+  the assignment PUT refuses a newly named page that does not exist (422); the preview returns the text version.
 - Pixel preview (#89): `POST /api/v1/screensaver/preview` (optional `mode`, else the display's) adds `pixel`
   (`{src, exact}` or null): a still `web/static/savers/<style>-<built-in theme>.webp`, made by
   `scripts/gfx-screenshots.py --savers-only` with the client's code, so the server runs none of it. null for text mode, a

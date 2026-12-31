@@ -269,3 +269,46 @@ def test_options_of_an_external_saver(plugin_server, size):
             assert sent == [] and errors == []
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("size", SIZES, ids=["desktop", "phone"])
+def test_a_page_as_the_screensaver(server, size):  # noqa: F811
+    """#905: a page is offered as a style, kept by the form, and started from the Control dialog."""
+    base, tag, phone = server["base"], f"{size['width']}", size["width"] < 600
+    with sync_playwright() as p:
+        br = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
+        try:
+            ctx, pg = _login(br, base, size)
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            name = f"pagewall{tag}"
+            pg.goto(base + "displays#add")
+            pg.fill("#new-name", name); pg.click("#create-key")
+            pg.wait_for_selector("#new-key:has-text('ttw_')")
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screensaver")
+            style = pg.eval_on_selector("#assign-ss-style", "s => Array.from(s.options).map(o => o.value).find(v => v.startsWith('page:'))")
+            pg.select_option("#assign-ss-style", style)
+            assert "Shows that page" in pg.inner_text("#assign-ss-pixels")
+            pg.check(f".assign-ss-pl[value='{style}']")
+            pg.click("#assign-ss-preview")
+            pg.wait_for_selector("#assign-ss-pic:not([hidden]) span")
+            assert "all clear since" in pg.inner_text("#assign-ss-pic")
+            pg.locator("#assign-ss-style").scroll_into_view_if_needed()
+            shot(pg, f"screensaver-page-setting-{tag}")
+            assert pg.evaluate(UNLABELLED) == []
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            with pg.expect_event("load"):
+                with pg.expect_response(lambda r: "/assignment" in r.url and r.request.method == "PUT") as resp:
+                    pg.click("#assign-form button[type=submit]")
+            assert resp.value.status == 200
+            _open_settings(pg, base, name, phone)
+            pg.click("#asec-tab-screensaver")
+            assert pg.input_value("#assign-ss-style") == style and pg.is_checked(f".assign-ss-pl[value='{style}']")
+            pg.goto(base + "schedules")
+            assert pg.locator(f"#set-screensaver option[value='{style}']").count() == 1
+            pg.goto(base + "pages#dashboards")
+            assert pg.locator(f"#dash-ss option[value='{style}']").count() == 1
+            assert errors == []
+        finally:
+            br.close()

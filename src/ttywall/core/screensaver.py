@@ -32,6 +32,11 @@ PIXEL_SAVERS = ("rain", "starfield", "wireframe", "bounce", "clock", "fireworks"
                 "life", "pipes", "maze", "aquarium", "flyby", "boids", "polylines", "ant", "sort", "fire", "plasma", "scribe", "orb")
 SPEEDS = {"slow": 0.5, "normal": 1.0, "fast": 2.0}
 MIN_PIXEL_FPS, MAX_PIXEL_FPS, DEFAULT_PIXEL_FPS = 5, 60, 30
+# "page:<name>" shows that page of the configuration while idle (#905), streamed like any page. Like an external saver it
+# may name a page that does not exist (any more): the settings stay valid and the display shows its dashboard.
+PAGE_PREFIX = "page:"
+PAGE_PATTERN = r"^page:[^,\x00-\x1f\x7f]{1,100}$"
+_PAGE_RE = re.compile(PAGE_PATTERN[1:-1])
 MAX_OPEN = 100000  # the most open problems of a kind sent to a client
 DEFAULT_AFTER = 10.0  # minutes without a problem or a key before a configured saver starts
 FORCED_AFTER = 30.0  # seconds without a problem or a key before a saver started by command or schedule shows
@@ -153,13 +158,24 @@ def available() -> tuple[str, ...]:
     return SAVERS + tuple(sorted(_installed))
 
 
-def styles() -> tuple[str, ...]:
-    """What a command may ask for: ``off``, a saver this server has, or ``random``."""
-    return ("off",) + available() + ("random",)
+def page_of(style: Any) -> str | None:
+    """The page a ``page:<name>`` style shows, else None."""
+    return style[len(PAGE_PREFIX):] if isinstance(style, str) and _PAGE_RE.fullmatch(style) else None
+
+
+def page_styles(pages: Mapping[str, Any]) -> tuple[str, ...]:
+    """The ``page:<name>`` styles of the configured ``pages`` (name -> page document); game pages are not offered."""
+    return tuple(PAGE_PREFIX + n for n, doc in pages.items()
+                 if page_of(PAGE_PREFIX + n) and not (isinstance(doc, Mapping) and "game" in doc))
+
+
+def styles(pages: Mapping[str, Any] | None = None) -> tuple[str, ...]:
+    """What a command may ask for: ``off``, a saver this server has, a page of ``pages``, or ``random``."""
+    return ("off",) + available() + page_styles(pages or {}) + ("random",)
 
 
 def is_saver(name: Any) -> bool:
-    return isinstance(name, str) and (name in SAVERS or _EXTERNAL_RE.fullmatch(name) is not None)
+    return isinstance(name, str) and (name in SAVERS or _EXTERNAL_RE.fullmatch(name) is not None or page_of(name) is not None)
 
 
 def is_style(name: Any) -> bool:
@@ -168,7 +184,8 @@ def is_style(name: Any) -> bool:
 
 
 _EXTERNAL_SCHEMA = {"type": "string", "pattern": EXTERNAL_PATTERN}
-STYLE_SCHEMA: dict[str, Any] = {"anyOf": [{"enum": list(STYLES)}, _EXTERNAL_SCHEMA]}
+_PAGE_SCHEMA = {"type": "string", "pattern": PAGE_PATTERN}
+STYLE_SCHEMA: dict[str, Any] = {"anyOf": [{"enum": list(STYLES)}, _EXTERNAL_SCHEMA, _PAGE_SCHEMA]}
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -182,7 +199,7 @@ SCHEMA: dict[str, Any] = {
         "interrupt_on": {"type": "array", "items": {"enum": list(INTERRUPTS)}, "uniqueItems": True},
         "resume_after": {"type": "number", "minimum": 0, "maximum": 1440},
         "allow_heavy": {"type": "boolean"},
-        "playlist": {"type": "array", "items": {"anyOf": [{"enum": list(SAVERS)}, _EXTERNAL_SCHEMA]}, "maxItems": MAX_PLAYLIST},
+        "playlist": {"type": "array", "items": {"anyOf": [{"enum": list(SAVERS)}, _EXTERNAL_SCHEMA, _PAGE_SCHEMA]}, "maxItems": MAX_PLAYLIST},
         "with_problems": {"type": "boolean"},
         "every": {"type": "number", "minimum": 0, "maximum": 1440},
         "speed": {"enum": list(SPEEDS)},
@@ -220,11 +237,13 @@ def _list(v: Any) -> list:
     return list(v) if isinstance(v, (list, tuple)) else []
 
 
-def pick(cfg: ScreensaverConfig, seed: int, heavy: frozenset[str] = frozenset()) -> str:
-    """The saver a "random" style starts: from the playlist (else all savers), without heavy ones unless allowed."""
+def pick(cfg: ScreensaverConfig, seed: int, heavy: frozenset[str] = frozenset(),
+         pages: frozenset[str] = frozenset()) -> str:
+    """The saver a "random" style starts: from the playlist (else all savers), without heavy ones unless allowed.
+    ``pages``: the ``page:`` styles the display can show now; they are picked only when the playlist names them."""
     every = available()
     light = [n for n in every if cfg.allow_heavy or n not in heavy]
-    pool = [n for n in (cfg.playlist or every) if n in light] or light or list(every)
+    pool = [n for n in (cfg.playlist or every) if n in light or n in pages] or light or list(every)
     return pool[seed % len(pool)]
 
 
@@ -250,12 +269,13 @@ def interrupt_label(interrupt_on: tuple[str, ...]) -> str:
     return ", ".join(x for x in INTERRUPTS if x in interrupt_on) or "nothing"
 
 
-def parse_playlist(text: str) -> tuple[str, ...] | None:
-    """``rain, snow`` -> the names (``all`` -> ()); None when a name is not a saver this server has."""
+def parse_playlist(text: str, pages: Mapping[str, Any] | None = None) -> tuple[str, ...] | None:
+    """``rain, snow`` -> the names (``all`` -> ()); None when a name is not a saver this server has (or a page of
+    ``pages``)."""
     if text.strip() == ALL_SAVERS:
         return ()
     names = tuple(dict.fromkeys(x.strip() for x in text.split(",") if x.strip()))
-    have = available()
+    have = available() + page_styles(pages or {})
     return names if names and len(names) <= MAX_PLAYLIST and all(n in have for n in names) else None
 
 

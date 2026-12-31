@@ -1026,6 +1026,19 @@ def _saver_options(raw: Any) -> dict:
     return out
 
 
+def _check_saver_pages(ctx, new: dict, old: dict) -> None:
+    """A ``page:<name>`` style or playlist entry that is new must name a page a display can show as screensaver. One
+    that is already stored stays (its page may have been deleted since), so that other settings can be saved."""
+    def named(sv: dict) -> set[str]:
+        playlist = sv.get("playlist")
+        return {x for x in [sv.get("style"), *(playlist if isinstance(playlist, list) else [])] if ss.page_of(x)}
+
+    wrong = named(new) - named(old) - set(ss.page_styles(ctx.config_getter().pages))
+    if wrong:
+        raise ApiError(422, "invalid", "screensaver: no such page (or a game page): "
+                       + ", ".join(sorted(ss.page_of(x) for x in wrong)), field="screensaver")
+
+
 @require("admin")
 async def display_assign(request: web.Request) -> web.Response:
     """What a display is set up to show: the ``displays.<id>`` settings object (pages and rotation of its own, or a
@@ -1044,7 +1057,7 @@ async def display_assign(request: web.Request) -> web.Response:
     if unknown:
         raise ApiError(400, "bad_request", 'send "pages" (a list of page names), "rotate" (a duration), "dashboard", '
                                            '"font", "theme", "schedules" (true|false), "mode" (text|graphics), "night" (off|red), "brightness" (10-100), "fps" '
-                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_pattern" ({count 1-5, every 10-3600 s, max 1-50}), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "games" (on|off), "screensaver" ({style: off|a saver name|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed: slow|normal|fast, pixel_fps 5-60, options: {x-name: {option: value}} of external savers}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
+                                           '(5-20), "bandwidth" (kB/s), "messages" (banner|widget-only|off), "bell" (off|once|repeat), "bell_pattern" ({count 1-5, every 10-3600 s, max 1-50}), "bell_quiet" ({from, to, mode: off|once}), "header" ({clock: left|center|right|off, date, seconds, spinner: true|false}), "lock_vt" (true|false), "motion" (true|false), "jitter" (true|false), "games" (on|off), "screensaver" ({style: off|a saver name|page:<page name>|random, after (minutes), fps, max_kbytes, blocked_by, interrupt_on, resume_after, with_problems, allow_heavy, playlist, every, speed: slow|normal|fast, pixel_fps 5-60, options: {x-name: {option: value}} of external savers}) and/or "keyboard" (an object: mode, hints, idle, hold, wake, '
                                            'wake_for, dashboards, keys, goto_key)')
     doc = dict(cur.doc) if cur else {}
     if "pages" in body:
@@ -1110,6 +1123,7 @@ async def display_assign(request: web.Request) -> web.Response:
         else:
             if "options" in sv:
                 sv = {**sv, "options": _saver_options(sv["options"])}
+            _check_saver_pages(ctx, sv, (cur.doc.get("screensaver") if cur else None) or {})
             sv = {k: v for k, v in sv.items() if v not in (None, "", {}) and (v != [] or k == "interrupt_on")
                   and not (k == "interrupt_on" and isinstance(v, list) and sorted(v) == ["key", "message", "problem"])
                   and not (k in ("resume_after", "every") and v == 0) and not (k == "allow_heavy" and v is False)}
