@@ -212,4 +212,5 @@ def test_the_configuration_schema_has_the_same_choices():
 
     for option, table in U.CHOICES.items():
         assert list(table) in list(find(CONFIG_SCHEMA, option)), option
-    assert list(U.PRESETS) in list(find(CONFIG_SCHEMA, "units"))
+    # "inherit" is the tide page's (#786); the weather scene refuses it
+    assert list(U.PRESETS) in [[v for v in e if v != "inherit"] for e in find(CONFIG_SCHEMA, "units")]

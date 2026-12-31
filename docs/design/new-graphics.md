@@ -460,3 +460,11 @@ to cells.
   the right).
 - The synthetic outage list is not fully consistent with the hour plot (durations in the list versus band widths).
 - Download (136 px) and the state card compete a little for the eye on the healthy page.
+
+## Tide and surf (#786)
+
+Built to its own approved mockup (the tide as a seascape, four cards, a week strip), with larger type and fewer numbers
+than the other pages because it is read from across a shop. As described in `docs/INTERFACES.md` section 30 and
+`docs/plugins/tides.md`. Differences from the mockup: the moon's figures come from `core/astro.py`; the air temperature
+is a small line in the water card when a weather source is named; without a marine source the week shows each day's
+highest water instead of swell. Not run on real hardware.

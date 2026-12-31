@@ -26,7 +26,7 @@ Full-screen graphics pages.
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/onthisday.webp"><img src="../src/ttywall/web/static/preview-onthisday.webp" width="300" alt="On this day"></a><br><sub><a href="plugins/onthisday.md">On this day</a></sub></td>
-<td></td>
+<td align="center" valign="top"><a href="images/tides.webp"><img src="../src/ttywall/web/static/preview-tides.webp" width="300" alt="Tide and surf"></a><br><sub><a href="plugins/tides.md">Tide and surf</a></sub></td>
 </tr>
 </table>
 

@@ -23,6 +23,14 @@
     onthisday: { name: 'on this day page', widgets: ['today', 'one'], title: 'On this day' },
     icinga: { name: 'Icinga page', widgets: ['status', 'summary'], title: 'Icinga', check: ['comments', 'show the comments of acknowledgements and downtimes', true],
       selects: [['hours', 'Chart', [['12', 'last 12 hours'], ['6', 'last 6 hours'], ['24', 'last 24 hours']], true]] },
+    tides: { name: 'tide and surf page', widgets: ['next', 'curve', 'table', 'sun_moon'], title: 'the station\'s name',
+      texts: [['subtitle', 'Second heading (optional)', 40]],
+      companions: [['marine', 'Waves and swell (marine), optional', ['swell', 'outlook']], ['weather', 'Weather source (wind, air temperature), optional', null, 'weather']],
+      selects: [['hours', 'Tide curve', [['48', '48 hours'], ['36', '36 hours'], ['24', '24 hours']], true],
+        ['units', 'Units', [['inherit', 'as the tide source'], ['metric', 'metric (m, \u00b0C)'], ['imperial', 'imperial (ft, \u00b0F)']]],
+        ['wind_unit', 'Wind speed', [['kn', 'knots'], ['kmh', 'km/h'], ['mph', 'mph'], ['ms', 'm/s']]],
+        ['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]],
+      number: ['beach_facing', 'Beach looks out to, degrees (empty: as the marine source says)', 0, 359], compass: true },
     energy: { name: 'energy', widgets: ['flow', 'today', 'power'], title: 'Energy', number: ['px_per_kw', 'Ribbon width in pixels per kW (empty: fitted to the installation)', 1, 200] },
   };
 
@@ -48,6 +56,21 @@
       dom.list = spec.list ? el('input', { type: 'text', 'aria-label': spec.list[0], 'data-nodirty': true }) : null;
       dom.number = spec.number ? el('input', { type: 'number', min: String(spec.number[2]), max: String(spec.number[3]), step: 'any', 'aria-label': spec.number[0], 'data-nodirty': true }) : null;
       dom.check = spec.check ? el('input', { type: 'checkbox', 'aria-label': spec.check[0], 'data-nodirty': true }) : null;
+      dom.texts = (spec.texts || []).map(function (d) {
+        var i = el('input', { type: 'text', maxlength: String(d[2]), 'aria-label': d[1], 'data-nodirty': true });
+        i.addEventListener('change', o.onChange);
+        return { key: d[0], label: d[1], node: i };
+      });
+      dom.compass = null;
+      if (spec.compass) {
+        dom.compass = el('select', { 'aria-label': 'compass point the beach looks to', 'data-nodirty': true });
+        dom.compass.appendChild(el('option', { value: '', text: 'compass point' }));
+        ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'].forEach(function (p, i) {
+          dom.compass.appendChild(el('option', { value: String(Math.round(i * 22.5)), text: p }));
+        });
+        dom.compass.addEventListener('change', function () { dom.number.value = dom.compass.value; o.onChange(); });
+        dom.number.addEventListener('input', function () { compassOf(); });
+      }
       dom.select = spec.select ? el('select', { 'aria-label': spec.select[1], 'data-nodirty': true }) : null;
       if (dom.select) spec.select[2].forEach(function (v) { dom.select.appendChild(el('option', { value: v[0], text: v[1] })); });
       dom.selects = (spec.selects || []).map(function (d) {
@@ -70,6 +93,7 @@
       dom.pinned = spec.pinned ? el('div', { class: 'actions', role: 'group', 'aria-label': 'curves on the chart' }) : null;
       [dom.source, dom.title, dom.list, dom.number, dom.check, dom.select, dom.alerts].forEach(function (n) { if (n) n.addEventListener('change', o.onChange); });
       root.appendChild(el('p', { class: 'actions' }, [field('Source', dom.source), field('Heading', dom.title)]));
+      dom.texts.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
       dom.companions.forEach(function (c) { root.appendChild(el('p', {}, [field(c.label, c.node)])); });
       if (dom.pinned) {
         root.appendChild(el('p', {}, ['Curves on the chart (at most 5; none ticked: the first of the source\'s list)']));
@@ -77,7 +101,7 @@
         dom.source.addEventListener('change', function () { targetBoxes(picked()); });
       }
       if (dom.list) root.appendChild(el('p', {}, [field(spec.list[1], dom.list)]));
-      if (dom.number) root.appendChild(el('p', {}, [field(spec.number[1], dom.number)]));
+      if (dom.number) root.appendChild(el('p', { class: 'actions' }, [field(spec.number[1], dom.number), dom.compass]));
       if (dom.check) root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.check, ' ' + spec.check[1]])]));
       if (dom.select) root.appendChild(el('p', {}, [field(spec.select[1], dom.select)]));
       dom.selects.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
@@ -86,6 +110,13 @@
       dom.note = el('p', { class: 'dim' });
       root.appendChild(dom.note);
       root.dataset.scene = scene;
+    }
+
+    function compassOf() {  // the compass point of the degrees, when they are one
+      if (!dom.compass) return;
+      var v = dom.number.value.trim();
+      dom.compass.value = v;
+      if (dom.compass.value !== v) dom.compass.value = '';
     }
 
     // add to `select` the sources whose type shows the scene `name` (they need no widget), then call done(ids)
@@ -157,6 +188,9 @@
         dom.title.value = g.title || '';
         if (dom.list) dom.list.value = (g[spec.list[0]] || []).join(', ');
         if (dom.number) dom.number.value = typeof g[spec.number[0]] === 'number' ? g[spec.number[0]] : '';
+        compassOf();
+        dom.texts.forEach(function (d) { d.node.value = g[d.key] || ''; d.node.disabled = locked; });
+        if (dom.compass) dom.compass.disabled = locked;
         if (dom.check) dom.check.checked = typeof g[spec.check[0]] === 'boolean' ? g[spec.check[0]] : !!spec.check[2];
         if (dom.select) dom.select.value = g[spec.select[0]] || spec.select[2][0][0];
         dom.selects.forEach(function (d) { d.node.value = g[d.key] || d.options[0][0]; d.node.disabled = locked; });
@@ -175,6 +209,7 @@
         if (dom.source.value) out.source = dom.source.value; else delete out.source;
         var t = dom.title.value.trim();
         if (t) out.title = t; else delete out.title;
+        dom.texts.forEach(function (d) { var v = d.node.value.trim(); if (v) out[d.key] = v; else delete out[d.key]; });
         dom.companions.forEach(function (c) { if (c.node.value) out[c.key] = c.node.value; else delete out[c.key]; });
         if (dom.pinned) { var pins = picked(); if (pins.length) out.pinned = pins; else delete out.pinned; }
         if (dom.list) {

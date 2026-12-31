@@ -125,6 +125,9 @@ All render from 40x8.
 | `table` | Highs and lows per day, today marked, springs or neaps; `days` (1-8) |
 | `sun_moon` | First light, sunrise, sunset, last light; moon phase, how much is lit, moonrise and moonset |
 | `problems` | The flags above |
+| `board` | `next` as text; on graphics displays a picture: tide now and next, the moon and 27 hours of the curve (options `units`, `pixels`) |
+
+![Tide box](../images/tides-box.webp)
 
 `hour_format` (`inherit`, `24h`, `12h`) is an option of the source and of each widget. `next` and `table` end with
 "Not for navigation" when a row is free.
@@ -132,10 +135,47 @@ All render from 40x8.
 Springs and neaps come from the table's daily ranges over the coming week, and from the moon's phase when the ranges
 hardly differ or the table is short.
 
+## Full-screen page
+
+![Tide and surf page](../images/tides.webp)
+
+A page for a shop, club or harbour window, readable across the room: the tide now and next with a countdown, the
+tide as a seascape under the day's sky, swell and wind against the beach, water temperature, daylight, the moon and
+the week. Add it with **Pages > New page > Tide and surf page**, or:
+
+```yaml
+pages:
+  surf:
+    graphics:
+      scene: tides
+      source: tides-main        # a tides source (required)
+      marine: surf-main         # optional: swell, water temperature, coastal alerts
+      weather: wx-main          # optional: wind and air temperature (weather or weatherflow)
+      title: Example Surf Shop
+      subtitle: Open 9 to 6
+      hours: 48                 # tide curve: 24, 36 or 48 hours
+      hour_format: inherit      # 24h, 12h (AM/PM)
+      units: inherit            # as the tide source, metric or imperial
+      wind_unit: kn             # kn, kmh, mph, ms
+      beach_facing: 270         # optional; overrides the marine source's
+```
+
+* The times are the station's (`tz` sets another zone).
+* OFFSHORE, ONSHORE and CROSS-SHORE are said only when the beach's direction is known, here or from the marine source.
+* Without `marine` and `weather` the daylight and moon cards are wide and the week strip shows each day's highest water.
+* A card of a source that is not fresh is greyed with "as of"; after 6 hours its values are removed and the reason shown.
+* Amber and red appear only with an item: a coastal alert or wave limit of `marine`, or a high or low water flag.
+* A model source says "model estimate". The credits of the sources in use and "Predictions only. Not for navigation or
+  safety decisions." are always shown; with `chs` the licence notice is printed in full.
+* No position is shown or read by the page.
+
+Displays without graphics show the text version: `next`, `curve`, `table`, `sun_moon` and, with `marine`,
+`marine.now`. Not yet run on real hardware.
+
 ## Facts
 
 For value widgets and rules: `station_name`, `provider`, `datum`, `unit`, `estimate` (true for `model`), `events`
 (`t`, `type` H or L, `height`), `curve` (`t0`, `step`, `heights`), `now_height`, `state` (`rising`, `falling`,
-`slack`), `next_high`, `next_low`, `range_today`, `springs_neaps`, `fetched`, `covers_until`, `sun`, `sunrise`,
+`slack`), `next_high`, `next_low`, `range_today`, `springs_neaps`, `fetched`, `covers_until`, `sun` (per day, to 8 days ahead), `sunrise`,
 `sunset`, `first_light`, `last_light`, `moonrise`, `moonset`, `moon_phase`, `moon_lit`, and with observations
 `observed_height`, `water_temp`. Times are epoch seconds. No position is in any fact.

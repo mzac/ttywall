@@ -143,7 +143,7 @@ def _box(b: dict, old: str, new: str, types: Mapping[str, str]) -> None:
 
 
 def _graphics(g: dict, old: str, new: str) -> None:
-    for key in ("source", "forecast", "conditions", "satellites", "space"):
+    for key in ("source", "forecast", "conditions", "satellites", "space", "marine", "weather"):
         if g.get(key) == old:
             g[key] = new
     if isinstance(g.get("fallback"), list):

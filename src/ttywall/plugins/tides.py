@@ -24,6 +24,7 @@ import aiohttp
 import ttywall.core.astro as astro
 import ttywall.plugins._openmeteo as om
 import ttywall.plugins._tides as td
+from ttywall.plugins._tides_box import BoardPicture
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_WHITE, C_YELLOW, ProblemsWidget, draw_big, fmt_age, notice,
                                      parse_location, private_url, read_capped)
@@ -65,6 +66,7 @@ class TidesPlugin(Plugin):
     summary = "High and low water and the tide curve: NOAA (US), CHS (Canada) or a model estimate."
     keywords = ("tide", "tides", "sea level", "noaa", "chs", "high water", "low water", "surf", "harbour", "moon")
     default_interval = 60.0
+    page_scenes = ("tides",)
     secrets = {"location": "Only for provider model: the place as 'lat,lon' or a grid square (locator, such as "
                            "JJ00aa); write-only, sent only to Open-Meteo",
                "api_key": "Only for provider model: an Open-Meteo customer API key (needed for commercial use)"}
@@ -371,7 +373,7 @@ class TidesPlugin(Plugin):
         return snap
 
     def _sun_days(self, ctx: Context, table: Mapping[str, Any], now: float) -> list[dict[str, Any]]:
-        """Sun and moon of yesterday to three days ahead, to the minute. For a model the place is rounded to a tenth
+        """Sun and moon of yesterday to eight days ahead, to the minute. For a model the place is rounded to a tenth
         of a degree first."""
         tz = table["tz"]
         if table["pos"]:
@@ -385,13 +387,17 @@ class TidesPlugin(Plugin):
         key = (lat, lon, tz, today)
         if self._sun_cache[0] != key:
             out = []
-            for n in range(-1, 4):
+            for n in range(-1, 9):              # the page draws a week (#786)
                 day = today + timedelta(days=n)
                 s = astro.sun_times(lat, lon, day, str(td.zone(tz)))
                 rise, sset = astro.moon_times(lat, lon, td.midnight(day, tz))
+                # what the sun does at noon, so that a polar day and a polar night can be told apart
+                high = astro.sun_altitude(lat, lon, astro.sun_point(s.noon))
                 out.append({"date": day.isoformat(), "first_light": _minute(s[0]), "sunrise": _minute(s[1]),
                             "sunset": _minute(s[3]), "last_light": _minute(s[4]), "moonrise": _minute(rise),
-                            "moonset": _minute(sset)})
+                            "moonset": _minute(sset),
+                            "sky": "day" if high >= astro.SUNRISE_ALT else "twilight" if high >= astro.CIVIL_ALT
+                                   else "night"})
             self._sun_cache = (key, out)
         return self._sun_cache[1]
 
@@ -432,7 +438,7 @@ class TidesPlugin(Plugin):
                 facts[key] = {"t": e[0], "height": e[2]}
         for row in facts["sun"]:
             if row["date"] == today.isoformat():
-                facts.update({k: v for k, v in row.items() if k != "date" and v is not None})
+                facts.update({k: v for k, v in row.items() if k not in ("date", "sky") and v is not None})
         if provider == "chs":
             facts["notice"] = CHS_NOTICE.format(user=str(cfg.get("licensee") or "").strip() or "of this display")
         level, temp = self._observed.get("level"), self._observed.get("temp")
@@ -772,5 +778,19 @@ class TideProblemsWidget(ProblemsWidget):
         super().render(view, canvas, caps)
 
 
-TidesPlugin.widgets = {"next": NextWidget, "curve": CurveWidget, "table": TableWidget, "sun_moon": SunMoonWidget,
+class BoardWidget(BoardPicture, NextWidget):
+    """``next`` as text; on graphics displays the picture of the full-screen page's tide part (#786): tide now and
+    next, the moon and 27 hours of the curve. Options: ``hour_format``, ``units``, ``pixels``."""
+
+    options_schema = _schema(units={"enum": ["inherit", "metric", "imperial"], "default": "inherit", "title": "Units"},
+                             pixels={"enum": ["auto", "off"], "default": "auto",
+                                     "title": "Picture on graphics displays"})
+    pixel_min = (48, 14)
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        super().__init__(options)
+        self.init_pixels(options or {})
+
+
+TidesPlugin.widgets = {"board": BoardWidget, "next": NextWidget, "curve": CurveWidget, "table": TableWidget, "sun_moon": SunMoonWidget,
                        "problems": TideProblemsWidget}

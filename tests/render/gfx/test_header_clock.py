@@ -7,13 +7,14 @@ import pytest
 pytest.importorskip("PIL")
 
 from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data,  # noqa: E402
-                              quakes_data, satellites_data, starlink_data, tonight_data, transit_data, weather_data)
+                              quakes_data, satellites_data, starlink_data, tides_data, tonight_data, transit_data,
+                              weather_data)
 from ttywall.render.gfx import make_scene  # noqa: E402
 from ttywall.render.gfx import wxcanvas as wx  # noqa: E402
 
 PAGES = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
          "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data,
-         "icinga": icinga_data, "onthisday": onthisday_data}
+         "icinga": icinga_data, "onthisday": onthisday_data, "tides": tides_data}
 
 
 def draw(monkeypatch, page: str, hour_format: str, **options) -> str:
