@@ -2100,15 +2100,26 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   `PhotoSource(plugin, ctx, token)`; `token` is the instance's configuration and secret revisions: another one
   forgets the pictures.
 - **`core/photos.py` `PhotoHub`** (`app.py`: `registry.photos`, `store.photos`): one slideshow per
-  `(source, order, duration)`. `want(...)` -> shared `PhotoState(frame, count, position, error)`; never blocks; a show
+  `(source, order, duration)`, and per screen shape for displays that may show two photos at once.
+  `want(source, order, duration, pair=0.0)` -> shared `PhotoState(frame, count, position, error)`; `pair` is the
+  screen's width / height (layouts `auto` and `pair`, `photoopts.PAIRING`), 0 = one at a time. A `PhotoFrame` then
+  may carry `partner`/`partner_photo`: the first of the next 5 photos that `pairable()` accepts, which is thereby
+  taken out of the round (`Sequence.upcoming`/`claim`). Pictures looked at and not taken are kept until their turn.
+  A photo under 200 px on its long side is skipped. `want` never blocks; a show
   not wanted for 5 s stands still, after 30 s its pictures and list are dropped (ids and position stay in memory).
   `peek(...)` never fetches. `decode` runs in one worker thread: JPEG/PNG/WebP, 16 MiB, 40 megapixels, EXIF
   orientation, at most 1920x1920, no metadata. At most 6 shows, 192 MiB of decoded pictures (current, next, then up to
   3 earlier ones per show, which are shown again while the source cannot deliver). `error` is a kind word
   (`auth|timeout|unreachable|decode|http|other`); logs hold the source id and that word only.
 - **Scene `photos`** (`core/photoopts.py`, `render/gfx/photos.py`): a `PAGE_SCENES` entry (section 30) with `source`,
-  `title`, `layout`, `background`, `duration`, `order`, `caption`, `tz`, `alerts`. The viewer calls `want` while the
-  screen is on and passes the state with `set_photos`; when the screen goes off the pump is dropped with its
-  composed picture (a wall: when all its screens are off); `compose(image, w, h, layout, background)` is the
-  shared fit/fill step for further picture pages (#815, #816). The text version is `render/phototext.py`
-  (`[photos] 12 of 348`). The page editor preview uses a drawn placeholder hub (`web/gfxpreview.py`).
+  the companion `weather`, `title`, `layout` (`auto|fit|fill|pair|frame`), `background`
+  (`blur|black|mat|mat-dark`), `duration`, `order`, `caption`, `hour_format`, `night_from`/`night_to`, `tz`,
+  `alerts`. The viewer calls `want` while the screen is on and passes the state with `set_photos` (and the weather
+  source's view with `set_companions`; layout `frame` reads `temperature`, `condition_code` of the weather data
+  contract, only while that source is fresh). When the screen goes off the pump is dropped with its composed
+  picture (a wall: when all its screens are off). `compose(image, w, h, layout, background, partner)` is the
+  shared step for further picture pages (#815, #816); `CROP_MAX` (0.18, `core/photos.py`) is the most that filling
+  a place may cut away. Everything but the panel's text is composed once per photo, so a new minute changes only
+  those tiles; night dimming and the 4x4 ordered dither for rgb565 are applied there. The text version is
+  `render/phototext.py` (`[photos] 12 of 348`). The page editor preview uses a drawn placeholder hub
+  (`web/gfxpreview.py`).

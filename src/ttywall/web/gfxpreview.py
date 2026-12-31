@@ -67,7 +67,7 @@ class _PlaceholderHub:
 class _PlaceholderPhotos:
     """Stands in for the photo hub: a drawn landscape, never a photo of a source."""
 
-    def want(self, source: str, order: str, duration: float) -> Any:
+    def want(self, source: str, order: str, duration: float, pair: float = 0.0) -> Any:
         from PIL import Image, ImageDraw
 
         img = Image.new("RGB", (1440, 960), (110, 150, 196))

@@ -25,6 +25,7 @@ import random
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -332,6 +333,41 @@ def photo_page(out: Path) -> None:
     save(sc.render(T), out / "photos.webp", quality=80)
 
 
+def photo_layouts(out: Path) -> None:
+    """photos-pair.webp and photos-frame.webp: the layouts ``pair`` and ``frame`` with the same CC0 pictures."""
+    from ttywall.core.photos import PhotoFrame, PhotoState
+    from ttywall.core.state import SourceState, SourceStatus, SourceView
+    from ttywall.plugins.base import Photo
+    from ttywall.render import gfx
+
+    def load(name: str) -> Image.Image:
+        return Image.open(ROOT / "docs" / "images" / "src" / f"camera-{name}.jpg").convert("RGB")
+
+    def upright(im: Image.Image) -> Image.Image:
+        w = im.height * 2 // 3
+        left = (im.width - w) // 2
+        return im.crop((left, 0, left + w, im.height))
+
+    def view(facts: dict) -> SourceView:
+        return SourceView("x", (), facts, SourceStatus(state=SourceState.FRESH, last_ok=T), T)
+
+    def four_to_three(im: Image.Image) -> Image.Image:
+        w = im.height * 4 // 3
+        left = (im.width - w) // 2
+        return im.crop((left, 0, left + w, im.height))
+
+    at = datetime(2026, 12, 30, 9, 24, tzinfo=timezone.utc).timestamp()
+    pair = PhotoFrame(upright(load("front-yard")), Photo("a"), 1, partner=upright(load("street")), partner_photo=Photo("b"))
+    for name, frame, options in (("photos-pair", pair, {}),
+                                 ("photos-frame", PhotoFrame(four_to_three(load("driveway")), Photo("c"), 1),
+                                  {"layout": "frame", "weather": "x"})):
+        sc = gfx.make_scene("photos", 1920, 1080, fmt="xrgb8888", source="x", tz="UTC", **options)
+        sc.set_data(view({}))
+        sc.set_companions({"weather": view({"temperature": 4, "condition_code": "partly_cloudy"})})
+        sc.set_photos(PhotoState(frame, 12, 3))
+        save(sc.render(at), out / f"{name}.webp", quality=80)
+
+
 def previews(out: Path) -> None:
     """preview-<scene>.webp: the small pictures of "Add a source" (core/pagescenes.py SCENE_INFO), bundled with the
     web interface. 480x270, at most about 30 kB."""
@@ -372,6 +408,7 @@ def main() -> None:
     cameras(out)
     studio(out)
     photo_page(out)
+    photo_layouts(out)
     graph(out)
     night_look(out)
     pages(out)

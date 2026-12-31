@@ -597,11 +597,14 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             # an entry is "<source>/<camera>" or a mapping (per-camera settings, core/camentry.py)
                             "cameras": {"type": "array", "minItems": 1, "maxItems": 9,
                                         "items": {"type": ["string", "object"]}},
-                            "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3", "custom", "fit", "fill"]},  # fit, fill: scene photos
+                            "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3", "custom", "fit", "fill", "pair", "frame"]},  # auto, fit, fill, pair, frame: scene photos
                             # #905: scene photos (core/photoopts.py)
                             "duration": {"type": "number", "minimum": 10, "maximum": 3600},
                             "order": {"enum": ["shuffle", "newest", "oldest", "chronological"]},
                             "caption": {"enum": ["none", "date"]},
+                            "weather": {"type": "string", "maxLength": 64},   # layout frame
+                            "night_from": {"type": "string", "maxLength": 5},
+                            "night_to": {"type": "string", "maxLength": 5},
                             # layout custom: the grid [columns, rows] the entries' ``at`` [x, y, w, h] are in cells of
                             "grid": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}},
                             "fit": {"enum": ["fit", "fill"]},

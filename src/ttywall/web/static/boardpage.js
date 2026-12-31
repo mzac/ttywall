@@ -6,7 +6,12 @@
   // one entry per scene: the widgets a source must have, the title a page gets without one, extra fields
   var SCENES = {
     photos: { name: 'photo page', widgets: [], photos: true, title: 'Photos', number: ['duration', 'Seconds per photo (empty: 30, at least 10)', 10, 3600],
-      selects: [['layout', 'Layout', [['fit', 'fit: the whole photo'], ['fill', 'fill: cropped to the screen']]], ['background', 'Around the photo (fit)', [['blur', 'a blurred copy'], ['black', 'black'], ['mat', 'a mat with a frame line']]], ['order', 'Order', [['shuffle', 'shuffle'], ['newest', 'newest first'], ['oldest', 'oldest first'], ['chronological', 'by date taken']]], ['caption', 'Caption', [['none', 'none'], ['date', 'month and year']]]] },
+      selects: [['layout', 'Layout', [['auto', 'auto: fill, two side by side or whole, by the photo'], ['fit', 'fit: the whole photo'], ['fill', 'fill: cropped to the screen'], ['pair', 'pair: two upright photos side by side'], ['frame', 'frame: photo with clock, date and weather']]],
+        ['background', 'Around a whole photo', [['blur', 'a blurred copy'], ['black', 'black'], ['mat', 'a light mat with a frame line'], ['mat-dark', 'a dark mat with a frame line']]],
+        ['order', 'Order', [['shuffle', 'shuffle'], ['newest', 'newest first'], ['oldest', 'oldest first'], ['chronological', 'by date taken']]], ['caption', 'Caption', [['none', 'none'], ['date', 'month and year']]],
+        ['hour_format', 'Clock (layout frame)', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]],
+      companions: [['weather', 'Weather source (layout frame), optional', null, 'weather']],
+      times: [['night_from', 'Dim the picture from (optional)'], ['night_to', 'until']] },
     quakes: { name: 'earthquake map', widgets: ['quakes'], title: 'Earthquakes', select: ['region', 'Region on the map', [['world', 'World'], ['pacific', 'World, Pacific in the middle'], ['north-america', 'North America'], ['south-america', 'South America'], ['europe', 'Europe'], ['africa', 'Africa'], ['west-asia', 'Western Asia'], ['east-asia', 'East Asia'], ['southeast-asia', 'Southeast Asia'], ['oceania', 'Oceania'], ['alaska', 'Alaska and Aleutians']]] },
     starlink: { name: 'Starlink page', widgets: ['status', 'outages'], title: 'Starlink' },
     hfprop: { name: 'HF propagation page', widgets: ['bands', 'solar'], title: 'HF propagation' },
@@ -29,7 +34,7 @@
   }
 
   function create(o) {
-    var el = o.el, root = o.root, g = {}, scene = 'transit', locked = false, dom = {}, seq = 0;
+    var el = o.el, root = o.root, g = {}, scene = 'transit', locked = false, dom = {}, seq = 0, pins = 0;
 
     function field(label, node) { return el('label', {}, [label + ' ', node]); }
     function build() {
@@ -48,11 +53,16 @@
         s.addEventListener('change', o.onChange);
         return { key: d[0], label: d[1], options: d[2], node: s };
       });
+      dom.times = (spec.times || []).map(function (d) {
+        var i = el('input', { type: 'time', 'aria-label': d[1], 'data-nodirty': true });
+        i.addEventListener('change', o.onChange);
+        return { key: d[0], label: d[1], node: i };
+      });
       dom.alerts = el('input', { type: 'checkbox', 'aria-label': 'alert border', 'data-nodirty': true });
       dom.companions = (spec.companions || []).map(function (c) {
         var s = el('select', { 'aria-label': c[0] + ' source', 'data-nodirty': true });
         s.addEventListener('change', o.onChange);
-        return { key: c[0], label: c[1], widgets: c[2], node: s };
+        return { key: c[0], label: c[1], widgets: c[2], scene: c[3], node: s };
       });
       dom.pinned = spec.pinned ? el('div', { class: 'actions', role: 'group', 'aria-label': 'curves on the chart' }) : null;
       [dom.source, dom.title, dom.list, dom.number, dom.check, dom.select, dom.alerts].forEach(function (n) { if (n) n.addEventListener('change', o.onChange); });
@@ -68,23 +78,24 @@
       if (dom.check) root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.check, ' ' + spec.check[1]])]));
       if (dom.select) root.appendChild(el('p', {}, [field(spec.select[1], dom.select)]));
       dom.selects.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
+      if (dom.times.length) root.appendChild(el('p', { class: 'actions' }, dom.times.map(function (d) { return field(d.label, d.node); })));
       root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.alerts, ' coloured border while there is a problem'])]));
       dom.note = el('p', { class: 'dim' });
       root.appendChild(dom.note);
       root.dataset.scene = scene;
     }
 
-    // the sources whose type shows a photo page (they need no widget)
-    function photoSources(chosen) {
-      var my = ++seq, select = dom.source;
+    // add to `select` the sources whose type shows the scene `name` (they need no widget), then call done(ids)
+    function typed(name, select, chosen, done) {
+      var my = seq;
       Promise.all([o.api('GET', 'plugins'), o.api('GET', 'plugin-types')]).then(function (r) {
-        if (my !== seq || select !== dom.source) return;
-        var types = (r[1].types || []).filter(function (t) { return (t.page_scenes || []).some(function (s) { return s.scene === 'photos'; }); })
+        if (my !== seq) return;
+        var types = (r[1].types || []).filter(function (t) { return (t.page_scenes || []).some(function (s) { return s.scene === name; }); })
           .map(function (t) { return t.type; });
         var ids = (r[0].plugins || []).filter(function (p) { return types.indexOf(p.type) >= 0; }).map(function (p) { return p.id; });
         if (chosen && ids.indexOf(chosen) < 0) ids.push(chosen);
         ids.sort().forEach(function (s) { if (s !== chosen) select.appendChild(el('option', { value: s, text: s })); });
-        if (ids.length) { dom.note.textContent = 'A picture on graphics displays; text displays and the preview show one line, never a photo.'; o.onChange(); }
+        done(ids);
       }).catch(function () {});
     }
 
@@ -94,9 +105,9 @@
         .map(function (b) { return b.value; });
     }
     function targetBoxes(chosen) {
-      var my = ++seq, box = dom.pinned, source = dom.source.value;
+      var my = ++pins, box = dom.pinned, source = dom.source.value;
       function fill(ids) {
-        if (my !== seq || box !== dom.pinned) return;
+        if (my !== pins || box !== dom.pinned) return;
         box.textContent = '';
         chosen.forEach(function (c) { if (ids.indexOf(c) < 0) ids.push(c); });
         ids.forEach(function (id) {
@@ -123,6 +134,7 @@
       // gfx: the page's graphics option or null for a new page; widgets: the editor's widget list
       show: function (name, gfx, widgets, isLocked) {
         scene = name; locked = !!isLocked;
+        seq++;                                  // answers for the form shown before are dropped
         build();
         g = JSON.parse(JSON.stringify(gfx || { scene: scene }));
         var spec = SCENES[scene], ids = spec.photos ? [] : sources(spec.widgets, widgets);
@@ -130,12 +142,13 @@
         ids.forEach(function (s) { dom.source.appendChild(el('option', { value: s, text: s })); });
         if (g.source) dom.source.value = g.source;
         dom.companions.forEach(function (c) {
-          var others = sources(c.widgets, widgets);
+          var others = c.scene ? [] : sources(c.widgets, widgets);
           if (g[c.key] && others.indexOf(g[c.key]) < 0) others.push(g[c.key]);
           c.node.appendChild(el('option', { value: '', text: 'none' }));
           others.forEach(function (s) { c.node.appendChild(el('option', { value: s, text: s })); });
           c.node.value = g[c.key] || '';
           c.node.disabled = locked;
+          if (c.scene) typed(c.scene, c.node, g[c.key], function () {});
         });
         if (dom.pinned) targetBoxes((g.pinned || []).slice());
         dom.title.value = g.title || '';
@@ -144,10 +157,13 @@
         if (dom.check) dom.check.checked = typeof g[spec.check[0]] === 'boolean' ? g[spec.check[0]] : !!spec.check[2];
         if (dom.select) dom.select.value = g[spec.select[0]] || spec.select[2][0][0];
         dom.selects.forEach(function (d) { d.node.value = g[d.key] || d.options[0][0]; d.node.disabled = locked; });
+        dom.times.forEach(function (d) { d.node.value = g[d.key] || ''; d.node.disabled = locked; });
         dom.alerts.checked = g.alerts !== false;
         dom.note.textContent = (ids.length ? '' : 'There is no source for this page yet: add one under Sources first. ') +
           'A picture on graphics displays; text displays and the preview show the source\'s own boxes.';
-        if (spec.photos) { dom.note.textContent = 'There is no source with photos yet: add one under Sources first.'; photoSources(g.source); }
+        if (spec.photos) { dom.note.textContent = 'There is no source with photos yet: add one under Sources first.'; typed('photos', dom.source, g.source, function (found) {
+          if (found.length) { dom.note.textContent = 'A picture on graphics displays; text displays and the preview show one line, never a photo.'; o.onChange(); }
+        }); }
         [dom.source, dom.title, dom.list, dom.number, dom.check, dom.select, dom.alerts].forEach(function (n) { if (n) n.disabled = locked; });
       },
       collect: function () {
@@ -171,6 +187,7 @@
         }
         if (dom.select) { if (dom.select.value !== spec.select[2][0][0]) out[spec.select[0]] = dom.select.value; else delete out[spec.select[0]]; }
         dom.selects.forEach(function (d) { if (d.node.value !== d.options[0][0]) out[d.key] = d.node.value; else delete out[d.key]; });
+        dom.times.forEach(function (d) { if (d.node.value) out[d.key] = d.node.value; else delete out[d.key]; });
         if (dom.alerts.checked && !('alerts' in g)) delete out.alerts; else out.alerts = dom.alerts.checked;
         return out;
       },

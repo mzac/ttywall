@@ -2,7 +2,8 @@
 
 The camera page picture (`cameras.webp`, made by `scripts/gfx-screenshots.py`) uses four photos from Wikimedia
 Commons, each released under **CC0 1.0** (public domain dedication). They are stored cropped and scaled in `src/`.
-None of them comes from a ttywall user's camera. The photo page picture (`photos.webp`) is made from the front yard photo.
+None of them comes from a ttywall user's camera. The photo page pictures (`photos*.webp`) are
+made from the front yard, street and driveway photos.
 
 | File | Photo | Author | Licence |
 |---|---|---|---|

@@ -23,7 +23,8 @@ from ttywall.core.photos import PhotoFrame, PhotoHub, PhotoState
 from ttywall.core.state import Snapshot, SourceState, SourceStatus, SourceView, Store
 from ttywall.plugins.base import load_registry
 from ttywall.render import gfx
-from ttywall.render.gfx.photos import MAT, compose, lost_by_filling
+from ttywall.core.photos import lost_by_filling
+from ttywall.render.gfx.photos import MATS, compose
 from ttywall.render.info import HeaderInfo
 from ttywall.render.layout import render_page
 from ttywall.render.term import XTERM
@@ -38,18 +39,19 @@ def card(w=400, h=300):
 
 
 def test_fit_shows_the_whole_photo_and_fill_crops():
-    for background, corner in (("black", (0, 0, 0)), ("mat", MAT)):
-        out = compose(card(300, 600), 640, 360, "fit", background)
-        assert out.size == (640, 360) and out.getpixel((0, 0)) == corner and out.getpixel((320, 180)) == (200, 40, 40)
-    blur = compose(card(300, 600), 640, 360, "fit", "blur")
-    r = blur.getpixel((5, 180))[0]
-    assert 40 < r < 120                                      # the photo behind itself, darkened
-    assert compose(card(400, 300), 640, 360, "fill").getpixel((0, 0)) == (200, 40, 40)      # a quarter is lost
-    assert compose(card(300, 600), 640, 360, "fill", "black").getpixel((0, 0)) == (0, 0, 0)  # too much: whole
+    red = (200, 40, 40)
+    for background, corner in (("black", (0, 0, 0)), ("mat", MATS["mat"][0]), ("mat-dark", MATS["mat-dark"][0])):
+        out = compose(card(1200, 2400), 640, 360, "fit", background)
+        assert out.size == (640, 360) and out.getpixel((0, 0)) == corner and out.getpixel((320, 180)) == red
+    blur = compose(card(1200, 2400), 640, 360, "fit", "blur")
+    assert 40 < blur.getpixel((5, 180))[0] < 130                          # the photo behind itself, darkened
+    assert compose(card(1500, 1000), 640, 360, "fill").getpixel((0, 0)) == red          # 16 % is lost: filled
+    assert compose(card(1600, 1200), 640, 360, "fill", "black").getpixel((0, 0)) == (0, 0, 0)     # 25 %: whole
+    assert compose(card(1500, 1000), 640, 360, "fit", "black").getpixel((0, 0)) == (0, 0, 0)      # fit never cuts
     assert lost_by_filling(400, 300, 640, 360) == pytest.approx(0.25)
     assert compose(card(), 360, 640, "fit", "black").size == (360, 640)
     for strip in (card(1, 1920), card(1920, 1)):                             # odd shapes must not break anything
-        for layout in ("fit", "fill"):
+        for layout in ("auto", "fit", "fill", "pair"):
             assert compose(strip, 640, 360, layout, "blur").size == (640, 360)
 
 
@@ -110,7 +112,7 @@ def test_upright_screens():
 def test_options():
     o = photoopts.normalise({"scene": "photos", "source": "album1"})
     assert (o["layout"], o["background"], o["order"], o["caption"], o["duration"]) \
-        == ("fit", "blur", "shuffle", "none", 30.0)
+        == ("auto", "blur", "shuffle", "none", 30.0)
     for bad in ({"duration": 9}, {"duration": True}, {"order": "random"}, {"layout": "2x2"}, {"caption": "all"},
                 {"source": ""}):
         with pytest.raises(ValueError):
@@ -123,7 +125,9 @@ def test_config_checks_the_page():
 
     build({"scene": "photos", "source": "album1", "layout": "fill", "duration": 10, "order": "newest", "caption": "date"})
     for bad in ({"scene": "photos"}, {"scene": "photos", "source": "a", "duration": 5},
-                {"scene": "photos", "source": "a", "layout": "auto"},
+                {"scene": "photos", "source": "a", "layout": "2x2"},
+                {"scene": "photos", "source": "a", "night_from": "22:00"},
+                {"scene": "cameras", "cameras": ["a/b"], "layout": "frame"},
                 {"scene": "cameras", "cameras": ["a/b"], "layout": "fill"}):
         with pytest.raises(ConfigError):
             build(bad)
