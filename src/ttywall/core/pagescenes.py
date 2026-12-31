@@ -31,6 +31,7 @@ PAGE_SCENES: dict[str, PageScene] = {
     "observatory": PageScene("ttywall.core.obsopts", (("status", 0, 0, 5, 7), ("guiding", 5, 0, 7, 7),
                                                         ("equipment", 0, 7, 12, 5))),
     "tonight": PageScene("ttywall.core.tonightopts", (), ("conditions", "satellites", "space")),
+    "icinga": PageScene("ttywall.core.icingaopts", (("status", 0, 0, 12, 8), ("summary", 0, 8, 12, 4))),
     "energy": PageScene("ttywall.core.energyopts", (("flow", 0, 0, 12, 6), ("today", 0, 6, 12, 3), ("power", 0, 9, 12, 3))),
 }
 
@@ -44,6 +45,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "cameras": ("Cameras", "Camera pictures in a grid, one large or your own layout."),
     "weather": ("Weather", "Current conditions, history graphs and the forecast."),
     "clock": ("Studio clock", "A large clock with a seconds ring and status lamps such as NTP lock."),
+    "icinga": ("Icinga", "Problems folded into causes, what is handled, the last hours and Icinga's own health."),
     "transit": ("Departure board", "The next departures of your stops, with delays and alerts."),
     "energy": ("Energy", "Power flowing between solar, battery, grid and home, with today's curves."),
     "quakes": ("Earthquake map", "Recent earthquakes on a map of the region you choose."),

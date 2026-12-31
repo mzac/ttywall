@@ -15,7 +15,7 @@ pytest.importorskip("PIL")
 from PIL import Image  # noqa: E402
 
 from tests.camfakes import card  # noqa: E402
-from tests.render.gfx import energy_data, hfprop_data, observatory_data, starlink_data, synth, transit_data  # noqa: E402
+from tests.render.gfx import energy_data, hfprop_data, icinga_data, observatory_data, starlink_data, synth, transit_data  # noqa: E402
 from tests.render.gfx import test_weather_scene as weather  # noqa: E402
 from tests.transport.test_camera_pages import frame  # noqa: E402
 from ttywall.core import clockopts  # noqa: E402
@@ -135,6 +135,7 @@ def _scenes():
                 "energy": _data(energy_data.view(), energy_data.NOW, source="solar1")("energy"),
                 "starlink": _data(starlink_data.view(True), starlink_data.NOW)("starlink"),
                 "hfprop": _data(hfprop_data.view(), hfprop_data.NOW)("hfprop"),
+                "icinga": _data(icinga_data.view(), icinga_data.NOW)("icinga"),
                 "observatory": _data(observatory_data.view(), observatory_data.NOW, source="obs1")("observatory")})
     try:
         from tests.render.gfx import satellites_data

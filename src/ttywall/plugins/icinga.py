@@ -3,6 +3,10 @@
 ``GET /v1/objects/hosts|services`` (filtered to non-OK) and ``GET /v1/status/CIB`` give the picture; ``POST
 /v1/events`` (a read-only subscription; one JSON object per line) keeps it current in under a second; a full resync
 every ``resync`` seconds repairs anything the stream missed and recycles the stream. Read-only.
+
+For the Icinga page (#832) a resync also reads, each only where the API user may: the application and cluster status,
+the number of late checks, downtimes and acknowledgement comments (while something is handled) and dependencies (while
+a host is down). Icinga's API has no history, so the source keeps its own (``_problem_day.py``).
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
+from ttywall.plugins._icinga_box import StatusWidget
+from ttywall.plugins._problem_day import ProblemDay
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      draw_table, fmt_age, notice)
 
@@ -29,9 +35,16 @@ STREAM_CONNECT_WAIT = 2.0  # seconds the resync waits for the new subscription (
 RETRY_START = 1.0  # first back-off of the event stream (seconds), doubling up to 15
 MIN_PUBLISH = 0.25  # at most 4 snapshots a second
 HOST_ATTRS = ["name", "display_name", "state", "state_type", "last_state_change", "acknowledgement", "downtime_depth",
-              "last_check_result"]
+              "last_check_result", "acknowledgement_expiry", "flapping"]
 # host_name exists on services only: asked of a host, Icinga 2 answers one "Invalid field" error row per host
 SERVICE_ATTRS = HOST_ATTRS + ["host_name"]
+LATE_AFTER = 60.0       # a check is late when its next result is this many seconds overdue
+COMMENT_MAX = 80
+DEPS_EVERY = 240.0      # seconds a list of dependencies is good for
+
+
+class _Denied(AuthError):
+    """HTTP 403: fatal for the reads the source needs, tolerated for the optional ones."""
 
 
 @dataclass
@@ -44,6 +57,14 @@ class Obj:
     output: str = ""
     ack: bool = False
     downtimes: int = 0
+    flapping: bool = False
+    ack_at: float = 0.0         # when it was acknowledged (0: not known)
+    ack_until: float = 0.0      # when the acknowledgement expires (0: never, or not known)
+    ack_note: str = ""
+    ack_author: str = ""
+    down_until: float = 0.0     # end of the downtime (0: not known)
+    down_note: str = ""
+    down_author: str = ""
 
     @property
     def key(self) -> str:
@@ -68,6 +89,27 @@ def _oneline(text: Any, n: int = 80) -> str:
     return " ".join(str(text or "").split())[:n]
 
 
+def _num(v: Any) -> float:
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if 0 <= f < 1e11 else 0.0
+
+
+def _find(data: Any, key: str, depth: int = 4) -> Mapping[str, Any]:
+    """The mapping in a status answer that has ``key`` (the answers nest it at different depths)."""
+    if isinstance(data, Mapping):
+        if key in data:
+            return data
+        if depth:
+            for v in data.values():
+                hit = _find(v, key, depth - 1)
+                if hit:
+                    return hit
+    return {}
+
+
 class IcingaPlugin(Plugin):
     api = 1
     name = "icinga"
@@ -76,6 +118,7 @@ class IcingaPlugin(Plugin):
     summary = "Host and service problems from Icinga 2."
     keywords = ('nagios', 'hosts', 'services')
     default_interval = 30.0
+    page_scenes = ("icinga",)
     secrets = {"password": "Password of the Icinga ApiUser (read-only permissions, see the docs page)"}
     config_schema = {
         "type": "object",
@@ -94,6 +137,10 @@ class IcingaPlugin(Plugin):
             "resync": {"type": "integer", "minimum": 5, "default": 300, "title": "Full resync every",
                        "description": "Seconds between complete reads that repair anything the stream missed",
                        "x-ttywall": {"order": 4, "group": "Connection", "unit": "s", "advanced": True}},
+            "comment_authors": {"type": "boolean", "default": False, "title": "Show who acknowledged",
+                                "description": "Put the author's name before the comment of an acknowledgement or "
+                                               "downtime (the Icinga page; off: names are never published)",
+                                "x-ttywall": {"order": 6, "group": "Problems", "advanced": True}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each state means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
@@ -107,6 +154,15 @@ class IcingaPlugin(Plugin):
         self._mono = mono
         self.objs: dict[str, Obj] = {}
         self.cib: Mapping[str, Any] = {}
+        self._reset()
+
+    def _reset(self) -> None:
+        self.health: dict[str, Any] = {}
+        self.deps: dict[str, set[str]] | None = None    # child key -> parent keys; None: to be read when a host is down
+        self._deps_at = -1e18
+        self.last_event = 0.0
+        self.day = ProblemDay()
+        self._refused: set[str] = set()
 
     # -- requests ------------------------------------------------------------------------------------------
 
@@ -119,7 +175,7 @@ class IcingaPlugin(Plugin):
         if r.status == 401:
             raise AuthError("Icinga rejected the API user or password (HTTP 401)")
         if r.status == 403:
-            raise AuthError(f"the Icinga API user may not {what} (HTTP 403): check its permissions in the ApiUser object")
+            raise _Denied(f"the Icinga API user may not {what} (HTTP 403): check its permissions in the ApiUser object")
         if r.status != 200:
             raise ConnectionError(f"Icinga answered HTTP {r.status} for {what}")
 
@@ -144,6 +200,121 @@ class IcingaPlugin(Plugin):
         if not isinstance(res, list):
             raise ValueError(f"unexpected answer from Icinga for {path}")
         return res
+
+    async def _optional(self, ctx: Context, path: str,
+                        params: list[tuple[str, str]] | None = None) -> list[Mapping[str, Any]] | None:
+        """A read the page can do without: None when the API user may not or the answer is not usable (that part is
+        then left out); a wrong password is still an error."""
+        try:
+            rows = await self._get(ctx, path, params)
+        except _Denied:
+            pass
+        except AuthError:
+            raise
+        except (ConnectionError, ValueError, aiohttp.ClientError, asyncio.TimeoutError):
+            pass
+        else:
+            if not any(isinstance(r, Mapping) and "code" in r and "attrs" not in r and "status" in r
+                       and isinstance(r["status"], str) for r in rows):
+                return rows
+        if path not in self._refused:
+            self._refused.add(path)
+            ctx.logger.info("icinga: %s cannot be read (check the permissions on the docs page); the page leaves "
+                            "that part out", path)
+        return None
+
+    async def _extras(self, ctx: Context) -> None:
+        """Everything a resync reads for the page on top of the problems."""
+        h: dict[str, Any] = {}
+        rows = await self._optional(ctx, "/v1/status/IcingaApplication")
+        app = _find(rows[0] if rows else None, "enable_notifications")
+        if app:
+            h["notifications"] = bool(app["enable_notifications"])
+            h["checks_off"] = not (app.get("enable_host_checks", True) and app.get("enable_service_checks", True))
+        rows = await self._optional(ctx, "/v1/status/ApiListener")
+        api = _find(rows[0] if rows else None, "num_endpoints")
+        if api and _num(api.get("num_endpoints")):
+            h["endpoints"] = int(_num(api.get("num_endpoints")))
+            h["endpoints_connected"] = int(_num(api.get("num_conn_endpoints")))
+            missing = api.get("not_conn_endpoints")
+            h["endpoints_missing"] = ", ".join(_oneline(m, 30) for m in missing[:3]) if isinstance(missing, list) else ""
+        late, before = 0, int(self._now() - LATE_AFTER)
+        for kind in ("host", "service"):
+            rows = await self._optional(ctx, f"/v1/objects/{kind}s", [
+                ("attrs", "name"), ("filter", f"{kind}.enable_active_checks&&{kind}.next_update<{before}")])
+            if rows is None:
+                break
+            late += len(rows)
+        else:
+            h["late_checks"] = late
+        self.health = h
+        if any(o.ack or o.downtimes for o in self.objs.values()):
+            await self._handled_details(ctx)
+        if self._mono() - self._deps_at >= DEPS_EVERY:      # not at every read when polling: it is the one unfiltered list
+            self.deps = None
+        await self._dependencies(ctx)
+
+    async def _handled_details(self, ctx: Context) -> None:
+        """Comment, author and end time of what is acknowledged or in a downtime."""
+        now = self._now()
+        rows = await self._optional(ctx, "/v1/objects/comments", [
+            *(("attrs", a) for a in ("host_name", "service_name", "entry_type", "entry_time", "text", "author")),
+            ("filter", "comment.entry_type==4")])
+        for row in rows or ():
+            a = row.get("attrs") if isinstance(row, Mapping) else None
+            o = self._of(a.get("host_name"), a.get("service_name")) if isinstance(a, Mapping) else None
+            if o is not None and o.ack and _num(a.get("entry_time")) >= o.ack_at:
+                o.ack_at, o.ack_note = _num(a.get("entry_time")), _oneline(a.get("text"), COMMENT_MAX)
+                o.ack_author = _oneline(a.get("author"), 30)
+        rows = await self._optional(ctx, "/v1/objects/downtimes", [
+            ("attrs", k) for k in ("host_name", "service_name", "start_time", "end_time", "comment", "author")])
+        for row in rows or ():
+            a = row.get("attrs") if isinstance(row, Mapping) else None
+            o = self._of(a.get("host_name"), a.get("service_name")) if isinstance(a, Mapping) else None
+            if o is None or not o.downtimes:
+                continue
+            end = _num(a.get("end_time"))
+            if _num(a.get("start_time")) <= now < end and end > o.down_until:
+                o.down_until, o.down_note = end, _oneline(a.get("comment"), COMMENT_MAX)
+                o.down_author = _oneline(a.get("author"), 30)
+
+    async def _dependencies(self, ctx: Context) -> None:
+        """Read while a host is down, at most every ``DEPS_EVERY`` seconds."""
+        if self.deps is not None or not any(o.service is None for o in self.objs.values()):
+            return
+        rows = await self._optional(ctx, "/v1/objects/dependencies", [
+            ("attrs", a) for a in ("parent_host_name", "parent_service_name", "child_host_name", "child_service_name")])
+        deps: dict[str, set[str]] = {}
+        for row in rows or ():
+            a = row.get("attrs") if isinstance(row, Mapping) else None
+            if not isinstance(a, Mapping) or not a.get("parent_host_name") or not a.get("child_host_name"):
+                continue
+            child, parent = (Obj(str(a[f"{w}_host_name"]), a.get(f"{w}_service_name") or None, 0, True, 0).key
+                             for w in ("child", "parent"))
+            deps.setdefault(child, set()).add(parent)
+        self.deps, self._deps_at = deps, self._mono()
+
+    def _of(self, host: Any, service: Any) -> Obj | None:
+        return self.objs.get(f"service/{host}!{service}" if service else f"host/{host}")
+
+    def _behind(self, key: str) -> str:
+        """The key of the problem furthest up that ``key`` is behind ("" for none). A parent counts when it is a hard
+        down host or a hard critical service; with several parents, all of them have to be down (they may be
+        redundant)."""
+        def down(k: str) -> bool:
+            o = self.objs.get(k)
+            return o is not None and o.hard and (o.service is None or o.state == 2)
+
+        seen, at = {key}, key
+        while self.deps:
+            parents = self.deps.get(at)
+            if not parents or not all(down(p) for p in parents):
+                break
+            at = min(parents)
+            if at in seen:
+                break
+            seen.add(at)
+        return "" if at == key else at
 
     async def _resync(self, ctx: Context) -> None:
         # no spaces in filters: a query string encodes them as "+", which Icinga 2 does not decode, so a filter with
@@ -172,14 +343,19 @@ class IcingaPlugin(Plugin):
                     o.output = _oneline((a.get("last_check_result") or {}).get("output"))
                     o.ack = bool(a.get("acknowledgement"))
                     o.downtimes = 1 if int(a.get("downtime_depth") or 0) > 0 else 0
+                    o.flapping = bool(a.get("flapping"))
+                    o.ack_until = _num(a.get("acknowledgement_expiry")) if o.ack else 0.0
                     if o.state:
                         objs[o.key] = o
             status = cib[0]["status"]
             self.cib = {k: status[k] for k in ("num_hosts_up", "num_hosts_down", "num_services_ok", "num_services_warning",
-                                                "num_services_critical", "num_services_unknown") if k in status}
+                                                "num_services_critical", "num_services_unknown", "avg_latency",
+                                                "max_latency", "num_hosts_flapping", "num_services_flapping")
+                        if k in status}
         except (KeyError, TypeError, ValueError, IndexError, AttributeError) as e:
             raise ValueError(f"unexpected answer from Icinga ({type(e).__name__})") from None
         self.objs = objs
+        await self._extras(ctx)
 
     # -- the event stream ----------------------------------------------------------------------------------
 
@@ -240,6 +416,7 @@ class IcingaPlugin(Plugin):
             return
         key = f"service/{host}!{svc}" if svc else f"host/{host}"
         o = self.objs.get(key)
+        self.last_event = self._now()
         if t == "StateChange":
             state = int(ev["state"])
             if state == 0:
@@ -258,17 +435,51 @@ class IcingaPlugin(Plugin):
         elif o is None:
             return
         elif t == "AcknowledgementSet":
-            o.ack = True
+            o.ack, o.ack_at = True, _num(ev.get("timestamp")) or self._now()
+            o.ack_until, o.ack_note = _num(ev.get("expiry")), _oneline(ev.get("comment"), COMMENT_MAX)
+            o.ack_author = _oneline(ev.get("author"), 30)
         elif t == "AcknowledgementCleared":
-            o.ack = False
+            o.ack, o.ack_at, o.ack_until, o.ack_note, o.ack_author = False, 0.0, 0.0, "", ""
         elif t == "DowntimeStarted":
             o.downtimes += 1
+            if _num(dt.get("end_time")) > o.down_until:
+                o.down_until, o.down_note = _num(dt.get("end_time")), _oneline(dt.get("comment"), COMMENT_MAX)
+                o.down_author = _oneline(dt.get("author"), 30)
         elif t == "DowntimeRemoved":
             o.downtimes = max(0, o.downtimes - 1)
+            if not o.downtimes:
+                o.down_until, o.down_note, o.down_author = 0.0, "", ""
 
     # -- evaluation ----------------------------------------------------------------------------------------
 
+    def _labels(self, o: Obj, word: str, authors: bool) -> dict[str, str]:
+        labels = {"host": o.host, "kind": "host" if o.service is None else "service", "state": word}
+        if o.service:
+            labels["service"] = o.service
+        if not o.hard:
+            labels["soft"] = "1"
+        if o.flapping:
+            labels["flapping"] = "1"
+        parent = self._behind(o.key)
+        if parent:
+            labels["parent"] = parent
+        if o.downtimes or o.ack:
+            down = o.downtimes > 0
+            note, author = (o.down_note, o.down_author) if down else (o.ack_note, o.ack_author)
+            labels["handled"] = "downtime" if down else "ack"
+            if authors and author:
+                note = f"{author}: {note}" if note else author
+            if note:
+                labels["comment"] = note
+            if not down and o.ack_at:
+                labels["handled_since"] = str(int(o.ack_at))
+            until = o.down_until if down else o.ack_until
+            if until:
+                labels["until"] = str(int(until))
+        return labels
+
     def _snapshot(self, ctx: Context) -> Snapshot:
+        authors = bool(ctx.config.get("comment_authors", False))
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         items: list[Item] = []
         for o in self.objs.values():
@@ -281,12 +492,21 @@ class IcingaPlugin(Plugin):
             word = ("DOWN" if o.state else "UP") if o.service is None else {1: "WARNING", 2: "CRITICAL", 3: "UNKNOWN"}.get(o.state, "?")
             title = o.host if o.service is None else f"{o.host} / {o.service}"
             detail = ("soft " if not o.hard else "") + (o.output or word)
-            labels = {"host": o.host, "kind": "host" if o.service is None else "service"}
-            if o.service:
-                labels["service"] = o.service
+            labels = self._labels(o, word, authors)
             items.append(Item(o.key, title, level, detail[:90], since=o.since or None,
                               upstream_ack=o.ack or o.downtimes > 0, labels=labels))
-        facts: dict[str, Any] = {k.removeprefix("num_"): int(v) for k, v in self.cib.items()}
+        facts: dict[str, Any] = {k.removeprefix("num_"): int(v) for k, v in self.cib.items()
+                                 if k.startswith("num_") and not k.endswith("_flapping")}
+        facts.update(self.health)
+        for k, name in (("avg_latency", "latency_avg"), ("max_latency", "latency_max")):
+            if k in self.cib:
+                facts[name] = round(_num(self.cib[k]), 1)
+        if "num_services_flapping" in self.cib:
+            facts["flapping"] = int(_num(self.cib["num_services_flapping"]) + _num(self.cib.get("num_hosts_flapping")))
+            name = next((o.key.partition("/")[2].replace("!", " / ") for o in self.objs.values() if o.flapping), "")
+            facts["flapping_name"] = name
+        if self.last_event:
+            facts["last_event"] = int(self.last_event)
         # One way of counting everywhere (the summary, the box tag and the list): only HARD states count as down,
         # warning, critical or unknown; a soft state (Icinga is still retrying) is not a problem yet and is counted
         # apart as ``soft`` (the list shows it with severity "soft" only when asked to).
@@ -309,8 +529,22 @@ class IcingaPlugin(Plugin):
         facts["acked"] = sum(1 for o in hard if o.ack or o.downtimes > 0)
         return Snapshot(items=tuple(items), facts=facts)
 
+    def _record(self, ctx: Context, snap: Snapshot) -> None:
+        now = self._now()
+        problems = {}
+        for i in snap.items:
+            if i.severity >= Severity.WARN and "soft" not in i.labels:
+                level = "unknown" if i.labels["state"] == "UNKNOWN" else i.severity.label
+                problems[i.key] = (level, i.upstream_ack, i.title, i.labels["state"], i.since or 0.0)
+        self.day.sample(now, problems)
+        state = self.day.state(now)
+        if state is not None:
+            ctx.save_state(state)
+
     async def run(self, ctx: Context) -> None:
         self.objs, self.cib = {}, {}
+        self._reset()
+        self.day = ProblemDay(ctx.load_state())
         use_stream = bool(ctx.config.get("stream", True))
         want_stream = use_stream
         stream_resync = float(ctx.config.get("resync", 300))
@@ -366,11 +600,20 @@ class IcingaPlugin(Plugin):
                         self._apply(ev)
                     except (KeyError, TypeError, ValueError):
                         ctx.logger.debug("icinga: ignored a malformed event")
+                await self._dependencies(ctx)  # a host went down since the last resync
+                lost = use_stream and not st.connected and self._mono() - st.down_since > STREAM_LOST_AFTER
                 snap = self._snapshot(ctx)
-                sig = (tuple((i.key, i.severity, i.detail, i.upstream_ack) for i in snap.items),
+                if not lost:  # an old picture is not history
+                    self._record(ctx, snap)
+                extra = {"stream": "polling" if not use_stream else "lost" if lost else "connected",
+                         "read_every": int(resync_every), "history": self.day.rows()}
+                if self.day.recovered:
+                    extra["last_recovered"] = tuple(self.day.recovered)
+                snap = Snapshot(items=snap.items, facts={**snap.facts, **extra})
+                sig = (tuple((i.key, i.severity, i.detail, i.upstream_ack, tuple(sorted(i.labels.items())))
+                             for i in snap.items),
                        tuple(sorted(snap.facts.items())))
                 mono = self._mono()
-                lost = use_stream and not st.connected and mono - st.down_since > STREAM_LOST_AFTER
                 if sig != last_sig:
                     if mono - last_pub < MIN_PUBLISH:
                         await asyncio.sleep(MIN_PUBLISH - (mono - last_pub))
@@ -466,7 +709,8 @@ class AlertsWidget:
                             Column("OUTPUT", 10, 3)), rows)
 
 
-IcingaPlugin.widgets = {"summary": SummaryWidget, "alerts": AlertsWidget, "problems": ProblemsWidget}
+IcingaPlugin.widgets = {"status": StatusWidget, "summary": SummaryWidget, "alerts": AlertsWidget,
+                        "problems": ProblemsWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)

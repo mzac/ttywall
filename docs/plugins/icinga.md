@@ -1,5 +1,7 @@
 # Icinga 2 plugin (`icinga`)
 
+![Icinga page](../images/icinga.webp)
+
 Shows the hosts and services that are not OK in Icinga 2, with changes on screen in under a second, and honours
 acknowledgements and downtimes made in Icinga. Read-only.
 
@@ -23,6 +25,17 @@ object ApiUser "ttywall-ro" {
 }
 ```
 
+The [Icinga page](#the-icinga-page) shows more when the user may also read the following. **Every one is optional**:
+without it the source works as before and the page leaves that part out.
+
+| Permission to add | For | Without it |
+|---|---|---|
+| `objects/query/Downtime` | end time and comment of a downtime | the row says "downtime" and how long the problem has been open |
+| `objects/query/Comment` | the comment of an acknowledgement and when it was made | the row says "acknowledged" and how long the problem has been open |
+| `objects/query/Dependency` | hosts behind a down parent counted with it | each unreachable host is its own cause |
+
+The cluster and "notifications" rows use `status/query`, which the list above already has.
+
 Without the `events/...` permissions the source still works: Icinga answers the event stream with 403 or 404, and ttywall
 logs that and reads everything every interval instead (changes then show up within one interval, not at once). It tries
 the stream again at every resync (`resync`, 300 s), so granting the permission needs no restart; the log says when it works.
@@ -34,7 +47,10 @@ A wrong password (401) shows `auth failed`; a missing permission (403, for examp
 shows `auth failed` and says so.
 
 The plugin sends these requests, all of which read: `GET /v1/objects/hosts` and `/v1/objects/services` (filter
-`state != 0`), `GET /v1/status/CIB`, and **`POST /v1/events`**, which is how Icinga defines its event subscription: it
+`state != 0`, and the number of checks whose next result is more than a minute overdue), `GET /v1/status/CIB`,
+`/v1/status/IcingaApplication` and `/v1/status/ApiListener`, `GET /v1/objects/comments` and
+`/v1/objects/downtimes` (only while something is acknowledged or in a downtime), `GET /v1/objects/dependencies` (only
+while a host is down), and **`POST /v1/events`**, which is how Icinga defines its event subscription: it
 creates a queue named `ttywall-<instance id>` that lives while the connection is open and changes nothing in your
 monitoring.
 
@@ -53,6 +69,7 @@ monitoring.
 | `severity.service_warning` | `ok` / `info` / `warn` / `crit` | `"warn"` | **service warning.** |
 | `severity.service_unknown` | `ok` / `info` / `warn` / `crit` | `"warn"` | **service unknown.** |
 | `severity.soft` | `ok` / `info` / `warn` / `crit` | `"info"` | **soft.** |
+| `comment_authors` | boolean | `false` | **Show who acknowledged.** Put the author's name before the comment of an acknowledgement or downtime (the Icinga page; off: names are never published) *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -83,14 +100,67 @@ shows the age of the picture, and the stream reconnects with back-off); a failin
 
 | Widget | Shows | Options |
 |---|---|---|
+| `status` | What needs attention, folded into causes (see [The Icinga page](#the-icinga-page)): text, and on graphics displays a picture with the count, the first causes and the last hours. | `group_checks` (3), `hours` (6, 12, 24), `pixels` (`auto`, `off`) |
 | `summary` | Hosts up/down, services by state, number of problems (and how many are acknowledged), and `soft N retrying` when there are soft states. **Only hard states count** (down, warning, critical, unknown); a soft state is Icinga still retrying, so it is not a problem, not in the box tag and not in the alert list unless `soft: true`. The counts, the tag and the list use the same objects. | none |
 | `alerts` | Non-OK hosts and services, unacknowledged first, with age and check output. | `max`, `soft` (also show soft states) |
 | `problems` | This source's problem list. | `max` |
 
+## The Icinga page
+
+A page with `graphics: {scene: icinga}` shows the source full screen on graphics displays. Text displays, the mirror
+and `/view` show the `status` and `summary` widgets instead.
+
+```yaml
+pages:
+  monitoring:
+    graphics: {scene: icinga, source: icinga}
+```
+
+| Card | Shows |
+|---|---|
+| Needs attention | How many problems nobody has taken care of, in how many causes, by level |
+| Causes | The problems folded into causes, critical first, then warning, then unknown, the newest first inside a level (a cause of `outage_problems` or more goes before the others of its level). NEW marks what is younger than 30 minutes. What does not fit is one line |
+| Newest | The newest cause, large; in an outage the biggest one |
+| Handled | Acknowledged and in-downtime problems, drawn as outlines: when, until when, and the comment |
+| Last 12 hours | Open problems in 5-minute steps, where a problem began (not one that is in a downtime from the start) and where one recovered |
+| Icinga itself | Last event, check latency, late checks, notifications, flapping, cluster endpoints |
+
+A **cause** is a host that is down together with its services (and, with `objects/query/Dependency`, the hosts behind
+it and theirs), or the same check in the same state on `group_checks` or more hosts, or else one problem on its own.
+Only hard states count; a soft state is Icinga still retrying.
+
+![Icinga box](../images/icinga-box.webp)
+
+| Option | Default | Description |
+|---|---|---|
+| `source` | | The id of an `icinga` source (required) |
+| `title` | `Icinga` | Heading |
+| `hours` | `12` | Hours in the chart: 6, 12 or 24 |
+| `group_checks` | `3` | On this many hosts the same check is one cause (2-50) |
+| `outage_hosts` | `10` | This many hosts down make it an outage (the strip then shows only the outage and the critical count) |
+| `outage_problems` | `50` | So does one cause with this many problems |
+| `comments` | `true` | Show the comments of acknowledgements and downtimes. Comments are typed by people: set `false` when others can see the screen |
+| `tz`, `hour_format` | server settings | For the clock and "until" times |
+| `alerts` | `true` | Coloured border while there is a problem |
+
+The **authors** of acknowledgements and downtimes are not shown and not published. With the source option
+`comment_authors: true` the name is put before the comment, on the page and in the API.
+
+Limits:
+
+- Icinga's API has no history. ttywall keeps its own: 24 hours of counts, saved with the source's state. After a first
+  start the chart is empty on the left, and time while ttywall or Icinga was not reachable stays empty. The history
+  counts what the source publishes; your own alert rules (ignore, raise) do not change it.
+- "Same check" trusts the service name: two different checks with one name on several hosts are folded together.
+- A host with several parents counts as behind them only when all of them are down (they may be redundant).
+- A check that summarises other checks is a cause beside the problems it summarises.
+- Flapping is read at each resync, not from events.
+
 ## Request rate and liveness
 
-One long-lived HTTP connection for the event stream (one of the four `ctx.http` allows), and three `GET`s (hosts,
-services, CIB) at start and every `resync` seconds (300). A resync replaces the stream (new subscription first, then
+One long-lived HTTP connection for the event stream (one of the four `ctx.http` allows), and at most ten `GET`s (above) at start and every `resync` seconds (300),
+one after another. The dependencies are read when a host goes down and then at most every four minutes while one is
+down, also when polling. A resync replaces the stream (new subscription first, then
 the read, so nothing that happens during the read is lost) and therefore a half-open connection cannot stay silent for
 more than five minutes (Icinga sends nothing when nothing changes, so silence alone proves nothing). Events are applied to the
 picture immediately and published at most four times a second; `set_status("fresh")` is the keep-alive while the

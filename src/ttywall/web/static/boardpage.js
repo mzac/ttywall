@@ -20,6 +20,8 @@
     observatory: { name: 'observatory page', widgets: ['status', 'guiding', 'equipment'], title: 'Observatory', check: ['stars', 'bright stars on the sky chart', true], select: ['east', 'East on the chart', [['left', 'left (the sky as you look up)'], ['right', 'right (as a map)']]] },
     tonight: { name: 'Tonight page', widgets: ['night', 'targets', 'altitude'], title: 'Tonight', pinned: true,
       companions: [['conditions', 'Sky forecast (skycast), optional', ['hours']], ['satellites', 'Satellites, optional', ['passes']], ['space', 'Hazards (Kp index), optional', ['space']]] },
+    icinga: { name: 'Icinga page', widgets: ['status', 'summary'], title: 'Icinga', check: ['comments', 'show the comments of acknowledgements and downtimes', true],
+      selects: [['hours', 'Chart', [['12', 'last 12 hours'], ['6', 'last 6 hours'], ['24', 'last 24 hours']], true]] },
     energy: { name: 'energy', widgets: ['flow', 'today', 'power'], title: 'Energy', number: ['px_per_kw', 'Ribbon width in pixels per kW (empty: fitted to the installation)', 1, 200] },
   };
 
@@ -51,7 +53,7 @@
         var s = el('select', { 'aria-label': d[1], 'data-nodirty': true });
         d[2].forEach(function (v) { s.appendChild(el('option', { value: v[0], text: v[1] })); });
         s.addEventListener('change', o.onChange);
-        return { key: d[0], label: d[1], options: d[2], node: s };
+        return { key: d[0], label: d[1], options: d[2], numeric: d[3], node: s };
       });
       dom.times = (spec.times || []).map(function (d) {
         var i = el('input', { type: 'time', 'aria-label': d[1], 'data-nodirty': true });
@@ -186,7 +188,7 @@
           if (dom.check.checked !== !!spec.check[2]) out[spec.check[0]] = dom.check.checked; else delete out[spec.check[0]];
         }
         if (dom.select) { if (dom.select.value !== spec.select[2][0][0]) out[spec.select[0]] = dom.select.value; else delete out[spec.select[0]]; }
-        dom.selects.forEach(function (d) { if (d.node.value !== d.options[0][0]) out[d.key] = d.node.value; else delete out[d.key]; });
+        dom.selects.forEach(function (d) { if (d.node.value !== d.options[0][0]) out[d.key] = d.numeric ? Number(d.node.value) : d.node.value; else delete out[d.key]; });
         dom.times.forEach(function (d) { if (d.node.value) out[d.key] = d.node.value; else delete out[d.key]; });
         if (dom.alerts.checked && !('alerts' in g)) delete out.alerts; else out.alerts = dom.alerts.checked;
         return out;

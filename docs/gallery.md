@@ -21,6 +21,7 @@ Full-screen graphics pages.
 <td align="center" valign="top"><a href="images/quakes.webp"><img src="../src/ttywall/web/static/preview-quakes.webp" width="300" alt="Earthquake map"></a><br><sub><a href="plugins/hazards.md">Earthquake map</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/icinga.webp"><img src="../src/ttywall/web/static/preview-icinga.webp" width="300" alt="Icinga"></a><br><sub><a href="plugins/icinga.md">Icinga</a></sub></td>
 <td align="center" valign="top"><a href="images/observatory.webp"><img src="../src/ttywall/web/static/preview-observatory.webp" width="300" alt="Observatory"></a><br><sub><a href="plugins/observatory.md">Observatory</a></sub></td>
 </tr>
 </table>

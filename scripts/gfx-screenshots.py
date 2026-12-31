@@ -170,15 +170,15 @@ def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
-    from tests.render.gfx import (energy_data, hfprop_data, observatory_data, satellites_data, starlink_data,
-                                  quakes_data, tonight_data, transit_data, weather_data)
+    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, satellites_data,
+                                  starlink_data, quakes_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
         sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style=style, title="Northfield", tz="UTC")
         sc.set_data(weather_data.full(), None)
         return sc.render(weather_data.T)
     data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
-            "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data}[scene]
+            "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data}[scene]
     view = data.view(full=True) if scene == "observatory" else data.view()
     extra, companions = {}, None
     if scene == "tonight":  # the forecast, the passes and the space weather come from companion sources
@@ -202,12 +202,13 @@ def pages(out: Path) -> None:
 def boxes(out: Path) -> None:
     """<name>-box.webp: the pixel box of a source's widget, as a graphics display draws it on a text page."""
     sys.path.insert(0, str(ROOT))
-    from tests.render.gfx import (energy_data, hfprop_data, satellites_data, skycast_data, space_data, starlink_data,
-                                  tonight_data, transit_data)
+    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, satellites_data, skycast_data, space_data,
+                                  starlink_data, tonight_data, transit_data)
     from ttywall.plugins.base import PixelEnv
     from ttywall.plugins.energy import EnergyPlugin
     from ttywall.plugins.hazards import HazardsPlugin
     from ttywall.plugins.hfprop import HfPropPlugin
+    from ttywall.plugins.icinga import IcingaPlugin
     from ttywall.plugins.satellites import SatellitesPlugin
     from ttywall.plugins.sky import SkyPlugin
     from ttywall.plugins.skycast import SkycastPlugin
@@ -220,6 +221,7 @@ def boxes(out: Path) -> None:
             ("starlink", StarlinkPlugin, "status", starlink_data, (960, 420)),
             ("satellites", SatellitesPlugin, "sky", satellites_data, (640, 640)),
             ("hfprop", HfPropPlugin, "bands", hfprop_data, (960, 420)),
+            ("icinga", IcingaPlugin, "status", icinga_data, (960, 540)),
             ("tonight", SkyPlugin, "tonight", tonight_data, (960, 420)),
             ("altitude", SkyPlugin, "altitude", tonight_data, (1260, 360)),
             ("space", HazardsPlugin, "space", space_data, (960, 340)),

@@ -110,7 +110,7 @@ async def test_states_from_the_first_read_hard_soft_ack_and_downtime(ic):
         assert k[f"host/{NAS}"].severity is Severity.INFO and "soft" in k[f"host/{NAS}"].detail
         assert "free space: 3 GB" in k[f"service/{NAS}!disk /volume1"].detail
         assert k[f"host/{CORE}"].since == pytest.approx(time.time(), abs=60)
-        assert k[f"service/{WEB}!load"].labels == {"host": WEB, "kind": "service", "service": "load"}
+        assert k[f"service/{WEB}!load"].labels == {"host": WEB, "kind": "service", "service": "load", "state": "UNKNOWN"}
         assert r.h.last.facts["problems_hosts"] == 1 and r.h.last.facts["hosts_down"] == 1  # the soft one is not counted
         assert r.h.last.facts["soft"] == 1
         # one way of counting: the summary, the box tag and the list agree (hard states only)
@@ -386,7 +386,7 @@ async def test_widget_golden_frames(ic):
         snap = r.h.last
     items = tuple(dataclasses.replace(i, since=1796000000 + 3600 * n) for n, i in enumerate(sorted(snap.items, key=lambda i: i.key)))
     view = view_of(Snapshot(items=items, facts=snap.facts), now=1796000000 + 7200)
-    for name in ("summary", "alerts", "problems"):
+    for name in ("status", "summary", "alerts", "problems"):
         check_golden(f"icinga_{name}", IcingaPlugin.widgets[name]({}), view)
 
 
@@ -432,3 +432,159 @@ async def test_an_error_row_is_reported_with_icingas_reason(ic):
     with pytest.raises(ValueError, match="Invalid field specified: foo"):
         await asyncio.wait_for(h.plugin.run(h.ctx), 5)
     await h.sessions.close()
+
+
+# ---- what the Icinga page needs (#832) -------------------------------------------------------------------------------
+
+
+def labels(r: Run, key: str) -> dict:
+    return dict(r.h.item(key).labels)
+
+
+async def test_the_page_reads_health_late_checks_and_the_cluster(ic):
+    ic.notifications, ic.endpoints, ic.late = False, (3, 2, ["sat-b"]), {"host": 1, "service": 4}
+    async with Run(ic) as r:
+        f = r.h.last.facts
+        assert f["notifications"] is False and f["late_checks"] == 5 and f["stream"] in ("connected", "lost")
+        assert (f["endpoints"], f["endpoints_connected"], f["endpoints_missing"]) == (3, 2, "sat-b")
+        assert f["read_every"] == 300 and len(f["history"]) == 1
+    assert ic.violations == [] and {(m, p) for m, p in ic.requests if m != "GET"} == {("POST", "/v1/events")}
+    # nothing handled and no host down: these lists are not asked for
+    assert not [p for _, p in ic.requests if p.startswith(("/v1/objects/comments", "/v1/objects/downtimes",
+                                                           "/v1/objects/dependencies"))]
+
+
+async def test_handled_problems_say_how_until_when_and_why_without_the_author(ic):
+    now = time.time()
+    ic.set_state(NAS, "disk /volume1", 2, event=False)
+    ic.set_state(WEB, "http", 2, event=False)
+    ic.services[f"{NAS}!disk /volume1"].update(acknowledgement=1, acknowledgement_expiry=now + 7200)
+    ic.services[f"{WEB}!http"]["downtime_depth"] = 1
+    ic.comments = [{"host_name": NAS, "service_name": "disk /volume1", "entry_type": 4, "entry_time": now - 3600,
+                    "text": "disk\nordered", "author": "author-marker"}]
+    ic.downtime_rows = [{"host_name": WEB, "service_name": "http", "start_time": now - 60, "end_time": now + 600,
+                         "comment": "upgrade", "author": "author-marker"},
+                        {"host_name": WEB, "service_name": "http", "start_time": now + 3600, "end_time": now + 7200,
+                         "comment": "next week", "author": "author-marker"}]
+    async with Run(ic) as r:
+        a = labels(r, f"service/{NAS}!disk /volume1")
+        assert (a["handled"], a["comment"]) == ("ack", "disk ordered")
+        assert int(a["handled_since"]) == int(now - 3600) and int(a["until"]) == int(now + 7200)
+        d = labels(r, f"service/{WEB}!http")
+        assert (d["handled"], d["comment"], int(d["until"])) == ("downtime", "upgrade", int(now + 600))
+        assert "author-marker" not in json.dumps([dict(i.labels) for i in r.h.last.items])
+    async with Run(ic, comment_authors=True) as r:
+        assert labels(r, f"service/{NAS}!disk /volume1")["comment"] == "author-marker: disk ordered"
+
+
+async def test_events_carry_the_comment_of_a_new_acknowledgement(ic):
+    async with Run(ic) as r:
+        await r.h.until(lambda: ic.streams)
+        ic.set_state(WEB, "http", 2)
+        await r.sees(f"service/{WEB}!http")
+        ic.emit({"type": "AcknowledgementSet", "timestamp": time.time(), "host": WEB, "service": "http",
+                 "comment": "looking", "author": "x", "expiry": 0})
+        await r.sees(f"service/{WEB}!http", ack=True)
+        assert labels(r, f"service/{WEB}!http")["comment"] == "looking"
+        assert r.h.last.facts["last_event"] > 0
+
+
+async def test_hosts_behind_a_down_parent_point_at_it(ic):
+    ic.depends((NAS, None), (CORE, None))
+    ic.depends((WEB, None), (NAS, None))
+    for h in (CORE, NAS, WEB):
+        ic.set_state(h, None, 1, event=False)
+    async with Run(ic) as r:
+        assert "parent" not in labels(r, f"host/{CORE}")
+        assert labels(r, f"host/{NAS}")["parent"] == f"host/{CORE}"
+        assert labels(r, f"host/{WEB}")["parent"] == f"host/{CORE}"  # the one furthest up
+
+
+async def test_dependencies_are_read_when_a_host_goes_down_and_two_parents_must_both_be_down(ic):
+    ic.depends((WEB, None), (CORE, None))
+    ic.depends((WEB, None), (NAS, None))
+    async with Run(ic) as r:
+        await r.h.until(lambda: ic.streams)
+        ic.set_state(WEB, None, 1)
+        ic.set_state(CORE, None, 1)
+        await r.sees(f"host/{CORE}")
+        await r.h.until(lambda: any(p.startswith("/v1/objects/dependencies") for _, p in ic.requests))
+        assert "parent" not in labels(r, f"host/{WEB}")  # nas1 is still up
+        ic.set_state(NAS, None, 1)
+        await r.h.until(lambda: "parent" in labels(r, f"host/{WEB}"))
+
+
+@pytest.mark.parametrize("status", [403, 404, 500])
+@pytest.mark.parametrize("path,gone", [("/v1/status/IcingaApplication", "notifications"),
+                                       ("/v1/status/ApiListener", "endpoints"),
+                                       ("/v1/objects/comments", None), ("/v1/objects/downtimes", None),
+                                       ("/v1/objects/dependencies", None)])
+async def test_a_missing_permission_leaves_out_only_its_own_part(ic, path, gone, status):
+    ic.endpoints = (2, 2, [])
+    ic.refused[path] = status
+    ic.set_state(CORE, None, 1, event=False)
+    ic.ack(CORE, None)
+    async with Run(ic) as r:
+        f = r.h.last.facts
+        assert r.h.item(f"host/{CORE}").labels["handled"] == "ack" and f["hosts_down"] == 1 and f["late_checks"] == 0
+        for key in ("notifications", "endpoints"):
+            assert (key in f) is (key != gone)
+    assert ic.violations == []
+
+
+async def test_the_history_survives_a_restart_and_marks_what_began_and_recovered(ic):
+    now = [1_800_000_000.0]
+    ic.set_state(NAS, "disk /volume1", 2, event=False)
+    h = Harness(IcingaPlugin(now=lambda: now[0]), {"url": ic.url, "username": "ttywall-ro"}, {"password": PASSWORD},
+                interval=0.2)
+    h.start()
+    try:
+        await h.until(lambda: h.snaps and ic.streams)
+        assert h.last.facts["history"][-1][1:] == (1, 0, 0, 0, 0)  # the first picture is no "began"
+        now[0] += 300
+        ic.set_state(WEB, "http", 1)
+        await h.until(lambda: len(h.last.facts["history"]) == 2 and h.last.facts["history"][-1][4] == 2)
+        ic.set_state(WEB, "http", 0)
+        await h.until(lambda: h.last.facts.get("last_recovered"))
+        title, word, at, lasted = h.last.facts["last_recovered"]
+        assert (title, word, at) == (f"{WEB} / http", "WARNING", now[0]) and lasted >= 0
+        now[0] += 61  # saved at most once a minute
+        await h.until(lambda: (h.ctx.load_state() or {}).get("r"))
+    finally:
+        await h.stop()
+    saved = h.ctx.load_state()
+    assert saved and len(json.dumps(saved)) < 65536
+    now[0] += 539
+    h2 = Harness(IcingaPlugin(now=lambda: now[0]), {"url": ic.url, "username": "ttywall-ro"}, {"password": PASSWORD},
+                 interval=0.2)
+    h2.ctx.save_state(saved)
+    h2.start()
+    try:
+        await h2.until(lambda: h2.snaps)
+        rows = h2.last.facts["history"]
+        assert [r[0] for r in rows] == [1_800_000_000, 1_800_000_300, 1_800_000_900]  # the gap stays a gap
+        assert h2.last.facts["last_recovered"][0] == f"{WEB} / http"
+    finally:
+        await h2.stop()
+
+
+def test_a_problem_that_begins_in_a_downtime_is_not_marked():
+    from ttywall.plugins._problem_day import ProblemDay
+
+    day = ProblemDay()
+    day.sample(3000.0, {})
+    day.sample(3001.0, {"a": ("crit", True, "a", "CRITICAL", 3000.0)})
+    assert day.rows() == ((3000, 0, 0, 1, 0, 0),)
+    day.sample(3002.0, {"b": ("warn", False, "b", "WARNING", 3000.0)})
+    assert day.rows() == ((3000, 0, 1, 1, 2, 1),)
+
+
+async def test_polling_does_not_read_the_dependencies_every_time(ic):
+    ic.depends((NAS, None), (CORE, None))
+    ic.set_state(CORE, None, 1, event=False)
+    async with Run(ic, stream=False) as r:
+        count = lambda path: sum(p.startswith(path) for _, p in ic.requests)  # noqa: E731
+        await r.h.until(lambda: count("/v1/status/CIB") >= 4)
+        assert count("/v1/objects/dependencies") == 1
+        ic.set_state(NAS, None, 1, event=False)
+        await r.h.until(lambda: f"host/{NAS}" in {i.key for i in r.h.last.items} and "parent" in labels(r, f"host/{NAS}"))

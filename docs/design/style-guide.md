@@ -84,7 +84,7 @@ Flat fills only (no gradients): the picture has to survive RGB565. Take colours 
 - **Amber and red mean state** (`P.LEVEL_COLOURS`). A data series has its own colour, which says what it is, not how
   it is.
 - **Colour is never the only sign.** A state is colour + shape + word: `P.sev_glyph` (tick disc, "i" disc, triangle,
-  octagon, "?" ring) and `P.badge`. Series also differ by a label, a legend mark, a line style or a position.
+  octagon, "?" ring) and `P.badge`; the same shape as an outline (`P.handled_glyph`) says somebody has it (acknowledged, in a downtime). Series also differ by a label, a legend mark, a line style or a position.
 - **Themes** of the display do not recolour a page; only the alert border and banner take the theme's colours.
 - **Night mode** (`night: red`) filters the whole picture to reds by brightness. Where two things differ by colour
   alone, add a second cue when `self.night` is set (dashed line, dashed warning border).

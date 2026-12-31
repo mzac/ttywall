@@ -61,13 +61,15 @@ class SampleScene(P.PageScene):
             y += 16
 
         # levels
-        P.card(c, 668, 124, 600, 300, "Levels: colour + shape + word", "badge · sev_glyph")
+        P.card(c, 668, 124, 600, 300, "Levels: colour + shape + word", "badge · glyphs")
         for i, level in enumerate(P.LEVELS):
             yy = 190 + i * 46
             P.sev_glyph(c, 708, yy, 32, level)
             P.badge(c, 744, yy, level, WORDS[level], 16)
             P.badge(c, 920, yy, level, WORDS[level], 16, solid=False)
             c.text(1096, yy + 6, f'"{level}"', 18, wx.LABEL)
+            if level in ("warn", "unknown", "crit"):
+                P.handled_glyph(c, 1228, yy, 30, level)         # somebody has it: the same shape, outlined
 
         # values, missing values, cut text, struck text, lines
         P.card(c, 668, 440, 600, 216, "Values and words")
