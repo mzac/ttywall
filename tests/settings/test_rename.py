@@ -75,6 +75,8 @@ def build(st):
     st.put_object("plugins", "tm", {"id": "tm", "type": "timer"})
     st.put_object("plugins", "sun", {"id": "sun", "type": "energy", "source": OLD, "pv": "sensor.example_pv"})
     st.put_object("plugins", "eol", {"id": "eol", "type": "endoflife", "products": [f"debian:fact:{OLD}.version"]})
+    st.put_object("plugins", "adv", {"id": "adv", "type": "advisories",
+                                     "cpes": [f"example:server:fact:{OLD}.version"]})
     text = f"{{{{ {OLD}.status }}}} {{% if fact('{OLD}', 'k') %}}x{{% endif %}} {{{{ count(problems, source='{OLD}') }}}}"
     boxes = [
         _box(f"{OLD}.states", 0),

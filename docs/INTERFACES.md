@@ -2006,7 +2006,7 @@ The line is `credit, licence`, or `credit` alone when it already names the licen
   `radar`, `cameras`, `clock`) do not print it from these facts.
 
 Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `hazards` (with `gdacs`), `adsb`
-(public feeds).
+(public feeds), `advisories` (with NVD products).
 
 ## 31. Sun and moon (`core/astro.py`, #783)
 

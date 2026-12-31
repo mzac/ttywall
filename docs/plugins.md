@@ -112,7 +112,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
-| `advisories` | [Security advisories (CISA KEV, GitHub)](plugins/advisories.md) | New known-exploited vulnerabilities (CISA KEV) and GitHub security advisories for what you run. |
+| `advisories` | [Security advisories (CISA KEV, GitHub, NVD)](plugins/advisories.md) | New known-exploited vulnerabilities (CISA KEV), GitHub advisories and NVD CVEs for what you run. |
 | `apt_ui` | [apt-ui](plugins/apt_ui.md) | Pending and security package updates of a fleet of Debian systems, from apt-ui. |
 | `certs` | [Certificate expiry](plugins/certs.md) | Expiry and chain problems of the TLS certificates of your services, and expiries you list yourself. |
 | `crowdsec` | [CrowdSec](plugins/crowdsec.md) | Active decisions and recent alerts from a CrowdSec Local API. |
@@ -549,6 +549,7 @@ Accepted and enforced on save, but not shown in the form: `minLength`, `maxLengt
 | `string_fields` | arrays of rows: the columns a plain text entry fills (two names: split at its last vertical bar) |
 | `row_secret` | arrays of rows: {prefix, first}: row i has its own write-only secret <prefix><first+i>, shown in the row and moved with it |
 | `fact_refs` | list of lines: a button picks a fact of a configured source and adds a line from this template ({product}, {ref} = <source id>.<fact key>) |
+| `fact_name` | with fact_refs: {label, placeholder, pattern, error} of the name the picker asks for as {product} (default: an endoflife.date product) |
 | `source_types` | text or list of lines: plugin types (homeassistant, ...); a Choose a configured source button lists those sources, typing an id stays possible |
 | `notice` | a choice: {values, text}: the text stands visibly under the field while one of the values is chosen |
 <!-- END GENERATED:form-keywords -->

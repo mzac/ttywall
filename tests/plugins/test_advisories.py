@@ -53,7 +53,7 @@ def test_schema_is_valid_and_strict():
                 {"id": "a", "type": "advisories", "severity": {"kev": "boom"}}, {"id": "a", "type": "advisories", "token": "x"}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(AdvisoriesPlugin, bad)
-    assert AdvisoriesPlugin.api == 1 and set(AdvisoriesPlugin.secrets) == {"token"}
+    assert AdvisoriesPlugin.api == 1 and set(AdvisoriesPlugin.secrets) == {"token", "nvd_api_key"}
 
 
 def test_check_config_at_save_time():
