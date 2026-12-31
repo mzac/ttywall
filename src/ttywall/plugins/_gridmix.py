@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 from urllib.parse import urlencode
 
+import aiohttp
+
 from ttywall.plugin_api import AuthError, Context
 from ttywall.plugins._common import PoliteError, PoliteFetch, parse_iso
 
@@ -22,6 +24,8 @@ KEYS = ("wind", "solar", "hydro", "geothermal", "biomass", "other_renewable", "n
 NAMES = {"wind": "Wind", "solar": "Solar", "hydro": "Hydro", "geothermal": "Geothermal", "biomass": "Biomass",
          "other_renewable": "Other renewables", "nuclear": "Nuclear", "gas": "Gas", "coal": "Coal", "oil": "Oil",
          "waste": "Waste", "storage": "Storage", "imports": "Imports", "other": "Other"}
+# what a request that the mix can do without may fail with
+FETCH_ERRORS = (AuthError, ValueError, OSError, TimeoutError, aiohttp.ClientError)
 RENEWABLE = ("wind", "solar", "hydro", "geothermal", "biomass", "other_renewable")
 
 
@@ -75,7 +79,7 @@ async def fetch_json(ctx: Context, polite: PoliteFetch, url: str, what: str,
     try:
         body = await polite.get(ctx.http(), url, headers={"Accept": "application/json", **(headers or {})}, what=what)
     except PoliteError as e:
-        if e.status == 401 or (e.status == 403 and headers and "X-Api-Key" in headers):
+        if e.status in (401, 403) and headers and "X-Api-Key" in headers:
             raise AuthError(f"{what} refused the API key ({e.status})") from None
         raise
     try:
@@ -156,14 +160,14 @@ async def energy_charts(ctx: Context, polite: PoliteFetch, base: str, zone: str,
 
 async def energy_charts_forecast(ctx: Context, polite: PoliteFetch, base: str, zone: str) -> dict[str, dict[float, float]]:
     """Wind, solar and load in MW and the renewable share of load, today and as far as published. Each part is
-    optional (a landlocked zone has no offshore forecast): what fails is left out."""
+    optional: what fails is left out. Four requests, three of them to one endpoint (it allows a burst of four)."""
     out: dict[str, dict[float, float]] = {}
 
     async def one(path: str, params: dict[str, str]) -> tuple[list[str], list[tuple[float, Mapping[str, Any]]]] | None:
         try:
             doc = await fetch_json(ctx, polite, f"{base}/v2/{path}?{urlencode(params)}", EC)
             return ec_series(doc, zone)
-        except (PoliteError, ValueError, OSError, TimeoutError) as e:
+        except FETCH_ERRORS as e:
             ctx.logger.debug("no %s: %s", path, e)
             return None
 
@@ -172,21 +176,13 @@ async def energy_charts_forecast(ctx: Context, polite: PoliteFetch, base: str, z
         ident = next((i for i in got[0] if "share" in i.lower()), None)
         if ident:
             out["renewable"] = {t: v for t, values in got[1] if (v := number(values.get(ident))) is not None}
-    wind: list[dict[float, float]] = []
-    for kind, ftype in (("solar", "current"), ("wind_onshore", "current"), ("wind_offshore", "current"),
-                        ("load", "day-ahead")):
+    for kind, ftype in (("wind", "current"), ("solar", "current"), ("load", "day-ahead")):
         got = await one("public_power_forecast", {"country": zone, "production_type": kind, "forecast_type": ftype})
         if not got or not got[0]:
             continue
         points = {t: v for t, values in got[1] if (v := number(values.get(got[0][0]))) is not None}
-        if kind.startswith("wind"):
-            wind.append(points)
-        elif points:
+        if points:
             out[kind] = points
-    if wind:
-        times = set(wind[0]).intersection(*wind[1:])
-        if times:
-            out["wind"] = {t: sum(p[t] for p in wind) for t in times}
     return out
 
 
@@ -239,8 +235,11 @@ async def carbon_intensity(ctx: Context, polite: PoliteFetch, base: str, zone: s
         mix, name = _ci_rows(await fetch_json(ctx, polite,
                                               f"{base}/regional/intensity/{_iso(start)}/{_iso(half)}/{tail}", CI))
         # asked from the running half hour the service answers with one period only (or nothing): ask from its end
-        ahead, _ = _ci_rows(await fetch_json(ctx, polite,
-                                             f"{base}/regional/intensity/{_iso(half + 1800)}/fw48h/{tail}", CI))
+        try:
+            ahead, _ = _ci_rows(await fetch_json(ctx, polite,
+                                                 f"{base}/regional/intensity/{_iso(half + 1800)}/fw48h/{tail}", CI))
+        except FETCH_ERRORS as e:
+            ctx.logger.debug("no regional forecast: %s", e)
         intensity = mix
         t.region = name or f"GB region {region}"
     else:

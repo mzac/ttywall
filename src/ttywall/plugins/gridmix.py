@@ -89,10 +89,11 @@ def renewable_pct(table: G.Table, t: float, renewable: tuple[str, ...]) -> tuple
 def greenest(points: Mapping[float, float], now: float, lowest: bool = False) -> tuple[float, float, float] | None:
     """``(start, end, mean)`` of the best ``GREENEST_HOURS`` in a row within the next 24 hours; None without enough
     forecast."""
-    times = sorted(t for t in points if now - 1800 <= t < now + 86400)
-    if len(times) < 2:
+    every = sorted(points)
+    if len(every) < 2:
         return None
-    step = min(b - a for a, b in zip(times, times[1:]))
+    step = min(b - a for a, b in zip(every, every[1:]))
+    times = [t for t in every if now - step < t < now + 86400]      # from the running period on
     n = int(GREENEST_HOURS * 3600 // step) if step > 0 else 0
     best: tuple[float, float, float] | None = None
     for i in range(len(times) - n + 1):
@@ -268,7 +269,10 @@ class ShareWidget(_Widget):
             mark = up if change >= 0.5 else down if change <= -0.5 else level
             lines.append((f"{mark} {change:+.0f} points in 1 h", C_WHITE))
         if f.get("greenest_from"):
-            lines.append((f"greenest {f['greenest_from']}-{f['greenest_to']}", C_GREEN))
+            where = zoneinfo(f.get("tz") or view.tz)
+            first, today = (datetime.fromtimestamp(t, where).date() for t in (f["greenest_start"], view.now))
+            day = "tomorrow " if first > today else ""
+            lines.append((f"greenest {day}{f['greenest_from']}-{f['greenest_to']}", C_GREEN))
         room = canvas.h - 1 - len(lines)
         drawn = draw_big(canvas, 0, 1, digits, C_GREEN, canvas.w - 3, room, max_scale=8) if room >= 3 else None
         if drawn:

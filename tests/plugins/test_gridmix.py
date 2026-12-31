@@ -128,10 +128,18 @@ async def test_zone_without_cc_by_is_refused(fake, licence):
 
 
 async def test_a_missing_forecast_is_left_out(fake):
-    fake.broken = {"wind_offshore", "signal"}
+    fake.broken = {"type=wind", "signal"}
     snap = await poll(fake)
-    assert series(snap, "forecast.wind") and not series(snap, "forecast.renewable")
-    assert "greenest_from" not in snap.facts
+    assert series(snap, "forecast.solar") and not series(snap, "forecast.renewable")
+    assert not series(snap, "forecast.wind") and "greenest_from" not in snap.facts
+
+
+async def test_a_dropped_forecast_does_not_cost_the_mix(fake):
+    fake.dropped = {"forecast", "signal", "fw48h"}
+    snap = await poll(fake)
+    assert snap.facts["mix"] and not series(snap, "forecast.solar")
+    snap = await poll(fake, "carbon_intensity", zone="3")
+    assert snap.facts["mix"] and not series(snap, "forecast.carbon")
 
 
 async def test_not_faster_than_the_providers_step(fake):
@@ -140,7 +148,7 @@ async def test_not_faster_than_the_providers_step(fake):
     try:
         await h.plugin.poll(h.ctx)
         first = len(fake.requests)
-        assert first == 6                        # the mix, the signal and four forecasts
+        assert first == 5                        # the mix, the signal and three forecasts
         clock.t += 300
         await h.plugin.poll(h.ctx)
         assert len(fake.requests) == first
@@ -159,6 +167,13 @@ async def test_stale_after(fake):
     with pytest.raises(ValueError, match="15 minutes old"):
         await poll(fake, stale_after=10)
     assert (await poll(fake, stale_after=30)).facts["at"]
+
+
+async def test_greenest_hours_say_tomorrow(fake):
+    snap = await poll(fake)
+    share = GridMixPlugin.widgets["share"]()
+    assert "greenest tomorrow 09:15-13:15" in render(share, view(snap), 40, 8, LINUX)
+    assert "greenest 09:15-13:15" in render(share, view(snap, now=snap.facts["greenest_start"]), 40, 8, LINUX)
 
 
 async def test_carbon_intensity_national(fake):
@@ -214,6 +229,8 @@ def test_greenest():
     pts = {NOW + i * 1800: (10.0 if 8 <= i < 16 else 1.0) for i in range(48)}
     assert greenest(pts, NOW) == (NOW + 8 * 1800, NOW + 16 * 1800, 10.0)
     assert greenest(pts, NOW, lowest=True)[2] == 1.0
+    past = {NOW - 1800 + i * 900: 50.0 - i for i in range(60)}         # falling: the running period is the best start
+    assert greenest(past, NOW + 60)[0] == NOW
     assert greenest({NOW: 1.0, NOW + 1800: 1.0}, NOW) is None
 
 
@@ -229,8 +246,7 @@ async def test_unreachable_and_malformed(fake, provider):
         with pytest.raises(ValueError):
             await poll(fake, provider)
     fake.body = None
-    h = make(fake, provider)
-    h.ctx = Harness(h.plugin, {"url": "http://127.0.0.1:1", "provider": provider}).ctx
+    h = Harness(GridMixPlugin(now=Clock()), {"url": "http://127.0.0.1:1", "provider": provider})
     with pytest.raises(OSError):
         await h.plugin.poll(h.ctx)
     await h.sessions.close()

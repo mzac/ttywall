@@ -45,7 +45,8 @@ class FakeGridMix(FakeBase):
         self.license: Any = CC_BY
         self.newest = DAY + 13 * 3600     # the last period that has values
         self.keys_seen: list[str] = []
-        self.broken: set[str] = set()     # paths (substrings) that answer 500
+        self.broken: set[str] = set()     # paths (substrings) that answer 404
+        self.dropped: set[str] = set()    # paths (substrings) whose connection is closed
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         if self.status != 200:
@@ -53,6 +54,9 @@ class FakeGridMix(FakeBase):
         path = request.path
         if any(b in request.path_qs for b in self.broken):
             return web.Response(status=404)
+        if any(d in request.path_qs for d in self.dropped):
+            request.transport.close()              # the connection ends without an answer
+            return web.Response()
         if self.body is not None:
             return web.Response(text=self.body)
         if path.startswith("/v2/"):
@@ -91,8 +95,7 @@ class FakeGridMix(FakeBase):
         if what == "signal":
             return self.envelope({"share": lambda t: round(40 + solar(t) / 500, 1), "signal": lambda t: 1}, times, "%")
         kind = query.get("production_type")
-        f = {"solar": solar, "wind_onshore": lambda t: wind(t) * 0.8, "wind_offshore": lambda t: wind(t) * 0.2,
-             "load": lambda t: 61000.0}[kind]
+        f = {"solar": solar, "wind": wind, "load": lambda t: 61000.0}[kind]
         return self.envelope({kind: f}, times)
 
     # ---- Carbon Intensity -----------------------------------------------------------------------------------------

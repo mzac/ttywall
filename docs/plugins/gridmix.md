@@ -92,7 +92,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 ## Request rate
 
 Never more often than the provider's own step (table above), whatever `interval` says. Per refresh: Energy-Charts one
-request for the mix, plus five an hour for the forecast; Carbon Intensity two; EIA two; Hydro-Québec one. `ETag` and
+request for the mix, plus four an hour for the forecast; Carbon Intensity two; EIA two; Hydro-Québec one. `ETag` and
 `Cache-Control` are honoured, and after 403, 429 or a server error ttywall waits (`Retry-After` is honoured).
 Energy-Charts limits requests per address and endpoint, so several sources for the same provider share that budget.
 
