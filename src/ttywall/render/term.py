@@ -154,12 +154,24 @@ PROFILES: dict[str, TermProfile] = {"linux": LINUX, "xterm": XTERM, "kmscon": KM
 _XTERMISH = ("xterm", "screen", "tmux", "rxvt", "alacritty", "kitty", "foot", "vt100", "vt220", "wezterm", "ghostty", "konsole", "gnome", "putty")  # fmt: skip
 
 
-def profile_for_term(term: str | None, glyphs: str | None = None) -> TermProfile:
+BORDER_STYLES = ("heavy", "dashed")  # border glyphs a client may add to its console font (#543)
+
+
+def _linux_blocks(borders: object) -> TermProfile:
+    """LINUX_BLOCKS plus the border styles the client reports. The name differs per set: render caches key on it."""
+    have = [s for s in BORDER_STYLES if isinstance(borders, (list, tuple)) and s in borders]
+    if not have:
+        return LINUX_BLOCKS
+    glyphs = replace(LINUX_BLOCKS_GLYPHS, **{s: getattr(UNICODE_GLYPHS, s) for s in have})
+    return LINUX.with_glyphs(glyphs, name="+".join(["linux-blocks", *have]))
+
+
+def profile_for_term(term: str | None, glyphs: str | None = None, borders: object = None) -> TermProfile:
     """Pick a profile from a TERM string (or a profile name from a J frame) and, on the linux console, the glyph
-    coverage the client reports (``blocks`` = its patched font)."""
+    coverage the client reports (``blocks`` = its patched font, ``borders`` = heavy/dashed glyphs in it)."""
     t = (term or "").strip().lower()
     if t == "linux" or t.startswith("linux-"):
-        return LINUX_BLOCKS if glyphs == "blocks" else LINUX
+        return _linux_blocks(borders) if glyphs == "blocks" else LINUX
     if t == "kmscon":
         return KMSCON
     if t == "xterm-ascii":

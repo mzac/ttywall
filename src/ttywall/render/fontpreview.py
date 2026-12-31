@@ -139,6 +139,24 @@ def _client_shape(cp: int, w: int, h: int) -> Callable[[int, int], bool] | None:
     }.get(cp)
 
 
+# the heavy and dashed box lines the client makes from the light ones (patch_font, #543)
+_CLIENT_HEAVY = {0x2501: 0x2500, 0x2503: 0x2502, 0x250F: 0x250C, 0x2513: 0x2510, 0x2517: 0x2514, 0x251B: 0x2518}
+_CLIENT_DASHED = {0x254C: 0x2500, 0x254E: 0x2502}
+
+
+def _client_border(font: PsfFont, cp: int) -> Callable[[int, int], bool] | None:
+    base = _CLIENT_HEAVY.get(cp) or _CLIENT_DASHED.get(cp)
+    light = font.bitmap(base) if base else None
+    if light is None or font.bitmap(cp) not in (None, light):
+        return None
+    if cp in _CLIENT_HEAVY:
+        n = 1 + max(1, font.w // 8)
+        return lambda x, y: any(font.pixel(light, max(0, x - dx), max(0, y - dy)) for dx in range(n) for dy in range(n))
+    across = cp == 0x254C
+    period = max(2, (font.w if across else font.h) // 2)
+    return lambda x, y: font.pixel(light, x, y) and (x if across else y) % period < period - max(1, period // 2)
+
+
 def glyph_pixels(font: PsfFont, ch: str) -> Callable[[int, int], bool]:
     """The lit pixels of ``ch`` as the display shows it: the client's patched glyph, else the font's, else the font's
     replacement glyph (U+FFFD, else ``?``)."""
@@ -146,6 +164,9 @@ def glyph_pixels(font: PsfFont, ch: str) -> Callable[[int, int], bool]:
     shape = _client_shape(cp, font.w, font.h)
     if shape and (cp in _CLIENT_ALWAYS or (cp in _CLIENT_BLOCKS and cp not in font.cmap)):
         return shape
+    border = _client_border(font, cp)
+    if border:
+        return border
     g = font.bitmap(cp) or font.bitmap(0xFFFD) or font.bitmap(ord("?"))
     if g is None:
         return lambda x, y: False

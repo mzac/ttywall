@@ -11,7 +11,7 @@ from ttywall.control.controller import StoreController
 from ttywall.core.severity import Severity
 from ttywall.core.state import Item, Snapshot, Store
 from ttywall.render.cells import Grid
-from ttywall.render.term import LINUX, XTERM
+from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM
 from ttywall.transport.viewers import Viewer, ViewerRegistry
 
 
@@ -391,3 +391,14 @@ def test_health_sizes_are_exported_as_bytes_and_a_ratio(clock):
     assert 'ttywall_display_disk_used_ratio{display="d1"} 0.25' in text
     reg.set_status(v, {})
     assert "ttywall_display_memory_used_bytes{" not in reg.metrics.exposition()
+
+
+def test_status_borders_switch_the_profile(clock):
+    """A client that patched the border glyphs in gets them; one that says nothing (an older one) does not (#543)."""
+    _, _, reg, _ = mk(clock)
+    v, _, _ = viewer(profile=LINUX_BLOCKS)
+    reg.add(v)
+    reg.set_status(v, {"glyphs": "blocks", "borders": ["heavy", "dashed"]})
+    assert v.base_profile.name == "linux-blocks+heavy+dashed" and v.profile.glyphs.heavy is not None
+    reg.set_status(v, {"glyphs": "blocks"})
+    assert v.base_profile.name == "linux-blocks" and v.profile.glyphs.heavy is None

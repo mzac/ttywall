@@ -21,7 +21,7 @@ from aiohttp import WSMsgType, web
 from ttywall.core.screensaver import PIXEL_SAVERS
 from ttywall.core import clientver
 from ttywall.core.dashboards import FONT_NAME
-from ttywall.render.term import profile_for_term
+from ttywall.render.term import BORDER_STYLES, profile_for_term
 from ttywall.transport import wire
 from ttywall.transport.viewers import Viewer
 from ttywall.web.auth import ApiError
@@ -342,6 +342,8 @@ class DisplaySession:
         self.hello.update(clientver.clean_hello(hello))   # sha256 + build id of the client (#154)
         if hello.get("glyphs") in ("blocks", "basic"):
             self.hello["glyphs"] = hello["glyphs"]
+        if isinstance(hello.get("borders"), list):  # border glyphs in the client's font (#543)
+            self.hello["borders"] = [s for s in BORDER_STYLES if s in hello["borders"]]
         if hello.get("rotate") in (1, 2, 3) and not isinstance(hello.get("rotate"), bool):
             self.hello["rotate"] = hello["rotate"]      # console rotation, quarter turns clockwise (#147)
         if isinstance(hello.get("font"), str) and FONT_NAME.match(hello["font"]):
@@ -385,7 +387,8 @@ class DisplaySession:
                 font = got.get("font", font) or font
                 self.hello.update(cols=cols, rows=rows, font=font)
         v = Viewer(display_id=self.row.id, cols=cols, rows=rows, profile=profile_for_term(term if isinstance(term, str) else "",
-                                                                         hello.get("glyphs") if isinstance(hello.get("glyphs"), str) else None),
+                                                                         hello.get("glyphs") if isinstance(hello.get("glyphs"), str) else None,
+                                                                         hello.get("borders")),
                    page="", send=self.send_data, send_control=self.send_control, connected_since=time.time(),
                    framed=True, close=self._replaced, font=font, fonts=self.fonts, caps=tuple(self.caps),
                    font_requested=requested, gfx=self.gfx, gfx_start=self.start_graphics,
@@ -711,6 +714,9 @@ def _clean_status(st: dict[str, Any]) -> dict[str, Any]:
         del st["font"]
     if "glyphs" in st and st["glyphs"] not in ("blocks", "basic"):
         del st["glyphs"]
+    if "borders" in st:
+        b = st["borders"]
+        st["borders"] = [s for s in BORDER_STYLES if isinstance(b, list) and s in b]
     for k in ("gfx", "vt_lock", "vt_lock_local"):
         if k in st and not isinstance(st[k], bool):
             del st[k]

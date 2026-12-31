@@ -1633,6 +1633,11 @@ EXTRA = (0x25BC, 0x25B6)  # ▼ ▶ get glyphs of their own when slots are left 
 DONORS = (0x263A, 0x263B, 0x2195, 0x21A8, 0x221F, 0x263C, 0x2310, 0x2320, 0x2321, 0x21D4, 0x21D5, 0x21D0,
           0x21D1, 0x21D3, 0x2302)  # ☺ ☻ ↕ ↨ ∟ ☼ ⌐ ⌠ ⌡ ⇔ ⇕ ⇐ ⇑ ⇓ ⌂ (CP437 leftovers)
 PSF1, PSF2 = b"\x36\x04", b"\x72\xb5\x4a\x86"
+# heavy and dashed box lines (#543): code point -> the light one whose shape it is made from. Stock Terminus draws
+# them all with the light glyph. A style is added whole or not at all.
+BORDERS = {"heavy": {0x2501: 0x2500, 0x2503: 0x2502, 0x250F: 0x250C, 0x2513: 0x2510, 0x2517: 0x2514,
+                     0x251B: 0x2518},
+           "dashed": {0x254C: 0x2500, 0x254E: 0x2502}}
 
 
 def _psf_read(data: bytes) -> dict[str, Any]:
@@ -1723,6 +1728,94 @@ def _block_glyph(cp: int, w: int, h: int, bpr: int) -> bytearray | None:
     return draw(fn) if fn else None
 
 
+def _border_glyph(cp: int, light: bytearray, w: int, h: int, bpr: int) -> bytearray:
+    """``cp`` made from the font's own light line, so it meets the neighbouring cells where that one does."""
+    top = bpr * 8 - 1
+    rows = [int.from_bytes(light[y * bpr:(y + 1) * bpr], "big") for y in range(h)]
+
+    def lit(x: int, y: int) -> bool:
+        return bool(rows[y] >> (top - x) & 1)
+
+    if cp in BORDERS["heavy"]:  # thicker to the right and downwards; the clamp keeps the cell edges joined
+        n = 1 + max(1, w // 8)
+
+        def fn(x: int, y: int) -> bool:
+            return any(lit(max(0, x - dx), max(0, y - dy)) for dx in range(n) for dy in range(n))
+    else:  # two dashes a cell
+        across = cp == 0x254C
+        period = max(2, (w if across else h) // 2)
+
+        def fn(x: int, y: int) -> bool:
+            return lit(x, y) and (x if across else y) % period < period - max(1, period // 2)
+    out = bytearray()
+    for y in range(h):
+        bits = 0
+        for x in range(w):
+            if fn(x, y):
+                bits |= 1 << (top - x)
+        out += bits.to_bytes(bpr, "big")
+    return out
+
+
+def _lacking(f: dict[str, Any], where: dict[int, int], style: str) -> list[int] | None:
+    """The code points of a border style the font does not draw as their own; None without the light lines."""
+    out = []
+    for cp, light in BORDERS[style].items():
+        if light not in where:
+            return None
+        if cp not in where or f["glyphs"][where[cp]] == f["glyphs"][where[light]]:
+            out.append(cp)
+    return out
+
+
+def _spare_slots(f: dict[str, Any]) -> list[tuple[int, int]]:
+    """(slot, the earlier slot with the same bitmap): slots that can be freed without losing a character (``o`` and
+    the Greek omicron), the highest first."""
+    first: dict[bytes, int] = {}
+    out = []
+    for i, cps in enumerate(f["table"]):
+        if cps:
+            k = first.setdefault(bytes(f["glyphs"][i]), i)
+            if k != i:
+                out.append((i, k))
+    return out[::-1]
+
+
+def _add_borders(f: dict[str, Any], donors: list[int]) -> None:
+    table: list[list[int]] = f["table"]
+    for style in BORDERS:
+        where = {c: i for i, cps in enumerate(table) for c in cps}
+        need = _lacking(f, where, style)
+        if not need:
+            continue
+        spare = _spare_slots(f)
+        if len(donors) + len(spare) < len(need):
+            continue  # not enough for the whole style: nothing is touched
+        free = []
+        for _ in need:
+            if donors:
+                i = donors.pop(0)
+            else:
+                i, k = spare.pop(0)
+                table[k] += table[i]
+            table[i] = []
+            free.append(i)
+        where = {c: i for i, cps in enumerate(table) for c in cps}  # code points moved
+        for cp, i in zip(need, free):
+            light = f["glyphs"][where[BORDERS[style][cp]]]
+            for cps in table:
+                if cp in cps:
+                    cps.remove(cp)
+            f["glyphs"][i], table[i] = _border_glyph(cp, light, f["w"], f["h"], f["bpr"]), [cp]
+
+
+def font_borders(data: bytes) -> list[str]:
+    """The border styles this font draws with glyphs of their own (what the client reports as ``borders``)."""
+    f = _psf_read(data)
+    where = {c: i for i, cps in enumerate(f["table"]) for c in cps}
+    return [s for s in BORDERS if _lacking(f, where, s) == []]
+
+
 def patch_font(data: bytes) -> tuple[bytes, bool]:
     """A copy of a PSF font with the block elements added in unused slots; ``True`` when every one of BLOCKS is
     present afterwards (the client then reports ``glyphs: blocks``)."""
@@ -1748,7 +1841,10 @@ def patch_font(data: bytes) -> tuple[bytes, bool]:
         if cp == 0x25B6:
             table[i].append(0x25B8)
         have.add(cp)
-    return _psf_write(f), all(c in have for c in BLOCKS)
+    ok = all(c in have for c in BLOCKS)
+    if ok:  # the server uses the border glyphs only together with the blocks
+        _add_borders(f, donors)
+    return _psf_write(f), ok
 
 
 def font_file(face: str, directory: str = FONT_DIR) -> str:
@@ -8047,6 +8143,7 @@ class Client:
             if self.font:
                 h["font"] = self.font
             h["glyphs"] = "blocks" if self.blocks else "basic"
+            h["borders"] = self.borders
             rot = console_rotation()
             if rot:
                 h["rotate"] = rot     # fbcon rotate: cols x rows are those of the rotated console (#147)
@@ -8076,6 +8173,7 @@ class Client:
             if self.s.lock_vt is not None:
                 st["vt_lock_local"] = True
             st["glyphs"] = "blocks" if self.blocks else "basic"
+            st["borders"] = self.borders
         if self.gfx is not None:
             st["gfx"] = self.gfx.drawing
             cell = self.gfx.layer_cell(self.cols, self.rows)   # changes with the console font (docs/wire.md 5.5)
@@ -8422,7 +8520,7 @@ class Client:
         self._status_now.set()  # the confirmation (also after a server restart): the next status frame lists the pin
 
     async def apply_font(self, face: Any, remember: bool = True) -> None:
-        err, blocks = "", False
+        err, blocks, borders = "", False, []
         if not isinstance(face, str) or not FONT_RE.match(face):
             err = "bad font name"
         elif not font_file(face):
@@ -8432,6 +8530,9 @@ class Client:
         else:
             try:
                 path, blocks = patched_font(face, self.s.state_dir)
+                if blocks:
+                    with open(path, "rb") as fh:
+                        borders = font_borders(fh.read())
                 p = await asyncio.create_subprocess_exec("setfont", "-C", self.tty.path, path or face,
                                                          stdout=asyncio.subprocess.DEVNULL,
                                                          stderr=asyncio.subprocess.PIPE)
@@ -8445,6 +8546,7 @@ class Client:
         else:
             self.font = face
             self.blocks = blocks
+            self.borders = borders
             self._font_error = ""
             self._refresh_size()
             if remember:
@@ -8466,6 +8568,7 @@ class Client:
 
     _font_error = ""
     blocks = False  # the loaded console font has the block elements (patch_font)
+    borders: list[str] = []  # and these border styles of its own (font_borders)
 
     # -- bell (#135)
     def ring_bell(self, count: Any) -> None:
