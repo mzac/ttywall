@@ -367,3 +367,36 @@ async def test_photos_as_the_screensaver_are_asked_for_only_while_it_shows(clock
     assert reg.end_saver(v)
     reg.render_pass()
     assert v.gfx_pump is None and v.saver is None
+
+
+def test_a_rename_moves_the_commanded_saver(clock):
+    from ttywall.core.renamestate import move_renamed
+
+    r = Rig(clock, cfg())
+    r.store.set_display_state("d1", screensaver="page:quiet", ss_playlist="rain,page:quiet")
+    r.store.set_display_state("d2", screensaver="rain")
+    move_renamed([("pages", "quiet", "calm")], store=r.store)
+    st = r.store.display_state("d1")
+    assert (st["screensaver"], st["ss_playlist"]) == ("page:calm", "rain,page:calm")
+    assert r.store.display_state("d2")["screensaver"] == "rain"
+
+
+def test_a_selected_flight_underneath_does_not_read_the_savers_picture(clock):
+    """The keyboard's timers run while the saver shows: its scene has no flights (#905)."""
+    r = page_saver(clock, after=0.5)
+    r.v.caps = ("keys",)
+    r.reg.keyboard.attach(r.v)
+    r.run(35)
+    assert isinstance(r.v.saver, PageSaver) and r.v.keys is not None
+
+    class OtherScene:
+        running = True
+
+        def with_scene(self, fn):
+            return fn(object())
+
+        with_scene_async = with_scene
+
+    r.v.gfx_pump, r.v.keys.gfx.sel, r.v.keys.gfx.at = OtherScene(), "abc123", clock()
+    r.reg.keyboard.tick(r.v, clock())
+    assert r.v.keys.gfx.sel == "abc123"

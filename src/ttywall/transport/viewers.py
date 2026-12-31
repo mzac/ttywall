@@ -1496,6 +1496,11 @@ class ViewerRegistry:
         v = self._viewers.get(display)
         return None if v is None else v.pixel_savers
 
+    @staticmethod
+    def page_saver_of(v: Viewer) -> bool:
+        """A page is showing as the screensaver of ``v`` (#905): its picture is not that of ``v.page``."""
+        return isinstance(getattr(v, "saver", None), PageSaver)
+
     def saver_state(self, display: str) -> dict[str, Any]:
         """What the screensaver of a display is doing, for the web interface: ``style`` in force, ``showing`` and
         ``reason`` it is not (``off``, ``not_installed``, ``no_page``, ``page_unfit``, ``problem``, ``message``, ``key``, ``other``, ``waiting``, ``not_connected``,

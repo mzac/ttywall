@@ -1800,7 +1800,7 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   the dwell restored (`ss_rot`). `_page_refused` -> reason `no_page` | `page_unfit` (game, `min_size`); `random` picks
   a page only from the playlist. Status line: a row of the grid (`_with_status`) and, for a graphics scene,
   `GfxPump.set_status` (`render/gfx/status.py`, drawn on a copy before rotation). Key ends it as any saver (#902);
-  screen off ends it. No wire or client change. `rename_page` rewrites `page:` references, `page_usage` counts them;
+  screen off ends it. No wire or client change. `rename_page` rewrites `page:` references (a commanded style and playlist: `Store.rename_saver_page`), `page_usage` counts them;
   the assignment PUT refuses a newly named page that does not exist (422); the preview returns the text version.
 - Pixel preview (#89): `POST /api/v1/screensaver/preview` (optional `mode`, else the display's) adds `pixel`
   (`{src, exact}` or null): a still `web/static/savers/<style>-<built-in theme>.webp`, made by
