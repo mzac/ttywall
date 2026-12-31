@@ -110,8 +110,9 @@ The strip never says "no alarms" while the page knows nothing. A card takes the 
   Thousands are split with a space ("1 240"). No more decimals than the source can be trusted for.
 - Missing is `–` (the weather family uses `---`), never zero, and a percentage or average of nothing is missing too.
 - **Time** follows the page's `tz` and `hour_format` (24 h by default). A time that can be half a day away from now
-  (a pass, darkness, sunrise, a meridian) says AM or PM with 12 h. The header clock and times within the next hour
-  have none, as on most pages. Ages are "4 s ago", "3 h 12 min ago"; durations "2 h 21".
+  (a pass, darkness, sunrise, a meridian) says AM or PM with 12 h, and so does the header clock of every full-screen
+  page (`P.clock_label`, drawn by `c.clock_block`). Times within the next hour have none.
+  Ages are "4 s ago", "3 h 12 min ago"; durations "2 h 21".
 - Date in the header: weekday, then "13 June 2026".
 - **Credits.** Open data is named in the footer, first. `P.footer` prints the credit that the page's source states
   (#805); a page adds no second copy of it, and a box picture that names its provider is not credited on the box border
@@ -218,15 +219,14 @@ its own.
 
 | # | Page(s) | Difference |
 |---|---|---|
-| 1 | observatory, tonight | the header clock says AM/PM with 12 h; transit, energy, Starlink, satellites, HF propagation, quakes and both weather pages do not |
-| 2 | weather, weather pro | observation, high and low times stay 24 h with `hour_format: 12h` |
-| 3 | Starlink | live word is "no data" or "stale"; the reason is only in the pill and cards |
-| 4 | transit, observatory, tonight | a missing value is `-`; the weather family uses `---` |
-| 5 | observatory, energy (strip), tonight | ASCII `-` as minus; no space before `%` on tonight and in "100% solar" |
-| 6 | Starlink 12, satellites 12, weather 12, observatory 11, tonight 11, weather pro 10 | text under 13 |
-| 7 | weather dashboard, weather pro | card functions of their own; the dashboard's cards have radius 18 and a dot before the label, its own amber and red (`WARN`, `CRIT`) and no footer |
-| 8 | weather dashboard, tonight | no name of the forecast's source in a footer (#805 prints only the credit of the page's own source) |
-| 9 | transit, energy, weather pro | the footer starts with a state word ("TRANSIT OK"); the others do not |
-| 10 | quakes | the date has no year; no hero number (the map is the page) |
-| 11 | all page modules but `weather`, `weatherdata` and `spacebox` | colours written out instead of taken from the kit (`OWN_COLOURS` in the test) |
-| 12 | all pages but photos | no upright layout |
+| 1 | weather, weather pro | observation, high and low times stay 24 h with `hour_format: 12h` |
+| 2 | Starlink | live word is "no data" or "stale"; the reason is only in the pill and cards |
+| 3 | transit, observatory, tonight | a missing value is `-`; the weather family uses `---` |
+| 4 | observatory, energy (strip), tonight | ASCII `-` as minus; no space before `%` on tonight and in "100% solar" |
+| 5 | Starlink 12, satellites 12, weather 12, observatory 11, tonight 11, weather pro 10 | text under 13 |
+| 6 | weather dashboard, weather pro | card functions of their own; the dashboard's cards have radius 18 and a dot before the label, its own amber and red (`WARN`, `CRIT`) and no footer |
+| 7 | weather dashboard, tonight | no name of the forecast's source in a footer (#805 prints only the credit of the page's own source) |
+| 8 | transit, energy, weather pro | the footer starts with a state word ("TRANSIT OK"); the others do not |
+| 9 | quakes | the date has no year; no hero number (the map is the page) |
+| 10 | all page modules but `weather`, `weatherdata` and `spacebox` | colours written out instead of taken from the kit (`OWN_COLOURS` in the test) |
+| 11 | all pages but photos | no upright layout |

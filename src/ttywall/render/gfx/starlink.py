@@ -14,7 +14,7 @@ from PIL import Image
 from ttywall.render import starlinkmodel as SM
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
-from ttywall.render.transitmodel import clock_text, zone
+from ttywall.render.transitmodel import zone
 
 DOWN_C = P.CYAN                 # series identity: download
 UP_C: P.RGB = (72, 206, 190)    # upload
@@ -440,7 +440,7 @@ class StarlinkScene(P.PageScene):
 
     def model(self, view: Any, t: float) -> tuple[SM.Dish, str, str, str]:
         now = datetime.fromtimestamp(t, zone(self.tz))
-        return (SM.dish(view, t), clock_text(now, self.hour_format), now.strftime("%A"),
+        return (SM.dish(view, t), P.clock_label(now, self.hour_format), now.strftime("%A"),
                 f"{now.day} {now.strftime('%B %Y')}")
 
     def draw(self, c: wx.C, model: tuple[SM.Dish, str, str, str]) -> None:

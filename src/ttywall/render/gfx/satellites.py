@@ -708,7 +708,7 @@ class SatellitesScene(P.PartsScene):
     def model(self, view: Any, t: float) -> tuple[SM.Model, str, str, str]:
         m = SM.model(view, t, tz=self.tz, hour_format=self.hour_format)
         now = datetime.fromtimestamp(t, TM.zone(self.tz))
-        return m, TM.clock_text(now, self.hour_format), now.strftime("%A"), f"{now.day} {now.strftime('%B %Y')}"
+        return m, P.clock_label(now, self.hour_format), now.strftime("%A"), f"{now.day} {now.strftime('%B %Y')}"
 
     def parts(self, model: tuple[SM.Model, str, str, str]
               ) -> list[tuple[str, tuple[int, int, int, int], Hashable, Callable[[wx.C], None]]]:

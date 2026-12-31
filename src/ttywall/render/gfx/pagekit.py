@@ -211,11 +211,7 @@ def header(c: wx.C, title: str, clock: str, weekday: str, date: str, *, live: bo
     """The header of a page: title, live dot, source line, the clock at the right; below it one strip with the page's
     one-line summary (mono) and the alarm pills ``(level, text)`` at its right end."""
     y = 54
-    c.text(1888, y + 2, clock, 56, wx.TXT, anchor="rs")
-    cw = c.tw(clock, 56)
-    c.text(1888 - cw - 20, y - 22, weekday, 19, wx.SOFT, anchor="rs")
-    c.text(1888 - cw - 20, y + 2, date, 19, wx.LABEL, anchor="rs")
-    right = 1888 - cw - 20 - max(c.tw(weekday, 19), c.tw(date, 19)) - 24
+    right = c.clock_block(clock, weekday, date, y + 2, y - 22, y + 2) - 24
     title = fit(c, title, 40, 700, True)
     c.text(32, y, title, 40, wx.TXT, bold=True)
     x = 32 + c.tw(title, 40, True) + 20
@@ -319,7 +315,9 @@ def _nice_step(span: float) -> float:
     return next(base * m for m in (1, 2, 2.5, 5, 10) if base * m >= span * 0.999)
 
 
-def _clock(d: datetime, hour_format: str, short: bool = False) -> str:
+def clock_label(d: datetime, hour_format: str, short: bool = False) -> str:
+    """``14:05``, or ``2:05 PM`` with 12 h: the header clock of every full-screen page, and the times of a curve
+    (``short``: a full hour without its minutes)."""
     if hour_format != "12h":
         return f"{d:%H:%M}"
     minutes = "" if short and not d.minute else f":{d.minute:02d}"
@@ -357,7 +355,7 @@ def _time_ticks(curve: Curve, tz: ZoneInfo) -> list[tuple[float, str, float]]:
     while t <= t1:
         d = datetime.fromtimestamp(t, tz)
         if (d.hour * 60 + d.minute) % minutes == 0:
-            out.append((t, _clock(d, curve.hour_format, short=True), t))
+            out.append((t, clock_label(d, curve.hour_format, short=True), t))
         t += quantum
     return out
 
@@ -705,7 +703,7 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
         t, v = pick(shown, key=lambda p: p[1])
         px, py = X(t), Y(v)
         at_t = datetime.fromtimestamp(t, tz)
-        when = _clock(at_t, curve.hour_format)
+        when = clock_label(at_t, curve.hour_format)
         if by_day:
             when = f"{at_t:%a} {when}"
         s = f"{word} {_value_text(v, curve.unit, step)}  ·  {when}"

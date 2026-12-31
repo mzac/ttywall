@@ -345,7 +345,7 @@ class TransitScene(P.PageScene):
     def model(self, view: Any, t: float) -> tuple[TM.Board, str, str, str]:
         board = TM.board(view, t, tz=self.tz, hour_format=self.hour_format, stops=self.stops)
         now = datetime.fromtimestamp(t, TM.zone(self.tz))
-        return board, TM.clock_text(now, self.hour_format), now.strftime("%A"), f"{now.day} {now.strftime('%B %Y')}"
+        return board, P.clock_label(now, self.hour_format), now.strftime("%A"), f"{now.day} {now.strftime('%B %Y')}"
 
     def draw(self, c: wx.C, model: tuple[TM.Board, str, str, str]) -> None:
         board, clock, weekday, date = model

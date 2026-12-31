@@ -7,6 +7,7 @@ import math
 
 from ttywall.core import wxunits as U
 from ttywall.render.gfx.wxcanvas import REF_H
+from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as K
 from ttywall.render.gfx.wxcanvas import (AMBER, BFT_COL, BFT_KMH, BFT_NAME, BG, BOLT, CARD, CARD_EDGE, COLD, CRIT, DIM, FEELS, GOOD, GRID,
                                          HOT, HUMID, LABEL, LIVE, MOON, POINTS16, PRESS, RAIN, SOFT, SUN, TRACK, TXT, WARN, C, bft, drop,
@@ -34,10 +35,39 @@ def empty_card(c, x, y, w, h, label, dot, note=None, msg="not available from thi
 
 
 # ---------------------------------------------------------------- page parts
+def beside_title(c, title, size, right, centre, choices):
+    """The line of a weather header: title, status words behind it, a condition
+    group near ``centre``, all left of ``right`` (the clock block). ``choices``: ``(status width, group width)``, the
+    fullest first. Returns the title (cut if it must be), the choice that leaves it room, and the group's left edge."""
+    want = min(c.tw(title, size, True), 420)
+    for i, (status, group) in enumerate(choices):
+        room = right - 32 - status - (group + 24 if group else 0)
+        if room >= want:
+            break
+    title = P.fit(c, title, size, room, True)
+    end = 32 + c.tw(title, size, True) + status
+    return title, i, max(end + 24, min(centre - group / 2, right - group))
+
+
 def header(c, d):
     y = 66   # baseline
-    c.text(32, y, d["place"], 44, TXT, bold=True)
-    x = 32 + c.tw(d["place"], 44, True) + 22
+    place, cond, pop = d["place"], d["condition"], d["pop_fc"]
+    u = d["u"].temp
+    sub = [(f"{u.f(v, 0)}°", col) for v, col in ((d["hi_fc"], HOT), (d["lo_fc"], COLD)) if v is not None]
+    extra = bool(sub) or pop is not None
+    mx = 1010 if d.get("alert") else 960
+    # fit the line left of the clock block, which is wider with 12 h
+    right = c.clock_left(d["clock"], d["weekday"], d["date"], 64, 22, 24) - 24
+    status = 22 + 26 + c.tw(d["live_word"].upper(), 17, True) + 0.14 * 17 * len(d["live_word"])
+    status += 22 + c.tw(d["alert"], 17, True) + 32 if d.get("alert") else 0
+    short = P.fit(c, cond, 34, 200) if cond else cond
+    opts = [(cond, extra), (cond, False), (short, False)] if cond or d["icon"] else []
+    widths = [(c.tw(s, 34) if s else 0) + 76 + (190 if e else 0) for s, e in opts]
+    place, i, x0 = beside_title(c, place, 44, right, mx, [(status, g) for g in (*widths, 0)])
+    cond, extra = opts[i] if i < len(opts) else ("", False)
+    icon_kind = d["icon"] if i < len(opts) else ""
+    c.text(32, y, place, 44, TXT, bold=True)
+    x = 32 + c.tw(place, 44, True) + 22
     lc = LIVE if d["live"] else K.UNKNOWN
     c.circle(x + 7, y - 16, 7, fill=lc)
     c.circle(x + 7, y - 16, 12, outline=mix(lc, BG, 0.6), width=2)
@@ -45,34 +75,22 @@ def header(c, d):
     x += 26 + c.tw(d["live_word"].upper(), 17, True) + 0.14 * 17 * len(d["live_word"]) + 22
     if d.get("alert"):
         pill(c, x, y - 15, d["alert"], 17, (30, 8, 8), CRIT, pad=16, h=34)
-    cond = d["condition"]
-    if cond or d["icon"]:
-        mx = 1010 if d.get("alert") else 960
-        sub = []
-        if d["hi_fc"] is not None:
-            sub.append((f"{d['u'].temp.f(d['hi_fc'], 0)}°", HOT))
-        if d["lo_fc"] is not None:
-            sub.append((f"{d['u'].temp.f(d['lo_fc'], 0)}°", COLD))
-        pop = d["pop_fc"]
-        tw = (c.tw(cond, 34) if cond else 0) + 76 + (190 if sub or pop is not None else 0)
-        x0 = mx - tw / 2
-        if d["icon"]:
-            icon(c, d["icon"], x0 + 30, y - 16, 64, bg=BG)
+    if cond or icon_kind:
+        if icon_kind:
+            icon(c, icon_kind, x0 + 30, y - 16, 64, bg=BG)
         sx = x0 + 76
         if cond:
             c.text(sx, y - 4, cond, 34, TXT)
             sx += c.tw(cond, 34) + 22
-        for s_, col in sub:
-            c.text(sx, y - 4, s_, 24, col)
-            sx += c.tw(s_, 24) + (10 if col == HOT else 18)
-        if pop is not None:
-            drop(c, sx + 6, y - 13, 16, RAIN)
-            c.text(sx + 18, y - 4, f"{pop:.0f}%", 24, SOFT)
+        if extra:
+            for s_, col in sub:
+                c.text(sx, y - 4, s_, 24, col)
+                sx += c.tw(s_, 24) + (10 if col == HOT else 18)
+            if pop is not None:
+                drop(c, sx + 6, y - 13, 16, RAIN)
+                c.text(sx + 18, y - 4, f"{pop:.0f}%", 24, SOFT)
     # clock right
-    c.text(1888, y + 4, d["clock"], 64, TXT, anchor="rs")
-    cw = c.tw(d["clock"], 64)
-    c.text(1888 - cw - 24, y - 26, d["weekday"], 22, SOFT, anchor="rs")
-    c.text(1888 - cw - 24, y + 2, d["date"], 22, LABEL, anchor="rs")
+    c.clock_block(d["clock"], d["weekday"], d["date"], y + 4, y - 26, y + 2, size=64, small=22, gap=24)
 
 
 def temperature_card(c, x, y, w, h, d):

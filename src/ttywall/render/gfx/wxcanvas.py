@@ -195,6 +195,19 @@ class C:
         self.d.text(self.pt(x, y), s, font=self.F(size), fill=fill, anchor=anchor, stroke_width=self.p(4), stroke_fill=halo)
         return self.tw(s, size)
 
+    def clock_left(self, clock, weekday, date, size=56, small=19, gap=20):
+        """The left edge of ``clock_block``: nothing else of that line may pass it."""
+        return 1888 - self.tw(clock, size) - gap - max(self.tw(weekday, small), self.tw(date, small))
+
+    def clock_block(self, clock, weekday, date, base, weekday_y, date_y, size=56, small=19, gap=20):
+        """The right end of a page header: the clock (with AM/PM in 12 h, ``pagekit.clock_label``) on ``base``, the
+        weekday and the date left of it. Returns the left edge of the block (``clock_left``)."""
+        self.text(1888, base, clock, size, TXT, anchor="rs")
+        x = 1888 - self.tw(clock, size) - gap
+        self.text(x, weekday_y, weekday, small, SOFT, anchor="rs")
+        self.text(x, date_y, date, small, LABEL, anchor="rs")
+        return self.clock_left(clock, weekday, date, size, small, gap)
+
     def caps(self, x, y, s, size=17, fill=LABEL, track=0.14, anchor="l", bold=True):
         """Small uppercase label with letter spacing; y is the baseline. anchor l|r|m."""
         s = s.upper()

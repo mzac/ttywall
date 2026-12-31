@@ -89,7 +89,7 @@ class OnThisDayScene(P.PartsScene):
             years = [M.year_text(e.year) for e in m.main if e.year is not None]
             strip = "    ".join([M.date_text(m.day).upper(), *years])
         word = "Today's set" if not (m.old or m.reason) else "Old set" if m.old else m.reason
-        P.header(c, self.title, clock_text(when, self.hour_format), f"{when:%A}",
+        P.header(c, self.title, P.clock_label(when, self.hour_format), f"{when:%A}",
                  f"{when.day} {when:%B} {when.year}", live=not (m.old or m.reason), live_word=word, info=info,
                  strip=strip, alarms=[("unknown", m.old or m.reason)] if (m.old or m.reason) else [],
                  quiet="")
