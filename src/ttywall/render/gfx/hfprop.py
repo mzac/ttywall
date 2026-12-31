@@ -18,7 +18,7 @@ from ttywall.render import hfpropmodel as SM
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.gfx.worldmap import NIGHT_STEP, TONES_GREYLINE, TONES_GREYLINE_RED, WorldMap
-from ttywall.render.transitmodel import clock_text, zone
+from ttywall.render.transitmodel import zone
 
 Q_COL = ((226, 98, 88), (236, 206, 70), (96, 214, 128))         # the fixed colours of poor, fair, good
 Q_WORD = ("Poor", "Fair", "Good")
@@ -435,7 +435,7 @@ class HfPropScene(P.PartsScene):
 
     def model(self, view: Any, t: float) -> tuple[SM.Model, str, str, str, int]:
         now = datetime.fromtimestamp(t, zone(self.tz))
-        return (SM.model(view, t), clock_text(now, self.hour_format), now.strftime("%A"),
+        return (SM.model(view, t), P.clock_label(now, self.hour_format), now.strftime("%A"),
                 f"{now.day} {now.strftime('%B %Y')}", int(t // NIGHT_STEP) * NIGHT_STEP)
 
     def parts(self, model: tuple[SM.Model, str, str, str, int]

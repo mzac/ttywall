@@ -12,7 +12,7 @@ from PIL import Image
 from ttywall.render import monitormodel as MM
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
-from ttywall.render.transitmodel import clock_text, zone
+from ttywall.render.transitmodel import zone
 
 STEPS = (2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000)
 RANK_LEVEL = {1: "unknown", 2: "warn", 3: "crit"}
@@ -424,7 +424,7 @@ class IcingaScene(P.PartsScene):
         minute = int(t // 60)
         if self._cache is None or self._cache[0] is not view or self._cache[1] != minute:
             self._cache = view, minute, MM.model(view, t, **self.options)    # an outage is thousands of items
-        return (self._cache[2], clock_text(now, self.hour_format), now.strftime("%A"),
+        return (self._cache[2], P.clock_label(now, self.hour_format), now.strftime("%A"),
                 f"{now.day} {now.strftime('%B %Y')}", self.night)
 
     def parts(self, model: tuple[MM.Model, str, str, str, bool]

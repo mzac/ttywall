@@ -92,6 +92,7 @@ class Model:
     now: Now
     today: Today
     day: Day
+    ampm: str = ""              # 12 h: "AM" or "PM", for the page header (a box shows the clock alone)
 
 
 def zone(tz: str) -> Any:
@@ -255,7 +256,8 @@ def read(view: Any, t: float, *, source: str = "", tz: str = "UTC", hour_format:
     age = None
     if view is not None and view.status.last_ok is not None:
         age = max(0, int((t - view.status.last_ok) // 10) * 10)
-    return Model(state=state, reason=reason, clock=clock_text(when, hour_format), weekday=when.strftime("%A"),
+    return Model(state=state, reason=reason, clock=clock_text(when, hour_format),
+                 ampm=("AM" if when.hour < 12 else "PM") if hour_format == "12h" else "", weekday=when.strftime("%A"),
                  date=f"{when.day} {when.strftime('%B %Y')}", source=text(view.source_id if view else source, 40),
                  kind=text(facts.get("source_type"), 20), age=age, now=now, today=today, day=day)
 

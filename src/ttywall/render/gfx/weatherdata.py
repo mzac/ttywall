@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from ttywall.core import wxunits
 from ttywall.core.astro import SUNRISE_ALT, moon_phase, sun_altitude, sun_minutes, sun_point
 from ttywall.plugins import _weather as wx
+from ttywall.render.gfx.pagekit import clock_label
 
 STALE_S = 600.0                       # an observation older than this is "stale"
 TO_KMH = {"km/h": 1.0, "kmh": 1.0, "kph": 1.0, "m/s": 3.6, "ms": 3.6, "mph": 1.609344, "kn": 1.852, "kt": 1.852,
@@ -118,11 +119,6 @@ def zone(tz: str) -> ZoneInfo:
         return ZoneInfo(tz or "UTC")
     except Exception:  # noqa: BLE001
         return ZoneInfo("UTC")
-
-
-def clock_text(t: float, tz: str, hour_format: str) -> str:
-    dt = datetime.fromtimestamp(t, zone(tz))
-    return f"{dt.hour % 12 or 12}:{dt.minute:02d}" if hour_format == "12h" else f"{dt.hour:02d}:{dt.minute:02d}"
 
 
 def day_parts(t: float, tz: str) -> tuple[str, str]:
@@ -312,7 +308,7 @@ def common(facts: Mapping[str, Any], fc_facts: Mapping[str, Any] | None, t: floa
     icon = night_kind(icon, _day_of_condition(f, fcf, t, o))
     d: dict[str, Any] = {
         "u": wxunits.make(o.get("units")),     # the display units (#587); every value below is in the design units
-        "place": str(o.get("title") or "Weather")[:40], "clock": clock_text(t, tz, str(o.get("hour_format") or "24h")),
+        "place": str(o.get("title") or "Weather")[:40], "clock": clock_label(datetime.fromtimestamp(t, zone(tz)), str(o.get("hour_format") or "24h")),
         "weekday": weekday, "date": datestr, "live": live, "age": age, "obs_ts": obs,
         "live_word": "Live" if live else "No data" if not f else "Stale", "condition": cond, "icon": icon,
         "temp": m.temp("temperature"), "feels": m.temp("feels_like"), "hi": m.temp("temp_high"), "lo": m.temp("temp_low"),

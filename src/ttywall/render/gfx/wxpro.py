@@ -11,12 +11,13 @@ import math
 from datetime import datetime
 
 from ttywall.core import wxunits as U
+from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as K
 from ttywall.render.gfx.wxcanvas import (AMBER, BFT_NAME, BG, CARD, CARD_EDGE, DIM, GRID, LABEL, MOON, P_LINE, POINTS16, RAIN, RED, SOFT,
                                          T_LINE, TD_LINE, TRACK, TXT, UNKNOWN, bft, barb, icon, mix, moon, pill, pol, rain_band,
                                          state_col, tendency_glyph, tendency_word, temp_col, ts_symbol, uv_band, windsock, REF_H)
 from ttywall.render.gfx.weatherdata import STALE_S  # noqa: F401  (documented limit)
-from ttywall.render.gfx.wxdash import NO, fnum, sun_countdown
+from ttywall.render.gfx.wxdash import NO, beside_title, fnum, sun_countdown
 
 WARN_KMH, ALARM_KMH = 50.0, 75.0      # defaults of the wind limits (10-min max gust), page options or the source override
 
@@ -40,25 +41,33 @@ def empty_card(c, x, y, w, h, label, note=None, msg="not available from this sou
 # ---------------------------------------------------------------- header
 def header(c, d):
     y = 54
-    c.text(32, y, d["place"], 40, TXT, bold=True)
-    x = 32 + c.tw(d["place"], 40, True) + 20
+    place, cond, icon_kind, obs = d["place"], d["condition"], d["icon"], d["obs"]
+    cx0 = None
+    if d["clock"].endswith("M"):          # 12 h: fit the line left of the wider clock block
+        right = c.clock_left(d["clock"], d["weekday"], d["date"]) - 24
+        live = 20 + 22 + c.tw(d["live_word"].upper(), 16, True) + 0.14 * 16 * len(d["live_word"])
+        seen = live + 28 + c.tw(obs, 18) if obs else live
+        short = P.fit(c, cond, 30, 180) if cond else cond
+        opts = [(obs, cond), ("", cond), ("", short)] if cond or icon_kind else [(obs, "")]
+        choices = [(seen if o else live, (c.tw(s, 30) if s else 0) + 60 if cond or icon_kind else 0) for o, s in opts]
+        place, i, cx0 = beside_title(c, place, 40, right, 1060, [*choices, (live, 0)])
+        obs, cond = opts[i] if i < len(opts) else ("", "")
+        icon_kind = icon_kind if i < len(opts) else ""
+    c.text(32, y, place, 40, TXT, bold=True)
+    x = 32 + c.tw(place, 40, True) + 20
     lc = K.LIVE if d["live"] else UNKNOWN
     c.circle(x + 7, y - 14, 7, fill=lc)
     c.caps(x + 22, y - 7, d["live_word"], 16, lc)
-    if d["obs"]:
-        c.text(x + 36 + c.tw(d["live_word"].upper(), 16, True) + 0.14 * 16 * len(d["live_word"]) + 14, y - 6, d["obs"], 18, LABEL)
-    cond = d["condition"]
-    if cond or d["icon"]:
+    if obs:
+        c.text(x + 36 + c.tw(d["live_word"].upper(), 16, True) + 0.14 * 16 * len(d["live_word"]) + 14, y - 6, obs, 18, LABEL)
+    if cond or icon_kind:
         cw = (c.tw(cond, 30) if cond else 0) + 60
-        cx0 = 1060 - cw / 2
-        if d["icon"]:
-            icon(c, d["icon"], cx0 + 22, y - 14, 52, bg=BG)
+        x0 = 1060 - cw / 2 if cx0 is None else cx0
+        if icon_kind:
+            icon(c, icon_kind, x0 + 22, y - 14, 52, bg=BG)
         if cond:
-            c.text(cx0 + 60, y - 4, cond, 30, TXT)
-    c.text(1888, y + 2, d["clock"], 56, TXT, anchor="rs")
-    w_ = c.tw(d["clock"], 56)
-    c.text(1888 - w_ - 20, y - 22, d["weekday"], 19, SOFT, anchor="rs")
-    c.text(1888 - w_ - 20, y + 2, d["date"], 19, LABEL, anchor="rs")
+            c.text(x0 + 60, y - 4, cond, 30, TXT)
+    c.clock_block(d["clock"], d["weekday"], d["date"], y + 2, y - 22, y + 2)
     # METAR-style line + alarms
     y2 = 96
     c.rect(32, y2 - 24, 1856, 34, (15, 19, 27), r=8)

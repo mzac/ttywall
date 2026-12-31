@@ -12,7 +12,7 @@ from ttywall.render import quakemodel as QM
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.gfx.worldmap import WorldMap
-from ttywall.render.transitmodel import clock_text, zone
+from ttywall.render.transitmodel import zone
 
 MAP = (32, 124, 1856, 752)          # the aspect of quakeopts.ASPECT
 LIST_Y = 892
@@ -69,7 +69,7 @@ class QuakesScene(P.PageScene):
             if top is not None:
                 parts.append(f"LARGEST M{top.mag:.1f}")
             strip = "  ·  ".join(parts)
-        P.header(c, self.title, clock_text(when, self.hour_format), f"{when:%A}", f"{when.day} {when:%B}",
+        P.header(c, self.title, P.clock_label(when, self.hour_format), f"{when:%A}", f"{when.day} {when:%B}",
                  live=not m.reason, live_word=m.reason, info=" · ".join(x for x in (label, span) if x), strip=strip,
                  alarms=alarms[:6], quiet="no alarms")
         self._map(c, m, now)

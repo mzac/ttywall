@@ -596,7 +596,7 @@ class EnergyScene(P.PageScene):
     def draw(self, c: wx.C, m: EM.Model) -> None:
         info = "  ·  ".join(p for p in (f"source {m.source}" if m.source else "", m.kind,
                                           "" if m.age is None or m.state else _ago(m.age)) if p)
-        P.header(c, self.title or "Energy", m.clock, m.weekday, m.date, live=not m.state, live_word=m.state,
+        P.header(c, self.title or "Energy", f"{m.clock} {m.ampm}".rstrip(), m.weekday, m.date, live=not m.state, live_word=m.state,
                  info=info, strip=_strip(m), alarms=_alarms(m), quiet="alarms unknown" if m.state else "no alarms")
         counters = not m.today.empty
         fw = 1216 if counters else 1856
