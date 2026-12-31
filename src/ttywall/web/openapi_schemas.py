@@ -160,7 +160,7 @@ COMPONENTS.update({
     "BackupSchedule": _SCHEDULE,
     "Timer": _TIMER,
     "Pairing": _PAIRING,
-    "TestResult": obj("ok message", ok=BOOL, message=STR, supported=BOOL, field=STR),
+    "TestResult": obj("ok message", ok=BOOL, message=STR, supported=BOOL, field=STR, retrying=BOOL),
     "Choice": obj("value label", value=STR, label=STR, detail=STR, group=STR,
                   facets={"type": "object", "additionalProperties": arr(STR)}),
     "PluginType": obj("type title category", type=STR, title=STR, api=nullable(INT), category=STR, category_label=STR,

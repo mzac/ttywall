@@ -3,6 +3,7 @@ and file-managed enforcement, and the two security fixes (DNS rebinding on a fre
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 
@@ -58,6 +59,7 @@ async def wire(env, **kw):
         cur["config"] = new
 
     env.ctx.reapply = reapply
+    env.ctx.retry_source = sch.retry_now
     env.extra += [sch, sess]
     return sch, sess
 
@@ -863,3 +865,75 @@ async def test_derived_source_test_reads_the_running_sources(wenv):
     e.store.set_source_status("ha5", SourceState.FAILED, last_error="synthetic")
     st, t = await put(e, "plugins/en1/test", body, "post")
     assert t["ok"] is False and "ha5" in t["message"] and "failed" in t["message"], t
+
+
+# ---- Test ends the wait of a failed source (#917) ----------------------------------------------
+
+
+async def _state(e, sid, want):
+    for _ in range(200):
+        if e.store.view(sid).status.state.value == want:
+            return True
+        await asyncio.sleep(0.02)
+    return False
+
+
+async def test_passing_test_of_the_saved_source_retries_at_once(wenv):
+    e = wenv
+    ha = FakeHA(token="other-token-0000")  # the key is not accepted yet
+    url = await ha.start()
+    try:
+        st, d = await put(e, "plugins", {"id": "ha9", "type": "homeassistant", "config": {"url": url},
+                                         "secrets": {"token": TOKEN}}, "post")
+        assert st == 201, d
+        assert await _state(e, "ha9", "auth_failed")
+        # a failing Test: nothing happens
+        st, t = await put(e, "plugins/ha9/test", {}, "post")
+        assert t["ok"] is False and "retrying" not in t
+        ha.token = TOKEN  # fixed on the other side
+        # passing, but with unsaved changes (a typed secret, another option): the running source is left alone
+        for body in ({"type": "homeassistant", "config": {"url": url}, "secrets": {"token": TOKEN}},
+                     {"type": "homeassistant", "config": {"url": url, "interval": "45s"}, "secrets": {}}):
+            st, t = await put(e, "plugins/ha9/test", body, "post")
+            assert t["ok"] is True and "retrying" not in t, t
+        await asyncio.sleep(0.1)
+        assert e.store.view("ha9").status.state.value == "auth_failed"
+        # the edit form without changes is the saved configuration
+        st, t = await put(e, "plugins/ha9/test", {"type": "homeassistant", "config": {"url": url}, "secrets": {}}, "post")
+        assert t["ok"] is True and t["retrying"] is True and "retrying now" in t["message"], t
+        assert TOKEN not in json.dumps(t)
+        assert await _state(e, "ha9", "fresh")
+        # running again: nothing to retry
+        st, t = await put(e, "plugins/ha9/test", {}, "post")
+        assert t["ok"] is True and "retrying" not in t
+    finally:
+        await ha.stop()
+
+
+async def test_secret_saved_during_the_test_does_not_retry(wenv, monkeypatch):
+    """The passing Test tried the old secret: the source waits with the new, rejected one and is left alone."""
+    e = wenv
+    sch = e.ctx.retry_source.__self__
+    ha = FakeHA(token="other-token-0000")
+    url = await ha.start()
+    try:
+        st, d = await put(e, "plugins", {"id": "ha9", "type": "homeassistant", "config": {"url": url},
+                                         "secrets": {"token": TOKEN}}, "post")
+        assert st == 201, d
+        assert await _state(e, "ha9", "auth_failed")
+
+        async def slow_test(self, ctx):
+            st, d = await put(e, "plugins/ha9/secrets/token", {"value": "a-new-wrong-token"})
+            assert st == 200, d
+            for _ in range(200):  # restarted with the new token, rejected, and waiting again
+                if sch._instances["ha9"].wake is not None and sch._instances["ha9"] is not old:
+                    return "ok"
+                await asyncio.sleep(0.02)
+            raise AssertionError("the source did not restart")
+
+        old = sch._instances["ha9"]
+        monkeypatch.setattr(e.ctx.settings.plugin_class("homeassistant"), "test", slow_test)
+        st, t = await put(e, "plugins/ha9/test", {}, "post")
+        assert t["ok"] is True and "retrying" not in t, t
+    finally:
+        await ha.stop()

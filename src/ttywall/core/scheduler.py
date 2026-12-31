@@ -71,6 +71,7 @@ class _Instance:
         self.plugin: Plugin | None = None  # set when the instance has started (camera pictures: ``frame_source``)
         self.ctx: Context | None = None
         self.secrets: list[str] = []
+        self.wake: asyncio.Event | None = None  # set only while waiting after a failure (``Scheduler.retry_now``)
 
 
 class FrameSource:
@@ -215,6 +216,32 @@ class Scheduler:
         for cfg in cfgs:
             self._start_one(cfg)
         return ids
+
+    def retry_now(self, sid: str) -> bool:
+        """End the wait of ``sid`` after a failure (auth failed or back-off) so it runs again at once; False when it is
+        not waiting. Only for a passing Test of the saved configuration: the slow retry protects accounts."""
+        inst = self._instances.get(sid)
+        if inst is None or inst.wake is None or inst.wake.is_set():
+            return False
+        inst.wake.set()
+        return True
+
+    async def _retry_wait(self, sid: str, seconds: float) -> bool:
+        """Wait ``seconds`` before the next try; True when ``retry_now`` ended the wait."""
+        inst = self._instances.get(sid)
+        wake = asyncio.Event()
+        if inst is not None:
+            inst.wake = wake
+        tasks = [asyncio.ensure_future(self._sleep(seconds)), asyncio.ensure_future(wake.wait())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if inst is not None:
+                inst.wake = None
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        return wake.is_set()
 
     def instance_ids(self) -> list[str]:
         return list(self._instances)
@@ -403,7 +430,8 @@ class Scheduler:
                 msg = redact(str(e) or "authentication failed", secrets)
                 self._fail(sid, SourceState.AUTH_FAILED, msg, "auth")
                 log.error("plugin %s: auth failed: %s (retry in %ds)", sid, msg, AUTH_RETRY)
-                await self._sleep(AUTH_RETRY)
+                if await self._retry_wait(sid, AUTH_RETRY):
+                    backoff = BACKOFF_START
                 continue
             except Exception as e:  # noqa: BLE001
                 msg = f"{type(e).__name__}: {redact(str(e), secrets)}".rstrip(": ")
@@ -411,8 +439,10 @@ class Scheduler:
                 log.warning("plugin %s failed: %s (retry in %ds)", sid, msg, backoff)  # no traceback: may hold secrets
                 if first_publish and self._clock() - first_publish[0] >= HEALTHY_AFTER:
                     backoff = BACKOFF_START
-                await self._sleep(backoff)
-                backoff = min(backoff * 2, BACKOFF_MAX)
+                if await self._retry_wait(sid, backoff):
+                    backoff = BACKOFF_START
+                else:
+                    backoff = min(backoff * 2, BACKOFF_MAX)
                 continue
             # run() returned normally: restart after one interval
             if first_publish:
