@@ -165,7 +165,10 @@ def seascape(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, *, bef
             th = datetime(d.year, d.month, d.day, hour, tzinfo=z).timestamp()
             if t0 + 2400 < th < t1 - 2400 and abs(X(th) - x - w / 2) < w / 2 - 30:
                 label = "NOON" if hour == 12 else M.clock(th, m.tz, m.hour_format).replace(":00", "")
-                sub.text(X(th), y + h - 12, label, 18 if big else 15, wx.mix(wx.TXT, SEA_DEEP, 0.35), anchor="ms")
+                size = 18 if big else 15
+                if abs(X(th) - xn) < sub.tw(label, size) / 2 + 6:       # the "now" line would strike it through
+                    continue
+                sub.text(X(th), y + h - 12, label, size, wx.mix(wx.TXT, SEA_DEEP, 0.35), anchor="ms")
 
     # ---- highs and lows: the coming ones first get a place
     labels: list[tuple[float, float, float, float]] = []

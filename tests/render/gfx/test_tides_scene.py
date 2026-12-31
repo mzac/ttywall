@@ -208,6 +208,21 @@ def test_polar_day_and_night():
     assert night.day.sset == "-"
 
 
+def test_the_week_has_daylight_on_the_first_day_of_a_polar_day_and_in_a_far_zone():
+    v = D.view()
+    v.facts["sun"][1]["sunset"] = None                          # the sun rises and stays up
+    assert build(view=v).week[0].daylight == (pytest.approx(4.75 / 24, abs=0.02), 1.0)
+    far = build(view=D.view(tz="Pacific/Honolulu"), tz="Pacific/Kiritimati")
+    assert all(0 <= a <= 1 and 0 <= b <= 1 for a, b in (d.daylight for d in far.week))
+
+
+def test_the_now_line_does_not_strike_through_an_hour(monkeypatch):
+    seen = words(monkeypatch)
+    noon = D.NOW - 147 * 60
+    scene(noon, D.OPTIONS, D.view(noon), D.companions(noon)).render(noon)
+    assert seen.count("NOON") == 1                              # tomorrow's only
+
+
 @pytest.mark.parametrize("case", ["page", "night", "warning"])
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (640, 360)])
 def test_the_pictures_draw(case, size):

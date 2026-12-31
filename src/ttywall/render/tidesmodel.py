@@ -467,8 +467,9 @@ def _week(table: Table | None, marine: Any, named: bool, now: float, tz: str, hf
         sun = table.sun_of(day)
         light = None
         if sun is not None:
-            if sun.rise is not None and sun.sset is not None:
-                light = (max(0.0, (sun.rise - a) / (b - a)), min(1.0, (sun.sset - a) / (b - a)))
+            if sun.rise is not None or sun.sset is not None:      # one of them: the first or last day of a polar day
+                light = tuple(max(0.0, min(1.0, (v - a) / (b - a))) for v in (
+                    a if sun.rise is None else sun.rise, b if sun.sset is None else sun.sset))
             elif sun.sky == "day":
                 light = (0.0, 1.0)
         lit, waxing, _ = astro.moon_phase(a + 43200)
