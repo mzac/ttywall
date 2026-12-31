@@ -1757,6 +1757,9 @@ signing secret is a stored secret (kind `webhooks`, owner the id, name `signing_
   `Keyboard.sync_any(v)` (each pass, after `_screensaver`) sends `C {"keys": {"send": <sent_keys>, "any": bool}}` when
   `Viewer.saver` starts or ends (only with cap `keys` and a control channel; `Viewer.sent_any`); `on_key(v, "any")` ends
   the saver whatever the keyboard setting, and is `ignored` with no saver showing (wire 4.3a, #556).
+- A key that ends a saver (`end_saver`) calls the controller's `end_screensaver(display)` (#902): a `screensaver` state set
+  by a command is cleared (provenance `keyboard at <display>`; rotation and page untouched); one set by a schedule
+  (provenance starts `schedules.SCHEDULE_BY`) and an `off` stay.
 - Controller `set_screensaver(display, style|None)`, `set_screensaver_option(display, after|resume_after|every|blocked_acked|allow_heavy|interrupt_on|playlist, value|None)`
   (#556); schedule property `screensaver`; MQTT select `screensaver` (`<prefix>/display/<id>/screensaver/set|state`), numbers
   `ss_after` and `ss_resume_after` (minutes) and switch `ss_blocked_acked`, and (discovery `enabled_by_default: false`)

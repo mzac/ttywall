@@ -52,6 +52,9 @@ async def test_pixel_saver_end_to_end(srv, term, tt, tmp_path, hubs, monkeypatch
         os.write(screen.master, b"z")                                   # any key on the display ends it
         await until(lambda: client.saver is None and vt.mode == "text", 10, "a key ends it")
 
+        st, doc = await srv.api("GET", f"displays/{did}")
+        assert doc["effective"]["screensaver"]["style"] == "off"         # the key took the command back (#902)
+        await command(command="screensaver", screensaver="starfield")
         await until(lambda: client.saver is not None and vt.mode == "graphics", 20, "and again")
         client.frame_timeout = 3.0                                      # for the next session
         n = client.connections
