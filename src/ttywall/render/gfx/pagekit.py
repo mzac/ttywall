@@ -121,6 +121,26 @@ def sev_glyph(c: wx.C, cx: float, cy: float, s: float, level: str, bg: RGB = wx.
         c.text(cx, cy + s * 0.02, "?", s * 0.62, col, anchor="mm", bold=True)
 
 
+def handled_glyph(c: wx.C, cx: float, cy: float, s: float, level: str, bg: RGB = wx.CARD) -> None:
+    """A state that somebody has taken care of (acknowledged, in a downtime): the shape of ``sev_glyph`` as an outline,
+    so it reads without colour. unknown is a ring with a bar (the filled mark of unknown is a ring already)."""
+    k = wx.mix(level_colour(level), bg, 0.2)
+    r = s / 2
+    wd = max(1.5, s * 0.08)
+    if level == "crit":
+        c.poly([wx.pol(cx, cy, r * 1.08, 22.5 + 45 * i) for i in range(8)], bg, outline=k, width=wd)
+        q = r * 0.36
+        c.line([(cx - q, cy - q), (cx + q, cy + q)], k, width=wd)
+        c.line([(cx - q, cy + q), (cx + q, cy - q)], k, width=wd)
+    elif level == "warn":
+        c.poly([(cx, cy - r * 1.02), (cx - r * 1.08, cy + r * 0.86), (cx + r * 1.08, cy + r * 0.86)], bg, outline=k,
+               width=wd)
+        c.line([(cx, cy - r * 0.3), (cx, cy + r * 0.25)], k, width=wd)
+    else:
+        c.circle(cx, cy, r, fill=bg, outline=k, width=wd)
+        c.line([(cx - r * 0.45, cy), (cx + r * 0.45, cy)], k, width=wd)
+
+
 def _pill_glyph(c: wx.C, cx: float, cy: float, s: float, level: str, col: RGB) -> None:
     """The mark in ink on a pill of colour ``col`` (shape only)."""
     r = s / 2

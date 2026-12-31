@@ -19,15 +19,16 @@ from aiohttp import web
 from tests.plugins.fakes.base import FakeBase
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "icinga.json"
-ALLOWED_GET = {"/v1/objects/hosts", "/v1/objects/services", "/v1/status/CIB"}
+ALLOWED_GET = {"/v1/objects/hosts", "/v1/objects/services", "/v1/status/CIB", "/v1/status/IcingaApplication",
+               "/v1/status/ApiListener", "/v1/objects/comments", "/v1/objects/downtimes", "/v1/objects/dependencies"}
 
 
 # attributes each object type has (a subset of Icinga 2's): anything else in attrs= gets an error row per object
 _FIELDS = {
     "host": {"name", "display_name", "state", "state_type", "last_state_change", "acknowledgement", "downtime_depth",
-             "last_check_result"},
+             "last_check_result", "acknowledgement_expiry", "flapping"},
     "service": {"name", "display_name", "state", "state_type", "last_state_change", "acknowledgement", "downtime_depth",
-                "last_check_result", "host_name"},
+                "last_check_result", "host_name", "acknowledgement_expiry", "flapping"},
 }
 
 class FakeIcinga(FakeBase):
@@ -43,6 +44,19 @@ class FakeIcinga(FakeBase):
         self.stream_status = 200
         self.raw: str | None = None
         self.status_override: int | None = None
+        self.refused: dict[str, int] = {}  # path -> status for a read the ApiUser may not do
+        self.comments: list[dict[str, Any]] = []
+        self.downtime_rows: list[dict[str, Any]] = []
+        self.dependencies: list[dict[str, Any]] = []
+        self.late = {"host": 0, "service": 0}
+        self.notifications = True
+        self.endpoints = (0, 0, [])  # total, connected, names not connected
+
+    def depends(self, child: tuple[str, str | None], parent: tuple[str, str | None]) -> None:
+        row = {}
+        for word, (host, svc) in (("child", child), ("parent", parent)):
+            row[f"{word}_host_name"], row[f"{word}_service_name"] = host, svc or ""
+        self.dependencies.append(row)
 
     def allowed(self, method: str, path: str) -> bool:
         return (method == "GET" and path in ALLOWED_GET) or (method == "POST" and path == "/v1/events")
@@ -112,6 +126,8 @@ class FakeIcinga(FakeBase):
             attrs = {k: o[k] for k in ("state", "state_type", "last_state_change", "acknowledgement", "downtime_depth")}
             attrs["last_check_result"] = {"output": o["output"]}
             attrs["name"] = name
+            attrs["acknowledgement_expiry"] = o.get("acknowledgement_expiry", 0)
+            attrs["flapping"] = o.get("flapping", False)
             if kind == "service":
                 attrs["host_name"] = name.partition("!")[0]
             out.append({"name": name, "type": kind.capitalize(), "attrs": attrs})
@@ -126,6 +142,29 @@ class FakeIcinga(FakeBase):
             return web.Response(text=self.raw, content_type="application/json")
         if request.path == "/v1/events":
             return await self._events(request)
+        if request.path in self.refused:
+            return web.json_response({"error": self.refused[request.path]}, status=self.refused[request.path])
+        if request.path == "/v1/status/IcingaApplication":
+            app = {"enable_notifications": self.notifications, "enable_host_checks": True, "enable_service_checks": True}
+            return web.json_response({"results": [{"name": "IcingaApplication",
+                                                   "status": {"icingaapplication": {"app": app}}}]})
+        if request.path == "/v1/status/ApiListener":
+            total, up, missing = self.endpoints
+            api = {"num_endpoints": total, "num_conn_endpoints": up, "not_conn_endpoints": missing}
+            return web.json_response({"results": [{"name": "ApiListener", "status": {"api": api}}]})
+        lists = {"/v1/objects/comments": self.comments, "/v1/objects/downtimes": self.downtime_rows,
+                 "/v1/objects/dependencies": self.dependencies}
+        if request.path in lists:
+            rows = [{"name": str(n), "attrs": a} for n, a in enumerate(lists[request.path])]
+            if not rows and "filter" in request.query:
+                return web.json_response({"error": 404, "status": "No objects found."}, status=404)
+            return web.json_response({"results": copy.deepcopy(rows)})
+        if "next_update" in request.query.get("filter", ""):
+            kind = "host" if request.path.endswith("hosts") else "service"
+            if not self.late[kind]:
+                return web.json_response({"error": 404, "status": "No objects found."}, status=404)
+            return web.json_response({"results": [{"name": f"late{n}", "attrs": {"name": f"late{n}"}}
+                                                  for n in range(self.late[kind])]})
         if request.path in ("/v1/objects/hosts", "/v1/objects/services"):
             rows = self._rows("host" if request.path.endswith("hosts") else "service")
             if "+" in request.query_string.split("filter=", 1)[-1] and "filter=" in request.query_string:

@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
@@ -658,6 +658,11 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "hours": {"enum": [6, 12, 24, 48]},
                             "show_position": {"type": "boolean"},  # satellites: mark the observer on the map (#775)
                             # #802: scene observatory (core/obsopts.py)
+                            # #832: scene icinga (core/icingaopts.py)
+                            "group_checks": {"type": "integer", "minimum": 2, "maximum": 50},
+                            "outage_hosts": {"type": "integer", "minimum": 1, "maximum": 10000},
+                            "outage_problems": {"type": "integer", "minimum": 2, "maximum": 100000},
+                            "comments": {"type": "boolean"},
                             "east": {"enum": ["left", "right"]},
                             "stars": {"type": "boolean"},
                             # #800: scene tonight (core/tonightopts.py): optional companion sources and pinned targets

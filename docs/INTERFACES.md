@@ -1889,6 +1889,24 @@ model)`, or subclasses `PartsScene` and implements `parts(model)` (each part dra
 entry and options module, the scene in `gfx.make_scene`, the `scene` enum (and any new option) in `config.py`, the form
 entry, button and kind in `displays.html`/`config.js`/`app.css`.
 
+Scene `icinga` (#832: `core/icingaopts.py`, `render/gfx/icinga.py`, model `render/monitormodel.py`, also used by the
+`icinga.status` widget and pixel box in `plugins/_icinga_box.py`): options `source`, `title`, `tz`, `hour_format`,
+`hours` (6|12|24), `group_checks`, `outage_hosts`, `outage_problems`, `comments`, `alerts`. The model is not tied to
+Icinga; another monitoring source can use it by publishing the same contract:
+
+- problem items (severity warn or crit) with the labels `host`, `service` (the check's name; absent for a host),
+  `state` (the source's word; `UNKNOWN` is drawn as unknown), `soft` (not counted), `parent` (key of the problem it is
+  behind), `handled` (`ack`|`downtime`|`maintenance`), `handled_since` and `until` (epoch seconds as text), `comment`;
+- facts `hosts_up`, `hosts_down`, `services_ok|warning|critical|unknown`, `soft`; health (each optional): `stream`
+  (`connected`|`lost`|`polling`), `read_every` (s), `last_event` (epoch), `latency_avg`, `latency_max` (s),
+  `late_checks`, `notifications`, `checks_off`, `flapping`, `flapping_name`, `endpoints`, `endpoints_connected`,
+  `endpoints_missing`;
+- history the source keeps itself (`plugins/_problem_day.py`): `history`, rows `(bucket epoch, critical, warning and
+  unknown, handled, worst level that began 0-3, recovered)` in 5-minute buckets, 24 hours; `last_recovered`
+  `(title, state word, when, lasted seconds)`.
+
+The scene keeps at most `MAX_CAUSES` causes, so an outage of thousands of items draws like a small one.
+
 Scene `transit` (`core/transitopts.py`, `render/gfx/transit.py`, model `render/transitmodel.py`, also used by the
 `transit.board` pixel box in `plugins/_transit_board.py`): options `source`, `title`, `stops`, `tz`, `hour_format`,
 `alerts`. It reads the source's items and the facts `stops` (`[{id, name}]`), `look_ahead_minutes`, `feed_age`,

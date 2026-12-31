@@ -618,6 +618,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=cameras] .pe-boxonly { display:none; }
 /* studio clock form of the page editor (clockpage.js) */
 #page-form[data-kind=clock] .pe-boxonly { display:none; }
+#page-form[data-kind=icinga] .pe-boxonly { display:none; }
 #page-form[data-kind=transit] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }
 #page-form[data-kind=quakes] .pe-boxonly { display:none; }
