@@ -261,6 +261,17 @@ def test_not_a_gbfs_file():
     assert BikesharePlugin.check_config({"stations": [{"id": "a"}, {"id": "a"}]})
 
 
+@pytest.mark.parametrize("bad", ["https://[terms", "https://example.com:99999/x", "ftp://example.com/x", 7])
+def test_a_malformed_address_never_fails_the_rest(bad):
+    """A link the source does not need must not stop it, and a typo in the form is a field error."""
+    who = G.credit({"data": {"name": "Example Bikes", "license_url": bad}})
+    assert (who["licence"], who["licence_url"], who["credit_required"]) == (G.TERMS, "", True)     # never said to be CC0
+    good = [{"name": n, "url": f"https://example.com/{n}.json"} for n in ("station_information", "station_status")]
+    assert set(G.feeds({"data": {"feeds": [*good, {"name": "other", "url": bad}]}})) == {
+        "station_information", "station_status"}
+    assert BikesharePlugin.check_config({"feed": bad}) == (("feed",), "an http or https address")
+
+
 async def test_golden_frames():
     fake, plugin, h, _ = await rig(secrets={"location": PLACE})
     try:

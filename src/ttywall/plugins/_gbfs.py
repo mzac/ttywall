@@ -73,9 +73,14 @@ def data_of(doc: Any, what: str) -> Mapping[str, Any]:
 
 
 def web_url(value: Any) -> str:
+    """The value when it is a usable web address, else ""; never raises."""
     if not isinstance(value, str) or len(value) > 500:
         return ""
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+        parts.port                          # noqa: B018 - raises when it is not a port
+    except ValueError:
+        return ""
     return value if parts.scheme in ("http", "https") and parts.hostname else ""
 
 
@@ -167,6 +172,7 @@ def credit(doc: Any, language: str = "") -> dict[str, Any]:
         p = urlsplit(url)
         bare = (p.hostname or "").removeprefix("www.") + p.path.rstrip("/").removesuffix("/legalcode")
         licence = LICENCE_URLS.get(bare, TERMS)
-    licence = licence or "CC0-1.0"
+    if not licence:                           # a link that cannot be read is still a licence of the operator's own
+        licence = TERMS if d.get("license_url") else "CC0-1.0"
     return {"system": name, "credit": who, "licence": licence, "licence_url": url if licence == TERMS else "",
             "credit_required": bool(asked) or not licence.upper().startswith("CC0")}
