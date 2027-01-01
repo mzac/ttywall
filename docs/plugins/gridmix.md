@@ -49,8 +49,13 @@ What the page shows depends on the provider:
   Energy-Charts publishes tomorrow during the day; until then tomorrow stays empty and says so.
 - **Great Britain** has shares, not megawatts: the chart goes to 100 % and the hourly cells and greenest hours are
   carbon intensity. Its forecast of the mix exists only for a numbered region.
-- **USA** has a load forecast only and **Québec** none: the chart ends tonight, tomorrow says there is no forecast, and
-  the greenest hours are those of today so far.
+- **USA** has a load forecast only: the chart ends tonight, tomorrow says there is no forecast, and the greenest hours
+  are those of today so far.
+- **Québec** publishes no forecast at all: the chart shows the last 24 hours up to the newest value, without the lane
+  of hours, and one card takes the place of the greenest hours and of tomorrow: highest and lowest generation with
+  their times, and the wind peak. The text `day` widget shows the same 24 hours.
+- A source that the provider usually publishes but does not have yet for the period shown is `---`, "not published
+  yet", never zero; the renewable share says what it leaves out ("without thermal, published later").
 - A source that is stale or failed, or whose newest value is older than 6 hours, is drawn grey with the reason; no
   greenest hours and no outlook are given then.
 
@@ -134,7 +139,11 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
   supply including imports (Carbon Intensity) or against generation (Hydro-Québec, which publishes no load). The
   widgets say which. It can pass 100 % where a country exports.
 - **Carbon Intensity gives percent, never megawatts**: the widgets show shares.
-- **Hydro-Québec** publishes thermal generation about six hours late: until then it is absent, not zero.
+- **Not published yet:** a source that is in at least half of the periods the provider sent, but not in the period
+  shown, is unknown there, not zero. Fossil is `---` while a fossil source is missing, and the renewable share says
+  "without ..., published later" when the missing source changes it (against the load only a renewable one does).
+- **Hydro-Québec** publishes thermal generation several hours late, so it is usually `---` for the newest value. Its
+  thermal generation is called "Thermal" (the key is `gas`).
 - **Greenest hours**: the best four hours in a row within the next 24 hours of the provider's forecast (highest
   renewable share in Europe, lowest carbon intensity in Great Britain). None for the USA and Québec.
 
@@ -166,7 +175,8 @@ All render from 40x8. Only `mix` has options: `hour_format` (`24h`, `12h`) and `
 For value widgets and rules: `region`, `zone`, `provider`, `unit` (`MW` or `%`), `at`, `mix` (`key`, `name`, `mw`,
 `pct`, `renewable`), `wind_mw`, `solar_mw`, `load_mw` (where the provider has them), `wind_pct`, `solar_pct`,
 `renewable_pct`, `share_of`, `renewable_change_1h`, `carbon_g_kwh` (Great Britain), `greenest_from`, `greenest_to`,
-`greenest_start`, `greenest_value`, `greenest_measure`, `credit`, `licence`, `credit_required`.
+`greenest_start`, `greenest_value`, `greenest_measure`, `missing` (`key`, `name`, `renewable`: sources not published
+yet) and `share_without` (the names the share leaves out), `credit`, `licence`, `credit_required`.
 
 Series (for the graph widget): `day.<source>`, `day.load`, `day.renewable`, `day.carbon` and `forecast.wind`,
 `forecast.solar`, `forecast.load`, `forecast.renewable`, `forecast.carbon`, where the provider has them. The history

@@ -3,6 +3,7 @@ Synthetic data only."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -34,6 +35,13 @@ def draw(view, w=1280, h=720, **o):
     s = make_scene("gridmix", w, h, fmt="rgb565", **{**D.OPTIONS, **o})
     s.set_data(view)
     assert s.render(D.NOW).size == (w, h)
+    return s
+
+
+def draw_at(view, now):
+    s = make_scene("gridmix", 1920, 1080, fmt="rgb565", **D.OPTIONS)
+    s.set_data(view)
+    s.render(now)
     return s
 
 
@@ -202,3 +210,65 @@ def test_big_numbers_stay_on_their_cards(monkeypatch):
             assert right <= 1880, s
     low = sorted(s for s in seen if s[3] == 124 + 608)
     assert len(low) == 4 and max(s[2] for s in low) <= 552
+
+
+def local(day: int, hour: int, minute: int = 17) -> float:
+    return datetime(2027, 4, day, hour, minute, tzinfo=ZoneInfo("America/Toronto")).timestamp()
+
+
+@pytest.mark.parametrize("now", [local(16, 0), local(16, 12), local(16, 2), local(16, 23)])
+def test_without_any_forecast_the_chart_is_the_last_24_hours(now):
+    m = M.build(D.quebec(now), now, D.OPTIONS)
+    assert m.t1 - m.t0 == 86400 and m.t1 == (now - 3 * 3600) // 3600 * 3600 and m.t0 < m.mid <= m.t1
+    for _, past, ahead in m.stack:
+        assert past[0][0] == m.t0 and not ahead
+    assert m.stack[0][1][-1][0] == m.t1                       # full to the right edge
+    assert m.lane == () and m.windows == (None, None) and m.tomorrow == M.Tomorrow() and "GREENEST" not in m.strip
+    assert m.recent.hours == 24 and m.recent.without == "without thermal, published later"
+    assert m.notes[-1] == "the provider publishes no forecast"
+
+
+def test_the_last_24_hours_card():
+    now = local(16, 0)
+    r = M.build(D.quebec(now), now, D.OPTIONS).recent
+    assert r.high == ("31.6", "yesterday 21:00") and r.low == ("29.1", "14 Apr 22:00")
+    assert r.wind == ("1.4", "yesterday 21:00")
+    assert M.build(D.quebec(now), now, {**D.OPTIONS, "hour_format": "12h"}).recent.high[1] == "yesterday 9:00 PM"
+
+
+def test_a_source_that_is_late_is_not_zero():
+    now = local(16, 12)
+    m = M.build(D.quebec(now), now, D.OPTIONS)
+    assert m.hero.bottom == (("Fossil", "---", "not published yet"),)
+    assert m.hero.without == "without thermal, published later" and "RENEWABLE 100% WITHOUT THERMAL" in m.strip
+    assert [(r.name, r.value, r.late) for r in m.mix][-1] == ("Thermal", "---", True)
+    there = M.build(D.quebec(now, late=0), now, D.OPTIONS)
+    assert there.hero.bottom == (("Fossil", "0.00", "GW"),) and not there.hero.without
+    assert not any(r.late for r in there.mix) and "WITHOUT" not in there.strip and not there.recent.without
+
+
+def test_a_missing_big_source_says_so_for_every_provider():
+    facts = D.view().facts
+    mix = [m for m in facts["mix"] if m["key"] != "solar"]
+    m = build(D.view(mix=mix, missing=[{"key": "solar"}]))
+    assert m.hero.solar == "---" and m.hero.without == "without solar, published later"
+    assert m.recent is None and m.windows[1] is not None           # the approved layout stays
+    m = build(D.view(mix=[m for m in facts["mix"] if m["key"] != "coal"], missing=[{"key": "coal"}]))
+    assert m.hero.bottom[1][1:] == ("---", "not published yet")
+    assert not m.hero.without                                      # a share of the load does not need coal
+
+
+def test_every_word_of_the_page_without_a_forecast(monkeypatch):
+    seen = words(monkeypatch)
+    now = local(16, 0)
+    draw_at(D.quebec(now), now)
+    for word in ("LAST 24 HOURS", "HIGHEST GENERATION", "LOWEST GENERATION", "WIND PEAK", "Other renewables",
+                 "Thermal", "not published yet", "without thermal, published later", "YESTERDAY"):
+        assert word in seen, word
+    assert not any("GREENEST" in s or "TOMORROW" in s or s == "Other rene…" for s in seen)
+
+
+def test_the_pictures_without_a_forecast():
+    now = local(16, 0)
+    assert set(draw_at(D.quebec(now), now).drawn) == {"header", "hero", "day", "mix", "recent", "footer"}
+    assert G.box_picture(M.build(D.quebec(now), now, D.OPTIONS), 960, 540).size == (960, 540)

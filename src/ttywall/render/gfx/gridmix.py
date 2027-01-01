@@ -58,11 +58,16 @@ def curve_of(m: M.Model, *, small: bool = False, foot: float = 0) -> P.Curve:
     at = {"solar": 11.2, "wind": 8.0, "hydro": 2.6, "biomass": 2.6, "gas": 2.6, "coal": 2.6}
     ahead_at = {"solar": 36.5, "wind": 40.0}
     size = {"solar": 30, "wind": 24, "hydro": 15, "biomass": 15}
+    def named(key: str) -> float:
+        when = m.t0 + at.get(key, 2.6) * hour
+        # the last 24 hours have midnight anywhere: a name does not stand on its line
+        return when + 4 * hour if m.recent is not None and abs(when - m.mid) < 2 * hour else when
+
     series = []
     for key, past, ahead in m.stack:
         series.append(P.Series(
             past, ink(COLOURS[key]), M.NAMES[key], forecast=ahead,
-            name_size=0 if small else size.get(key, 20), name_at=m.t0 + at.get(key, 2.6) * hour,
+            name_size=0 if small else size.get(key, 20), name_at=named(key),
             name_ink=wx.TXT if key in ("hydro", "gas") else wx.SOFT if key == "coal" else None,
             forecast_name=f"{M.NAMES[key]} forecast" if key in ahead_at else "",
             forecast_name_at=m.t0 + ahead_at.get(key, 36) * hour))
@@ -73,20 +78,32 @@ def curve_of(m: M.Model, *, small: bool = False, foot: float = 0) -> P.Curve:
                                forecast_name_at=m.t0 + (29 if small else 27.5) * hour))
     two = m.t1 > m.mid
     days = ((m.t0, "Today"), (m.mid, "Tomorrow")) if two else ((m.t0, "Today"),)
+    recent = m.recent is not None
+    if recent:                               # ``now`` is past ``t1``: no line, but the head room of the days
+        tz, hour = M.zone(m.tz), 3600.0
+        days = ()
+        if m.mid - m.t0 >= 4 * hour:
+            days += ((m.t0, M.day_word(m.t0, m.now, tz).title()),)
+        if m.mid < m.t1:
+            days += ((m.mid, M.day_word(m.mid, m.now, tz).title() if m.t1 - m.mid >= 3 * hour else ""),)
     return P.Curve(tuple(series), m.t0, m.t1, unit=m.unit, tz=m.tz, hour_format=m.hour_format,
                    now=m.now, vmax=100.0 if m.unit == "%" else None,
                    stacked=True, legend=False, days=days, foot=foot, hours_only=True, minor=3, head="NOW",
-                   empty="No history for today yet")
+                   empty="No history yet" if recent else "No history for today yet")
 
 
 def curve_part(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, night: bool = False) -> None:
     """The day card with the lane of the hours under the curve."""
     ink = Ink(m.old)
+    unit = "shares in %" if m.unit == "%" else "GW"
+    if m.recent is not None:                 # no forecast, so no lane of greenest hours either
+        P.curve_card(c, x, y, w, h, "Generation  ·  24 hours of data" if m.old else "Generation  ·  last 24 hours",
+                     curve_of(m), note=f"{unit}  ·  stacked", night=night)
+        return
     curve = curve_of(m, foot=90)
     carbon = m.measure == "carbon"
     what = "carbon intensity" if carbon else "renewable share"
     label = "Generation  ·  today and tomorrow" if m.t1 > m.mid else "Generation  ·  today"
-    unit = "shares in %" if m.unit == "%" else "GW"
     px0, px1 = P.curve_card(
         c, x, y, w, h, label, curve, note=f"{unit}  ·  stacked  ·  lane: {what} per hour, brighter = greener",
         night=night)
@@ -150,7 +167,8 @@ def hero_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> No
     if hero.bar_end is not None:
         c.line([(px, by - 8), (px, by + bh + 8)], ink.text, width=3)
     c.text(bx, by + bh + 30, hero.left, 20, wx.SOFT)
-    c.text(bx + bw, by + bh + 30, P.fit(c, hero.right, 20, bw - c.tw(hero.left, 20) - 30), 20, wx.LABEL, anchor="rs")
+    c.text(bx + bw, by + bh + 30, P.fit(c, hero.without or hero.right, 20, bw - c.tw(hero.left, 20) - 20), 20,
+           wx.SOFT if hero.without else wx.LABEL, anchor="rs")
     for i, (key, word, number) in enumerate((("solar", "Solar", hero.solar), ("wind", "Wind", hero.wind))):
         yy = y + 428 + i * 116
         col = ink(COLOURS[key])
@@ -159,7 +177,9 @@ def hero_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> No
         else:
             turbine(c, x + 66, yy - 46, 84, col)
         c.caps(x + 124, yy - 72, word, 17, col)
-        c.value(x + 120, yy, number, "" if number == "–" else hero.unit, 80, ink.text)
+        c.value(x + 120, yy, number, "" if number in ("–", "---") else hero.unit, 80, ink.text)
+        if number == "---":
+            c.text(x + 120 + c.tw(number, 80) + 20, yy - 6, "not published yet", 22, wx.LABEL)
     c.line([(x + 28, y + 566), (x + w - 28, y + 566)], wx.CARD_EDGE, width=1.5, round_cap=False)
     pairs = hero.bottom[:2]
     big = 40.0                                   # smaller when two long numbers would meet
@@ -177,19 +197,29 @@ def hero_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> No
 
 def mix_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> None:
     ink = Ink(m.old)
+    share = "share of what is published" if any(r.late for r in m.mix) else "share of generation"
     P.card(c, x, y, w, h, "Mix last known" if m.old else "Mix now",
-           "share of generation" if m.unit == "%" else "GW  ·  share of generation")
+           share if m.unit == "%" else f"GW  ·  {share}")
     share_only = m.unit == "%"
+    # a name that does not fit even when small (Other renewables) takes room from the bars
+    name_w = max([110.0, *(c.tw(r.name, 18, r.key in ("wind", "solar")) + 2 for r in m.mix
+                           if c.tw(r.name, 16, r.key in ("wind", "solar")) > 110)])
+    bx = x + 28 + name_w
+    bw = x + 438 - bx
     for i, r in enumerate(m.mix):
         ry = y + 72 + i * 32
         big = r.key in ("wind", "solar")
         size = 22
-        while size > 16 and c.tw(r.name, size, big) > 110:
+        while size > 16 and c.tw(r.name, size, big) > name_w:
             size -= 1
-        c.text(x + 22, ry + 7, P.fit(c, r.name, size, 110, big), size, ink.text, bold=big)
-        c.rect(x + 138, ry - 10, 300, 20, wx.TRACK, r=5)
+        c.text(x + 22, ry + 7, P.fit(c, r.name, size, name_w, big), size, ink.text, bold=big)
+        if r.late:
+            c.text(bx, ry + 7, r.value, 22, ink.text, bold=big)
+            c.text(bx + c.tw(r.value, 22, big) + 14, ry + 7, "not published yet", 20, wx.LABEL)
+            continue
+        c.rect(bx, ry - 10, bw, 20, wx.TRACK, r=5)
         if r.frac > 0:
-            c.rect(x + 138, ry - 10, max(6, 300 * r.frac), 20, ink(COLOURS[r.key]), r=5)
+            c.rect(bx, ry - 10, max(6, bw * r.frac), 20, ink(COLOURS[r.key]), r=5)
         if share_only:
             c.text(x + w - 22, ry + 7, r.pct, 22, ink.text, anchor="rs", bold=big)
         else:
@@ -285,6 +315,33 @@ def tomorrow_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -
             c.text(xx + 58, top + 28, line, size, wx.LABEL)
 
 
+def recent_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> None:
+    """What is known of the last 24 hours, in the place of the two cards that need a forecast."""
+    ink = Ink(m.old)
+    r = m.recent
+    assert r is not None
+    note = "highest and lowest generation, wind peak"
+    if 0 < r.hours < 22:
+        note = f"only {r.hours} of the 24 hours are known"
+    if r.without:
+        note += f"  ·  latest hours {r.without.split(',')[0]}"
+    P.card(c, x, y, w, h, "24 hours of data" if m.old else "Last 24 hours", note)
+    for i, (name, got) in enumerate((("Highest generation", r.high), ("Lowest generation", r.low),
+                                     ("Wind peak", r.wind))):
+        xx = x + 24 + i * 400
+        if i:
+            c.line([(xx - 24, y + 62), (xx - 24, y + h - 26)], wx.CARD_EDGE, width=1.5, round_cap=False)
+        c.caps(xx, y + 84, name, 16, wx.SOFT)
+        if got is None:
+            c.text(xx, y + 172, "–", 70, wx.DIM)
+            c.text(xx, y + 234, "not known", 22, wx.LABEL)
+            continue
+        c.value(xx, y + 172, got[0], "%" if m.unit == "%" else "GW", 70, ink.text, usize=28)
+        c.text(xx, y + 234, got[1], 24, wx.SOFT)
+        if i == 2:
+            turbine(c, xx + 300, y + 142, 84, ink(COLOURS["wind"]))
+
+
 def header_part(c: wx.C, m: M.Model) -> None:
     d = datetime.fromtimestamp(m.now, M.zone(m.tz))
     P.header(c, m.title, P.clock_label(d, m.hour_format), f"{d:%A}", f"{d.day} {d:%B %Y}", live=m.live,
@@ -323,15 +380,20 @@ class GridMixScene(P.PartsScene):
         # "now" moves on the curve every 5 minutes
         day = (m.stack, m.load, m.load_ahead, m.now // 300, m.lane, m.ahead_from, m.windows, m.measure, m.old, m.unit,
                m.t0, m.t1, m.tz, m.hour_format, self.night)
+        outlook: list[Part] = [
+            ("greenest", (688, ROW_Y, 580, ROW_H), (m.windows, m.old, m.measure),
+             lambda c: greenest_card(c, m, 688, ROW_Y, 580, ROW_H)),
+            ("tomorrow", (1284, ROW_Y, 604, ROW_H), (m.tomorrow, m.old, m.unit),
+             lambda c: tomorrow_card(c, m, 1284, ROW_Y, 604, ROW_H))]
+        if m.recent is not None:
+            outlook = [("recent", (688, ROW_Y, 1200, ROW_H), (m.recent, m.old, m.unit),
+                        lambda c: recent_card(c, m, 688, ROW_Y, 1200, ROW_H))]
         return [
             head,
             ("hero", (32, 124, 520, 636), (m.hero, m.old), lambda c: hero_card(c, m, 32, 124, 520, 636)),
             ("day", (568, 124, 1320, 636), day, lambda c: curve_part(c, m, 568, 124, 1320, 636, self.night)),
             ("mix", (32, ROW_Y, 640, ROW_H), (m.mix, m.old, m.unit), lambda c: mix_card(c, m, 32, ROW_Y, 640, ROW_H)),
-            ("greenest", (688, ROW_Y, 580, ROW_H), (m.windows, m.old, m.measure),
-             lambda c: greenest_card(c, m, 688, ROW_Y, 580, ROW_H)),
-            ("tomorrow", (1284, ROW_Y, 604, ROW_H), (m.tomorrow, m.old, m.unit),
-             lambda c: tomorrow_card(c, m, 1284, ROW_Y, 604, ROW_H)),
+            *outlook,
             tail,
         ]
 
@@ -357,13 +419,15 @@ def box_picture(m: M.Model, w: int, h: int) -> Image.Image:
         label = "Wind and solar" if hero.mode == "wind_solar" else "Carbon" if hero.mode == "carbon" else "Renewable"
         label += ", last known" if m.old else " now"
         c.caps(28, 44, label, 20, wx.SOFT)
+        if hero.without:
+            c.text(932, 44, hero.without, 20, wx.SOFT, anchor="rs")
         unit = "g" if hero.mode == "carbon" else "%"
         wn = c.text(24, 152, hero.value, 116, ink.text)
         c.text(24 + wn + 8, 152, unit, 52, wx.LABEL)
         for i, (key, word, number) in enumerate((("solar", "Solar", hero.solar), ("wind", "Wind", hero.wind))):
             left = 390 + i * 280
             c.caps(left, 78, word, 20, ink(COLOURS[key]))
-            c.value(left, 142, number, "" if number == "–" else hero.unit, 60, ink.text)
+            c.value(left, 142, number, "" if number in ("–", "---") else hero.unit, 60, ink.text)
         P.curve_card(c, 16, 170, 928, 358, None, curve_of(m, small=True))
     out = Image.new("RGB", (w, h), wx.BG)
     out.paste(c.done(pw, ph), ((w - pw) // 2, (h - ph) // 2))

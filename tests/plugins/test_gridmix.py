@@ -14,7 +14,7 @@ from ttywall.plugin_api import AuthError
 from ttywall.plugins import _gridmix as G
 from ttywall.plugins._common import PoliteFetch
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.gridmix import GridMixPlugin, greenest
+from ttywall.plugins.gridmix import GridMixPlugin, build, greenest, not_published
 from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM
 
 GOLDEN_SIZES = (*SIZES, ("160x45", 160, 45, (LINUX_BLOCKS,)))
@@ -223,6 +223,36 @@ async def test_hydroquebec(fake):
     assert "gas" not in mix(snap) and "load_mw" not in f          # thermal arrives later: not invented
     assert f["renewable_pct"] == 100.0 and mix(snap)["other_renewable"]["mw"] == 680.0
     assert f["credit"] == "Hydro-Québec" and f["licence"] == "CC BY-NC 4.0" and fake.violations == []
+
+
+async def test_late_thermal_is_unknown_not_zero(fake):
+    snap = await poll(fake, "hydroquebec")
+    f = snap.facts
+    assert f["missing"] == [{"key": "gas", "name": "Thermal", "renewable": False}]
+    assert f["share_without"] == ["thermal"] and f["renewable_change_1h"] == 0.0
+    for name in ("now", "share", "mix"):
+        out = render(GridMixPlugin.widgets[name](), view(snap), 80, 24, XTERM)
+        assert "without thermal" in out, (name, out)
+    assert "Thermal" in (out := render(GridMixPlugin.widgets["now"](), view(snap), 40, 8, LINUX))
+    assert "---  not published yet" in out and "Renewable 100% without thermal" in out
+    day = render(GridMixPlugin.widgets["day"](), view(snap), 80, 24, XTERM)
+    assert "last 24 h" in day and "^" not in day
+
+
+def test_what_counts_as_not_published():
+    t = G.Table()
+    t.rows = {h * 3600.0: {"wind": 1.0, "solar": 0.0, "hydro": 2.0, "biomass": 1.0, "gas": 0.0} for h in range(10)}
+    t.rows[0.0]["oil"] = 1.0                                   # seen once: not something this provider always sends
+    t.rows[9 * 3600.0] = {"wind": 1.0, "hydro": 2.0, "biomass": 1.0, "solar": 0.0}
+    t.load = {t_: 10.0 for t_ in t.rows}
+    t.at = 9 * 3600.0
+    assert not_published(t) == ["gas"]
+    # a share of the load is not changed by a fossil source that is late, but it is by a renewable one
+    f = build(t, provider="energy_charts", zone="de", renewable=G.RENEWABLE, tz="UTC", now=t.at + 900).facts
+    assert f["missing"][0]["name"] == "Gas" and "share_without" not in f
+    del t.rows[t.at]["solar"]
+    f = build(t, provider="energy_charts", zone="de", renewable=G.RENEWABLE, tz="UTC", now=t.at + 900).facts
+    assert f["share_without"] == ["solar"] and "renewable_change_1h" in f
 
 
 def test_greenest():

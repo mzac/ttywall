@@ -108,5 +108,31 @@ def shares(now: float = NOW) -> SourceView:
                       series={s.name: s for s in series})
 
 
+def quebec(now: float, *, late: int = 4, **facts_over: object) -> SourceView:
+    """A provider without a forecast: hourly values up to three hours ago, thermal ``late`` of them behind."""
+    last = (now - 3 * 3600) // 3600 * 3600
+    hours = [last - i * 3600 for i in range(45, -1, -1)]
+    table = []
+    for i, t in enumerate(hours):
+        r = {"hydro": 25000.0 + 100 * i, "wind": 1000.0 + 10 * i, "solar": 0.0, "other_renewable": 700.0}
+        if i < len(hours) - late:
+            r["gas"] = 0.0
+        table.append((t, r))
+    cur = table[-1][1]
+    names = {"hydro": "Hydro", "wind": "Wind", "solar": "Solar", "other_renewable": "Other renewables",
+             "gas": "Thermal"}
+    mix = [{"key": k, "name": names[k], "mw": v, "pct": round(100 * v / sum(cur.values()), 1), "renewable": k != "gas"}
+           for k, v in cur.items()]
+    series = [Series(f"day.{k}", "MW", tuple((t, r[k]) for t, r in table if k in r)) for k in names]
+    facts = {"provider": "hydroquebec", "zone": "", "region": "Québec", "unit": "MW", "tz": "America/Toronto",
+             "at": int(last), "mix": mix, "credit": "Hydro-Québec", "licence": "CC BY-NC 4.0", "credit_required": True,
+             "renewable_pct": 100.0, "share_of": "generation", **facts_over}
+    if late:
+        facts.setdefault("missing", [{"key": "gas", "name": "Thermal", "renewable": False}])
+        facts.setdefault("share_without", ["thermal"])
+    return SourceView("gridmix", (), facts, SourceStatus(state=SourceState.FRESH, last_ok=now), now,
+                      series={s.name: s for s in series})
+
+
 def stale() -> SourceView:
     return view(state=SourceState.FAILED, error="Energy-Charts answered HTTP 503")

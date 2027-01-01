@@ -87,6 +87,14 @@ def renewable_pct(table: G.Table, t: float, renewable: tuple[str, ...]) -> tuple
     return (100.0 * ren / total, "generation") if total > 0 else None
 
 
+def not_published(table: G.Table) -> list[str]:
+    """The sources the provider publishes (in at least half of the periods it sent) that the period shown does not
+    have yet: they are unknown there, not zero."""
+    past = [row for t, row in table.rows.items() if t <= table.at]
+    now = table.rows.get(table.at) or {}
+    return [k for k in G.KEYS if k not in now and 2 * sum(k in row for row in past) >= len(past) > 0]
+
+
 def greenest(points: Mapping[float, float], now: float, lowest: bool = False) -> tuple[float, float, float] | None:
     """``(start, end, mean)`` of the best ``GREENEST_HOURS`` in a row within the next 24 hours; None without enough
     forecast."""
@@ -117,11 +125,12 @@ def build(table: G.Table, *, provider: str, zone: str, renewable: tuple[str, ...
         rank = 0 if key in ("wind", "solar") else 1 if key in renewable else 2
         return rank, -row[key] if rank else 0.0, G.KEYS.index(key)
 
+    names = {**G.NAMES, **G.PROVIDER_NAMES.get(provider, {})}
     mix = []
     for key in sorted(row, key=order):
         v = max(0.0, row[key])
         pct = v if table.unit == "%" else 100.0 * v / total if total > 0 else 0.0
-        mix.append({"key": key, "name": G.NAMES[key], "mw": None if table.unit == "%" else round(v, 1),
+        mix.append({"key": key, "name": names[key], "mw": None if table.unit == "%" else round(v, 1),
                     "pct": round(pct, 1), "renewable": key in renewable})
     credit, licence = CREDITS[provider]
     facts: dict[str, Any] = {
@@ -134,11 +143,19 @@ def build(table: G.Table, *, provider: str, zone: str, renewable: tuple[str, ...
                 facts[f"{m['key']}_mw"] = m["mw"]
     if at in table.load:
         facts["load_mw"] = round(table.load[at], 1)
+    missing = not_published(table)
+    if missing:
+        facts["missing"] = [{"key": k, "name": names[k], "renewable": k in renewable} for k in missing]
     share = renewable_pct(table, at, renewable)
     if share:
         facts["renewable_pct"], facts["share_of"] = round(share[0], 1), share[1]
+        left_out = [names[k] for k in missing if share[1] != "load" or k in renewable]
+        if left_out:
+            facts["share_without"] = [n.lower() for n in left_out]
         earlier = renewable_pct(table, at - 3600, renewable)
-        if earlier and earlier[1] == share[1]:
+        # a source not published yet changes what the share is of: then only a share against the load compares
+        if earlier and earlier[1] == share[1] and (
+                share[1] == "load" or set(table.rows[at - 3600]) == set(row)):
             facts["renewable_change_1h"] = round(share[0] - earlier[0], 1)
     carbon = table.carbon.get(at)
     if carbon is not None:
@@ -225,13 +242,16 @@ class NowWidget(_Widget):
         _head(view, canvas)
         foot = []
         if f.get("renewable_pct") is not None:
-            foot.append(f"Renewable {f['renewable_pct']:.0f}% {_share_words(f).replace('share ', '')}")
+            out = f.get("share_without")
+            of = "without " + " and ".join(out[:2]) if out else _share_words(f).replace('share ', '')
+            foot.append(f"Renewable {f['renewable_pct']:.0f}% {of}")
         if f.get("load_mw") is not None:
             foot.append(f"Load {fmt_power(f['load_mw'])}")
         if f.get("carbon_g_kwh") is not None:
             foot.append(f"{f['carbon_g_kwh']} g CO2/kWh")
         rows = list(f["mix"])
-        room = canvas.h - 1 - (1 if foot else 0)
+        late = list(f.get("missing") or ())
+        room = canvas.h - 1 - (1 if foot else 0) - len(late)
         shown = rows if len(rows) <= room else rows[:max(0, room - 1)]
         texts = [f"{m['pct']:.0f}%" if m["mw"] is None else f"{fmt_power(m['mw'])} {m['pct']:3.0f}%" for m in shown]
         name_w = max((len(m["name"]) for m in shown), default=0)
@@ -243,6 +263,13 @@ class NowWidget(_Widget):
             y += 1
         if len(rows) > len(shown) and y < canvas.h:
             canvas.text_ellipsis(0, y, f"+{len(rows) - len(shown)} more", canvas.w, C_DIM)
+            y += 1
+        left = max(min(name_w, 16), max((len(m["name"]) for m in late), default=0)) + 1
+        for m in late:
+            if y < canvas.h - (1 if foot else 0):
+                canvas.text_ellipsis(0, y, m["name"], left - 1, COLOURS.get(m["key"], C_GREY))
+                canvas.text_ellipsis(left, y, "---  not published yet", canvas.w - left, C_GREY)
+                y += 1
         if foot:
             line = "  ".join(foot)
             while len(line) > canvas.w and len(foot) > 1:
@@ -264,6 +291,8 @@ class ShareWidget(_Widget):
             return
         digits = f"{f['renewable_pct']:.0f}"
         lines: list[tuple[str, int]] = [(f"renewable, {_share_words(f)}", C_GREY)]
+        if f.get("share_without"):
+            lines.append((G.without_words(f["share_without"]), C_WHITE))
         change = f.get("renewable_change_1h")
         if change is not None:
             up, down, level = ("↑", "↓", "→") if canvas.glyphs.arrows else ("^", "v", "=")
@@ -304,7 +333,8 @@ class MixWidget(MixPicture, ShareWidget):
 
 
 class DayWidget(_Widget):
-    """Wind, solar and load (or the renewable share) from midnight to midnight; what is forecast is dim."""
+    """Wind, solar and load (or the renewable share) from midnight to midnight; what is forecast is dim. A provider
+    without a forecast: the last 24 hours up to its newest value, so that the chart is full."""
 
     def draw(self, view: SourceView, canvas: Canvas) -> None:
         f = view.facts
@@ -320,6 +350,10 @@ class DayWidget(_Widget):
         local = datetime.fromtimestamp(view.now, where)
         first = local.replace(hour=0, minute=0, second=0, microsecond=0)
         start, end = first.timestamp(), (first + timedelta(days=1)).timestamp()
+        recent = f.get("provider") in G.NO_FORECAST
+        if recent:                                   # the 24 hours that end with the newest (hourly) period
+            end = f["at"] + 3600
+            start = end - 86400
         left = 15
         width = canvas.w - left
         axis = canvas.h - 1 - len(names) >= 2
@@ -365,7 +399,13 @@ class DayWidget(_Widget):
                     glyph = levels[max(0, min(len(levels) - 1, int(fill + 0.5) - 1))]
                     canvas.text(left + x, y + rows - 1 - r, glyph, COLOURS.get(n, C_GREY) if measured else C_DIM)
             y += rows
-        if axis and y < canvas.h:
+        if axis and y < canvas.h and recent:
+            canvas.text_ellipsis(0, y, "last 24 h", left - 1, C_DIM)
+            for n in range(24):
+                d = datetime.fromtimestamp(start + n * 3600, where)
+                if d.hour % 6 == 0:
+                    canvas.text_ellipsis(left + width * n // 24, y, f"{d.hour:02d}", 2, C_DIM)
+        elif axis and y < canvas.h:
             for hour in (0, 6, 12, 18):
                 canvas.text_ellipsis(left + width * hour // 24, y, f"{hour:02d}", 2, C_DIM)
             at_now = int((view.now - start) / (end - start) * width)
@@ -477,6 +517,8 @@ class GridMixPlugin(Plugin):
         snap = self._snapshot(ctx, await self._fetch(ctx))
         f = snap.facts
         share = f", renewable {f['renewable_pct']:.0f}% {_share_words(f)}" if "renewable_pct" in f else ""
+        if f.get("share_without"):
+            share += f" {G.without_words(f['share_without'])}"
         return f"connected; {f['region']}: {len(f['mix'])} sources{share}"
 
 

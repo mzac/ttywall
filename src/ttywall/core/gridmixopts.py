@@ -9,6 +9,18 @@ HEROES = ("renewable", "wind_solar", "carbon")
 # the sources of a mix (plugins/_gridmix.KEYS) from the bottom of the stack to its top: renewables below, fossil on top
 STACK = ("biomass", "geothermal", "other_renewable", "hydro", "wind", "solar", "nuclear", "storage", "imports",
          "waste", "other", "gas", "coal", "oil")
+NO_FORECAST = ("hydroquebec",)          # providers that publish no forecast of any kind (#958)
+# what a provider calls a source, where the general word would be wrong
+PROVIDER_NAMES = {"hydroquebec": {"gas": "Thermal"}}
+
+
+def without_words(names: Any) -> str:
+    """``without thermal, published later``: what a share leaves out, for sources not published yet ("" for none)."""
+    n = [str(x).lower() for x in names]
+    if not n:
+        return ""
+    listed = " and ".join(n) if len(n) < 3 else f"{n[0]}, {n[1]} and more"
+    return f"without {listed}, published later"
 
 
 def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graphics") -> dict[str, Any]:
