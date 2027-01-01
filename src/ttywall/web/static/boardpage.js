@@ -17,6 +17,9 @@
         ['fit', 'Fit', [['fit', 'fit: the whole picture'], ['fill', 'fill: cropped to the space']]],
         ['background', 'Around the picture (layout full)', [['black', 'black'], ['blur', 'a blurred copy']]],
         ['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
+    museum: { name: 'museum page', widgets: ['label'], title: '', noTitle: true,
+      selects: [['fit', 'Fit', [['fit', 'fit: the whole work'], ['fill', 'fill: cropped to the frame']]],
+        ['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     quakes: { name: 'earthquake map', widgets: ['quakes'], title: 'Earthquakes', select: ['region', 'Region on the map', [['world', 'World'], ['pacific', 'World, Pacific in the middle'], ['north-america', 'North America'], ['south-america', 'South America'], ['europe', 'Europe'], ['africa', 'Africa'], ['west-asia', 'Western Asia'], ['east-asia', 'East Asia'], ['southeast-asia', 'Southeast Asia'], ['oceania', 'Oceania'], ['alaska', 'Alaska and Aleutians']]] },
     starlink: { name: 'Starlink page', widgets: ['status', 'outages'], title: 'Starlink' },
     hfprop: { name: 'HF propagation page', widgets: ['bands', 'solar'], title: 'HF propagation' },
@@ -138,7 +141,7 @@
       });
       dom.pinned = spec.pinned ? el('div', { class: 'actions', role: 'group', 'aria-label': 'curves on the chart' }) : null;
       [dom.source, dom.title, dom.list, dom.number, dom.check, dom.select, dom.alerts].forEach(function (n) { if (n) n.addEventListener('change', o.onChange); });
-      root.appendChild(el('p', { class: 'actions' }, [field('Source', dom.source), field('Heading', dom.title)]));
+      root.appendChild(el('p', { class: 'actions' }, [field('Source', dom.source), spec.noTitle ? null : field('Heading', dom.title)].filter(Boolean)));
       dom.texts.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
       dom.companions.forEach(function (c) { root.appendChild(el('p', {}, [field(c.label, c.node)])); });
       if (dom.pinned) {

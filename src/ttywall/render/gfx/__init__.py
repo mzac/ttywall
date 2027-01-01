@@ -16,7 +16,7 @@ def available() -> bool:
 
 
 def make_scene(name: str, w: int, h: int, **options: Any):
-    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
+    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "museum") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
     if not available():
         raise RuntimeError("graphics pages need Pillow")
     if name == "radar":
@@ -100,6 +100,9 @@ def make_scene(name: str, w: int, h: int, **options: Any):
     if name == "bikeshare":
         from ttywall.render.gfx.bikeshare import BikeshareScene
         return BikeshareScene(w, h, **options)
+    if name == "museum":
+        from ttywall.render.gfx.museum import MuseumScene
+        return MuseumScene(w, h, **options)
     if name == "photos":
         from ttywall.render.gfx.photos import PhotosScene
         return PhotosScene(w, h, **options)

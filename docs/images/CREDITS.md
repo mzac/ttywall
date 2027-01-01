@@ -20,6 +20,7 @@ made from the front yard, street and driveway photos; the collage, polaroid and 
 | `src/photo-tower.jpg` | [Watch tower of the dam, Embalse de los Bermejales](https://commons.wikimedia.org/wiki/File:Watch_tower_of_the_dam,_Embalse_de_los_Bermejales,_Andalusia,_Spain.jpg) | Jebulon | CC0 |
 
 The radar pictures (`radar*.webp`) show made-up traffic around a public airport on the bundled Natural Earth map (public
-domain). All other graphics pictures (`*.webp`) come from the synthetic data of the tests
+domain). The paintings on the museum page (`museum.webp`) do not exist: they are painted by the test data from simple shapes,
+with invented titles, artists and museum. All other graphics pictures (`*.webp`) come from the synthetic data of the tests
 (`scripts/gfx-screenshots.py`); the `*.png` screenshots come from a throwaway instance with synthetic data
 (`scripts/screenshots.py`).

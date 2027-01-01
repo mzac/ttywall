@@ -103,6 +103,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "metno": "ttywall.plugins.metno:MetNoPlugin",
     "mikrotik": "ttywall.plugins.mikrotik:MikrotikPlugin",
     "mqtt_topic": "ttywall.plugins.mqtt_topic:MqttTopicPlugin",
+    "museum": "ttywall.plugins.museum:MuseumPlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
     "nextcloud": "ttywall.plugins.nextcloud:NextcloudPlugin",
     "npm": "ttywall.plugins.npm:NpmPlugin",

@@ -60,6 +60,7 @@ DOMAIN_OK_SUFFIX = (
     "usno.navy.mil",  # the reference almanac of tests/core/test_astro.py
     "ssd.jpl.nasa.gov",  # planet elements and reference positions of core/skycalc.py and its test
     "epic.gsfc.nasa.gov",  # picture
+    "metmuseum.org", "clevelandart.org",  # museum
     "fleetdm.com",
     "atlassian.com", "dev.azure.com", "example.atlassian.net", "example.zendesk.com", "example.freshservice.com", "example.freshdesk.com",
     "ample.com",  # tests/plugins/test_dns.py: the fragment of a name cut in two
