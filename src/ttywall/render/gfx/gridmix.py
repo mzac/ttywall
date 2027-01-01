@@ -58,6 +58,7 @@ def curve_of(m: M.Model, *, small: bool = False, foot: float = 0) -> P.Curve:
     at = {"solar": 11.2, "wind": 8.0, "hydro": 2.6, "biomass": 2.6, "gas": 2.6, "coal": 2.6}
     ahead_at = {"solar": 36.5, "wind": 40.0}
     size = {"solar": 30, "wind": 24, "hydro": 15, "biomass": 15}
+
     def named(key: str) -> float:
         when = m.t0 + at.get(key, 2.6) * hour
         # the last 24 hours have midnight anywhere: a name does not stand on its line
@@ -66,7 +67,7 @@ def curve_of(m: M.Model, *, small: bool = False, foot: float = 0) -> P.Curve:
     series = []
     for key, past, ahead in m.stack:
         series.append(P.Series(
-            past, ink(COLOURS[key]), M.NAMES[key], forecast=ahead,
+            past, ink(COLOURS[key]), dict(m.names).get(key, M.NAMES[key]), forecast=ahead,
             name_size=0 if small else size.get(key, 20), name_at=named(key),
             name_ink=wx.TXT if key in ("hydro", "gas") else wx.SOFT if key == "coal" else None,
             forecast_name=f"{M.NAMES[key]} forecast" if key in ahead_at else "",
@@ -183,16 +184,18 @@ def hero_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> No
     c.line([(x + 28, y + 566), (x + w - 28, y + 566)], wx.CARD_EDGE, width=1.5, round_cap=False)
     pairs = hero.bottom[:2]
     big = 40.0                                   # smaller when two long numbers would meet
-    while big > 24 and sum(c.tw(a.upper(), 15, True) * 1.2 + 27 + c.tw(b, big) + c.tw(u, 20)
-                           for a, b, u in pairs) > w - 76:
+    gaps = [12 if b == "---" else None for _, b, _ in pairs]       # words after the dashes, not a unit
+    while big > 24 and sum(c.tw(a.upper(), 15, True) * 1.2 + 27 + c.tw(b, big) + c.tw(u, 20) + (g or 0)
+                           for (a, b, u), g in zip(pairs, gaps)) > w - 76:
         big -= 2
     for i, (word, number, suffix) in enumerate(pairs):
         left = x + 28 if not i else x + 290
         if i:                                    # a wide pair ends at the card's edge
-            wide = c.tw(word.upper(), 15, True) * 1.2 + 16 + c.tw(number, big) + 8 + c.tw(suffix, 20)
+            wide = c.tw(word.upper(), 15, True) * 1.2 + 16 + c.tw(number, big) + (gaps[i] or 8) + c.tw(suffix, 20)
             left = min(left, x + w - 22 - wide)
         used = c.caps(left, y + 604, word, 15)
-        c.value(left + used + 16, y + 608, number, suffix, big, ink.text if not i else wx.SOFT, usize=20)
+        c.value(left + used + 16, y + 608, number, suffix, big, ink.text if not i else wx.SOFT, usize=20,
+                gap=gaps[i])
 
 
 def mix_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> None:
@@ -419,7 +422,7 @@ def box_picture(m: M.Model, w: int, h: int) -> Image.Image:
         label = "Wind and solar" if hero.mode == "wind_solar" else "Carbon" if hero.mode == "carbon" else "Renewable"
         label += ", last known" if m.old else " now"
         c.caps(28, 44, label, 20, wx.SOFT)
-        if hero.without:
+        if hero.without and hero.mode != "carbon":
             c.text(932, 44, hero.without, 20, wx.SOFT, anchor="rs")
         unit = "g" if hero.mode == "carbon" else "%"
         wn = c.text(24, 152, hero.value, 116, ink.text)

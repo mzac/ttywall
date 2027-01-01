@@ -258,6 +258,20 @@ def test_a_missing_big_source_says_so_for_every_provider():
     assert not m.hero.without                                      # a share of the load does not need coal
 
 
+def test_what_wind_and_solar_alone_leave_out():
+    mix = [m for m in D.view().facts["mix"] if m["key"] != "hydro"]
+    v = D.view(mix=mix, missing=[{"key": "hydro"}])
+    assert build(v).hero.without == "without hydro, published later"
+    assert not build(v, hero="wind_solar").hero.without             # of the load: hydro is not part of it
+
+
+def test_the_chart_uses_the_providers_name():
+    now = local(16, 0)
+    names = [s.name for s in G.curve_of(M.build(D.quebec(now), now, D.OPTIONS)).series]
+    assert "Thermal" in names and "Gas" not in names
+    assert "Gas" in [s.name for s in G.curve_of(build()).series]
+
+
 def test_every_word_of_the_page_without_a_forecast(monkeypatch):
     seen = words(monkeypatch)
     now = local(16, 0)

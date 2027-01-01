@@ -152,6 +152,7 @@ class Model:
     tomorrow: Tomorrow = Tomorrow()
     notes: tuple[str, ...] = ()
     recent: Recent | None = None        # set for a provider without a forecast: the chart is the last 24 hours
+    names: tuple[tuple[str, str], ...] = ()                     # what this provider calls a source, where it differs
 
 
 def _points(view: Any, name: str, scale: float) -> list[tuple[float, float]]:
@@ -340,7 +341,8 @@ def build(view: Any, t: float, o: Mapping[str, Any]) -> Model:
     mix_rows += tuple(Row(k, names[k], "---", "", 0.0, True) for k in late[:MIX_ROWS - len(mix_rows)])
 
     share_of = str(facts.get("share_of") or "generation")
-    left_out = [k for k in late if share_of != "load" or k in renewable]
+    counted = ("wind", "solar") if o.get("hero") == "wind_solar" else renewable
+    left_out = [k for k in late if share_of != "load" or (k in counted and k in renewable)]
     without = without_words(names[k] for k in left_out)
     hero = _hero(o, facts, value, renewable, load, total, unit, order, names, late, without)
     scope = SCOPE.get(str(facts.get("provider")), "")
@@ -373,7 +375,8 @@ def build(view: Any, t: float, o: Mapping[str, Any]) -> Model:
     return Model(now, tzname, hf, title, info, not old, "Stale" if old else "", old, "", pills, "   ".join(strip), hero,
                  unit, t0, mid, t1, tuple(stack), tuple(load_past), tuple(load_ahead), measure, tuple(lane), ahead_from,
                  (windows[0], windows[1]), mix_rows, tomorrow, tuple(notes),
-                 _recent(stack, at, now, tz, hf, unit, without_words(names[k] for k in late)) if recent else None)
+                 _recent(stack, at, now, tz, hf, unit, without_words(names[k] for k in late)) if recent else None,
+                 tuple(PROVIDER_NAMES.get(provider, {}).items()))
 
 
 def day_word(t: float, now: float, tz: ZoneInfo) -> str:

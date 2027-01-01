@@ -88,11 +88,16 @@ def renewable_pct(table: G.Table, t: float, renewable: tuple[str, ...]) -> tuple
 
 
 def not_published(table: G.Table) -> list[str]:
-    """The sources the provider publishes (in at least half of the periods it sent) that the period shown does not
-    have yet: they are unknown there, not zero."""
-    past = [row for t, row in table.rows.items() if t <= table.at]
-    now = table.rows.get(table.at) or {}
-    return [k for k in G.KEYS if k not in now and 2 * sum(k in row for row in past) >= len(past) > 0]
+    """The sources the provider publishes that the period shown does not have yet: they are unknown there, not zero.
+    Such a source is in at least half of the periods sent and had no gaps (nine of ten periods) up to its last value:
+    one that comes and goes, like solar left out at night, is not late."""
+    past = [table.rows[t] for t in sorted(table.rows) if t <= table.at]
+    late = []
+    for k in G.KEYS:
+        has = [i for i, row in enumerate(past) if k in row]
+        if has and has[-1] < len(past) - 1 and 2 * len(has) >= len(past) and 10 * len(has) >= 9 * (has[-1] + 1):
+            late.append(k)
+    return late
 
 
 def greenest(points: Mapping[float, float], now: float, lowest: bool = False) -> tuple[float, float, float] | None:

@@ -255,6 +255,13 @@ def test_what_counts_as_not_published():
     assert f["share_without"] == ["solar"] and "renewable_change_1h" in f
 
 
+def test_a_source_that_comes_and_goes_is_not_late():
+    """A provider that leaves solar out at night: at 22:00 it is not "published later"."""
+    t = G.Table(at=46 * 3600.0)
+    t.rows = {h * 3600.0: {"wind": 1.0, **({"solar": 1.0} if 5 <= h % 24 < 21 else {})} for h in range(47)}
+    assert not_published(t) == []
+
+
 def test_greenest():
     pts = {NOW + i * 1800: (10.0 if 8 <= i < 16 else 1.0) for i in range(48)}
     assert greenest(pts, NOW) == (NOW + 8 * 1800, NOW + 16 * 1800, 10.0)

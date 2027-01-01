@@ -139,8 +139,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
   supply including imports (Carbon Intensity) or against generation (Hydro-Québec, which publishes no load). The
   widgets say which. It can pass 100 % where a country exports.
 - **Carbon Intensity gives percent, never megawatts**: the widgets show shares.
-- **Not published yet:** a source that is in at least half of the periods the provider sent, but not in the period
-  shown, is unknown there, not zero. Fossil is `---` while a fossil source is missing, and the renewable share says
+- **Not published yet:** a source that is in at least half of the periods the provider sent, without gaps up to its
+  last value, but not in the period shown, is unknown there, not zero. One that comes and goes is not counted as late. Fossil is `---` while a fossil source is missing, and the renewable share says
   "without ..., published later" when the missing source changes it (against the load only a renewable one does).
 - **Hydro-Québec** publishes thermal generation several hours late, so it is usually `---` for the newest value. Its
   thermal generation is called "Thermal" (the key is `gas`).
