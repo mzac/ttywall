@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping
 from ttywall.plugin_api import (AuthError, Canvas, Context, Plugin, Series, SizeHints, Snapshot, SourceView,
                                 TermProfile)
 import ttywall.plugins._gridmix as G
+from ttywall.plugins._grid_box import MixPicture
 from ttywall.plugins._common import (C_BLUE, C_CYAN, C_DIM, C_GREEN, C_GREY, C_WHITE, C_YELLOW, PoliteFetch,
                                      draw_big, meter_row, notice, zone as zoneinfo)
 
@@ -288,6 +289,20 @@ class ShareWidget(_Widget):
             y += 1
 
 
+class MixWidget(MixPicture, ShareWidget):
+    """``share`` as text; on graphics displays the picture of the full-screen page's two main cards (#809): the share
+    now and the stacked day with the forecast. Options: ``hour_format``, ``pixels``."""
+
+    options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
+        "hour_format": {"enum": ["24h", "12h"], "default": "24h", "title": "Clock"},
+        "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Picture on graphics displays"}}}
+    pixel_min = (48, 14)
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        super().__init__(options)
+        self.init_pixels(options or {})
+
+
 class DayWidget(_Widget):
     """Wind, solar and load (or the renewable share) from midnight to midnight; what is forecast is dim."""
 
@@ -369,6 +384,7 @@ class GridMixPlugin(Plugin):
     summary = "How a country's electricity is made right now: wind, solar and the rest, by source."
     keywords = ("electricity", "renewable", "solar", "wind", "carbon", "eia", "energy-charts", "hydro-quebec", "co2")
     default_interval = 900.0
+    page_scenes = ("gridmix",)
     secrets = {"api_key": "Only for provider eia: the free key from eia.gov/opendata (registration by e-mail)"}
     config_schema = {
         "type": "object",
@@ -430,7 +446,7 @@ class GridMixPlugin(Plugin):
             raise ValueError(f"the provider has no generation for this zone right now ({provider})")
         if provider == "energy_charts":      # the forecast changes slowly and its limits are tight
             if now - self._forecast_at >= FORECAST_EVERY - 60:
-                got = await G.energy_charts_forecast(ctx, self._polite, base, zone)
+                got = await G.energy_charts_forecast(ctx, self._polite, base, zone, now)
                 self._forecast_at = now
                 self._forecast = {**self._forecast, **got}
             table.forecast = self._forecast
@@ -464,4 +480,4 @@ class GridMixPlugin(Plugin):
         return f"connected; {f['region']}: {len(f['mix'])} sources{share}"
 
 
-GridMixPlugin.widgets = {"now": NowWidget, "share": ShareWidget, "day": DayWidget}
+GridMixPlugin.widgets = {"now": NowWidget, "share": ShareWidget, "day": DayWidget, "mix": MixWidget}

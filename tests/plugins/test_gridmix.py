@@ -270,7 +270,7 @@ async def test_test_button(fake):
         await h.sessions.close()
 
 
-@pytest.mark.parametrize("name", ["now", "share", "day"])
+@pytest.mark.parametrize("name", ["now", "share", "day", "mix"])
 async def test_golden(fake, name):
     snap = await poll(fake)
     check_golden(f"gridmix_{name}", GridMixPlugin.widgets[name](), view(snap), GOLDEN_SIZES)

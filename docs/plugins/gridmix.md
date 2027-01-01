@@ -5,7 +5,56 @@ and (in Europe and Great Britain) the greenest hours to come. For schools, energ
 households. It is about a region's public feed, not about your house: for that see the
 [`energy`](energy.md) plugin and its relatives.
 
-Read-only: only `GET` requests. Text widgets only; a full-screen page is a later step (#809).
+Read-only: only `GET` requests. Text widgets, a picture box and the full-screen [Grid now page](#grid-now-page).
+
+![The Grid now page, synthetic data](../images/gridmix.webp)
+
+The `gridmix.mix` box on a graphics display:
+
+![The gridmix.mix box](../images/gridmix-box.webp)
+
+## Grid now page
+
+A page for a lobby, a classroom or a kitchen (`graphics: {scene: gridmix}`; in the web interface **Pages > New page >
+Grid now page**):
+
+- the renewable share now as one big number, its split by source against the rest, solar, wind, load and fossil;
+- the day as a stacked chart (renewables at the bottom, fossil on top) to tomorrow midnight: measured up to now, then
+  the forecast dimmed with dashed edges, the load as a line;
+- under it one cell per hour (brighter is greener) with the best four hours in a row of each day;
+- the mix now, the greenest hours today and tomorrow, and what tomorrow is expected to bring.
+
+```yaml
+pages:
+  grid:
+    graphics: {scene: gridmix, source: grid}
+displays:
+  lobby: {pages: [grid], mode: graphics}
+```
+
+| Page option | Default | Description |
+|---|---|---|
+| `source` | | A `gridmix` source |
+| `title` | `Grid now` | Heading, at most 40 characters |
+| `tz` | the region's | Time zone of the clock and of "today" |
+| `hour_format` | `inherit` | `24h`, `12h` or the server's setting |
+| `hero` | `renewable` | The big number: `renewable` share, `wind_solar` only, or `carbon` intensity (where the provider gives it) |
+| `stack` | renewables below, fossil on top | Sources from the bottom of the chart up, for example `[hydro, wind, solar]`; the others follow |
+| `alerts` | `true` | The coloured border while there is a problem |
+
+What the page shows depends on the provider:
+
+- **Forecast:** after now only wind, solar and load are forecast; hydro, biomass and other renewables are held at
+  their last value and fossil sources are not drawn. The forecast share under the chart is the provider's.
+  Energy-Charts publishes tomorrow during the day; until then tomorrow stays empty and says so.
+- **Great Britain** has shares, not megawatts: the chart goes to 100 % and the hourly cells and greenest hours are
+  carbon intensity. Its forecast of the mix exists only for a numbered region.
+- **USA** has a load forecast only and **Québec** none: the chart ends tonight, tomorrow says there is no forecast, and
+  the greenest hours are those of today so far.
+- A source that is stale or failed, or whose newest value is older than 6 hours, is drawn grey with the reason; no
+  greenest hours and no outlook are given then.
+
+Text displays get the `now`, `share` and `day` widgets of the source instead.
 
 ## Providers
 
@@ -103,13 +152,14 @@ usual problem. With `stale_after` set, a newest value older than that many minut
 
 ## Widgets
 
-All render from 40x8 and have no options.
+All render from 40x8. Only `mix` has options: `hour_format` (`24h`, `12h`) and `pixels` (`auto`, `off`).
 
 | Widget | Shows |
 |---|---|
 | `now` | One line per source (power, share, bar), wind and solar first; renewable share, load, carbon intensity |
 | `share` | The renewable share as one big number, its change in the last hour and the greenest hours |
 | `day` | Wind, solar and load (or the renewable share) from midnight to midnight; the forecast is dim |
+| `mix` | As `share`; on graphics displays a picture with the share, solar, wind and the stacked day |
 
 ## Facts
 

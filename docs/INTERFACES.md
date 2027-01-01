@@ -1904,6 +1904,19 @@ high), forecast (dashed), `dense` (the range of each pixel column); also `fill`,
 `vmin`, `vmax`. The time axis is local time in `tz` (23 and 25 hour days as they are), by day beyond 54 hours. The
 energy page keeps its own two-lane day card: its picture stays as approved.
 
+The card can also be named on itself instead of by a legend (#809, all off by default): `Curve.legend=False` (a
+`line` series is then named at its line), `days` (day names and a line at midnight), `foot` (room left under the time
+axis for the page), `hours_only`, `minor` (faint grid lines every N hours); `Series.name_size`, `name_at`, `name_ink`,
+`forecast_name`, `forecast_name_at`, and `forecast_colour` and `dot` for a `line` series.
+
+Scene `gridmix` (#809: `core/gridmixopts.py`, `render/gfx/gridmix.py`, model `render/gridmixmodel.py`, also used by the
+`gridmix.mix` pixel box in `plugins/_grid_box.py`): options `source`, `title`, `tz` (default: the region's),
+`hour_format`, `hero` (`renewable`|`wind_solar`|`carbon`), `stack` (source keys from the bottom up), `alerts`. It reads
+the facts `provider`, `region`, `unit`, `at`, `mix`, `load_mw`, `renewable_pct`, `share_of`, `carbon_g_kwh`, `tz` and
+the series `day.<source>`, `day.load`, `day.renewable`, `day.carbon`, `forecast.wind|solar|load|renewable|carbon` of a
+`gridmix` source. The hourly lane is the renewable share, or the carbon intensity where only that is forecast. A source
+that is not fresh, or a newest value 6 h old, draws grey with the reason.
+
 Scene `icinga` (#832: `core/icingaopts.py`, `render/gfx/icinga.py`, model `render/monitormodel.py`, also used by the
 `icinga.status` widget and pixel box in `plugins/_icinga_box.py`): options `source`, `title`, `tz`, `hour_format`,
 `hours` (6|12|24), `group_checks`, `outage_hosts`, `outage_problems`, `comments`, `alerts`. The model is not tied to
