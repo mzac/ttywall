@@ -1951,6 +1951,14 @@ Icinga; another monitoring source can use it by publishing the same contract:
 
 The scene keeps at most `MAX_CAUSES` causes, so an outage of thousands of items draws like a small one.
 
+Scene `prayer` (#814: `core/prayeropts.py`, `render/gfx/prayer.py`, model `render/prayermodel.py`, also used by the
+`prayer` text widgets): options `source`, `title`, `hour_format` (`inherit`: the source's, else the server's),
+`alerts`; the time zone is the source's. It reads the facts `prayer_days` (yesterday, today and tomorrow: `{date, times: {fajr,
+sunrise, dhuhr, asr, maghrib, isha: epoch|null}, from_table, moved, congregation: {prayer: epoch}, hijri: [d, m, y],
+jumuah}`), `tz`, `time_format`, `place`, `method_title`, `angles`, `asr`, `high_latitude`, `calculated` and
+`has_timetable` of a `prayer` source. The next prayer and the countdown come from the display's clock; when no day
+is today, no time is shown. The position is in no fact.
+
 Scene `rooms` (#811: `core/roomsopts.py`, `render/gfx/rooms.py`, model `render/roomsmodel.py`, also used by the
 `rooms` text widgets): options `source`, `title`, `tz` (empty: the source's zone), `hour_format`, `turn` (5-120 s per
 page when more than 8 rooms), `alerts`. It reads the facts `rooms` (`[{id, name, read, stale, since}]`, in the order
