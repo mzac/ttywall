@@ -120,3 +120,17 @@ async def test_scoreboard_actions(benv):
     assert st == 422
     st, d = await call(benv, "get", "boards")
     assert st == 200 and d["now"] and d["boards"][0]["score"]["sport"] == "basketball"
+
+
+async def test_counter_actions(benv):
+    options = {"boards": [{"id": "till", "kind": "counter"}]}
+    benv.eng.configure("hall", B.parse_defs("hall", options))
+    st, d = await call(benv, "post", "boards/hall/till/order", {})
+    assert st == 200 and d["changed"] and d["board"]["fields"][0]["value"] == [["1"]]
+    st, d = await call(benv, "post", "boards/hall/till/call", {"value": 1})
+    assert st == 200 and d["board"]["counter"]["called"] == "1"
+    st, d = await call(benv, "post", "boards/hall/till/call", {"value": "Alex"})
+    assert st == 422 and "never a name" in d["error"]["message"]
+    st, d = await call(benv, "post", "boards/hall/till/collect", {"value": 5})
+    assert st == 409
+    assert ("board_call", "hall/till 1 (web)") in audit(benv)

@@ -78,3 +78,24 @@ def test_scoreboard_entities_and_commands():
     assert cmd("clock", "START") == ("clock", None, "start") and cmd("clock", "07:30") == ("clock", None, "07:30")
     assert cmd("clock", "now") is None and cmd("next_period", "PRESS") == ("next_period", None, None)
     assert cmd("home_score.up", "PRESS") == ("inc", "home_score", None)
+
+
+def test_counter_entities_and_commands():
+    options = {"boards": [{"id": "match", "label": "Counter", "kind": "counter"}]}
+    cfg = build_config({"plugins": [{"id": "hall", "type": "board", **options}], "pages": {"main": {"boxes": []}},
+                        "mqtt": {"host": "192.0.2.10", "instance": "ttywall"}})
+    docs = {t: json.loads(p) for t, p, _ in discovery_messages(cfg) if "_board_hall_match" in t}
+    assert len({d["unique_id"] for d in docs.values()}) == len(docs)
+    assert len({d.get("command_topic", d["unique_id"]) + str(d.get("payload_press")) for d in docs.values()}) == len(docs)
+    e = B.BoardEngine()
+    e.configure("hall", B.parse_defs("hall", options))
+
+    def cmd(entity, payload):
+        c = parse_command(cfg, topic(cfg, entity), payload)
+        return None if c is None else c.value[1:]
+
+    assert cmd("order", "PRESS") == ("order", None, None) and cmd("call", "47") == ("call", None, "47")
+    assert cmd("collect", "Alex") is None and cmd("call", "0") is None
+    e.command("hall/match", "call", None, "47")
+    (_t, payload, _r), = board_messages(cfg, e)
+    assert json.loads(payload)["called"] == "47"

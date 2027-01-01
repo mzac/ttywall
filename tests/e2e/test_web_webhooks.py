@@ -190,6 +190,18 @@ def test_webhooks_rule_form(server, size):
                               "displays": ["wall"], "for": "3m", "cooldown": 20}]
             pg.click("#mode-form")
             assert pg.input_value("[aria-label='condition 1 value']") == "person, vehicle"
+            # the order counter action (#818) goes through the form unchanged
+            pg.check("input[data-act=counter]")
+            pg.fill("[aria-label='counter board']", "shop/counter")
+            pg.fill("[aria-label='counter number']", "{order.number}")
+            assert pg.evaluate(UNLABELLED) == []
+            shot(pg, f"webhooks-counter-{tag}")
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            pg.click("#mode-json")
+            assert json.loads(pg.input_value("#f-rules"))[0]["do"]["counter"] == \
+                {"board": "shop/counter", "action": "call", "number": "{order.number}"}
+            pg.click("#mode-form")
+            assert pg.input_value("[aria-label='counter number']") == "{order.number}"
             pg.click("#hook-form button[type=submit]")
             pg.wait_for_selector("#secret-box:not([hidden])")
             pg.click("#secret-close")

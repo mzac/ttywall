@@ -46,7 +46,7 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 |---|---|---|---|
 | GET | `/boards` | read | Boards with their fields and values |
 | POST | `/boards/{source}/{id}/import` | control | Fill a list of a board from CSV or lines (a dry run unless dry_run is false) |
-| POST | `/boards/{source}/{id}/{action}` | control | Change a board (set, inc, dec, next, prev, clear, add, remove, reset, undo, clock, next_period) |
+| POST | `/boards/{source}/{id}/{action}` | control | Change a board (set, inc, dec, next, prev, clear, add, remove, reset, undo, clock, next_period, order, call, collect) |
 
 `GET /boards` returns 200: `boards`, `now`, `sources`, `limits`
 

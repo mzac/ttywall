@@ -104,6 +104,7 @@ The graphics pages, then the text dashboards every display can show.
 <tr>
 <td align="center" valign="top"><a href="images/games.webp"><img src="images/games.webp" width="300" alt="Snake, paddle ball and maze chase"></a><br><sub><a href="games.md">Games on a graphics display</a></sub></td>
 <td align="center" valign="top"><a href="images/scoreboard.webp"><img src="../src/ttywall/web/static/preview-scoreboard.webp" width="300" alt="Scoreboard with two invented teams"></a><br><sub><a href="plugins/board.md#scoreboards">Scoreboard and match clock</a></sub></td>
+<td align="center" valign="top"><a href="images/counter.webp"><img src="../src/ttywall/web/static/preview-counter.webp" width="300" alt="Counter board of an invented bakery: order numbers ready and preparing, specials and hours"></a><br><sub><a href="plugins/board.md#order-counters">Counter board</a></sub></td>
 </tr>
 </table>
 

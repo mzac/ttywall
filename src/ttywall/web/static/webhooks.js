@@ -80,7 +80,7 @@
   // ---- the guided rule editor (#547): the same rule data as the JSON, shown as a form ---------------------------------
   var OPS = [['==', 'equals'], ['!=', 'is not'], ['in', 'is one of'], ['not in', 'is none of'], ['exists', 'exists'], ['not exists', 'does not exist'],
              ['<', 'is below'], ['<=', 'is at most'], ['>', 'is above'], ['>=', 'is at least']];
-  var ACTS = ['page', 'dashboard', 'screen', 'identify', 'camera', 'message', 'problem', 'clear'];
+  var ACTS = ['page', 'dashboard', 'screen', 'identify', 'camera', 'message', 'problem', 'clear', 'counter'];
   var SEVS = ['info', 'warn', 'crit'];
   var cameras = [], camerasLoaded = false, mode = 'form', ruleSeq = 0;
   function Unfit(why) { this.why = why; }
@@ -147,6 +147,9 @@
         var l = typeof v === 'string' ? [v] : v;
         if (!Array.isArray(l) || l.some(function (x) { return typeof x !== 'string' || x.indexOf(',') >= 0; })) throw new Unfit('clear needs the JSON editor');
         f.act.clear = l.join(', ');
+      } else if (k === 'counter') {
+        if (!v || typeof v !== 'object' || Object.keys(v).some(function (x) { return ['board', 'action', 'number'].indexOf(x) < 0 || (typeof v[x] !== 'string' && x !== 'number'); })) throw new Unfit('counter needs the JSON editor');
+        f.act.counter = v;
       }
     });
     return f;
@@ -217,6 +220,11 @@
     g.ps = pick(SEVS, p.severity || 'warn', 'problem severity'); g.ps.firstChild.remove();
     [['Title', g.pt], ['Detail', g.pd], ['Severity', g.ps], ['Key', g.pk]].forEach(function (x) { r.body.appendChild(field(x[0], x[1])); });
     r = actRow(acts, 'clear', 'Clear a message or problem', 'clear' in a); g.cl = inp('text', a.clear, 'keys to clear', 30); g.cl.placeholder = 'key, other key'; r.body.appendChild(g.cl);
+    var co = a.counter || {}; r = actRow(acts, 'counter', 'Order counter', 'counter' in a);
+    g.cboard = inp('text', co.board, 'counter board', 24); g.cboard.placeholder = 'source/board';
+    g.caction = pick(['call', 'order', 'collect'], co.action || 'call', 'counter action'); g.caction.firstChild.remove();
+    g.cnumber = inp('text', co.number == null ? '' : String(co.number), 'counter number', 18); g.cnumber.placeholder = '{order.number}';
+    [['Board', g.cboard], ['Action', g.caction], ['Number', g.cnumber]].forEach(function (x) { r.body.appendChild(field(x[0], x[1])); });
     card.appendChild(acts);
     var opt2 = el('p', null, 'actions');
     var dl = el('span', null, 'wh-displays'); dl.setAttribute('role', 'group'); dl.setAttribute('aria-label', 'rule ' + n + ' displays');
@@ -248,6 +256,7 @@
       if (on('message')) { var mm = { text: g.mt.value }; if (g.mh.value) mm.title = g.mh.value; if (g.ms.value !== 'info') mm.severity = g.ms.value; if (g.mk.value) mm.key = g.mk.value; d.message = mm; }
       if (on('problem')) { var pp = { title: g.pt.value }; if (g.pd.value) pp.detail = g.pd.value; if (g.ps.value !== 'warn') pp.severity = g.ps.value; if (g.pk.value) pp.key = g.pk.value; d.problem = pp; }
       if (on('clear')) { var ks = g.cl.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean); d.clear = ks.length === 1 ? ks[0] : ks; }
+      if (on('counter')) { if (!g.cboard.value.trim()) throw new Error('name the counter board'); var cc = { board: g.cboard.value.trim(), action: g.caction.value }; if (g.cnumber.value.trim()) cc.number = g.cnumber.value.trim(); d.counter = cc; }
       if (!Object.keys(d).length) throw new Error('rule ' + (cardIndex(card) + 1) + ': pick at least one action');
       r['do'] = d;
       if (!all.checked) { var sel = boxes.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }); if (!sel.length) throw new Error('rule ' + (cardIndex(card) + 1) + ': choose displays, or all'); r.displays = sel; }

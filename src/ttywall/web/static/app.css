@@ -625,6 +625,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=rooms] .pe-boxonly { display:none; }
 #page-form[data-kind=gridmix] .pe-boxonly { display:none; }
 #page-form[data-kind=scoreboard] .pe-boxonly { display:none; }
+#page-form[data-kind=counter] .pe-boxonly { display:none; }
 #page-form[data-kind=rivers] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }
 #page-form[data-kind=quakes] .pe-boxonly { display:none; }
@@ -891,4 +892,11 @@ fieldset.board-def [hidden] { display:none; }
 .score-keys { display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem; margin:.5rem 0; }
 .score-mid .board-set { justify-content:center; }
 .score-mid .board-set input { max-width:7rem; }
+/* order counters on the Boards page (#818) */
+.counter { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; }
+.counter .score-keys { justify-content:flex-start; }
+.counter .score-keys button { min-width:4.5rem; font-size:1.4rem; }
+.counter-new { flex-wrap:wrap; }
+.counter-new input { max-width:7rem; }
+@media (max-width:700px) { .counter { grid-template-columns:1fr; } }
 @media (max-width:700px) { .score { grid-template-columns:repeat(2, minmax(0, 1fr)); } .score-mid { grid-column:1 / -1; order:-1; } }

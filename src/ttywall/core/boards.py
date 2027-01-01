@@ -21,13 +21,15 @@ from collections import deque
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Mapping
 
+from ttywall.core import counter as C
 from ttywall.core import scoreboard as S
 from ttywall.core import timers as T
 from ttywall.core.messages import clean
 
 TYPES = ("number", "text", "choice", "list")
-ACTIONS = ("set", "inc", "dec", "next", "prev", "clear", "add", "remove", "reset", "undo", "clock", "next_period")
-BOARD_ACTIONS = ("reset", "undo", "clock", "next_period")  # the ones without a field
+ACTIONS = ("set", "inc", "dec", "next", "prev", "clear", "add", "remove", "reset", "undo", "clock", "next_period",
+           *C.ACTIONS)
+BOARD_ACTIONS = ("reset", "undo", "clock", "next_period", *C.ACTIONS)  # the ones without a field
 CLOCK_ACTIONS = ("start", "stop", "toggle", "reset")  # or a time for the face: "07:30"
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}\Z")
 
@@ -68,6 +70,7 @@ class FieldDef:
     maximum: float | None = None
     step: float = 1
     max_length: int = MAX_TEXT
+    numbers: bool = False  # a list of order numbers (#818): digits only, no number twice
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"id": self.id, "label": self.label, "type": self.type}
@@ -90,6 +93,7 @@ class BoardDef:
     kind: str
     fields: tuple[FieldDef, ...] = field(default_factory=tuple)
     score: S.Rules | None = None  # a board of kind scoreboard (#813, core/scoreboard.py)
+    counter: C.Options | None = None  # a board of kind counter (#818, core/counter.py)
 
     @property
     def key(self) -> str:
@@ -175,14 +179,22 @@ def make_def(source: str, raw: Mapping[str, Any], raw_fields: list[Any]) -> Boar
             raise ValueError(f"{bid}: a scoreboard has its own fields; give it none")
         score = S.rules(raw)
         raw_fields = S.field_specs(score)
+    counter = None
+    if kind == C.KIND:
+        if raw_fields:
+            raise ValueError(f"{bid}: a counter has its own fields; give it none")
+        counter = C.options(raw)
+        raw_fields = C.field_specs()
     fields = [make_field(f) for f in raw_fields]
+    if counter:
+        fields = [replace(f, numbers=f.id in C.LISTS) for f in fields]
     if not 1 <= len(fields) <= MAX_FIELDS:
         raise ValueError(f"{bid}: a board has 1 to {MAX_FIELDS} fields")
     if len({f.id for f in fields}) != len(fields):
         raise ValueError(f"{bid}: duplicate-field")
     if {f.id for f in fields} & {"undo", "reset"}:  # "undo" and "reset" are commands of the board (MQTT topics)
         raise ValueError(f"{bid}: a field cannot be called undo or reset")
-    return BoardDef(source, bid, clean(raw.get("label") or bid, 60) or bid, kind, tuple(fields), score)
+    return BoardDef(source, bid, clean(raw.get("label") or bid, 60) or bid, kind, tuple(fields), score, counter)
 
 
 def _fields_of(options: Mapping[str, Any], board: str) -> list[Any]:
@@ -238,12 +250,22 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
         raise BoardError("invalid", f"{f.id}: a row has at most {len(f.columns)} cell(s)")
     out = [clean("" if c is None else c, MAX_CELL) for c in cells]
     out += [""] * (len(f.columns) - len(out))
+    if f.numbers:
+        n = C.number(out[0])
+        if n is None:
+            raise BoardError("invalid", f"{f.id}: an order number from 1 to {C.MAX_NUMBER}, never a name")
+        out[0] = n
     if not any(out):
         raise BoardError("invalid", f"{f.id}: an empty row")
     return out
 
 
 def _check_list(f: FieldDef, rows: list[list[str]]) -> list[list[str]]:
+    if f.numbers:
+        if len(rows) > C.MAX_ORDERS:
+            raise BoardError("full", f"{f.id}: at most {C.MAX_ORDERS} numbers", 409)
+        if len({r[0] for r in rows}) != len(rows):
+            raise BoardError("invalid", f"{f.id}: that number is there already")
     if len(rows) > MAX_ROWS:
         raise BoardError("full", f"{f.id}: at most {MAX_ROWS} rows", 409)
     if len(json.dumps(rows, ensure_ascii=False).encode()) > MAX_LIST_BYTES:
@@ -406,6 +428,10 @@ class BoardEngine:
         """The scoreboard ``board`` of a source ("" = its first one)."""
         return next((d for d in self._defs.get(source, {}).values() if d.score and (not board or d.id == board)), None)
 
+    def counter(self, source: str, board: str = "") -> BoardDef | None:
+        """The counter ``board`` of a source ("" = its first one)."""
+        return next((d for d in self._defs.get(source, {}).values() if d.counter and (not board or d.id == board)), None)
+
     def match_running(self, source: str, board: str = "") -> bool:
         d = self.scoreboard(source, board)
         return d is not None and S.running_match(d.score, self.values(d), self.clock_state(d),
@@ -416,6 +442,11 @@ class BoardEngine:
         sb = {} if d.score is None else {"score": {
             "sport": d.score.sport, "rules": asdict(d.score), "clock": self.clock_state(d),
             "last": str((st.get("u") or [{}])[-1].get("t", ""))}}
+        if d.counter:
+            meta = self.clock_state(d)
+            sb = {"counter": {"called": str(meta.get("called") or ""), "since": meta.get("since"),
+                              "prefix": d.counter.prefix,
+                              "last": str((st.get("u") or [{}])[-1].get("t", ""))}}
         return {**sb, "key": d.key, "source": d.source, "id": d.id, "label": d.label, "kind": d.kind,
                 "fields": [{**f.public(), "value": self.value(d, f)} for f in d.fields],
                 "undo": len(st.get("u") or []), "by": st.get("by", ""), "at": st.get("at")}
@@ -449,6 +480,11 @@ class BoardEngine:
             changed = (self._clock_command(d, value, by, origin) if action == "clock"
                        else self._next_period(d, by, origin))
             return {"key": d.key, "action": action, "field": None, "changed": changed, "value": None}
+        if action in C.ACTIONS:
+            if not d.counter:
+                raise BoardError("invalid", f"{action}: only a counter has it")
+            n = self._counter_command(d, action, value, by, origin)
+            return {"key": d.key, "action": action, "field": None, "changed": n is not None, "value": n}
         entry: dict[str, Any]
         updates: dict[str, Any]
         f: FieldDef | None = None
@@ -459,6 +495,8 @@ class BoardEngine:
             old = {k: v for k, v in old.items() if v not in (None, "", [])}
             if d.score is not None:  # the names and colours stay
                 old = {k: v for k, v in old.items() if k not in S.KEPT_ON_RESET}
+            if d.counter:  # the specials and hours stay
+                old = {k: v for k, v in old.items() if k not in C.KEPT_ON_RESET}
             updates, entry = {k: None for k in old}, {"op": "reset", "old": old}
         else:
             f = d.field_def(field_id)
@@ -491,9 +529,20 @@ class BoardEngine:
                     entry = {**entry, "t": "Reset"}
             elif updates and f is not None:
                 updates, entry = self._score_entry(d, f, cur, updates, entry)
+        if d.counter:
+            if action == "reset":
+                if self.clock_state(d):  # numbering starts again
+                    clock, entry = {}, {**entry, "c": self.clock_state(d)}
+                entry = {**entry, "t": "Reset"}
+            elif updates and f is not None:
+                updates, entry, clock = self._counter_entry(d, updates, entry, f)
         if updates or clock is not None:
             self._rate(f"{origin}:{by}")
+            arrived = bool(d.counter) and bool(set(C.numbers(updates.get("ready")))
+                                                - set(C.numbers(self.value(d, d.field_def("ready")))))
             self._write(d, updates, by, entry, clock=clock)
+            if arrived:
+                self._ring(d)
             return {"key": d.key, "action": action, "field": f.id if f else None, "changed": True,
                     "value": self.value(d, f) if f else None}
         return {"key": d.key, "action": action, "field": f.id if f else None, "changed": bool(updates),
@@ -538,6 +587,108 @@ class BoardEngine:
         if f.maximum is not None:
             v = min(v, f.maximum)
         return _num(max(-MAX_NUMBER, min(MAX_NUMBER, v)))
+
+    # ---- counters (#818) ----------------------------------------------------------------------------------------
+    def _counter_entry(self, d: BoardDef, updates: Mapping[str, Any], entry: Mapping[str, Any],
+                       f: FieldDef) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+        """One undo step for a change of a counter's field, with what goes along: a number that becomes ready leaves
+        "preparing", and the newest ready number and the last one given out are remembered."""
+        out, old = dict(updates), {f.id: self.value(d, f)}
+        clock = None
+        if f.numbers:
+            meta = self.clock_state(d)
+            before = set(C.numbers(old[f.id]))
+            added = [n for n in C.numbers(out[f.id]) if n not in before]
+            if added:
+                if f.id == "ready":
+                    field = d.field_def("preparing")
+                    cur = self.value(d, field)
+                    left = [r for r in cur if r[0] not in added]
+                    if left != cur:
+                        old["preparing"], out["preparing"] = cur, left
+                    meta = self._arrived(meta, added)
+                seen = C.numbers(self.value(d, d.field_def("preparing"))) + C.numbers(self.value(d, d.field_def("ready")))
+                if f.id == "preparing" or not set(added) <= set(seen):
+                    meta = {**meta, "last": added[-1]}
+                clock = meta
+        step = {"op": "reset", "old": old, "t": f"{f.label} changed", "f": entry.get("f", f.id)}
+        if clock is not None:
+            step["c"] = self.clock_state(d)
+        return out, step, clock
+
+    def _counter_command(self, d: BoardDef, action: str, value: Any, by: str, origin: str) -> str | None:
+        """``order``: a number starts being prepared (no value: the next one). ``call``: a number is ready (no value:
+        the one waiting longest). ``collect``: it leaves the board (no value: the one ready longest). Returns the number,
+        or None when there was nothing to do."""
+        preparing_f, ready_f = d.field_def("preparing"), d.field_def("ready")
+        preparing, ready = self.value(d, preparing_f), self.value(d, ready_f)
+        waiting, done = C.numbers(preparing), C.numbers(ready)
+        meta = self.clock_state(d)
+        if value is None or value == "":
+            if action == "order":
+                n = C.next_number(meta.get("last"), waiting + done)
+            else:
+                source = waiting if action == "call" else done
+                if not source:
+                    return None
+                n = source[0]
+        else:
+            n = C.number(value)
+            if n is None:
+                raise BoardError("invalid", f"value: an order number from 1 to {C.MAX_NUMBER}, never a name")
+        clock: dict[str, Any] | None = None
+        updates: dict[str, Any] = {}
+        if action == "order":
+            if n in waiting or n in done:
+                raise BoardError("invalid", f"number {n} is on the board already", 409)
+            updates["preparing"] = _check_list(preparing_f, [*preparing, [n]])
+            clock, text = {**meta, "last": n}, f"Order {n}"
+        elif action == "call":
+            if n in done:
+                return None
+            if n in waiting:
+                updates["preparing"] = [r for r in preparing if r[0] != n]
+            # a full list loses the number that has waited longest
+            updates["ready"] = [*ready, [n]][-C.MAX_ORDERS:]
+            clock = self._arrived(meta, [n])
+            if n not in waiting:
+                clock["last"] = n
+            text = f"Number {n} ready"
+        else:
+            if n in done:
+                updates["ready"] = [r for r in ready if r[0] != n]
+            elif n in waiting:
+                updates["preparing"] = [r for r in preparing if r[0] != n]
+            else:
+                raise BoardError("gone", f"number {n} is not on the board", 409)
+            text = f"Number {n} collected"
+        old = {k: self.value(d, d.field_def(k)) for k in updates}
+        entry: dict[str, Any] = {"op": "reset", "old": old, "t": text}
+        if clock is not None:
+            entry["c"] = meta
+        self._rate(f"{origin}:{by}")
+        self._write(d, updates, by, entry, clock=clock)
+        if action == "call":
+            self._ring(d)
+        return n
+
+    def _arrived(self, meta: Mapping[str, Any], added: list[str]) -> dict[str, Any]:
+        """``meta`` with ``added`` as ready since now (the times are what ``ready_keep_minutes`` counts)."""
+        now = self.clock()
+        return {**meta, "called": added[-1], "since": now, "at": {**(meta.get("at") or {}), **{n: now for n in added}}}
+
+    def _ring(self, d: BoardDef) -> None:
+        if d.counter and d.counter.bell:
+            self._emit(d)
+
+    def _expire(self, d: BoardDef, now: float) -> None:
+        """Ready numbers older than ``ready_keep_minutes`` leave by themselves (no undo step: they would only leave
+        again)."""
+        at = self.clock_state(d).get("at") or {}
+        cur = self.value(d, d.field_def("ready"))
+        left = [r for r in cur if not (isinstance(at.get(r[0]), (int, float)) and now - at[r[0]] >= d.counter.keep)]
+        if left != cur:
+            self._write(d, {"ready": left}, "", None)
 
     # ---- scoreboards (#813) -------------------------------------------------------------------------------------
     def _score_entry(self, d: BoardDef, f: FieldDef, cur: Any, updates: Mapping[str, Any],
@@ -637,7 +788,8 @@ class BoardEngine:
         return True
 
     def add_listener(self, fn: Callable[[Any], None]) -> None:
-        """``fn(timers.Event)`` when a period's time is up on a board with ``horn`` (the display bell, #135)."""
+        """``fn(timers.Event)`` when a period's time is up on a board with ``horn``, or a number becomes ready on a counter
+        with ``bell`` (the display bell, #135)."""
         self._listeners.append(fn)
 
     def next_end(self, source: str) -> float | None:
@@ -665,6 +817,8 @@ class BoardEngine:
         """A clock that reached its end: a count-down stops there, and the horn sounds once."""
         now = self.clock()
         for d in list(self._defs.get(source, {}).values()):
+            if d.counter and d.counter.keep:
+                self._expire(d, now)
             r, stored = d.score, self.clock_state(d)
             if r is None or r.clock == "none" or stored.get("state") != "running":
                 continue
@@ -677,9 +831,12 @@ class BoardEngine:
                 self._persist()
                 self._wake()
             if r.horn and left > -T.LATE_EVENT and self._crosses(r, stored):
-                ev = T.Event(d.key, d.source, d.id, d.label, "timer", now, bell=True)
-                for fn in list(self._listeners):
-                    fn(ev)
+                self._emit(d)
+
+    def _emit(self, d: BoardDef) -> None:
+        ev = T.Event(d.key, d.source, d.id, d.label, "timer", self.clock(), bell=True)
+        for fn in list(self._listeners):
+            fn(ev)
 
     def _write(self, d: BoardDef, updates: Mapping[str, Any], by: str, entry: Mapping[str, Any] | None, *,
                clock: Mapping[str, Any] | None = None) -> None:
@@ -750,7 +907,10 @@ class BoardEngine:
             entry = {"op": "set", "f": f.id, "old": cur}
             if d.score is not None:
                 entry["t"] = f"{f.label} changed"
-            self._write(d, {f.id: new}, by, entry)
+            updates, clock = {f.id: new}, None
+            if d.counter:
+                updates, entry, clock = self._counter_entry(d, updates, entry, f)
+            self._write(d, updates, by, entry, clock=clock)
         return {"key": d.key, "field": f.id, "columns": list(f.columns), "rows": rows[:50], "read": len(rows),
                 "before": len(cur), "after": len(new), "notes": notes, "dry_run": dry_run,
                 "changed": changed and not dry_run}

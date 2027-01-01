@@ -157,7 +157,7 @@ SUMMARIES: dict[str, str] = {
     "POST /syslog/{id}/regex": "Test a regular expression against a syslog source's newest lines; nothing is stored",
     "GET /boards": "Boards with their fields and values",
     "POST /boards/{source}/{id}/import": "Fill a list of a board from CSV or lines (a dry run unless dry_run is false)",
-    "POST /boards/{source}/{id}/{action}": "Change a board (set, inc, dec, next, prev, clear, add, remove, reset, undo, clock, next_period)",
+    "POST /boards/{source}/{id}/{action}": "Change a board (set, inc, dec, next, prev, clear, add, remove, reset, undo, clock, next_period, order, call, collect)",
     "GET /timers": "Timers and their state",
     "POST /timers/quick": "Start a quick timer",
     "POST /timers/{source}/{id}/{action}": "Operate a timer (start, pause, reset, ...)",

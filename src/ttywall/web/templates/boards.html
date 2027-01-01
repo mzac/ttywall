@@ -4,7 +4,7 @@
 <h1>Boards</h1>
 <p class="dim">Values somebody in the room sets: a score, a number, a short text, a list. Show them on a display with a
 <code>fields</code> or <code>list</code> box of the board's source, a scoreboard also with a <code>score</code> box or a
-scoreboard page. A change here is on the wall at once; Undo takes the
+scoreboard page, an order counter with a <code>numbers</code> box or a counter page. A change here is on the wall at once; Undo takes the
 last one back.</p>
 <p class="error" id="form-error" role="alert"></p>
 <p id="save-result" class="note" role="status"></p>
@@ -25,11 +25,16 @@ last one back.</p>
 <label id="b-source-wrap" hidden>Board source <select id="b-source"></select></label>
 <label>Name <input id="b-label" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Match"></label>
 <label>Id <input id="b-id" type="text" maxlength="40" autocomplete="off" placeholder="made from the name"><span class="field-help">Used by box options, Home Assistant and the API. It cannot be changed later.</span></label>
-<label>Kind <select id="b-kind"><option value="generic">Values (your own fields)</option><option value="scoreboard">Scoreboard</option></select></label>
+<label>Kind <select id="b-kind"><option value="generic">Values (your own fields)</option><option value="scoreboard">Scoreboard</option><option value="counter">Order counter</option></select></label>
 <div id="b-score" class="stack" hidden>
 <label>Sport <select id="b-sport"><option value="generic">generic (quiz, darts, games)</option><option value="football">football</option><option value="basketball">basketball</option><option value="handball">handball</option><option value="volleyball">volleyball</option><option value="table_tennis">table tennis</option><option value="badminton">badminton</option></select></label>
 <label>Minutes of a period <input id="b-minutes" type="number" min="0.5" max="200" step="any" placeholder="as the sport"></label>
 <label><input id="b-horn" type="checkbox"> Horn: ring the display bell when a period's time is up</label>
+</div>
+<div id="b-counter" class="stack" hidden>
+<label>Ready numbers leave after (minutes) <input id="b-keep" type="number" min="0" max="1440" step="any" placeholder="when collected"></label>
+<label>Letters before a number <input id="b-prefix" type="text" maxlength="2" autocomplete="off" placeholder="none"><span class="field-help">Up to two letters, such as A for A47.</span></label>
+<label><input id="b-bell" type="checkbox"> Bell: ring the display bell when a number becomes ready</label>
 </div>
 <div id="b-fields"></div>
 <p><button type="button" id="b-add-field">Add a field</button></p>

@@ -266,6 +266,15 @@ def _board_entities(n: Names, d: Any, sdev: str, sa: list[dict[str, str]], add: 
                 ent("button", f"clock_{word}", f"Clock {word}", command_topic=n.b_entity_set(d.source, d.id, "clock"),
                     payload_press=word.upper(), icon=icon)
         button("next_period", "next_period", f"Next {d.score.period.lower()}", "mdi:skip-next")
+    if d.counter:  # #818: a number for the buttons, or a typed one
+        ent("sensor", "called", "Now serving", state_topic=st,
+            value_template="{{ value_json['called'] if value_json['called'] else 'None' }}", icon="mdi:bell-ring")
+        for action, label, pick, icon in (("order", "New order", "New order: number", "mdi:receipt-text-plus"),
+                                          ("call", "Next ready", "Ready: number", "mdi:bell-ring"),
+                                          ("collect", "Collected", "Collected: number", "mdi:check")):
+            button(action, action, label, icon)
+            ent("text", f"{action}_number", pick, command_topic=n.b_entity_set(d.source, d.id, action),
+                min=0, max=4, pattern="^[0-9]{0,4}$", icon=icon)
     button("undo", "undo", "Undo", "mdi:undo")
     button("reset", "reset", "Reset", "mdi:restart")
 
@@ -286,6 +295,9 @@ def board_messages(config: Config, engine: Any) -> list[Message]:
         if d.score is not None and d.score.clock != "none":  # the word, not the ticking time
             state = engine.clock_state(d).get("state")
             doc["clock"] = {"running": "running", "paused": "stopped"}.get(state, "ready")
+        if d.counter:  # the newest ready number while it is still on the board
+            called = str(engine.clock_state(d).get("called") or "")
+            doc["called"] = called if called in [r[0] for r in engine.value(d, d.field_def("ready"))] else None
         out.append((n.b_state(d.source, d.id), json.dumps(doc, sort_keys=True), True))
     return out
 
@@ -293,6 +305,8 @@ def board_messages(config: Config, engine: Any) -> list[Message]:
 def _parse_board(config: Config, src: str, bid: str, entity: str, p: str) -> Command | None:
     """``<instance>/board/<source>/<id>/<entity>/set``: ``<field>`` sets it, ``<field>.up|.down`` step it,
     ``<field>.add|.remove`` change a list, ``undo`` and ``reset`` the whole board."""
+    from ttywall.core import counter as C
+
     d = next((x for x in board_defs(config) if x.source == src and x.id == bid), None)
     if d is None or len(p) > 4000:
         return None
@@ -300,6 +314,11 @@ def _parse_board(config: Config, src: str, bid: str, entity: str, p: str) -> Com
         word = p.lower()
         ok = word in ("start", "stop", "toggle", "reset") or (":" in word and len(word) <= 8)
         return Command("board", None, (d.key, "clock", None, word)) if ok else None
+    if d.counter and entity in ("order", "call", "collect"):  # PRESS: the next one; digits: that number
+        value = None if p.upper() == "PRESS" else C.number(p)
+        if value is None and p.upper() != "PRESS":
+            return None
+        return Command("board", None, (d.key, entity, None, value))
     if entity in ("undo", "reset") or (entity == "next_period" and d.score is not None):
         return Command("board", None, (d.key, entity, None, None)) if p.upper() == "PRESS" else None
     fid, _, op = entity.partition(".")

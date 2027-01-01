@@ -41,7 +41,7 @@ REFERENCES: dict[str, frozenset[str]] = {
         "config.pages.*.graphics.fallback", "config.pages.*.graphics.conditions",
         "config.pages.*.graphics.satellites", "config.pages.*.graphics.space", "config.pages.*.graphics.cameras", "config.pages.*.graphics.lamps",
         "config.dashboards.*.kpi[].source", "config.rules[].match.source", "config.problems.sources",
-        "config.webhooks.*.rules[].do.camera",
+        "config.webhooks.*.rules[].do.camera", "config.webhooks.*.rules[].do.counter.board",
         "widget:value.source", "widget:value.values[].source", "widget:strip.sources", "widget:strip.sources[].source",
         "widget:timeline.sources", "widget:timeline.sources[].source", "widget:sla.sources",
         "widget:sla.sources[].source", "widget:backups.sources", "widget:template.text", "widget:history.rows[].source",
@@ -193,6 +193,8 @@ def rewrite(target: str, holder: str, doc: Any, old: str, new: str, types: Mappi
             for do in _rules_of(d):
                 if "camera" in do:
                     do["camera"] = _camera(do["camera"], old, new)
+                if isinstance(do.get("counter"), dict):
+                    do["counter"]["board"] = _camera(do["counter"].get("board"), old, new)
         elif holder == "plugins":
             if d.get("type") == "energy" and d.get("source") == old:
                 d["source"] = new

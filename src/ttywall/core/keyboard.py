@@ -135,6 +135,24 @@ def score_help(r: Any) -> list[tuple[str, str]]:
             + [("4  7", "home / away one point less"), ("R R", "reset the match (press twice)")])
 
 
+# a counter page in operate mode (#818): digits type an order number, then one of the others acts on it. As on a
+# scoreboard, these win over the page keys of the same name (arrows and ``n`` still change the page).
+COUNTER_KEYS = {**{str(d): "counter_digit" for d in range(10)}, "enter": "counter_call", "o": "counter_order",
+                "c": "counter_collect", "u": "counter_undo", "r": "counter_reset"}
+
+
+def counter_hints() -> list[Hint]:
+    """The footer keys on a counter page."""
+    return [("0-9", "number", 1), ("Enter", "ready", 2), ("O", "new order", 3), ("C", "collected", 4),
+            ("U", "undo", 5), ("R R", "reset", 11), ("< >", "page", 10), ("?", "help", 0)]
+
+
+def counter_help() -> list[tuple[str, str]]:
+    return [("Counter", ""), ("0-9", "type an order number"), ("Enter", "ready (no number: waiting longest)"),
+            ("O", "new order (no number: the next one)"), ("C", "collected (no number: ready longest)"),
+            ("Esc", "forget the typed number"), ("U", "undo"), ("R R", "take all numbers off (press twice)")]
+
+
 def game_action(key: str, state: str, game: str = "snake") -> str | None:
     """The action of ``key`` on a game page whose game is ``state`` (ready | running | paused | over), or None: the
     key then does what it does on any page."""
@@ -170,7 +188,7 @@ _ALWAYS = frozenset({**_CLOSE, **_HELP, **_REPAINT})
 _NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "timer_start": OPERATE,
           "timer_pause": OPERATE, "timer_cancel": OPERATE, "timer_add": OPERATE,
           "board_inc": OPERATE, "board_dec": OPERATE, "board_undo": OPERATE,
-          **{a: OPERATE for a in SCORE_KEYS.values()}}  # b (screen off): navigate, any key wakes
+          **{a: OPERATE for a in (*SCORE_KEYS.values(), *COUNTER_KEYS.values())}}  # b (screen off): navigate, any key wakes
 
 
 # default F-key actions (#282). They are not in _TABLE: a custom key on the same F-key wins (display > dashboard
