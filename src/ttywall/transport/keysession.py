@@ -185,6 +185,7 @@ class KeyState:
     cam: CamView = field(default_factory=CamView)
     wx: WxView = field(default_factory=WxView)
     game: GameSession | None = None
+    score_reset_until: float = 0.0  # a scoreboard: the second "r" resets (#813)
     view_saved: float = -1e9  # when the radar view was last written to the database
     view_unsaved: bool = False
 
@@ -253,6 +254,9 @@ class Keyboard:
 
     def _names(self, v: "Viewer", cfg: KeyboardConfig) -> list[str]:
         names = K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1, custom=(*self.bindings(v, cfg), *((g,) if (g := self.goto_key(v, cfg)) else ())))
+        if cfg.mode == K.OPERATE and self.score_target(v) is not None:  # a scoreboard page (#813)
+            keep = list(dict.fromkeys((*K.SCORE_KEYS, *names)))[:K.MAX_SEND]
+            names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         if cfg.mode in (K.NAVIGATE, K.OPERATE) and self.game_opts(v) is not None:  # a game page needs WASD and friends (#604)
             keep = list(dict.fromkeys((*sorted(K.GAME_KEYS), *names)))[:K.MAX_SEND]  # the game's keys come first
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
@@ -519,6 +523,9 @@ class Keyboard:
             if act is not None and not (name == "esc" and v.msg_banner):  # Esc first puts a message banner away
                 self._do_game(v, ks, now, act)
                 return
+        if ctx == K.PAGE and mode == K.OPERATE and name in K.SCORE_KEYS and (sb := self.score_target(v)) is not None:
+            self._do_score(v, ks, now, sb, name)
+            return
         if ctx == K.PAGE:
             b = self.bindings(v, ks.cfg).get(name)
             if b is not None:
@@ -776,6 +783,78 @@ class Keyboard:
 
     def _do_wx_longer(self, v, ks, now, a) -> None:
         self._wx_step(v, ks, now, 1)
+
+    # -- scoreboards (#813)
+    def score_target(self, v: "Viewer") -> Any:
+        """The ``BoardDef`` of the scoreboard on the page on screen, else None."""
+        from ttywall.core import boards as B
+        from ttywall.core import scoreboard as S
+
+        hit = S.page_target(self.reg.config, v.page)
+        return None if hit is None else B.engine().scoreboard(hit[0], hit[1])
+
+    def _do_score(self, v, ks, now, d, name: str) -> None:
+        from ttywall.core import boards as B
+        from ttywall.core import scoreboard as S
+
+        r, values = d.score, B.engine().values(d)
+        act = K.SCORE_KEYS[name][len("score_"):]
+        side, _, what = act.partition("_")
+        action, fid, value = "", None, None
+        if act == "reset":
+            if now >= ks.score_reset_until:
+                ks.score_reset_until = now + MESSAGE_SECONDS + 2
+                self._say(ks, "press r again to reset the score", now)
+                return
+            action = "reset"
+        ks.score_reset_until = 0.0
+        if side in S.SIDES and what in ("1", "2", "3", "minus"):
+            if len(r.points) == 1:  # one-point sports: 1 and 4 at home, 8 or 0 and 7 away
+                if what in ("2", "3") and not (side == "away" and what == "3"):
+                    return
+                value = 1
+            else:
+                value = 1 if what == "minus" else int(what)
+            action, fid = "dec" if what == "minus" else "inc", f"{side}_score"
+        elif act == "clock":
+            if r.clock == "none":
+                self._say(ks, "this sport has no clock", now)
+                return
+            action, value = "clock", "toggle"
+        elif act.startswith("foul_"):
+            if not r.fouls:
+                return
+            action, fid = "inc", f"{act[5:]}_fouls"
+        elif act.startswith("timeout_"):
+            if not r.timeouts:
+                return
+            who = act[8:]
+            if S.num(values, f"{who}_timeouts") >= r.timeouts:
+                self._say(ks, f"{S.name_of(values, who)}: no timeouts left", now)
+                return
+            action, fid = "inc", f"{who}_timeouts"
+        elif act == "serve":
+            if not r.serving:
+                return
+            action, fid, value = "set", "serving", "away" if values.get("serving") == "home" else "home"
+        elif act == "period":
+            action = "next_period"
+        elif act == "undo":
+            action = "undo"
+        if not action:
+            return
+        out: dict = {}
+        try:
+            self.reg.command_by_keyboard(lambda c: out.update(c.board_command(
+                d.key, action, fid, value, by=self.origin(v), origin="keyboard", audit=False)))
+        except B.BoardError as e:
+            self._say(ks, e.message, now)
+            return
+        if not out.get("changed"):
+            return
+        self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
+        if action == "undo":
+            self._say(ks, "undone", now)
 
     # -- games (#604)
     def game_opts(self, v: "Viewer") -> dict | None:
@@ -1669,7 +1748,10 @@ class Keyboard:
         pic = self.picture(v) if graphics else None
         radar = graphics and pic not in ("cameras", "clock")
         npages, gk = len(self.reg.pages_for(v.display_id)), self.goto_key(v, ks.cfg)
-        if show and graphics and pic == "clock":
+        score = self.score_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
+        if score is not None:  # as text or as a picture: its keys are not the page's (#813)
+            hints = tuple(K.score_hints(score.score))
+        elif show and graphics and pic == "clock":
             hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk, span=self.wx_shown(v, now) if self.is_weather(v) else None), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and graphics and not radar:
             hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
@@ -1711,8 +1793,11 @@ class Keyboard:
             return self.goto_picture(v, ks.overlay)
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
-        return K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock",
+        rows = K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock",
                               goto_key=self.goto_key(v, ks.cfg), weather=self.is_weather(v))
+        if ks.cfg.mode == K.OPERATE and (sd := self.score_target(v)) is not None:
+            rows = K.score_help(sd.score) + [row for row in rows if row[0] not in ("Space", "1-9")]
+        return rows
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:
         ks = v.keys

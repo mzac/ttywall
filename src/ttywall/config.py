@@ -562,8 +562,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
+                            # #813: scene scoreboard (core/scoreboardopts.py)
+                            "board": {"type": "string", "maxLength": 40},
+                            "operator": {"type": "boolean"},  # the operator strip (last entry, keys)
+                            "hold": {"type": "boolean"},  # a running match keeps its page
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},

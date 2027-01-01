@@ -20,7 +20,7 @@ from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 
 from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, observatory_data, onthisday_data, quakes_data, rooms_data,
-                              satellites_data, ships_data, starlink_data,
+                              satellites_data, scoreboard_data, ships_data, starlink_data,
                               tides_data, tonight_data, transit_data, weather_data)
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -34,11 +34,12 @@ SMALL_TEXT = {"starlink": 12, "satellites": 12, "observatory": 11, "tonight": 11
 OWN_LOOKS = {"radar", "cameras", "clock", "photos"}
 DATA = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
         "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
-        "onthisday": onthisday_data, "tides": tides_data, "rooms": rooms_data, "ships": ships_data, "gridmix": gridmix_data}
+        "onthisday": onthisday_data, "tides": tides_data, "rooms": rooms_data, "ships": ships_data, "gridmix": gridmix_data,
+        "scoreboard": scoreboard_data}
 PAGES = [*DATA, "weather", "weather-pro"]
 
 # the modules that draw full pages (not the kit itself: wxcanvas, pagekit, and wx for the weather boxes)
-PAGE_MODULES = ("gridmix", "icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
+PAGE_MODULES = ("gridmix", "scoreboard", "icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
                 "skycast", "spacebox", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
 # the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
 OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",

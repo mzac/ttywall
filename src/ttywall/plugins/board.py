@@ -11,6 +11,7 @@ import asyncio
 from typing import Any, Mapping
 
 from ttywall.core import boards as B
+from ttywall.core import scoreboard as S
 from ttywall.plugin_api import Canvas, Column, Context, Plugin, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import C_GREY, C_WHITE
 from ttywall.render.widgets import table
@@ -46,7 +47,17 @@ def _board_schema() -> dict[str, Any]:
             "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$", "title": "Id"},
             "label": {"type": "string", "maxLength": 60, "title": "Label"},
             "kind": {"type": "string", "maxLength": 30, "default": "generic", "title": "Kind",
-                     "description": "Set by the feature that uses the board; generic otherwise"},
+                     "description": "scoreboard: a match with the fields of its sport; generic otherwise"},
+            "sport": {"enum": list(S.SPORTS), "default": "generic", "title": "Sport",
+                      "description": "Scoreboard only: the preset"},
+            "clock": {"enum": ["auto", "up", "down", "none"], "default": "auto", "title": "Clock",
+                      "description": "Scoreboard only: which way it counts"},
+            "period_minutes": {"type": "number", "minimum": 0.5, "maximum": 200, "title": "Minutes of a period"},
+            "periods": {"type": "integer", "minimum": 1, "maximum": 20, "title": "Periods of a match"},
+            "set_points": {"type": "integer", "minimum": 1, "maximum": 99, "title": "Points of a set"},
+            "best_of": {"type": "integer", "minimum": 1, "maximum": 9, "title": "Best of (sets)"},
+            "horn": {"type": "boolean", "default": False, "title": "Horn",
+                     "description": "Ring the display bell when a period's time is up"},
         },
     }
 
@@ -133,6 +144,8 @@ class ListWidget(_Base):
                    keys=[str(i) for i in range(len(rows))])
 
 
+from ttywall.plugins._scoreboard import LineWidget, ScoreWidget  # noqa: E402 (they use board_of)
+
 FieldsWidget.size_hints = SizeHints((20, 3), (40, 8), None, "both")
 ListWidget.size_hints = SizeHints((20, 4), (40, 12), None, "both")
 
@@ -152,6 +165,7 @@ class BoardPlugin(Plugin):
     category = "time"
     summary = "Values somebody in the room sets: scores, numbers, short texts and lists."
     keywords = ("scoreboard", "counter", "list", "score")
+    page_scenes = ("scoreboard",)
     default_interval = 30.0
     config_schema = {
         "type": "object", "additionalProperties": False,
@@ -162,7 +176,7 @@ class BoardPlugin(Plugin):
                        "title": "Fields", "description": "The fields of the boards, in the order they are shown"},
         },
     }
-    widgets = {"fields": FieldsWidget, "list": ListWidget}
+    widgets = {"fields": FieldsWidget, "list": ListWidget, "score": ScoreWidget, "line": LineWidget}
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:
@@ -175,10 +189,15 @@ class BoardPlugin(Plugin):
         eng.add_waker(wake.set)
         try:
             while True:
+                eng.tick(ctx.id)
                 wake.clear()
                 ctx.publish(build_snapshot(ctx.id, eng))
+                wait = max(1.0, ctx.interval / 2)
+                if eng.running(ctx.id):  # a match clock: the text widgets show seconds
+                    end = eng.next_end(ctx.id)
+                    wait = 1.0 if end is None else min(1.0, end + 0.01)
                 try:
-                    await asyncio.wait_for(wake.wait(), max(1.0, ctx.interval / 2))
+                    await asyncio.wait_for(wake.wait(), wait)
                 except asyncio.TimeoutError:
                     pass
         finally:

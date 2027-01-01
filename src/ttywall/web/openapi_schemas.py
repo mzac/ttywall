@@ -350,7 +350,7 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
     "DELETE /pictures/{name}": (200, obj("deleted", deleted=STR)),
     "GET /facts": (200, obj("sources", sources=arr(obj("source type facts", source=STR, type=STR, facts=arr(
         obj("key value", key=STR, value=STR)))))),
-    "GET /boards": (200, obj("boards sources limits", boards=arr(ref("Board")), sources=arr(STR), limits=_Y)),
+    "GET /boards": (200, obj("boards now sources limits", boards=arr(ref("Board")), now=NUM, sources=arr(STR), limits=_Y)),
     "POST /boards/{source}/{id}/{action}": (200, obj("ok changed board", ok=BOOL, changed=BOOL, board=ref("Board"))),
     "POST /boards/{source}/{id}/import": (200, obj("key field columns rows read before after notes dry_run changed",
         key=STR, field=STR, columns=arr(STR), rows=arr(arr(STR)), read=INT, before=INT, after=INT, notes=arr(STR),

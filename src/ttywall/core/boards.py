@@ -18,14 +18,17 @@ import math
 import re
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Mapping
 
+from ttywall.core import scoreboard as S
+from ttywall.core import timers as T
 from ttywall.core.messages import clean
 
 TYPES = ("number", "text", "choice", "list")
-ACTIONS = ("set", "inc", "dec", "next", "prev", "clear", "add", "remove", "reset", "undo")
-BOARD_ACTIONS = ("reset", "undo")  # the ones without a field
+ACTIONS = ("set", "inc", "dec", "next", "prev", "clear", "add", "remove", "reset", "undo", "clock", "next_period")
+BOARD_ACTIONS = ("reset", "undo", "clock", "next_period")  # the ones without a field
+CLOCK_ACTIONS = ("start", "stop", "toggle", "reset")  # or a time for the face: "07:30"
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}\Z")
 
 MAX_BOARDS = 20           # per source
@@ -86,6 +89,7 @@ class BoardDef:
     label: str
     kind: str
     fields: tuple[FieldDef, ...] = field(default_factory=tuple)
+    score: S.Rules | None = None  # a board of kind scoreboard (#813, core/scoreboard.py)
 
     @property
     def key(self) -> str:
@@ -164,15 +168,21 @@ def make_def(source: str, raw: Mapping[str, Any], raw_fields: list[Any]) -> Boar
     bid = str(raw.get("id", ""))
     if not ID_RE.match(bid):
         raise ValueError("id")
+    kind = clean(raw.get("kind") or "generic", 30) or "generic"
+    score = None
+    if kind == S.KIND:
+        if raw_fields:
+            raise ValueError(f"{bid}: a scoreboard has its own fields; give it none")
+        score = S.rules(raw)
+        raw_fields = S.field_specs(score)
     fields = [make_field(f) for f in raw_fields]
     if not 1 <= len(fields) <= MAX_FIELDS:
         raise ValueError(f"{bid}: a board has 1 to {MAX_FIELDS} fields")
     if len({f.id for f in fields}) != len(fields):
         raise ValueError(f"{bid}: duplicate-field")
-    if {f.id for f in fields} & set(BOARD_ACTIONS):  # "undo" and "reset" are commands of the board (MQTT topics)
+    if {f.id for f in fields} & {"undo", "reset"}:  # "undo" and "reset" are commands of the board (MQTT topics)
         raise ValueError(f"{bid}: a field cannot be called undo or reset")
-    return BoardDef(source, bid, clean(raw.get("label") or bid, 60) or bid,
-                    clean(raw.get("kind") or "generic", 30) or "generic", tuple(fields))
+    return BoardDef(source, bid, clean(raw.get("label") or bid, 60) or bid, kind, tuple(fields), score)
 
 
 def _fields_of(options: Mapping[str, Any], board: str) -> list[Any]:
@@ -326,11 +336,14 @@ class BoardEngine:
         self._defs: dict[str, dict[str, BoardDef]] = {}
         self._state: dict[str, dict[str, Any]] = {
             str(k): {"v": dict(v.get("v") or {}), "u": list(v.get("u") or []), "by": clean(v.get("by", ""), 80),
+                     "c": dict(v["c"]) if isinstance(v.get("c"), Mapping) else {},
                      "at": v.get("at") if isinstance(v.get("at"), (int, float)) else None}
             for k, v in (state or {}).items()
             if isinstance(v, Mapping) and isinstance(v.get("v") or {}, Mapping) and isinstance(v.get("u") or [], list)}
         self._wakers: list[Callable[[], None]] = []
         self._posts: dict[str, deque] = {}
+        self._listeners: list[Callable[[Any], None]] = []
+        self._horned: dict[str, float] = {}  # board -> the clock's period end that has sounded
 
     # ---- definitions ------------------------------------------------------------------------------------------
     def configure(self, source: str, defs: list[BoardDef]) -> None:
@@ -348,7 +361,7 @@ class BoardEngine:
 
     def rename_source(self, old: str, new: str) -> None:
         if old in self._defs:
-            self._defs[new] = {i: BoardDef(new, d.id, d.label, d.kind, d.fields) for i, d in self._defs.pop(old).items()}
+            self._defs[new] = {i: replace(d, source=new) for i, d in self._defs.pop(old).items()}
         self._state = {(f"{new}/{k.partition('/')[2]}" if k.partition("/")[0] == old else k): v
                        for k, v in self._state.items()}
         self._persist()
@@ -383,9 +396,27 @@ class BoardEngine:
         except BoardError:
             return empty(f)
 
+    def values(self, d: BoardDef) -> dict[str, Any]:
+        return {f.id: self.value(d, f) for f in d.fields}
+
+    def clock_state(self, d: BoardDef) -> dict[str, Any]:
+        return dict(self._state.get(d.key, {}).get("c") or {})
+
+    def scoreboard(self, source: str, board: str = "") -> BoardDef | None:
+        """The scoreboard ``board`` of a source ("" = its first one)."""
+        return next((d for d in self._defs.get(source, {}).values() if d.score and (not board or d.id == board)), None)
+
+    def match_running(self, source: str, board: str = "") -> bool:
+        d = self.scoreboard(source, board)
+        return d is not None and S.running_match(d.score, self.values(d), self.clock_state(d),
+                                                 self._state.get(d.key, {}).get("at"), self.clock())
+
     def row(self, d: BoardDef) -> dict[str, Any]:
         st = self._state.get(d.key, {})
-        return {"key": d.key, "source": d.source, "id": d.id, "label": d.label, "kind": d.kind,
+        sb = {} if d.score is None else {"score": {
+            "sport": d.score.sport, "rules": asdict(d.score), "clock": self.clock_state(d),
+            "last": str((st.get("u") or [{}])[-1].get("t", ""))}}
+        return {**sb, "key": d.key, "source": d.source, "id": d.id, "label": d.label, "kind": d.kind,
                 "fields": [{**f.public(), "value": self.value(d, f)} for f in d.fields],
                 "undo": len(st.get("u") or []), "by": st.get("by", ""), "at": st.get("at")}
 
@@ -412,6 +443,12 @@ class BoardEngine:
         d = self.get(key)
         if action not in ACTIONS:
             raise BoardError("invalid", "action: " + ", ".join(ACTIONS))
+        if action in ("clock", "next_period"):
+            if d.score is None:
+                raise BoardError("invalid", f"{action}: only a scoreboard has it")
+            changed = (self._clock_command(d, value, by, origin) if action == "clock"
+                       else self._next_period(d, by, origin))
+            return {"key": d.key, "action": action, "field": None, "changed": changed, "value": None}
         entry: dict[str, Any]
         updates: dict[str, Any]
         f: FieldDef | None = None
@@ -420,6 +457,8 @@ class BoardEngine:
         if action == "reset":
             old = {x.id: self.value(d, x) for x in d.fields}
             old = {k: v for k, v in old.items() if v not in (None, "", [])}
+            if d.score is not None:  # the names and colours stay
+                old = {k: v for k, v in old.items() if k not in S.KEPT_ON_RESET}
             updates, entry = {k: None for k in old}, {"op": "reset", "old": old}
         else:
             f = d.field_def(field_id)
@@ -443,9 +482,20 @@ class BoardEngine:
             else:
                 new = self._step(f, cur, action, value)
                 updates, entry = {f.id: new} if new != cur else {}, {"op": "set", "f": f.id, "old": cur}
-        if updates:
+        clock = None
+        if d.score is not None:
+            if action == "reset":
+                if self.clock_state(d):
+                    clock, entry = {}, {**entry, "c": self.clock_state(d), "t": "Reset"}
+                else:
+                    entry = {**entry, "t": "Reset"}
+            elif updates and f is not None:
+                updates, entry = self._score_entry(d, f, cur, updates, entry)
+        if updates or clock is not None:
             self._rate(f"{origin}:{by}")
-            self._write(d, updates, by, entry)
+            self._write(d, updates, by, entry, clock=clock)
+            return {"key": d.key, "action": action, "field": f.id if f else None, "changed": True,
+                    "value": self.value(d, f) if f else None}
         return {"key": d.key, "action": action, "field": f.id if f else None, "changed": bool(updates),
                 "value": self.value(d, f) if f else None}
 
@@ -489,8 +539,153 @@ class BoardEngine:
             v = min(v, f.maximum)
         return _num(max(-MAX_NUMBER, min(MAX_NUMBER, v)))
 
-    def _write(self, d: BoardDef, updates: Mapping[str, Any], by: str, entry: Mapping[str, Any] | None) -> None:
+    # ---- scoreboards (#813) -------------------------------------------------------------------------------------
+    def _score_entry(self, d: BoardDef, f: FieldDef, cur: Any, updates: Mapping[str, Any],
+                     entry: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """One undo step for a change of a scoreboard field, with what goes along (a rally point moves the serve) and
+        the words of it."""
+        assert d.score is not None
+        out, old = dict(updates), {f.id: cur}
+        new = out.get(f.id, cur)
+        side, _, what = f.id.partition("_")
+        if d.score.rally and what == "score" and (new or 0) > (cur or 0):
+            serving = d.field_def("serving")
+            if self.value(d, serving) != side:
+                old["serving"], out["serving"] = self.value(d, serving), side
+        after = {**self.values(d), **out}
+        text = S.describe_change(d.score, after, f.id, cur, new, S.clock_at(d.score, self.clock_state(d), self.clock()))
+        return out, {"op": "reset", "old": old, "t": text, "f": entry.get("f", f.id)}
+
+    def _clock_command(self, d: BoardDef, value: Any, by: str, origin: str) -> bool:
+        r, now = d.score, self.clock()
+        assert r is not None
+        if r.clock == "none":
+            raise BoardError("invalid", "this scoreboard has no clock")
+        stored = self.clock_state(d)
+        face = S.clock_at(r, stored, now)
+        assert face is not None
+        what = str(value or "toggle")
+        entry = None
+        if what == "toggle":
+            what = "stop" if face.state == "running" else "start"
+        if what == "start":
+            if face.state == "ended":
+                raise BoardError("invalid", f"the time is up: set the clock, or go to the next {r.period.lower()}")
+            new = S.stopwatch(stored, "start", now)
+        elif what == "stop":
+            new = S.stopwatch(stored, "pause", now)
+            if face.state == "ended":
+                new = stored
+        elif what == "reset":
+            new, entry = {}, {"op": "reset", "old": {}, "c": stored, "t": f"Clock reset (was {face.text})"}
+        else:
+            try:
+                seconds = T.parse_seconds(what if ":" in what else float(what))
+            except ValueError:
+                raise BoardError("invalid", "value: " + ", ".join(CLOCK_ACTIONS) + " or a time like 07:30") from None
+            new = S.set_clock(r, stored, seconds, now)
+            entry = {"op": "reset", "old": {}, "c": stored, "t": f"Clock set (was {face.text})"}
+        if new == stored:
+            return False
+        self._rate(f"{origin}:{by}")
+        self._write(d, {}, by, entry, clock=new)
+        return True
+
+    def _next_period(self, d: BoardDef, by: str, origin: str) -> bool:
+        r, now = d.score, self.clock()
+        assert r is not None
+        values = self.values(d)
+        stored = self.clock_state(d)
+        face = S.clock_at(r, stored, now)
+        if face is not None and face.state == "running":
+            raise BoardError("invalid", "stop the clock first")
+        home, away = S.num(values, "home_score"), S.num(values, "away_score")
+        period = S.period_of(values)
+        done = [[str(a), str(b)] for a, b in S.history(values)]
+        updates: dict[str, Any] = {}
+        clock: dict[str, Any] | None = None
+        if r.sets:
+            if S.winner(r, values):
+                raise BoardError("invalid", "the match is over: reset for a new one")
+            if home == away:
+                raise BoardError("invalid", f"the {r.period.lower()} is level")
+            side = "home" if home > away else "away"
+            updates[f"{side}_sets"] = S.num(values, f"{side}_sets") + 1
+            updates["history"] = [*done, [str(home), str(away)]]
+            text = f"{r.period} {period} to {S.name_of(values, side)}  {home} : {away}"
+            if updates[f"{side}_sets"] < r.need:  # the match goes on: the points start again
+                updates.update(home_score=None, away_score=None, period=period + 1)
+                if r.timeouts:
+                    updates.update(home_timeouts=None, away_timeouts=None)
+        else:
+            _n, a, b, _cur = S.results(r, values)[-1]
+            updates["history"] = [*done, [str(a), str(b)]]
+            updates["period"] = period + 1
+            if r.fouls:
+                updates.update(home_fouls=None, away_fouls=None)
+            if stored:
+                clock = {}
+            text = f"{r.period} {period} ended  {home} : {away}"
+        if len(updates["history"]) > 40:
+            raise BoardError("full", "at most 40 periods", 409)
+        old = {k: self.value(d, d.field_def(k)) for k in updates}
+        entry: dict[str, Any] = {"op": "reset", "old": old, "t": text}
+        if clock is not None:
+            entry["c"] = stored
+        self._rate(f"{origin}:{by}")
+        self._write(d, updates, by, entry, clock=clock)
+        return True
+
+    def add_listener(self, fn: Callable[[Any], None]) -> None:
+        """``fn(timers.Event)`` when a period's time is up on a board with ``horn`` (the display bell, #135)."""
+        self._listeners.append(fn)
+
+    def next_end(self, source: str) -> float | None:
+        """Seconds until the first running clock of ``source`` reaches its period's end (None: none)."""
+        out: list[float] = []
+        for d in self._defs.get(source, {}).values():
+            stored = self.clock_state(d)
+            if d.score and d.score.clock != "none" and stored.get("state") == "running":
+                left = d.score.length - S.elapsed(stored, self.clock())
+                if left > 0 or (d.score.clock == "down" or self._crosses(d.score, stored)) \
+                        and self._horned.get(d.key) != stored.get("since"):
+                    out.append(max(0.0, left))
+        return min(out) if out else None
+
+    def running(self, source: str) -> bool:
+        return any(d.score is not None and d.score.clock != "none" and self.clock_state(d).get("state") == "running"
+                   for d in self._defs.get(source, {}).values())
+
+    @staticmethod
+    def _crosses(r: S.Rules, stored: Mapping[str, Any]) -> bool:
+        """The clock was started before its period's end: a start in stoppage time does not sound the horn again."""
+        return float(stored.get("accum") or 0.0) < r.length
+
+    def tick(self, source: str) -> None:
+        """A clock that reached its end: a count-down stops there, and the horn sounds once."""
+        now = self.clock()
+        for d in list(self._defs.get(source, {}).values()):
+            r, stored = d.score, self.clock_state(d)
+            if r is None or r.clock == "none" or stored.get("state") != "running":
+                continue
+            left = r.length - S.elapsed(stored, now)
+            if left > 0 or self._horned.get(d.key) == stored.get("since"):
+                continue
+            self._horned[d.key] = stored.get("since")
+            if r.clock == "down":
+                self._state[d.key]["c"] = {"state": "paused", "since": None, "accum": r.length}
+                self._persist()
+                self._wake()
+            if r.horn and left > -T.LATE_EVENT and self._crosses(r, stored):
+                ev = T.Event(d.key, d.source, d.id, d.label, "timer", now, bell=True)
+                for fn in list(self._listeners):
+                    fn(ev)
+
+    def _write(self, d: BoardDef, updates: Mapping[str, Any], by: str, entry: Mapping[str, Any] | None, *,
+               clock: Mapping[str, Any] | None = None) -> None:
         st = self._state.setdefault(d.key, {"v": {}, "u": [], "by": "", "at": None})
+        if clock is not None:
+            st["c"] = dict(clock)
         for k, v in updates.items():
             if v in (None, "", []):
                 st["v"].pop(k, None)
@@ -516,6 +711,8 @@ class BoardEngine:
             if entry["op"] == "reset":
                 for fid, old in entry["old"].items():
                     updates[fid] = coerce(d.field_def(fid), old)
+                if "c" in entry:
+                    st["c"] = dict(entry["c"])
             else:
                 f = d.field_def(entry["f"])
                 if entry["op"] == "set":
@@ -550,14 +747,17 @@ class BoardEngine:
         changed = new != cur
         if not dry_run and changed:
             self._rate(f"{origin}:{by}")
-            self._write(d, {f.id: new}, by, {"op": "set", "f": f.id, "old": cur})
+            entry = {"op": "set", "f": f.id, "old": cur}
+            if d.score is not None:
+                entry["t"] = f"{f.label} changed"
+            self._write(d, {f.id: new}, by, entry)
         return {"key": d.key, "field": f.id, "columns": list(f.columns), "rows": rows[:50], "read": len(rows),
                 "before": len(cur), "after": len(new), "notes": notes, "dry_run": dry_run,
                 "changed": changed and not dry_run}
 
     def _persist(self) -> None:
         if self._save is not None:
-            self._save({k: v for k, v in self._state.items() if v["v"] or v["u"]})
+            self._save({k: v for k, v in self._state.items() if v["v"] or v["u"] or v.get("c")})
 
 
 _ENGINE: BoardEngine | None = None

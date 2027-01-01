@@ -171,7 +171,7 @@ def _page_image(scene: str, style: str = "dashboard"):
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
     from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, observatory_data, onthisday_data, rooms_data, satellites_data,
-                                  ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
+                                  scoreboard_data, ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
         sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style=style, title="Northfield", tz="UTC")
@@ -184,6 +184,12 @@ def _page_image(scene: str, style: str = "dashboard"):
         sc = gfx.make_scene("rooms", 1920, 1080, fmt="xrgb8888", source="rooms", title="Riverside Centre")
         sc.set_data(rooms_data.view())
         return sc.render(rooms_data.NOW)
+    if scene == "scoreboard":  # invented teams; a display whose keyboard operates the board
+        sc = gfx.make_scene("scoreboard", 1920, 1080, fmt="xrgb8888", title=scoreboard_data.TITLE, tz="UTC",
+                            hour_format="24h")
+        sc.set_data(scoreboard_data.view())
+        sc.set_operable(True)
+        return sc.render(scoreboard_data.NOW)
     if scene == "tides":  # several sources, and the page's own title
         now, options, view, companions = tides_data.page()
         sc = gfx.make_scene("tides", 1920, 1080, fmt="xrgb8888", **options)

@@ -293,6 +293,7 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     controller = StoreController(store, registry)
     controller.timers = timer_engine
     controller.boards = board_engine
+    board_engine.add_listener(registry.on_timer_event)  # the horn of a scoreboard with horn: true (#813)
     timer_engine.add_listener(registry.on_timer_event)  # a finished timer with bell: true rings (#256)
     from ttywall.plugins import homeassistant as ha_plugin
 

@@ -56,3 +56,25 @@ def test_commands():
     assert cmd("undo", "PRESS") == ("undo", None, None) and cmd("reset", "no") is None
     assert cmd("nope", "1") is None
     assert parse_command(cfg, topic(cfg, "home").replace("hall", "other"), "1") is None
+
+
+def test_scoreboard_entities_and_commands():
+    options = {"boards": [{"id": "court", "kind": "scoreboard", "sport": "basketball"}]}
+    cfg = build_config({"plugins": [{"id": "hall", "type": "board", **options}], "pages": {"main": {"boxes": []}},
+                        "mqtt": {"host": "192.0.2.10", "instance": "ttywall"}})
+    docs = [json.loads(p) for t, p, _ in discovery_messages(cfg) if "_board_hall_court" in t]
+    names = {d["name"] for d in docs}
+    assert {"Clock", "Clock start", "Clock stop", "Clock reset", "Next quarter", "Undo", "Home +", "Guests -"} <= names
+    e = B.BoardEngine()
+    e.configure("hall", B.parse_defs("hall", options))
+    e.command("hall/court", "clock", value="start")
+    (_t, payload, _r), = board_messages(cfg, e)
+    assert json.loads(payload)["clock"] == "running"
+
+    def cmd(entity, value):
+        c = parse_command(cfg, f"ttywall/board/hall/court/{entity}/set", value)
+        return None if c is None else c.value[1:]
+
+    assert cmd("clock", "START") == ("clock", None, "start") and cmd("clock", "07:30") == ("clock", None, "07:30")
+    assert cmd("clock", "now") is None and cmd("next_period", "PRESS") == ("next_period", None, None)
+    assert cmd("home_score.up", "PRESS") == ("inc", "home_score", None)

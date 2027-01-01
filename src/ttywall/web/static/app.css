@@ -624,6 +624,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=ships] .pe-boxonly { display:none; }
 #page-form[data-kind=rooms] .pe-boxonly { display:none; }
 #page-form[data-kind=gridmix] .pe-boxonly { display:none; }
+#page-form[data-kind=scoreboard] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }
 #page-form[data-kind=quakes] .pe-boxonly { display:none; }
 #page-form[data-kind=onthisday] .pe-boxonly { display:none; }
@@ -879,3 +880,13 @@ svg.histbar .unknown { fill:var(--dim); }
 .board-rows { max-height:22rem; overflow:auto; }
 fieldset.board-def label { display:block; }
 fieldset.board-def [hidden] { display:none; }
+
+/* scoreboards on the Boards page (#813) */
+.score { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:1rem; text-align:center; align-items:start; }
+.score-side h3, .score-mid h3 { overflow-wrap:anywhere; }
+.score .board-value { display:block; font-size:3rem; }
+.score-clock small { display:block; font-size:1rem; font-weight:normal; }
+.score-keys { display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem; margin:.5rem 0; }
+.score-mid .board-set { justify-content:center; }
+.score-mid .board-set input { max-width:7rem; }
+@media (max-width:700px) { .score { grid-template-columns:repeat(2, minmax(0, 1fr)); } .score-mid { grid-column:1 / -1; order:-1; } }

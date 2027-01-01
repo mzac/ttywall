@@ -98,6 +98,43 @@ _PADDLE_STEER = {"w": "game_p1_up", "s": "game_p1_down", "up": "game_p2_up", "do
                  "left": "game_none", "right": "game_none", "a": "game_none", "d": "game_none"}
 
 
+# a scoreboard page in operate mode (#813): these win over the page keys of the same name (arrows and ``n`` still change
+# the page). The client is asked for them only while a scoreboard is on screen.
+SCORE_KEYS = {"1": "score_home_1", "2": "score_home_2", "3": "score_home_3", "8": "score_away_1",
+              "9": "score_away_2", "0": "score_away_3", "4": "score_home_minus", "7": "score_away_minus",
+              "space": "score_clock", "f": "score_foul_home", "g": "score_foul_away", "t": "score_timeout_home",
+              "y": "score_timeout_away", "s": "score_serve", "p": "score_period", "u": "score_undo",
+              "r": "score_reset"}
+
+
+def score_key_caps(r: Any) -> list[tuple[str, str]]:
+    """(keys, what they do) for the rules of a scoreboard (``core.scoreboard.Rules``): the page's operator strip."""
+    if len(r.points) > 1:
+        out = [("1 2 3", "home +1 +2 +3"), ("8 9 0", "away")]
+    else:
+        out = [("1", "home +1"), ("0", "away +1")]
+    if r.clock != "none":
+        out.append(("Space", "clock"))
+    if r.serving:
+        out.append(("S", "serve"))
+    if r.fouls:
+        out.append(("F G", "foul"))
+    if r.timeouts:
+        out.append(("T Y", "timeout"))
+    return out + [("P", f"next {r.period.lower()}"), ("U", "undo")]
+
+
+def score_hints(r: Any) -> list[Hint]:
+    """The footer keys on a scoreboard page."""
+    out = [(k, t, i + 1) for i, (k, t) in enumerate(score_key_caps(r))]
+    return out + [("4 7", "-1", 12), ("R", "reset", 11), ("< >", "page", 10), ("?", "help", 0)]
+
+
+def score_help(r: Any) -> list[tuple[str, str]]:
+    return ([("Scoreboard", "")] + score_key_caps(r)
+            + [("4  7", "home / away one point less"), ("R R", "reset the match (press twice)")])
+
+
 def game_action(key: str, state: str, game: str = "snake") -> str | None:
     """The action of ``key`` on a game page whose game is ``state`` (ready | running | paused | over), or None: the
     key then does what it does on any page."""
@@ -132,7 +169,8 @@ _ALWAYS = frozenset({**_CLOSE, **_HELP, **_REPAINT})
 # the least mode an action needs; actions not listed need ``navigate``
 _NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "timer_start": OPERATE,
           "timer_pause": OPERATE, "timer_cancel": OPERATE, "timer_add": OPERATE,
-          "board_inc": OPERATE, "board_dec": OPERATE, "board_undo": OPERATE}  # b (screen off): navigate, any key wakes
+          "board_inc": OPERATE, "board_dec": OPERATE, "board_undo": OPERATE,
+          **{a: OPERATE for a in SCORE_KEYS.values()}}  # b (screen off): navigate, any key wakes
 
 
 # default F-key actions (#282). They are not in _TABLE: a custom key on the same F-key wins (display > dashboard

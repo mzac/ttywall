@@ -2336,3 +2336,16 @@ A small local state somebody operates; used by later pages (#813, #818, #822, #8
 - **MQTT**: a device per board, state on `<instance>/board/<source>/<id>/state`, commands on
   `<instance>/board/<source>/<id>/<field>[.up|.down|.add|.remove]/set` and `.../undo|reset/set`; retained commands are
   ignored.
+
+**Scoreboards** (#813, `core/scoreboard.py`): a `boards` entry with `kind: scoreboard` takes no `fields` of its own;
+`make_def` generates them from the sport's `Rules` and sets `BoardDef.score`. The match clock is a stopwatch of
+`core/timers.py` kept under `c` in the board's runtime state (`{state, since, accum}`); a count-down shows the period
+length minus it. Two more actions, without a field: `clock` (`value`: start|stop|toggle|reset|time) and `next_period`.
+A scoreboard's row in the facts and in `GET /api/v1/boards` (which also gives `now`) has `score: {sport, rules, clock,
+last}`; `last` is the entry `undo` takes back. Each change of a scoreboard is one undo step, what goes along included
+(serve, the clock of a reset or next period). `BoardEngine.match_running` is what holds a page:
+`ViewerRegistry._match_holds` skips rotation, the hold-on-problem jump and screensavers on a page for which
+`scoreboard.page_target` answers with hold. `BoardEngine.tick` (from the `board` source's loop) stops a count-down
+and, with `horn`, emits a `timers.Event` with `bell` to the registry. Keys: `core.keyboard.SCORE_KEYS`, asked of a
+client only while a scoreboard is on screen in operate mode. Scene `scoreboard` (`core/scoreboardopts.py`,
+`render/gfx/scoreboard.py`, model `render/scoreboardmodel.py`, also used by the `score` and `line` widgets).
