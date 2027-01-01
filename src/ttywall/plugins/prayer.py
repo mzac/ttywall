@@ -140,7 +140,7 @@ class PrayerPlugin(Plugin):
         tz = ZoneInfo(str(cfg.get("timezone") or "UTC"))
         today = datetime.fromtimestamp(now, tz).date()
         joins = {r["prayer"]: str(r["time"]) for r in cfg.get("congregation") or []}
-        days = [P.day_of(rules, position, table, today + timedelta(days=n), tz, joins) for n in (0, 1)]
+        days = [P.day_of(rules, position, table, today + timedelta(days=n), tz, joins) for n in (-1, 0, 1)]     # last night's Isha can be after midnight
         angles = f"Fajr {method.fajr:g}°, Isha " + (f"{method.isha:g}°" if method.isha else
                                                    f"{method.isha_minutes} min after Maghrib" + (
                                                        f" ({method.ramadan_minutes} in Ramadan)"
@@ -167,7 +167,7 @@ class PrayerPlugin(Plugin):
 
     async def test(self, ctx: Context) -> str:
         snap = self._snapshot(ctx)
-        today = snap.facts["prayer_days"][0]
+        today = snap.facts["prayer_days"][1]
         have = sum(today["times"][k] is not None for k in P.KEYS)
         listed = f", {len(today['from_table'])} from the timetable" if snap.facts["has_timetable"] else ""
         return f"today: {have} of {len(P.KEYS)} times{listed} ({snap.facts['method_title']})"

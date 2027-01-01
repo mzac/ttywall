@@ -16,7 +16,7 @@ PLACE = (45.0, 1.0)
 
 def facts(day: date = DAY, joins=JOINS, table=None, place=PLACE, tz: str = "UTC", **extra) -> dict:
     rules = P.Rules(P.METHODS["mwl"])
-    days = [P.day_of(rules, place, table or {}, day + timedelta(days=n), ZoneInfo(tz), joins) for n in (0, 1)]
+    days = [P.day_of(rules, place, table or {}, day + timedelta(days=n), ZoneInfo(tz), joins) for n in (-1, 0, 1)]
     return {"prayer_days": days, "tz": tz, "place": "Example Town", "time_format": "",
             "method_title": "Muslim World League", "angles": "Fajr 18°, Isha 17°", "asr": "standard",
             "high_latitude": "angle based", "calculated": place is not None, "has_timetable": bool(table), **extra}

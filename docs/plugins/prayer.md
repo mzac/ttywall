@@ -58,7 +58,8 @@ Other rules:
   night: `angle` (default: the angle divided by 60), `middle_of_night`, `one_seventh`, or `none`. The page says when
   the rule set a time today. Where the sun does not rise or set at all, no rule helps and the times show `–`: use a
   timetable.
-- The Hijri date is the tabular calendar and can differ by a day from a local sighting: `hijri_offset`.
+- The Hijri date is the tabular calendar and can differ by a day from a local sighting: `hijri_offset`. It changes at
+  midnight, not at Maghrib.
 
 ## Your timetable
 
@@ -132,4 +133,4 @@ On Fridays, a `jumuah` congregation time renames the Dhuhr row to Jumu'ah.
 ## Facts
 
 For value widgets and rules: `next_prayer`, `next_time`, `method_title`, `angles`, `asr`, `high_latitude`, `tz`,
-`time_format`, `place`, `calculated`, `has_timetable` and `prayer_days` (today and tomorrow). No position.
+`time_format`, `place`, `calculated`, `has_timetable` and `prayer_days` (yesterday, today and tomorrow). No position.

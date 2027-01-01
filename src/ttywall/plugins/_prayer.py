@@ -187,18 +187,23 @@ def parse_timetable(lines: Sequence[str]) -> dict[date, dict[str, int]]:
     return out
 
 
+def _night(key: str, minutes: int, day: date) -> date:
+    """The civil day of a clock time of ``day``: an Isha before 04:00 is in the night that follows."""
+    return day + timedelta(days=1) if key == "isha" and minutes < 240 else day
+
+
 def local_epoch(day: date, minutes: int, tz: ZoneInfo) -> int:
     return int(datetime(day.year, day.month, day.day, minutes // 60, minutes % 60, tzinfo=tz).timestamp())
 
 
 # ---------------------------------------------------------------- congregation times
-def congregation(entry: str, start: int | None, day: date, tz: ZoneInfo) -> int | None:
+def congregation(entry: str, start: int | None, day: date, tz: ZoneInfo, key: str = "") -> int | None:
     """``"13:00"`` (a fixed local time) or ``"+10"`` (minutes after the start); None when it cannot be told."""
     text = str(entry).strip()
     if text.startswith("+"):
         return None if start is None or not text[1:].isdigit() else start + 60 * int(text[1:])
     minutes = clock_minutes(text)
-    return None if minutes is None else local_epoch(day, minutes, tz)
+    return None if minutes is None else local_epoch(_night(key, minutes, day), minutes, tz)
 
 
 def day_of(rules: Rules, position: tuple[float, float] | None, table: Mapping[date, Mapping[str, int]], day: date,
@@ -211,13 +216,12 @@ def day_of(rules: Rules, position: tuple[float, float] | None, table: Mapping[da
         times, moved = calculate(rules, position[0], position[1], day, tz.key)
     row = table.get(day) or {}
     for key, minutes in row.items():
-        at = day if not (key == "isha" and minutes < 240) else day + timedelta(days=1)
-        times[key] = local_epoch(at, minutes, tz)
+        times[key] = local_epoch(_night(key, minutes, day), minutes, tz)
     friday = day.weekday() == 4
     meet: dict[str, int] = {}
     for key in PRAYERS:
         entry = (joins.get("jumuah") if friday and key == "dhuhr" else None) or joins.get(key)
-        t = congregation(entry, times[key], day, tz) if entry else None
+        t = congregation(entry, times[key], day, tz, key) if entry else None
         if t is not None:
             meet[key] = t
     return {"date": day.isoformat(), "times": times, "from_table": [k for k in KEYS if k in row],

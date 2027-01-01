@@ -1,7 +1,7 @@
 """What the Prayer times page and widgets (#814) show, read from a ``prayer`` source's facts. Pure Python.
 
-The source gives today and tomorrow. Which prayer is next, which are over and the countdown are worked out here from
-the clock, so that every display agrees. When neither of the days given is today, the times are old and none is
+The source gives yesterday (its Isha can be after midnight), today and tomorrow. Which prayer is next, which are over and the countdown are worked out here from
+the clock, so that every display agrees. When none of the days given is today, the times are old and none is
 shown."""
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class Row:
     next: bool = False
     tomorrow: bool = False      # the row of the next prayer, which is tomorrow's
     calculated: bool = False    # calculated although a timetable is in use
-    today: int | None = None     # today's time (``at`` is tomorrow's on such a row)
+    today: int | None = None     # today's time (``at`` can be tomorrow's, or last night's Isha)
 
 
 @dataclass(frozen=True)
@@ -117,33 +117,36 @@ def model(view: Any, now: float) -> Model:
         return Model(reason="the times are of another day", **base)
     times = d["times"]
     after = by_date.get(date.fromordinal(today.toordinal() + 1).isoformat())
+    before = by_date.get(date.fromordinal(today.toordinal() - 1).isoformat())
     meet = d.get("congregation") if isinstance(d.get("congregation"), Mapping) else {}
     table = set(d.get("from_table") or ())
     if all(_epoch(times.get(k)) is None for k in KEYS):
         missing = bool(f.get("has_timetable")) and not f.get("calculated")
         return Model(reason="today is not in the timetable" if missing else "no times today: use a timetable", **base)
 
-    coming: tuple[str, int, bool] | None = None          # key, time, tomorrow
-    for source, is_tomorrow in ((d, False), (after, True)):
+    coming: tuple[str, int, Mapping[str, Any]] | None = None          # key, time, the day it belongs to
+    for source in (before, d, after):
         if source is None or coming:
             continue
         for k in KEYS:
             at = _epoch(source["times"].get(k))
             if k != "sunrise" and at is not None and at > now:
-                coming = (k, at, is_tomorrow)
+                coming = (k, at, source)
                 break
     rows = []
     nxt = None
     for k in KEYS:
         at, m, tomorrow, jumuah = _epoch(times.get(k)), _epoch(meet.get(k)), False, bool(d.get("jumuah"))
         is_next = bool(coming) and coming[0] == k
-        if is_next and coming[2]:                        # this row now shows tomorrow's
-            tm = after.get("congregation") if isinstance(after.get("congregation"), Mapping) else {}
-            at, m, tomorrow, jumuah = coming[1], _epoch(tm.get(k)), True, bool(after.get("jumuah"))
+        other = is_next and coming[2] is not d
+        if other:                                        # this row now shows tomorrow's, or last night's Isha
+            src = coming[2]
+            om = src.get("congregation") if isinstance(src.get("congregation"), Mapping) else {}
+            at, m, tomorrow, jumuah = coming[1], _epoch(om.get(k)), src is after, bool(src.get("jumuah"))
         own = _epoch(times.get(k))
         name = JUMUAH if jumuah and k == "dhuhr" else NAMES[k]
         row = Row(k, name, at, m, past=at is not None and at <= now and not is_next, next=is_next, tomorrow=tomorrow,
-                  calculated=bool(table) and k not in table and at is not None and not tomorrow, today=own)
+                  calculated=bool(table) and k not in table and at is not None and not other, today=own)
         rows.append(row)
         if is_next:
             nxt = row

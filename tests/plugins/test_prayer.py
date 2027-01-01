@@ -161,6 +161,23 @@ async def test_after_isha_the_next_is_tomorrows_fajr_and_friday_has_jumuah():
     assert m.next.name == "Jumu'ah" and datetime.fromtimestamp(m.next.meet, timezone.utc).strftime("%H:%M") == "13:15"
 
 
+async def test_isha_after_midnight_is_still_the_next_one_until_it_begins():
+    """In a northern summer Isha of one day begins after midnight: the new day must not hide it."""
+    north = {"location": "56.0,0.5"}
+    opts = {"timezone": "Europe/London", "congregation": [{"prayer": "isha", "time": "00:50"}], "notify_before": 120,
+            "method": "custom", "fajr_angle": 18, "isha_minutes": 150}
+    tz = ZoneInfo("Europe/London")
+    for day, hour, key in ((20, 23, "isha"), (21, 0, "isha"), (21, 1, "fajr")):
+        at = datetime(2026, 6, day, hour, 5, tzinfo=tz).timestamp()
+        snap = await snapshot(at, north, **opts)
+        m = M.model(view_of(snap, now=at), at)
+        assert m.next.key == key and not m.next.tomorrow and snap.facts["next_prayer"].lower() == key, (day, hour)
+        if key == "isha":
+            begins, meet = (datetime.fromtimestamp(t, tz) for t in (m.next.at, m.next.meet))
+            assert (begins.day, begins.hour) == (21, 0) and (meet.day, meet.hour, meet.minute) == (21, 0, 50)
+            assert at < m.next.at <= m.next.meet
+
+
 async def test_the_position_is_never_published_or_logged(caplog):
     """The marker check: no leak of the secret place."""
     caplog.set_level(logging.DEBUG)
