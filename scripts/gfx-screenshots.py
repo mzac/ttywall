@@ -170,7 +170,7 @@ def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
-    from tests.render.gfx import (energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, onthisday_data, picture_data, prayer_data, rivers_data, rooms_data, satellites_data,
+    from tests.render.gfx import (bikeshare_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, onthisday_data, picture_data, prayer_data, rivers_data, rooms_data, satellites_data,
                                   counter_data, schoolday_data, scoreboard_data, ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
@@ -208,7 +208,7 @@ def _page_image(scene: str, style: str = "dashboard"):
         sc.set_data(picture_data.view())
         sc.set_pictures(picture_data.pictures())
         return sc.render(picture_data.NOW)
-    data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
+    data = {"bikeshare": bikeshare_data, "transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
             "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
             "onthisday": onthisday_data, "gridmix": gridmix_data, "rivers": rivers_data, "prayer": prayer_data, "garden": garden_data}[scene]
     view = data.view(full=True) if scene == "observatory" else data.view()

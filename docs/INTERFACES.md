@@ -1961,6 +1961,14 @@ Icinga; another monitoring source can use it by publishing the same contract:
 
 The scene keeps at most `MAX_CAUSES` causes, so an outage of thousands of items draws like a small one.
 
+Scene `bikeshare` (#821: `core/bikeshareopts.py`, `render/gfx/bikeshare.py`, model `render/bikesharemodel.py`, also used
+by the `stations` text widget): options `source`, `title`, `tz`, `hour_format`, `alerts`. It reads the facts `stations`
+(`[{key, name, bikes, ebikes, docks, broken, mark, since, reported, trend: [change, epoch], metres, walk_min}]`, nearest
+first when the source has a place; a value the feed does not give is null; `mark` is `empty`, `full`, `few_bikes`,
+`few_docks`, `closed`, `no_rentals`, `no_returns`, `missing` or empty), `updated` (epoch of the feed's station status)
+and `system` of a `bikeshare` source. No count is shown when the source is not fresh or `updated` is more than 15
+minutes old, and none for a station silent for 2 hours. The position is in no fact; distances are rounded to 10 m.
+
 Scene `prayer` (#814: `core/prayeropts.py`, `render/gfx/prayer.py`, model `render/prayermodel.py`, also used by the
 `prayer` text widgets): options `source`, `title`, `hour_format` (`inherit`: the source's, else the server's),
 `alerts`; the time zone is the source's. It reads the facts `prayer_days` (yesterday, today and tomorrow: `{date, times: {fajr,

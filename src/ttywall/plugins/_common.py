@@ -743,7 +743,8 @@ class PoliteFetch:
         self._refused = 0           # the status that started the wait
 
     async def get(self, session: Any, url: str, *, headers: Mapping[str, str] | None = None,
-                  what: str = "the service") -> bytes:
+                  what: str = "the service", redirects: bool = True) -> bytes:
+        """``redirects`` off: a redirect is an error, for a request whose headers hold a secret."""
         now = self._clock()
         hit = self._cache.get(url)
         if hit is not None and now < hit[3]:
@@ -761,7 +762,7 @@ class PoliteFetch:
         if hit is not None and hit[2]:
             sent["If-Modified-Since"] = hit[2]
         self._sent.append(now)
-        async with session.get(url, headers=sent) as r:
+        async with session.get(url, headers=sent, **({} if redirects else {"allow_redirects": False})) as r:
             if r.status == 304 and hit is not None:
                 body, etag, modified = hit[0], hit[1], hit[2]
             elif r.status == 200:

@@ -242,6 +242,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from your own ADS-B receiver, or (opt-in) a public feed. |
 | `ais` | [AIS ships](plugins/ais.md) | Ships heard by your own AIS receiver (AIS-catcher or raw NMEA). Not for navigation. |
+| `bikeshare` | [Bike share](plugins/bikeshare.md) | Bikes and free docks at your stations, from a bike share system's public GBFS feed. |
 | `transit` | [Transit departures (GTFS-realtime)](plugins/transit.md) | Next departures, delays, cancellations and service alerts for your stops (GTFS-realtime). |
 
 **Space and radio**
@@ -949,7 +950,7 @@ loaded and shown under "Generic and scripts" with its title only.
 the filter "With full-screen page" (the search finds "graphics" and "full screen") and shows an example picture of
 each page on hover, on keyboard focus or, on touch screens, with the "Preview" button; the form of a new source
 repeats it. The scenes are built into the server (`core/pagescenes.py` `SCENE_INFO`: `radar`, `cameras`, `weather`,
-`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `picture`, `schoolday`); any other name is ignored. An
+`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `picture`, `schoolday`, `bikeshare`); any other name is ignored. An
 external plugin should name a scene only when it publishes that scene's data. Graphics are an option per display;
 text displays show the page's text version.
 
