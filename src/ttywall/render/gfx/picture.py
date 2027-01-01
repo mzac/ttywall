@@ -16,7 +16,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from ttywall.core.astro import sun_point
 from ttywall.core.state import SourceState
-from ttywall.plugins._picture import age_text, is_old, taken_of
+from ttywall.plugins._picture import age_text, is_old, stamp_word, taken_of
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 from ttywall.render.transitmodel import zone
@@ -50,6 +50,7 @@ class Model:
     thumbs: tuple[tuple[str, float, bool, bool], ...]    # (id, taken, ready, is the one shown)
     history: bool
     frames: int
+    stamp: str                           # "taken", or "published" when only the file's own time is known
 
 
 def night_share(view: tuple[float, float], sun: tuple[float, float]) -> float:
@@ -174,7 +175,7 @@ class PictureScene(P.PartsScene):
         return Model(note, layout, preset, str(facts.get("caption") or ""), str(facts.get("credit") or ""),
                      str(facts.get("satellite") or ""), taken, age, float(facts.get("every") or 600), old, down, since,
                      "" if shown is None or image is None else shown.id, where, tuple(thumbs), history,
-                     int(facts.get("frames") or 1))
+                     int(facts.get("frames") or 1), stamp_word(facts))
 
     # ---- parts
     def parts(self, m: Model) -> list:
@@ -183,15 +184,15 @@ class PictureScene(P.PartsScene):
         if m.layout == "full":
             if m.note:
                 out.append(("note", (0, 400, 1920, 240), m.note, lambda c: self._note(c, m, 960, 520)))
-            out.append(("caption", (0, 1040, 1920, 40), (m.caption, m.credit, m.taken, m.age, m.old, m.down, m.since),
+            out.append(("caption", (0, 1040, 1920, 40), (m.caption, m.credit, m.stamp, m.taken, m.age, m.old, m.down, m.since),
                         lambda c: self._caption(c, m)))
             return out
-        out.append(("head", (0, 0, 1920, 96), (minute, self.alert[:2], self.alert[3], m.preset, m.satellite, m.view,
+        out.append(("head", (0, 0, 1920, 96), (minute, self.alert[:2], self.alert[3], m.preset, m.caption, m.satellite, m.view,
                                                m.old, m.down, bool(m.note)),
                     lambda c: self._head(c, m, minute * 60.0)))
         if m.note:
             out.append(("note", (152, 400, 944, 240), m.note, lambda c: self._note(c, m, 624, 520)))
-        out.append(("taken", (1216, 140, 704, 200), (m.taken, m.age, m.every, m.preset, m.old, m.down, m.since, m.note),
+        out.append(("taken", (1216, 140, 704, 200), (m.taken, m.stamp, m.age, m.every, m.preset, m.old, m.down, m.since, m.note),
                     lambda c: self._taken(c, m)))
         out.append(("sun", (1216, 372, 704, 120), (m.taken, m.view, m.preset), lambda c: self._sun(c, m)))
         if m.thumbs:
@@ -208,7 +209,7 @@ class PictureScene(P.PartsScene):
             if n:
                 right -= P.badge(c, right, 40, level, f"{n} {word}", 14, anchor="r") + 10
         goes = m.preset.startswith("goes")
-        title = P.fit(c, self.title or ("Earth now" if goes else "The Earth"), 40, 640, True)
+        title = P.fit(c, self.title or ("Earth now" if goes else "The Earth" if m.preset == "epic" else m.caption), 40, 640, True)
         c.text(32, 54, title, 40, wx.TXT, bold=True)
         x = 32 + c.tw(title, 40, True) + 20
         if m.down:
@@ -238,11 +239,11 @@ class PictureScene(P.PartsScene):
 
     def _taken(self, c: wx.C, m: Model) -> None:
         x = PANEL
-        c.caps(x, 176, "Picture taken", 17)
+        c.caps(x, 176, f"Picture {m.stamp}", 17)
         if m.taken is None:
             c.text(x, 270, "–", 112, wx.DIM)
             if not m.note:
-                c.text(x, 322, "The server does not say when", 24, wx.SOFT)
+                c.text(x, 322, "The server does not say how old it is", 24, wx.SOFT)
             return
         d = self._when(m.taken)
         hero = self._clock_text(d)
@@ -329,7 +330,7 @@ class PictureScene(P.PartsScene):
         when = ""
         if m.taken is not None:
             d = self._when(m.taken)
-            when = f"taken {d.day} {d:%b %Y} {self._clock_text(d)} {d.tzname() or ''}  ·  {m.age}"
+            when = f"{m.stamp} {d.day} {d:%b %Y} {self._clock_text(d)} {d.tzname() or ''}  ·  {m.age}"
         text = "  ·  ".join(filter(None, (m.caption, when)))
         c.text(x, y, P.fit(c, text, 20, max(0.0, room)), 20, wx.SOFT)
 
@@ -370,7 +371,9 @@ class PictureScene(P.PartsScene):
                 mask = Image.new("L", (d * 4, d * 4), 0)
                 ImageDraw.Draw(mask).ellipse([0, 0, d * 4 - 1, d * 4 - 1], fill=255)
                 x, y = self._spot(k)
-                out.paste(tile, (ox + round(x * s) - d // 2, oy + round(y * s) - d // 2),
+                left, top = ox + round(x * s) - d // 2, oy + round(y * s) - d // 2
+                tile = ImageChops.lighter(out.crop((left, top, left + d, top + d)), tile)   # no black ring of space
+                out.paste(tile, (left, top),
                           mask.resize((d, d), Image.Resampling.LANCZOS))
         self._scaled = {k: v for k, v in self._scaled.items() if k in keep}
         return out

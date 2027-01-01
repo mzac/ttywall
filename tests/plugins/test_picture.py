@@ -121,7 +121,13 @@ async def test_goes_asks_the_head_and_changes_id_with_the_stamp(fake):
 
 
 async def test_a_server_without_head_or_stamp(fake):
-    fake.head_status = 405
+    for status in (403, 405):                                       # no HEAD, or an address signed for GET only
+        fake.head_status = status
+        fake.asked.clear()
+        snap = await poll(make(fake, preset="custom"))
+        assert [m for m, _p in fake.asked] == ["HEAD", "GET"]
+        assert snap.facts["taken"] and snap.facts["stamp"] == "published"
+    fake.modified = ""
     h = make(fake, preset="custom")
     snap = await poll(h)
     assert "taken" not in snap.facts and "view_lon" not in snap.facts and h.plugin.photos(h.ctx)[0].taken == 0
@@ -210,6 +216,13 @@ async def test_private_addresses(fake, monkeypatch):
     with pytest.raises(ConnectionError, match="private network"):
         await poll(make(fake, preset="custom"))
     assert fake.asked == []
+
+
+async def test_a_password_in_the_secret_address_is_refused_with_the_way_out(fake):
+    url = fake.url.replace("http://", f"http://user:{MARKER}@") + "/own"
+    with pytest.raises(ConnectionError, match="secret headers") as e:
+        await poll(make(fake, preset="custom", secrets={"private_url": url}))
+    assert MARKER not in str(e.value) and fake.asked == []
 
 
 async def test_secrets_stay_secret(fake, caplog):

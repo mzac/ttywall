@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Mapping
 
-from ttywall.plugin_api import Context, Item, Photo, Plugin, Severity, Snapshot
+from ttywall.plugin_api import AuthError, Context, Item, Photo, Plugin, Severity, Snapshot
 from ttywall.plugins._camera import check_url
 from ttywall.plugins._picture import InfoWidget, PictureWidget, check_pixels, fetch, taken_text
 
@@ -201,15 +201,16 @@ class PicturePlugin(Plugin):
         taken, tag = None, ""
         try:
             _b, answer = await self._fetch(ctx, url, headers=headers, method="HEAD")
-        except ConnectionError as e:
-            if preset != "custom" or not re.search(r"HTTP (405|501)$", str(e)):     # a server without HEAD
+        except (AuthError, ConnectionError) as e:
+            if preset != "custom" or " HTTP " not in str(e):
                 raise
-        else:
-            tag = answer.get("ETag", "")
-            try:
-                taken = parsedate_to_datetime(answer["Last-Modified"]).timestamp()
-            except (KeyError, ValueError, TypeError, OverflowError):
-                pass
+            # a server without HEAD, or a signed address that is good for GET only: GET, without reading the picture
+            _b, answer = await self._fetch(ctx, url, headers=headers, body=False)
+        tag = answer.get("ETag", "")
+        try:
+            taken = parsedate_to_datetime(answer["Last-Modified"]).timestamp()
+        except (KeyError, ValueError, TypeError, OverflowError):
+            pass
         # a new id means a new picture: by the server's own stamp, else once an interval
         pid = _hash(url, taken or "", tag) if taken or tag else _hash(url, int(now // max(MIN_INTERVAL, ctx.interval)))
         self._set([Photo(pid, taken=taken or 0.0)], {pid: (url, url)})
@@ -262,7 +263,7 @@ class PicturePlugin(Plugin):
             "preset": preset, "caption": caption, "satellite": name, "frames": current["frames"],
             "every": float(max(MIN_INTERVAL, ctx.interval)), "old_after": old_after,
             "credit": str(ctx.config.get("credit") or "").strip() or CREDITS.get(preset, ""),
-            "credit_required": True, "camera/picture/name": caption[:60]}
+            "credit_required": True, "stamp": "taken" if preset == "epic" else "published", "camera/picture/name": caption[:60]}
         if current["taken"]:
             facts["taken"] = current["taken"]
         if current["lon"] is not None:

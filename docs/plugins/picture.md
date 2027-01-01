@@ -33,8 +33,13 @@ page.
 `private_url` instead. Extra request headers (a token, for example) go in the secret `headers`, one `Name: value` per line.
 Neither is ever logged, shown or returned.
 
-The picture's time is the server's `Last-Modified` stamp, asked for with `HEAD` once an interval; without one the page
-says that the time is not known, and the picture is fetched again every interval.
+The picture's time is the server's `Last-Modified` stamp, asked for with `HEAD` once an interval (when the server refuses
+that, with a `GET` whose picture is not read); without one the page says that the time is not known, and the picture is fetched again every interval.
+
+A `Last-Modified` stamp says when the file was published, so the page writes "published" for your own address and for
+GOES, whose file appears about a quarter of an hour after the satellite began the scan (NOAA prints the scan time at the
+bottom of its picture). Age, the Sun's place and the night's share are for the time shown. Only EPIC tells when a
+picture was taken.
 
 ## Limits
 
@@ -110,7 +115,7 @@ Text displays show the `info` widget.
 ## Facts
 
 For value widgets and rules: `preset`, `caption`, `satellite`, `taken` (epoch seconds, when known), `every`,
-`old_after` (seconds), `frames`, `view_lat` and `view_lon` (the point below the satellite), `credit`,
+`old_after` (seconds), `stamp` (`taken` or `published`: what `taken` means), `frames`, `view_lat` and `view_lon` (the point below the satellite), `credit`,
 `credit_required`.
 
 ## Reusing the picture path (for other sources)

@@ -56,7 +56,7 @@ ACTIVE = 5.0                         # a show nobody asked for this long stands 
 FETCH_TIMEOUT = 30.0
 ATTEMPTS = 3                         # pictures tried one after the other before a pause
 BACKOFF_START, BACKOFF_MAX, AUTH_WAIT = 5.0, 60.0, 900.0
-MAX_STILLS = 24                      # still pictures held by id at once
+MAX_STILLS = 48                      # still pictures held by id at once (small ones wait beyond it)
 EARLIER = 8                          # small pictures beside the current one
 THUMB_SIDE = 330
 THUMB = "#small"                     # added to an id for a plugin with ``small_pictures``
@@ -477,7 +477,7 @@ class PhotoHub:
             self._drop_still(key)
             s = None
         if s is None:
-            if not fetch or len(self._stills) >= MAX_STILLS:
+            if not fetch or (side and len(self._stills) >= MAX_STILLS):     # the current picture always has a place
                 return None
             s = self._stills[key] = _Fetch(src.token)
         s.last_want = now

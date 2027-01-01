@@ -75,14 +75,14 @@ def globe(side: int = 1808, lon0: float = LON, when: float = TAKEN) -> Image.Ima
 def facts(preset: str = "goes_east", **kw):
     base = {"preset": preset, "caption": "GOES-19 GeoColor, full disc", "satellite": "GOES-19", "frames": 1,
             "every": 600.0, "old_after": 3600.0, "credit": "NOAA / NESDIS / STAR", "credit_required": True,
-            "taken": TAKEN, "view_lat": 0.0, "view_lon": LON}
+            "taken": TAKEN, "stamp": "published", "view_lat": 0.0, "view_lon": LON}
     if preset == "epic":
         base.update(caption="The sunlit side of the Earth, from DSCOVR", satellite="", frames=11, old_after=345600.0,
-                    credit="NASA EPIC / DSCOVR", taken=NOW - 2 * 86400, view_lat=-23.0, view_lon=-40.0)
+                    credit="NASA EPIC / DSCOVR", stamp="taken", taken=NOW - 2 * 86400, view_lat=-23.0, view_lon=-40.0)
     if preset == "custom":
         base = {"preset": "custom", "caption": "The harbour at Northfield", "satellite": "", "frames": 1,
                 "every": 600.0, "old_after": 0.0, "credit": "Northfield Harbour Office", "credit_required": True,
-                "taken": TAKEN}
+                "taken": TAKEN, "stamp": "published"}
     base.update(kw)
     return base
 

@@ -61,11 +61,13 @@ async def _check_host(host: str, local_ok: bool) -> None:
 
 
 async def fetch(session: Any, url: str, *, headers: Mapping[str, str], limit: int, method: str = "GET",
-                what: str = "the picture") -> tuple[bytes, Mapping[str, str]]:
-    """``(body, response headers)``; the body of a HEAD is empty. Raises ``AuthError`` or ``ConnectionError``."""
+                what: str = "the picture", body: bool = True) -> tuple[bytes, Mapping[str, str]]:
+    """``(body, response headers)``; the body of a HEAD is empty, and with ``body`` False that of a GET is not read. Raises ``AuthError`` or ``ConnectionError``."""
     first = urlsplit(url)
     if first.scheme.lower() not in ("http", "https") or not first.hostname:
         raise ConnectionError(f"{what}: the address is not an http or https URL")
+    if first.username or first.password:
+        raise ConnectionError(f"{what}: no user name or password in the address (use the secret headers)")
     local_ok = is_local_name(first.hostname)
     origin = (first.scheme.lower(), first.netloc.lower())
     for _hop in range(MAX_REDIRECTS + 1):
@@ -90,7 +92,7 @@ async def fetch(session: Any, url: str, *, headers: Mapping[str, str], limit: in
                         raise AuthError(f"{what}: HTTP {r.status}, the request was not accepted")
                     if r.status != 200:
                         raise ConnectionError(f"{what}: HTTP {r.status}")
-                    if method == "HEAD":
+                    if method == "HEAD" or not body:
                         return b"", r.headers.copy()
                     try:
                         return await read_limited(r, limit), r.headers.copy()
@@ -135,6 +137,11 @@ def taken_of(facts: Mapping[str, Any]) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 4e9 else None
 
 
+def stamp_word(facts: Mapping[str, Any]) -> str:
+    """What the time of the picture is: a file's ``Last-Modified`` is when it was published, not when it was taken."""
+    return "published" if facts.get("stamp") == "published" else "taken"
+
+
 def is_old(facts: Mapping[str, Any], now: float) -> bool:
     taken, limit = taken_of(facts), facts.get("old_after")
     return bool(taken and isinstance(limit, (int, float)) and limit > 0 and now - taken > limit)
@@ -168,9 +175,9 @@ class InfoWidget:
         taken = taken_of(f)
         lines: list[tuple[str, int, bool]] = [(caption, C_WHITE, True)]
         if taken is None:
-            lines.append(("the server does not say when it was taken", C_GREY, False))
+            lines.append(("the server does not say how old it is", C_GREY, False))
         else:
-            lines.append((f"taken {taken_text(taken)}", C_GREY, False))
+            lines.append((f"{stamp_word(f)} {taken_text(taken)}", C_GREY, False))
             old = is_old(f, view.now)
             lines.append((age_text(view.now - taken) + ("  OLD" if old else ""), C_YELLOW if old else C_WHITE, old))
         if view.status.state is not SourceState.FRESH:

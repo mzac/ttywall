@@ -80,6 +80,19 @@ def test_a_picture_of_your_own_has_one_caption_line(monkeypatch):
     seen = words(monkeypatch)
     scene(D.view("custom"), D.pictures("custom", side=600)).render(D.NOW)
     assert seen[0] == "Northfield Harbour Office" and "The harbour at Northfield" in seen[1] and len(seen) == 2
+    assert "published 22 Dec 2026" in seen[1]
+    seen.clear()                                # beside the panel: its own caption is the heading, not "The Earth"
+    scene(D.view("custom"), D.pictures("custom", side=600), layout="earth").render(D.NOW)
+    assert "The harbour at Northfield" in seen and "The Earth" not in seen
+
+
+def test_the_stamp_of_a_file_is_not_called_the_time_it_was_taken(monkeypatch):
+    seen = words(monkeypatch)
+    scene(D.view(), D.pictures(side=300)).render(D.NOW)
+    assert "Picture published" in seen and "Picture taken" not in seen
+    seen.clear()
+    scene(D.view("epic"), D.pictures("epic", side=300)).render(D.NOW)
+    assert "Picture taken" in seen
 
 
 @pytest.mark.parametrize("view,pictures,expect", [
@@ -199,3 +212,20 @@ async def test_hub_takes_small_copies_of_a_set_and_a_dark_screen_fetches_nothing
     assert sorted(src.asked) == sorted(["p0"] + [f"{s.photo.id}#small" for s in state.earlier])
     assert all(max(s.image.size) == 330 for s in state.earlier)
     await h.close()
+
+
+async def test_hub_many_small_pictures_never_keep_a_current_one_waiting(monkeypatch):
+    import ttywall.core.photos as photos
+
+    monkeypatch.setattr(photos, "MAX_STILLS", 3)
+    one, two = Source(), Source()
+    one.list = [Photo(f"x{n}", taken=1_800_000_000.0 + n) for n in range(6)]
+    hub = PhotoHub(lambda sid: {"one": one, "two": two}[sid], autorun=False)
+    hub.picture_set("one")
+    hub.picture_set("two")
+    for _ in range(200):
+        if hub.picture_set("two").image is not None:
+            break
+        await asyncio.sleep(0.005)
+    assert hub.picture_set("two").image is not None
+    await hub.close()

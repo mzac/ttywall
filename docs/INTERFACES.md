@@ -2328,7 +2328,7 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   logging rules as above. A source for the museum frame (#816) needs nothing but `photos()` and `picture()`.
 - **Source `picture`** (`plugins/picture.py`, `_picture.py`; docs/plugins/picture.md): `photos()`, `picture()`,
   `frames()` (camera `picture`, so the widget `picture` is a camera box) and the facts `preset`, `caption`,
-  `satellite`, `taken`, `every`, `old_after`, `frames`, `view_lat`, `view_lon`, `credit`, `credit_required`.
+  `satellite`, `taken`, `stamp` (`taken|published`), `every`, `old_after`, `frames`, `view_lat`, `view_lon`, `credit`, `credit_required`.
   `_picture.fetch` is the guarded GET/HEAD (redirect, size and private-address rules) for any source that reads a
   picture from an address the user gave.
 - **Scene `picture`** (`core/pictureopts.py`, `render/gfx/picture.py`): `source`, `title`, `layout`
