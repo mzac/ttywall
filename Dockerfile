@@ -3,7 +3,7 @@
 ARG TALOSCTL_VERSION=v1.14.8
 FROM ghcr.io/siderolabs/talosctl:${TALOSCTL_VERSION} AS talosctl
 
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS build
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /src
 COPY pyproject.toml ./
@@ -12,7 +12,7 @@ RUN python -m venv /opt/ttywall && /opt/ttywall/bin/pip install ".[satellites]" 
  # Pillow (graphics pages, D26) must come as a wheel with FreeType; the server runs text-only without it.
  && /opt/ttywall/bin/python -c "from PIL import features; assert features.check('freetype2')"
 
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 LABEL org.opencontainers.image.title="ttywall" \
       org.opencontainers.image.description="Text-mode wall/desk status dashboard for text terminals, served to display clients over TLS" \
       org.opencontainers.image.licenses="MIT"
