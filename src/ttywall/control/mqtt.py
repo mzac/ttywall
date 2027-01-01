@@ -129,6 +129,16 @@ class Names:
     def t_entity_set(self, src: str, tid: str, entity: str) -> str:
         return f"{self.instance}/timer/{src}/{tid}/{entity}/set"
 
+    # boards (#812): one device per board, topics under <instance>/board/<source>/<id>/
+    def board_device(self, src: str, bid: str) -> str:
+        return f"{self.server_device}_board_{ident(src)}_{ident(bid)}"
+
+    def b_state(self, src: str, bid: str) -> str:
+        return f"{self.instance}/board/{src}/{bid}/state"
+
+    def b_entity_set(self, src: str, bid: str, entity: str) -> str:
+        return f"{self.instance}/board/{src}/{bid}/{entity}/set"
+
     @property
     def timer_events(self) -> str:
         """Every finished timer (quick ones too) as JSON, not retained: for automations."""
@@ -200,6 +210,113 @@ def has_timer_source(config: Config) -> bool:
 
 def timer_minutes_default(d: Any) -> float:
     return float(min(1440, max(1, round(d.duration / 60)))) if getattr(d, "duration", 0) else 5.0
+
+
+def board_defs(config: Config) -> list[Any]:
+    """The boards of every ``board`` source: what gets entities (#812)."""
+    from ttywall.core import boards as B
+
+    return [d for p in config.plugins if p.type == "board" for d in B.parse_defs(p.id, p.raw)]
+
+
+BOARD_NUMBER_LIMIT = 1_000_000_000  # Home Assistant's number needs bounds; a field's own min/max wins
+BOARD_ATTR_ROWS = 50  # rows of a list in the sensor's attributes
+
+
+def _board_entities(n: Names, d: Any, sdev: str, sa: list[dict[str, str]], add: Any) -> None:
+    dev = n.board_device(d.source, d.id)
+    block = {"identifiers": [dev], "name": f"{n.instance} board {d.label}", "manufacturer": "ttywall",
+             "model": "ttywall board", "via_device": sdev}
+    st = n.b_state(d.source, d.id)
+
+    def ent(component: str, obj: str, name: str, **kw: Any) -> None:
+        add(component, dev, block, obj, name, sa, **kw)
+
+    def button(obj: str, topic: str, name: str, icon: str) -> None:
+        ent("button", obj, name, command_topic=n.b_entity_set(d.source, d.id, topic), payload_press="PRESS", icon=icon)
+
+    for f in d.fields:
+        cmd = n.b_entity_set(d.source, d.id, f.id)
+        tpl = f"{{{{ value_json['{f.id}'] }}}}"
+        if f.type == "number":
+            ent("number", f"f_{f.id}", f.label, command_topic=cmd, state_topic=st, value_template=tpl,
+                min=f.minimum if f.minimum is not None else -BOARD_NUMBER_LIMIT,
+                max=f.maximum if f.maximum is not None else BOARD_NUMBER_LIMIT, step=max(0.001, f.step), mode="box",
+                icon="mdi:counter")
+            button(f"up_{f.id}", f"{f.id}.up", f"{f.label} +", "mdi:plus")
+            button(f"down_{f.id}", f"{f.id}.down", f"{f.label} -", "mdi:minus")
+        elif f.type == "text":
+            ent("text", f"f_{f.id}", f.label, command_topic=cmd, state_topic=st, value_template=tpl, min=0,
+                max=min(255, f.max_length), icon="mdi:form-textbox")
+        elif f.type == "choice":
+            ent("select", f"f_{f.id}", f.label, command_topic=cmd, state_topic=st, value_template=tpl,
+                options=list(f.choices), icon="mdi:form-dropdown")
+        else:
+            ent("sensor", f"f_{f.id}", f.label, state_topic=st, value_template=tpl, json_attributes_topic=st,
+                json_attributes_template=f"{{{{ {{'rows': value_json['{f.id}.rows']}} | tojson }}}}",
+                icon="mdi:format-list-bulleted")
+            ent("text", f"add_{f.id}", f"{f.label}: add", command_topic=n.b_entity_set(d.source, d.id, f"{f.id}.add"),
+                min=0, max=255, icon="mdi:playlist-plus")
+            button(f"remove_{f.id}", f"{f.id}.remove", f"{f.label}: remove last", "mdi:playlist-remove")
+    button("undo", "undo", "Undo", "mdi:undo")
+    button("reset", "reset", "Reset", "mdi:restart")
+
+
+def board_messages(config: Config, engine: Any) -> list[Message]:
+    """One retained state document per board: ``{field: value}``; a list is its number of rows, with the first rows
+    under ``<field>.rows``."""
+    n = Names.of(config)
+    out: list[Message] = []
+    for d in board_defs(config):
+        doc: dict[str, Any] = {}
+        for f in d.fields:
+            v = engine.value(d, f)
+            if f.type == "list":
+                doc[f.id], doc[f"{f.id}.rows"] = len(v), v[:BOARD_ATTR_ROWS]
+            else:
+                doc[f.id] = v
+        out.append((n.b_state(d.source, d.id), json.dumps(doc, sort_keys=True), True))
+    return out
+
+
+def _parse_board(config: Config, src: str, bid: str, entity: str, p: str) -> Command | None:
+    """``<instance>/board/<source>/<id>/<entity>/set``: ``<field>`` sets it, ``<field>.up|.down`` step it,
+    ``<field>.add|.remove`` change a list, ``undo`` and ``reset`` the whole board."""
+    d = next((x for x in board_defs(config) if x.source == src and x.id == bid), None)
+    if d is None or len(p) > 4000:
+        return None
+    if entity in ("undo", "reset"):
+        return Command("board", None, (d.key, entity, None, None)) if p.upper() == "PRESS" else None
+    fid, _, op = entity.partition(".")
+    f = next((x for x in d.fields if x.id == fid), None)
+    if f is None:
+        return None
+    if op in ("up", "down"):
+        ok = f.type == "number" and p.upper() == "PRESS"
+        return Command("board", None, (d.key, "inc" if op == "up" else "dec", fid, None)) if ok else None
+    if f.type == "list":
+        if op == "remove":
+            return Command("board", None, (d.key, "remove", fid, None)) if p.upper() == "PRESS" else None
+        if op != "add" or not p:
+            return None
+        row: Any = p
+        if p.startswith("["):
+            try:
+                row = json.loads(p)
+            except ValueError:
+                return None
+        elif len(f.columns) > 1:
+            from ttywall.core import boards as B
+
+            try:
+                rows, _notes = B.parse_lines(f, p)
+            except B.BoardError:
+                return None
+            if not rows:
+                return None
+            row = rows[0]
+        return Command("board", None, (d.key, "add", fid, row))
+    return Command("board", None, (d.key, "set", fid, p)) if not op else None
 
 
 QUICK_MINUTES_DEFAULT = 5.0
@@ -323,6 +440,8 @@ def discovery_messages(config: Config, displays: list[str] | None = None,
             command_topic=n.entity_set("quick_start"), payload_press="PRESS", icon="mdi:timer-plus-outline")
     for td in timer_defs(config):
         _timer_entities(n, td, sdev, sa, add)
+    for bd in board_defs(config):
+        _board_entities(n, bd, sdev, sa, add)
 
     for d in displays:
         dev = n.display_device(d)
@@ -656,7 +775,8 @@ def timer_messages(config: Config, engine: Any, minutes: Mapping[str, float], qu
 
 def state_messages(config: Config, store: Store, registry: Any, mute_minutes: float, timers: Any = None,
                    timer_minutes: Mapping[str, float] | None = None,
-                   quick: tuple[str, float] = ("Timer", QUICK_MINUTES_DEFAULT)) -> list[Message]:
+                   quick: tuple[str, float] = ("Timer", QUICK_MINUTES_DEFAULT),
+                   boards: Any = None) -> list[Message]:
     """Current state for every topic (availability excluded). Retained flag set
     for command-backed entities only."""
     n = Names.of(config)
@@ -790,6 +910,8 @@ def state_messages(config: Config, store: Store, registry: Any, mute_minutes: fl
         out.append((n.w_entity_state(w.id, "rotate"), _onoff(bool(rot) and not w.page), True))
     if timers is not None:
         out += timer_messages(config, timers, timer_minutes or {}, quick)
+    if boards is not None:
+        out += board_messages(config, boards)
     return out
 
 
@@ -836,6 +958,8 @@ def parse_command(config: Config, topic: str, payload: str) -> Command | None:
         if parts[2] == "page":
             return Command("wall", wall.id, ("page", p)) if p in wall_page_options(config, wall) else None
         return Command("wall", wall.id, (parts[2], None)) if p.upper() == "PRESS" else None
+    elif len(parts) == 4 and parts[0] == "board":
+        return _parse_board(config, parts[1], parts[2], parts[3], payload.strip())
     elif len(parts) == 4 and parts[0] == "timer":
         return _parse_timer(config, parts[1], parts[2], parts[3], payload.strip())
     elif len(parts) == 1:
@@ -1131,7 +1255,7 @@ class MqttBridge:
         if cmd is None:
             log.warning("ignoring mqtt message on %s (unknown topic or payload)", topic)
             return False
-        if retain and cmd.name in ("message", "clear_messages"):
+        if retain and cmd.name in ("message", "clear_messages", "board"):
             # a post is not idempotent: a retained command would post again on every reconnect and restart
             log.warning("ignoring retained mqtt %s command on %s (publish it without retain)", cmd.name, topic)
             return False
@@ -1140,12 +1264,15 @@ class MqttBridge:
             with command_source("MQTT command"):
                 self._dispatch(c, cmd, d, v)
         except Exception as e:  # noqa: BLE001
+            from ttywall.core.boards import BoardError
             from ttywall.core.camctl import CameraRefused
             from ttywall.core.messages import MessageRefused
             from ttywall.core.timers import TimerError
 
             if isinstance(e, TimerError):
                 log.warning("mqtt timer command refused: %s", e.message)
+            elif isinstance(e, BoardError):
+                log.warning("mqtt board command refused: %s", e.message)
             elif isinstance(e, CameraRefused):
                 log.warning("mqtt camera command refused: %s", e.message)
             elif isinstance(e, MessageRefused):
@@ -1225,6 +1352,9 @@ class MqttBridge:
             c.post_message(doc.pop("text"), config=self.config, **doc)  # type: ignore[attr-defined]
         elif cmd.name == "clear_messages":
             c.clear_messages()  # type: ignore[attr-defined]
+        elif cmd.name == "board":
+            key, action, fid, val = v
+            c.board_command(key, action, fid, val, origin="mqtt")  # type: ignore[attr-defined]
         elif cmd.name == "timer":
             key, action, val = v
             if action == "minutes":
@@ -1265,7 +1395,8 @@ class MqttBridge:
             self.timers.tick()   # events of a timer that ended while nothing else ticked
         for topic, payload, retain in state_messages(self.config, self.store, self.registry, self.mute_minutes,
                                                      self.timers, self.timer_minutes,
-                                                     (self.quick_label, self.quick_minutes)):
+                                                     (self.quick_label, self.quick_minutes),
+                                                     getattr(self.controller, "boards", None)):
             if self._last.get(topic) == payload:
                 continue
             self._last[topic] = payload
@@ -1373,7 +1504,8 @@ class MqttBridge:
             n = self.names
             await client.subscribe([(n.ha_status, 1), (f"{n.instance}/+/set", 1), (f"{n.instance}/display/+/+/set", 1),
                                     (f"{n.instance}/wall/+/+/set", 1),
-                                    (f"{n.instance}/timer/+/+/+/set", 1)])
+                                    (f"{n.instance}/timer/+/+/+/set", 1),
+                                    (f"{n.instance}/board/+/+/+/set", 1)])
             await client.publish(n.availability, "online", qos=1, retain=True)
             await self._announce(client)
             tasks = [asyncio.create_task(self._message_loop(client)), asyncio.create_task(self._state_loop(client)),

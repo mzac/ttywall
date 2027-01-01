@@ -79,6 +79,7 @@ class StoreController:
         self.viewers = viewers
         self.audit: Any = None  # (actor, action, target) -> None, set by the app: audit of posts made without the web
         self.timers: Any = None  # core.timers.TimerEngine (the app sets it); None = no timers
+        self.boards: Any = None  # core.boards.BoardEngine (the app sets it); None = no boards
 
     # ---- message board (#130, core/messages.py) -------------------------------------------------------------------
 
@@ -121,6 +122,43 @@ class StoreController:
         if self.timers is None:
             raise TimerError("unknown_timer", "timers are not available")
         return self.timers.quick(label, seconds, source=source, by=self._by(by))
+
+    # ---- boards (#812, core/boards.py): keys, MQTT, the web interface and the API -------------------------------
+
+    def _board_engine(self) -> Any:
+        from ttywall.core.boards import BoardError
+
+        if self.boards is None:
+            raise BoardError("unknown_board", "boards are not available", 404)
+        return self.boards
+
+    def board_command(self, key: str, action: str, field: str | None = None, value: Any = None, *,
+                      by: str | None = None, origin: str = "mqtt", audit: bool = True) -> dict[str, Any]:
+        """One change of a board (``<source>/<id>``). Raises ``core.boards.BoardError``."""
+        who = self._by(by)
+        out = self._board_engine().command(key, action, field, value, by=who, origin=origin)
+        if out["changed"] and audit and self.audit is not None:
+            self.audit(who, f"board_{action}", self.board_audit_text(out, origin))
+        return out
+
+    def board_import(self, key: str, field: str, text: Any, *, mode: str = "replace", dry_run: bool = True,
+                     by: str | None = None, origin: str = "api", audit: bool = True) -> dict[str, Any]:
+        who = self._by(by)
+        out = self._board_engine().import_rows(key, field, text, mode=mode, dry_run=dry_run, by=who, origin=origin)
+        if out["changed"] and audit and self.audit is not None:
+            self.audit(who, "board_import", f"{out['key']} {out['field']} {mode} {out['read']} row(s) ({origin})")
+        return out
+
+    def board_audit_text(self, out: dict[str, Any], origin: str) -> str:
+        """What the audit log says about a change. Free text (text fields, list cells) is never in it; numbers and
+        choices (which come from the configuration) are."""
+        text = f"{out['key']} {out['field'] or ''}".strip()
+        value = out.get("value")
+        if out.get("field") and out["action"] != "undo" and not isinstance(value, list) and value is not None:
+            f = self._board_engine().get(out["key"]).field_def(out["field"])
+            if f.type in ("number", "choice"):
+                text += f" = {value}"
+        return f"{text} ({origin})"
 
     @staticmethod
     def _by(by: str | None) -> str:

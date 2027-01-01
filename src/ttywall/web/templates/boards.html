@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block body %}
+{% from "_forms.html" import head %}
+<h1>Boards</h1>
+<p class="dim">Values somebody in the room sets: a score, a number, a short text, a list. Show them on a display with a
+<code>fields</code> or <code>list</code> box of the board's source. A change here is on the wall at once; Undo takes the
+last one back.</p>
+<p class="error" id="form-error" role="alert"></p>
+<p id="save-result" class="note" role="status"></p>
+<script type="application/json" id="boards-data">{{ data|tojson }}</script>
+
+{% if data.can_admin %}{{ head("Your boards", "board-add", "Add a board", 2, "cfg") }}{% endif %}
+<div id="board-empty" class="empty" hidden>
+<p>no boards yet: a board holds the values of a scoreboard, an order counter or a list that somebody operates.</p>
+{% if data.can_admin %}<button type="button" data-empty-add="#board-add">Add a board</button><p class="empty-why" hidden></p>
+{% else %}<p class="dim">Ask an administrator to add one.</p>{% endif %}
+</div>
+<div id="boards"></div>
+
+{% if data.can_admin %}
+<section id="board-box" hidden>
+<h2 id="board-title">Board</h2>
+<form id="board-form" class="stack" novalidate>
+<label id="b-source-wrap" hidden>Board source <select id="b-source"></select></label>
+<label>Name <input id="b-label" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Match"></label>
+<label>Id <input id="b-id" type="text" maxlength="40" autocomplete="off" placeholder="made from the name"><span class="field-help">Used by box options, Home Assistant and the API. It cannot be changed later.</span></label>
+<div id="b-fields"></div>
+<p><button type="button" id="b-add-field">Add a field</button></p>
+<p class="modal-actions"><button type="button" id="board-cancel">Cancel</button> <button type="submit" id="board-save" class="primary">Save</button></p>
+</form>
+</section>
+{% endif %}
+
+{% if data.can_control %}
+<section id="rows-box" hidden>
+<h2 id="rows-title">Import rows</h2>
+<form id="rows-form" class="stack" novalidate>
+<p id="rows-help" class="dim"></p>
+<label>A file (CSV or text) <input id="rows-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></label>
+<label>Or paste lines <textarea id="rows-text" rows="8" spellcheck="false"></textarea></label>
+<label>With the rows there are <select id="rows-mode"><option value="replace">replace them</option><option value="append">add after them</option></select></label>
+<div id="rows-preview" role="status"></div>
+<p class="modal-actions"><button type="button" id="rows-cancel">Cancel</button> <button type="button" id="rows-check">Preview</button> <button type="submit" id="rows-go" class="primary" disabled>Import</button></p>
+</form>
+</section>
+{% endif %}
+{% endblock %}

@@ -167,6 +167,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `board` | [Boards (scores, numbers, lists)](plugins/board.md) | Values somebody in the room sets: scores, numbers, short texts and lists. |
 | `calendar` | [Calendar (ICS, CalDAV, Home Assistant)](plugins/calendar.md) | Upcoming events of an ICS feed, a CalDAV calendar or Home Assistant calendars: agenda, next, today. |
 | `clock` | [clock](plugins/clock.md) | Time and date as a clock box. |
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |

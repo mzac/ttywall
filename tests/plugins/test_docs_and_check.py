@@ -34,7 +34,7 @@ def test_generated_docs_are_current():
 
 # Built-ins that do not follow the checklist (no golden frames of their own). Everything else is picked up from the
 # registry, so a new plugin needs no edit here.
-NOT_CHECKLIST_PLUGINS = {"clock", "displays", "selftest", "timer"}
+NOT_CHECKLIST_PLUGINS = {"board", "clock", "displays", "selftest", "timer"}
 
 
 @pytest.mark.parametrize("name", sorted(set(BUILTIN_PLUGINS) - NOT_CHECKLIST_PLUGINS))  # from the registry: a new plugin is covered without editing this list

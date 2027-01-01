@@ -238,6 +238,12 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
     eng = T.TimerEngine(e.clock)
     eng.configure("tm", T.parse_defs("tm", {"timers": timers}))
     e.ctx.controller.timers = eng
+    from ttywall.core import boards as B
+
+    boards = B.BoardEngine(e.clock)
+    boards.configure("hall", B.parse_defs("hall", {"boards": [{"id": "m"}], "fields": [
+        {"board": "m", "id": "n"}, {"board": "m", "id": "rows", "type": "list"}]}))
+    e.ctx.controller.boards = boards
     # a source type with a list lookup and contexts, for the two routes that need them
     schema = {**AdGuardPlugin.config_schema, "properties": {**AdGuardPlugin.config_schema["properties"],
               "pick": {"type": "string", "x-ttywall": {"choices": "things"}}}}
@@ -321,6 +327,9 @@ async def test_remaining_routes_match_the_handlers(tmp_path, monkeypatch):  # #4
         e.store.register_source("log", 30, log.widgets)
         assert (await hit("GET", "/syslog/{id}/lines", "/syslog/log/lines"))["lines"]
         assert (await hit("POST", "/syslog/{id}/regex", "/syslog/log/regex", json={"pattern": "hel"}))["matched"] == 1
+        await hit("POST", "/boards/{source}/{id}/{action}", "/boards/hall/m/inc", json={"field": "n"})
+        await hit("POST", "/boards/{source}/{id}/import", "/boards/hall/m/import", json={"field": "rows", "text": "a"})
+        await hit("GET", "/boards")
         await hit("GET", "/timers")
         await hit("POST", "/timers/{source}/{id}/{action}", "/timers/tm/tea/start", json={})
         await hit("POST", "/timers/quick", json={"label": "Tea", "minutes": 3})

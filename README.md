@@ -78,7 +78,8 @@ Built and tested:
   installer script sets the device up and undoes it.
 - **Web interface** (server-rendered, no front-end build, works on a phone): sign-in with local users (first run
   `admin` / `admin`, then a forced password change; OIDC and a trusted reverse-proxy header are
-  [options](docs/security.md)), Overview, Problems with acknowledge and mute, Messages, Timers, and configuration of
+  [options](docs/security.md)), Overview, Problems with acknowledge and mute, Messages, Timers, Boards (scores, numbers and lists
+  somebody operates, [docs](docs/plugins/board.md)), and configuration of
   everything:
   - **Sources** with forms generated from each plugin's schema, write-only secrets and a Test button;
   - **Rename** for sources, pages, dashboards, themes and schedules that rewrites every reference, with a preview;

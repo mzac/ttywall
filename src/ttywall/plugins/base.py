@@ -43,6 +43,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "aws": "ttywall.plugins.aws:AwsPlugin",
     "azure_devops": "ttywall.plugins.azure_devops:AzureDevOpsPlugin",
     "bgp": "ttywall.plugins.bgp:BgpPlugin",
+    "board": "ttywall.plugins.board:BoardPlugin",
     "calendar": "ttywall.plugins.calendar_ics:CalendarPlugin",
     "camera": "ttywall.plugins.camera:CameraPlugin",
     "ceph": "ttywall.plugins.ceph:CephPlugin",
