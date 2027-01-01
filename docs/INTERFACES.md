@@ -2111,6 +2111,12 @@ left only a few), `fetched`,
 `rotate_seconds`. The entry that is up follows from the clock (`epoch // rotate_seconds`), so page and text agree. A set
 that is not today's, or of a source that is not fresh, is shown under its own date as old.
 
+Scene `launches` (#820: `core/launchesopts.py`, `render/gfx/launches.py`, model `render/launchesmodel.py`, also used
+by the `launches` text widgets): options `source`, `title`, `tz` (empty: the source's zone, else the server's),
+`hour_format`, `alerts`. It reads the facts `launches` (rows as in `docs/plugins/launches.md`), `count`, `fetched`,
+`tz`, `hour_format`, `filtered`. The countdown is computed from `net` and the clock when the picture or box is drawn; a
+source that is not fresh shows none. The number is a part of its own, so a tick redraws only it.
+
 `plugins/_common.PoliteFetch` (#807, internal to the built-ins; for keyless public services with a usage policy, #820
 and #821 next): one instance per plugin instance; `await get(ctx.http(), url, headers=..., what=...) -> bytes`. It
 sends `PROJECT_USER_AGENT`, honours `Cache-Control: max-age`, revalidates with `ETag`/`Last-Modified`, caps the answer
@@ -2147,7 +2153,7 @@ The line is `credit, licence`, or `credit` alone when it already names the licen
   credited data returns None (`quakes`). Companion sources and the scenes that are not `PageScene`s (`weather`,
   `radar`, `cameras`, `clock`) do not print it from these facts.
 
-Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `onthisday`, `gridmix`, `hazards` (with `gdacs`), `adsb`
+Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `onthisday`, `launches`, `gridmix`, `hazards` (with `gdacs`), `adsb`
 (public feeds), `advisories` (with NVD products), `bikeshare` (from the feed).
 
 ## 31. Sun and moon (`core/astro.py`, #783)

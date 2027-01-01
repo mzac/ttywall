@@ -91,6 +91,7 @@
 - [JSM Operations alerts plugin (jsm_ops)](https://github.com/mzac/ttywall/blob/main/docs/plugins/jsm_ops.md): Shows the open alerts of Jira Service Management (JSM) Operations next to the monitoring sources: one queue per alert search, the alert priority (P1 to P5) as severity.
 - [Kubernetes plugin (kubernetes)](https://github.com/mzac/ttywall/blob/main/docs/plugins/kubernetes.md): Shows nodes, workloads and problems of one cluster, with changes on screen in under a second.
 - [Uptime Kuma plugin (kuma)](https://github.com/mzac/ttywall/blob/main/docs/plugins/kuma.md): Shows the monitors of an Uptime Kuma server, read from its Prometheus endpoint GET /metrics every 30 seconds.
+- [Rocket launches plugin (launches)](https://github.com/mzac/ttywall/blob/main/docs/plugins/launches.md): The next rocket launches with a countdown, from Launch Library 2 by The Space Devs.
 - [LibreNMS plugin (librenms)](https://github.com/mzac/ttywall/blob/main/docs/plugins/librenms.md): Shows LibreNMS alerts, device state and port counts on a ttywall screen.
 - [Linear plugin (linear)](https://github.com/mzac/ttywall/blob/main/docs/plugins/linear.md): Shows the open issues of Linear next to the monitoring sources, one queue per filter, with priority and SLA.
 - [Loki plugin (logql)](https://github.com/mzac/ttywall/blob/main/docs/plugins/logql.md): Reads Grafana Loki: counts from LogQL instant metric queries (rows and facts with warn/crit thresholds), the last lines of a log selector, and optionally the alerts of Loki's ruler.
