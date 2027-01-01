@@ -2517,8 +2517,10 @@ class ViewerRegistry:
             if scene_name == "photos":
                 scene.set_photos(photos)
             if companions:
-                scene.set_companions({k: self.store.view(opts[k]) if opts[k] in self.store.source_ids() else None
-                                      for k in companions if opts[k]})
+                named = {k: opts[k] for k in companions if opts[k]}
+                named.update({f"source:{s}": s for s in getattr(scene, "extra_sources", ())})
+                scene.set_companions({k: self.store.view(s) if s in self.store.source_ids() else None
+                                      for k, s in named.items()})
             if opts.get("show_position") or getattr(scene, "wants_home", False):
                 scene.set_home(home_of(src))     # memory only, as for the radar's map (#775)
 

@@ -1997,6 +1997,17 @@ with `Slot(start, end, title, detail)` in epoch seconds; `row(resource, now, day
 `tz`, `now`, `free_text`, `state`, `age`), `now_line`, `heights(n)` for up to 8 rows. A page with other resources
 builds its own rows and reuses these.
 
+Scene `makerspace` (#823: `core/makerspaceopts.py`, `render/gfx/makerspace.py`, model `render/makerspacemodel.py`):
+options `source` (a `spaceapi` source), `title`, `subtitle`, `welcome`, `machines`, `calendar`, `printer`, `tz`,
+`hour_format`, `alerts`; the companions are `calendar` (items of kind `event`) and `printer` (a `printer3d` source). It
+reads the facts `space`, `open` (`true|false|null`), `since`, `message`, `readings`, `events`, `events_on`, `read`, `tz`.
+`machines` is a list of `{name, source, fact|item|room, free, busy, out, note, note_fact, note_item}` (the value lists are
+comma-separated text); `render/machinesmodel.py` turns a row into `free|busy|out|unknown` (unknown whenever the source is
+not fresh or the value is none of the listed ones; `room` reads the resource rows of a `rooms` source). The same rows are
+the option `rows` of the core box `machines`. A scene that needs views of sources named inside an option sets
+`extra_sources`; the viewers hand them to `set_companions` as `source:<id>`, and `pagescenes.sources_of` counts them as
+used by the page.
+
 Scene `transit` (`core/transitopts.py`, `render/gfx/transit.py`, model `render/transitmodel.py`, also used by the
 `transit.board` pixel box in `plugins/_transit_board.py`): options `source`, `title`, `stops`, `tz`, `hour_format`,
 `alerts`. It reads the source's items and the facts `stops` (`[{id, name}]`), `look_ahead_minutes`, `feed_age`,

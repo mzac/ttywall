@@ -153,6 +153,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.render.bikesharemodel",
     "ttywall.render.birdsmodel",
     "ttywall.render.householdmodel",
+    "ttywall.render.makerspacemodel",
     "ttywall.render.nowplayingmodel",
     "ttywall.render.prayermodel",
     "ttywall.render.resourcemodel",

@@ -42,6 +42,13 @@
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     rooms: { name: 'rooms page', widgets: ['rooms', 'now_next'], title: 'Rooms', number: ['turn', 'Seconds per page when the rooms do not fit on one (empty: 10)', 5, 120],
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
+    makerspace: { name: 'makerspace page', widgets: ['state', 'events'], title: 'the name of the space',
+      texts: [['subtitle', 'Line beside the sign word (optional)', 40], ['welcome', 'Line at the foot of the sign card (optional)', 90]],
+      companions: [['calendar', 'Calendar (coming up), optional', ['agenda']], ['printer', '3D printer (job card), optional', ['job']]],
+      rows: ['machines', 'Machines', 24, [['name', 'Name', 40], ['source', 'Source id', 64], ['fact', 'Fact', 200], ['item', 'or item', 200],
+        ['room', 'or booked room', 40], ['free', 'Values: free', 200], ['busy', 'Values: in use', 200], ['out', 'Values: out of order', 200],
+        ['note', 'Note when out of order', 60], ['note_fact', 'Note from fact', 200], ['note_item', 'Note from item', 200]]],
+      selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     schoolday: { name: 'school day page', widgets: ['now', 'day'], title: 'School day', titleHint: 'the name of the school',
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     household: { name: 'household page', widgets: ['bins', 'turns', 'dinner'], title: 'the name of the board', titleHint: 'such as Our week',
@@ -143,6 +150,7 @@
         i.addEventListener('change', o.onChange);
         return { key: d[0], label: d[1], node: i };
       });
+      dom.rows = spec.rows ? el('div') : null;
       dom.alerts = el('input', { type: 'checkbox', 'aria-label': 'alert border', 'data-nodirty': true });
       dom.companions = (spec.companions || []).map(function (c) {
         var s = el('select', { 'aria-label': c[0] + ' source', 'data-nodirty': true });
@@ -165,11 +173,52 @@
       dom.checks.forEach(function (d) { root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [d.node, ' ' + d.label])])); });
       if (dom.select) root.appendChild(el('p', {}, [field(spec.select[1], dom.select)]));
       dom.selects.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
+      if (dom.rows) {
+        root.appendChild(el('p', {}, [spec.rows[1] + ': each row reads one fact, item or booked room of a source. Empty values mean the usual words (on and off, printing and idle, ...).']));
+        root.appendChild(dom.rows);
+        var add = el('button', { type: 'button', text: 'Add machine' });
+        add.disabled = locked;
+        add.addEventListener('click', function () {
+          if (dom.rows.children.length < spec.rows[2]) addRow({});
+        });
+        root.appendChild(el('p', { class: 'actions' }, [add]));
+      }
       if (dom.times.length) root.appendChild(el('p', { class: 'actions' }, dom.times.map(function (d) { return field(d.label, d.node); })));
       root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.alerts, ' coloured border while there is a problem'])]));
       dom.note = el('p', { class: 'dim' });
       root.appendChild(dom.note);
       root.dataset.scene = scene;
+    }
+
+    // one machine of a page with rows: the usual fields, the rest folded away
+    function addRow(data) {
+      var spec = SCENES[scene], n = dom.rows.children.length + 1;
+      var box = el('fieldset', {}, [el('legend', { text: 'Machine ' + n })]);
+      var more = el('details', {}, [el('summary', { text: 'Values and notes' })]);
+      spec.rows[3].forEach(function (d, i) {
+        var input = el('input', { type: 'text', maxlength: String(d[2]), 'aria-label': 'machine ' + n + ' ' + d[0], 'data-nodirty': true });
+        input.value = data[d[0]] || '';
+        input.dataset.key = d[0];
+        input.disabled = locked;
+        input.addEventListener('change', o.onChange);
+        (i < 5 ? box : more).appendChild(el('label', { class: 'inline' }, [d[1] + ' ', input]));
+      });
+      box.appendChild(more);
+      var remove = el('button', { type: 'button', text: 'Remove', 'aria-label': 'remove machine ' + n });
+      remove.disabled = locked;
+      remove.addEventListener('click', function () { box.remove(); o.onChange(); });
+      box.appendChild(remove);
+      dom.rows.appendChild(box);
+    }
+    function rowValues() {
+      return Array.prototype.map.call(dom.rows.children, function (box) {
+        var row = {};
+        Array.prototype.forEach.call(box.querySelectorAll('input'), function (i) {
+          var v = i.value.trim();
+          if (v) row[i.dataset.key] = v;
+        });
+        return row;
+      }).filter(function (row) { return Object.keys(row).length; });
     }
 
     function compassOf() {  // the compass point of the degrees, when they are one
@@ -245,6 +294,7 @@
           if (c.scene) typed(c.scene, c.node, g[c.key], function () {});
         });
         if (dom.pinned) targetBoxes((g.pinned || []).slice());
+        if (dom.rows) (g[spec.rows[0]] || []).forEach(addRow);
         dom.title.value = g.title || '';
         if (dom.list) dom.list.value = (g[spec.list[0]] || []).join(', ');
         if (dom.number) dom.number.value = typeof g[spec.number[0]] === 'number' ? g[spec.number[0]] : '';
@@ -273,6 +323,7 @@
         dom.texts.forEach(function (d) { var v = d.node.value.trim(); if (v) out[d.key] = v; else delete out[d.key]; });
         dom.companions.forEach(function (c) { if (c.node.value) out[c.key] = c.node.value; else delete out[c.key]; });
         if (dom.pinned) { var pins = picked(); if (pins.length) out.pinned = pins; else delete out.pinned; }
+        if (dom.rows) { var rows = rowValues(); if (rows.length) out[spec.rows[0]] = rows; else delete out[spec.rows[0]]; }
         if (dom.list) {
           var items = dom.list.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
           if (items.length) out[spec.list[0]] = items; else delete out[spec.list[0]];

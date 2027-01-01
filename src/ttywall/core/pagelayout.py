@@ -26,6 +26,7 @@ _SIZES: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "value": ((16, 5), (40, 12)),  # core big-number widget
     "summary": ((28, 6), (50, 10)),
     "alerts": ((32, 8), (80, 16)),
+    "machines": ((40, 8), (80, 16)),  # core machine rows (#823)
     "note": ((12, 3), (40, 8)),  # core static text widget
     "template": ((12, 3), (40, 8)),  # core template widget
     "strip": ((16, 1), (160, 2)),  # core status strip

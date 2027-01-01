@@ -120,6 +120,7 @@ The graphics pages, then the text dashboards every display can show.
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/schoolday.webp"><img src="../src/ttywall/web/static/preview-schoolday.webp" width="300" alt="School day of an invented school: Period 3, 12 minutes until the bell, and the day's bells"></a><br><sub><a href="plugins/schoolday.md">School day</a></sub></td>
+<td align="center" valign="top"><a href="images/makerspace.webp"><img src="../src/ttywall/web/static/preview-makerspace.webp" width="300" alt="Makerspace page of an invented workshop: the OPEN sign, eight machines, what is coming up and a print job"></a><br><sub><a href="plugins/spaceapi.md">Makerspace</a></sub></td>
 </tr>
 </table>
 

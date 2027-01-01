@@ -19,6 +19,7 @@ class PageScene:
 
 
 PAGE_SCENES: dict[str, PageScene] = {
+    "makerspace": PageScene("ttywall.core.makerspaceopts", (), ("calendar", "printer")),
     "quakes": PageScene("ttywall.core.quakeopts", (("region", 0, 0, 12, 12),)),
     "picture": PageScene("ttywall.core.pictureopts", (("info", 0, 0, 12, 12),)),
     "museum": PageScene("ttywall.core.museumopts", (("label", 0, 0, 12, 12),)),
@@ -61,6 +62,7 @@ PAGE_SCENES: dict[str, PageScene] = {
 # name, one line). The source picker shows them with the picture ``web/static/preview-<scene>.webp``, made by
 # ``scripts/gfx-screenshots.py``; a plugin names its scenes in ``Plugin.page_scenes`` (#796).
 SCENE_INFO: dict[str, tuple[str, str]] = {
+    "makerspace": ("Makerspace", "The open sign, which machines are free and what is coming up."),
     "radar": ("Radar", "Aircraft on a radar scope with a flight list."),
     "photos": ("Photos", "Photos of a source, one at a time, full screen."),
     "picture": ("Picture", "One large picture such as the Earth from space, with its time and age."),
@@ -104,10 +106,13 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
 
 
 def sources_of(g: Mapping[str, Any]) -> set[str]:
-    """Every source a source page names: its ``source`` and its companions."""
+    """Every source a source page names: its ``source``, its companions and the sources of its machine rows."""
     entry = PAGE_SCENES.get(str(g.get("scene")))
     keys = ("source", *(entry.companions if entry else ()))
-    return {v.strip() for v in (g.get(k) for k in keys) if isinstance(v, str) and v.strip()}
+    values = [g.get(k) for k in keys]
+    if entry and isinstance(g.get("machines"), (list, tuple)):       # the makerspace page (#823)
+        values += [r.get("source") for r in g["machines"] if isinstance(r, Mapping)]
+    return {v.strip() for v in values if isinstance(v, str) and v.strip()}
 
 
 def text_boxes(g: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -120,7 +125,7 @@ def text_boxes(g: Mapping[str, Any]) -> list[dict[str, Any]]:
     entry = PAGE_SCENES[str(g.get("scene"))]
     mod = importlib.import_module(entry.options)
     if hasattr(mod, "text_boxes"):
-        return [{"widget": f"{sid}.{w}", "at": [x, y, cw, ch], "options": opts}
+        return [{"widget": f"{sid}.{w}" if sid else w, "at": [x, y, cw, ch], "options": opts}
                 for sid, w, x, y, cw, ch, opts in mod.text_boxes(o)]
     return [{"widget": f"{o['source']}.{w}", "at": [x, y, cw, ch], "options": mod.widget_options(w, o)}
             for w, x, y, cw, ch in entry.text_boxes]
