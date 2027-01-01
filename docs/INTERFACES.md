@@ -1930,12 +1930,14 @@ that is not fresh, or a newest value 6 h old, draws grey with the reason.
 
 Scene `icinga` (#832: `core/icingaopts.py`, `render/gfx/icinga.py`, model `render/monitormodel.py`, also used by the
 `icinga.status` widget and pixel box in `plugins/_icinga_box.py`): options `source`, `title`, `tz`, `hour_format`,
-`hours` (6|12|24), `group_checks`, `outage_hosts`, `outage_problems`, `comments`, `alerts`. The model is not tied to
+`hours` (6|12|24), `group_checks`, `agent_checks`, `outage_hosts`, `outage_problems`, `comments`, `alerts`. The model is not tied to
 Icinga; another monitoring source can use it by publishing the same contract:
 
 - problem items (severity warn or crit) with the labels `host`, `service` (the check's name; absent for a host),
   `state` (the source's word; `UNKNOWN` is drawn as unknown), `soft` (not counted), `parent` (key of the problem it is
-  behind), `handled` (`ack`|`downtime`|`maintenance`), `handled_since` and `until` (epoch seconds as text), `comment`;
+  behind), `handled` (`ack`|`downtime`|`maintenance`), `handled_since` and `until` (epoch seconds as text), `comment`,
+  `agent` (the kind of agent or connection failure; `agent_checks` or more services of one host with the same value are
+  one cause; set it only when the check could not reach what it asks; icinga: `plugins/_agentfail.py`);
 - facts `hosts_up`, `hosts_down`, `services_ok|warning|critical|unknown`, `soft`; health (each optional): `stream`
   (`connected`|`lost`|`polling`), `read_every` (s), `last_event` (epoch), `latency_avg`, `latency_max` (s),
   `late_checks`, `notifications`, `checks_off`, `flapping`, `flapping_name`, `endpoints`, `endpoints_connected`,

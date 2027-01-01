@@ -588,3 +588,19 @@ async def test_polling_does_not_read_the_dependencies_every_time(ic):
         assert count("/v1/objects/dependencies") == 1
         ic.set_state(NAS, None, 1, event=False)
         await r.h.until(lambda: f"host/{NAS}" in {i.key for i in r.h.last.items} and "parent" in labels(r, f"host/{NAS}"))
+
+
+async def test_agent_failures_are_labelled_from_the_whole_output_by_read_and_event(ic):
+    long = ("Remote command execution failed: ssh: connect to host a-rather-long-host-name.site.example.com "
+            "port 22: Connection refused")
+    ic.set_state(WEB, "http", 2, output=long, event=False)
+    async with Run(ic) as r:
+        await r.h.until(lambda: ic.streams)
+        assert r.h.item(f"service/{WEB}!http").labels["agent"] == "ssh connection refused"
+        ic.set_state(WEB, "load", 3, output="CHECK_NRPE STATE CRITICAL: Socket timeout after 10 seconds.")
+        await r.sees(f"service/{WEB}!load", Severity.WARN)
+        assert r.h.item(f"service/{WEB}!load").labels["agent"] == "nrpe timeout"
+        ic.set_state(WEB, "load", 2, output="LOAD CRITICAL - load average: 31.0")
+        await r.sees(f"service/{WEB}!load", Severity.CRIT)
+        assert "agent" not in r.h.item(f"service/{WEB}!load").labels
+    assert ic.violations == []

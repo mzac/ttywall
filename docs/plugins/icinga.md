@@ -100,7 +100,7 @@ shows the age of the picture, and the stream reconnects with back-off); a failin
 
 | Widget | Shows | Options |
 |---|---|---|
-| `status` | What needs attention, folded into causes (see [The Icinga page](#the-icinga-page)): text, and on graphics displays a picture with the count, the first causes and the last hours. | `group_checks` (3), `hours` (6, 12, 24), `pixels` (`auto`, `off`) |
+| `status` | What needs attention, folded into causes (see [The Icinga page](#the-icinga-page)): text, and on graphics displays a picture with the count, the first causes and the last hours. | `group_checks` (3), `agent_checks` (3), `hours` (6, 12, 24), `pixels` (`auto`, `off`) |
 | `summary` | Hosts up/down, services by state, number of problems (and how many are acknowledged), and `soft N retrying` when there are soft states. **Only hard states count** (down, warning, critical, unknown); a soft state is Icinga still retrying, so it is not a problem, not in the box tag and not in the alert list unless `soft: true`. The counts, the tag and the list use the same objects. | none |
 | `alerts` | Non-OK hosts and services, unacknowledged first, with age and check output. | `max`, `soft` (also show soft states) |
 | `problems` | This source's problem list. | `max` |
@@ -126,8 +126,39 @@ pages:
 | Icinga itself | Last event, check latency, late checks, notifications, flapping, cluster endpoints |
 
 A **cause** is a host that is down together with its services (and, with `objects/query/Dependency`, the hosts behind
-it and theirs), or the same check in the same state on `group_checks` or more hosts, or else one problem on its own.
-Only hard states count; a soft state is Icinga still retrying.
+it and theirs), or a host whose agent does not answer (see below), or the same check in the same state on
+`group_checks` or more hosts, or else one problem on its own. Only hard states count; a soft state is Icinga still
+retrying.
+
+### A host whose agent does not answer
+
+When a host is up but its agent is not, every check that goes through the agent fails at once. `agent_checks` or more
+services of one host with the **same kind** of failure below are one cause, "<host>, agent not answering, 11 services",
+with the worst of their states and the age of the oldest. Different kinds (a timeout and a refused connection), other
+outputs and other hosts stay separate; acknowledged services and those in a downtime stay under Handled and are not
+counted. A host that is DOWN is folded by the rule above instead.
+
+The kind is read from the **start** of the check output (an optional `CRITICAL - `, `UNKNOWN: `, `SNMP CRITICAL - `
+or `ERROR: ` may precede it; case does not matter):
+
+| Kind | Output begins with |
+|---|---|
+| NRPE timeout | `CHECK_NRPE: Socket timeout after N seconds` (also `CHECK_NRPE STATE CRITICAL: ...`) |
+| NRPE handshake | `CHECK_NRPE: Error - Could not complete SSL handshake` (also `CHECK_NRPE: (ssl_err != 5) ...`) |
+| NRPE connection | `connect to address A port N: ` followed by a network error (*), or `CHECK_NRPE: Error - Could not connect to A: Connection reset by peer` |
+| SSH (`check_by_ssh`) | `ssh: connect to host H port N: ` and a network error (*), with or without `Remote command execution failed: ` |
+| SSH login | `Remote command execution failed: ... Permission denied (publickey` or `(password` |
+| SSH host key | `Remote command execution failed: Host key verification failed` |
+| SNMP | `Timeout: No Response from` (also after `External command error: `), `No response from remote host` (also after a short label such as `Description table: `) |
+| NSClient (`check_nt`) | `could not fetch information from server`, or `connect to address A and port 12489: ` and a network error (*) |
+| Icinga agent | `Remote Icinga instance 'X' is not connected` |
+
+(*) `Connection refused`, `Connection timed out`, `No route to host`, `Host is unreachable` or `Network is
+unreachable`; each is its own kind.
+
+Deliberately **not** folded: a bare `Socket timeout` or `connect to address A and port 80: Connection refused` (that is
+what `check_http` and `check_tcp` say about the one service they test), generic plugin timeouts, and NRPE answers about
+one command (`Unable to read output`, `Command not defined`, `Received 0 bytes`).
 
 ![Icinga box](../images/icinga-box.webp)
 
@@ -137,6 +168,7 @@ Only hard states count; a soft state is Icinga still retrying.
 | `title` | `Icinga` | Heading |
 | `hours` | `12` | Hours in the chart: 6, 12 or 24 |
 | `group_checks` | `3` | On this many hosts the same check is one cause (2-50) |
+| `agent_checks` | `3` | This many services of one host with the same agent failure are one cause (2-50) |
 | `outage_hosts` | `10` | This many hosts down make it an outage (the strip then shows only the outage and the critical count) |
 | `outage_problems` | `50` | So does one cause with this many problems |
 | `comments` | `true` | Show the comments of acknowledgements and downtimes. Comments are typed by people: set `false` when others can see the screen |

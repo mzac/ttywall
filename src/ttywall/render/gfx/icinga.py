@@ -412,11 +412,12 @@ class IcingaScene(P.PartsScene):
 
     def __init__(self, w: int, h: int, *, title: str = "", tz: str = "UTC", hour_format: str = "24h",
                  hours: int = 12, group_checks: int = 3, outage_hosts: int = 10, outage_problems: int = 50,
-                 comments: bool = True, **kw: Any) -> None:
+                 comments: bool = True, agent_checks: int = 3, **kw: Any) -> None:
         super().__init__(w, h, **kw)
         self.title, self.tz, self.hour_format = title, tz, hour_format
         self.options = {"tz": tz, "hour_format": hour_format, "hours": hours, "group_checks": group_checks,
-                        "outage_hosts": outage_hosts, "outage_problems": outage_problems, "comments": comments}
+                        "outage_hosts": outage_hosts, "outage_problems": outage_problems, "comments": comments,
+                        "agent_checks": agent_checks}
         self._cache: tuple[Any, int, MM.Model] | None = None
 
     def model(self, view: Any, t: float) -> tuple[MM.Model, str, str, str, bool]:
