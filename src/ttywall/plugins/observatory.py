@@ -26,6 +26,8 @@ import aiohttp
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 import ttywall.plugins._alpaca as al
 import ttywall.plugins._phd2 as _phd2
+from ttywall.plugins._observatory_box import PixelGuiding, PixelPointing
+from ttywall.plugins._polar import Polar
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, ProblemsWidget,
                                      draw_big, notice)
 
@@ -561,6 +563,9 @@ class ObservatoryPlugin(Plugin):
 
 # ---- widgets ---------------------------------------------------------------------------------------------------
 
+_PIXELS = {"enum": ["auto", "off"], "default": "auto", "title": "Pixels",
+           "description": "auto: drawn in pixels on graphics displays that support it; off: always text"}
+
 # 3 x 5 letters of the mount states (the big digits of the plugin API draw digits only)
 LETTERS = {"A": "010101111101101", "C": "011100100100011", "D": "110101101101110", "E": "111100110100111",
            "G": "011100101101011", "I": "111010010010111", "K": "101101110101101", "L": "100100100100111",
@@ -640,11 +645,14 @@ class StatusWidget:
         _rows(canvas, 1, lines)
 
 
-class GuidingWidget:
-    """Total RMS in big digits, RA and Dec, a graph of the last minutes, "star lost" in words."""
+class GuidingWidget(PixelGuiding):
+    """Total RMS in big digits, RA and Dec, a graph of the last minutes, "star lost" in words. On a graphics display
+    whose client shows pixel boxes it is a picture (``plugins/_observatory_box.py``). Option: ``pixels``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {"pixels": _PIXELS}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
-        pass
+        self.init_pixels(options or {})
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         f = view.facts
@@ -702,6 +710,54 @@ class GuidingWidget:
         canvas.text_ellipsis(0, top + h - 1, f"-{peak:.1f}", left - 1, C_DIM)
         key = "▀▄" if half else "#"
         canvas.text_ellipsis(left, top + h, f"{key} RA   o Dec   ({'arcsec' if unit == '\"' else 'pixels'})", w, C_GREY)
+
+
+class PointingWidget(PixelPointing):
+    """Where the telescope points on a polar sky plot: the horizon, rings at 30 and 60 degrees, a mark with the
+    target's name, the mount state and altitude and azimuth. On a graphics display it is a picture with the bright
+    stars and the target's path. Options: ``east``, ``stars``, ``pixels``, ``hour_format``."""
+
+    options_schema = {"type": "object", "additionalProperties": False, "properties": {
+        "east": {"enum": ["left", "right"], "default": "left", "title": "East on the plot",
+                 "description": "left: the sky as you look up; right: as a map"},
+        "stars": {"type": "boolean", "default": True, "title": "Bright stars (picture)"},
+        "hour_format": {"enum": ["24h", "12h"], "title": "Hours (picture)", "description": "Empty: 24h"},
+        "pixels": _PIXELS}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        self.east_left = (options or {}).get("east") != "right"
+        self.init_pixels(options or {})
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        state = f.get("mount.state")
+        if not state:
+            notice(canvas, view, "mount not connected" if f.get("mount.connected") is False else no_data(f, "no mount data"))
+            return
+        alt, az = f.get("mount.alt"), f.get("mount.az")
+        target = str(f.get("target.name") or "")
+        where = "" if alt is None or az is None else f"alt {alt:.0f}  az {az:.0f}"
+        plot = Polar(canvas, caps, east_left=self.east_left)
+        if plot.radius < 6:
+            _rows(canvas, 0, [(state.upper(), STATE_FG.get(state, C_WHITE)), (target, C_YELLOW), (where, C_WHITE)]
+                  if target else [(state.upper(), STATE_FG.get(state, C_WHITE)), (where, C_WHITE)])
+            return
+        px = plot.frame()
+        px.flush(canvas)
+        plot.letters()
+        canvas.text_ellipsis(0, 0, state.upper(), plot.cx - 2, STATE_FG.get(state, C_WHITE), bold=True)
+        if alt is None or az is None:
+            return
+        canvas.text_ellipsis(0, canvas.h - 1, where, canvas.w, C_GREY)
+        if alt < 0:
+            canvas.text_ellipsis(0, 1, "below horizon", plot.cx - 2, C_GREY)
+            return
+        x, y = plot.at(az, alt)
+        row = y // plot.vpc if plot.half else y
+        canvas.text(x, row, "+", C_CYAN, bold=True)
+        if target:
+            lx = x + 2 if x + 2 + len(target) <= canvas.w else max(0, x - 1 - len(target))
+            canvas.text_ellipsis(lx, row, target, canvas.w - lx, C_YELLOW, bold=True)
 
 
 def equipment_rows(f: Mapping[str, Any]) -> list[tuple[str, str, int]]:
@@ -796,10 +852,12 @@ class ConditionsWidget:
         _table(canvas, rows)
 
 
-ObservatoryPlugin.widgets = {"status": StatusWidget, "guiding": GuidingWidget, "equipment": EquipmentWidget,
+ObservatoryPlugin.widgets = {"status": StatusWidget, "pointing": PointingWidget, "guiding": GuidingWidget,
+                             "equipment": EquipmentWidget,
                              "conditions": ConditionsWidget, "problems": ProblemsWidget}
 
 StatusWidget.size_hints = SizeHints((32, 5), (48, 11), None, "both")
+PointingWidget.size_hints = SizeHints((24, 11), (48, 27), None, "both")
 GuidingWidget.size_hints = SizeHints((32, 8), (80, 20), None, "both")
 EquipmentWidget.size_hints = SizeHints((32, 6), (56, 12), None, "both")
 ConditionsWidget.size_hints = SizeHints((28, 6), (40, 13), None, "both")

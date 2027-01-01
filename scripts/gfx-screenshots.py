@@ -222,6 +222,8 @@ def _page_image(scene: str, style: str = "dashboard"):
     if scene == "tonight":  # the forecast, the passes and the space weather come from companion sources
         companions = {"conditions": data.cond_view(), "satellites": data.sats_view(), "space": data.space_view()}
         extra = {"pinned": data.PINNED, **{k: k for k in companions}}
+    if scene == "observatory":    # the planets and the Moon come from a sky source
+        companions, extra = {"sky": data.sky_view()}, {"sky": "sky"}
     sc = gfx.make_scene(scene, 1920, 1080, fmt="xrgb8888", source=scene, **extra)
     sc.set_data(view)
     if companions:
@@ -259,14 +261,15 @@ def pages(out: Path) -> None:
 def boxes(out: Path) -> None:
     """<name>-box.webp: the pixel box of a source's widget, as a graphics display draws it on a text page."""
     sys.path.insert(0, str(ROOT))
-    from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, satellites_data, skycast_data, space_data,
-                                  starlink_data, tides_data, tonight_data, transit_data)
+    from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, observatory_data, satellites_data, skycast_data,
+                                  space_data, starlink_data, tides_data, tonight_data, transit_data)
     from ttywall.plugins.base import PixelEnv
     from ttywall.plugins.energy import EnergyPlugin
     from ttywall.plugins.gridmix import GridMixPlugin
     from ttywall.plugins.hazards import HazardsPlugin
     from ttywall.plugins.hfprop import HfPropPlugin
     from ttywall.plugins.icinga import IcingaPlugin
+    from ttywall.plugins.observatory import ObservatoryPlugin
     from ttywall.plugins.satellites import SatellitesPlugin
     from ttywall.plugins.sky import SkyPlugin
     from ttywall.plugins.skycast import SkycastPlugin
@@ -290,7 +293,9 @@ def boxes(out: Path) -> None:
             ("planets", SkyPlugin, "planets", tonight_data, (620, 400)),
             ("skycast-hours", SkycastPlugin, "hours", skycast_data, (1260, 180)),
             ("skycast-outlook", SkycastPlugin, "outlook", skycast_data, (620, 140)),
-            ("skycast-now", SkycastPlugin, "now", skycast_data, (620, 140))):
+            ("skycast-now", SkycastPlugin, "now", skycast_data, (620, 140)),
+            ("guiding", ObservatoryPlugin, "guiding", observatory_data, (800, 540)),
+            ("pointing", ObservatoryPlugin, "pointing", observatory_data, (960, 540))):
         w, env = plugin.widgets[widget]({}), PixelEnv(timezone="UTC")
         view = data.view()
         if w.pixel_state(view, env, data.NOW) is None:

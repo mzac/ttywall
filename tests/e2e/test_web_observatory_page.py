@@ -27,7 +27,8 @@ def base(tmp_path_factory):
     port = free_port()
     cfg = tmp / "cfg.yaml"
     cfg.write_text(yaml.safe_dump({"plugins": [{"id": "obs", "type": "observatory",
-                                                "alpaca_url": "http://127.0.0.1:9"}], "displays": {"wall": {}}}))
+                                                "alpaca_url": "http://127.0.0.1:9"},
+                                               {"id": "sky1", "type": "sky"}], "displays": {"wall": {}}}))
     env = {k: v for k, v in os.environ.items() if not k.startswith("TTYWALL_")}
     env.update(TTYWALL_ADMIN_PASSWORD=PW, TTYWALL_HTTP_LISTEN=f"127.0.0.1:{port}", TTYWALL_HTTPS_LISTEN="",
                TTYWALL_NO_DROP="1", PYTHONPATH=str(ROOT / "src"))
@@ -79,6 +80,7 @@ def test_observatory_page(base, size, name):
             pg.press("[aria-label='heading']", "Tab")
             pg.wait_for_function("() => document.querySelector('#preview').textContent.includes('obs equipment')")
             assert not pg.evaluate(UNLABELLED)
+            pg.select_option("[aria-label='sky source']", "sky1")
             pg.uncheck("[aria-label='stars']")
             pg.select_option("[aria-label='East on the chart']", "right")
             shot(pg, name)
@@ -87,11 +89,12 @@ def test_observatory_page(base, size, name):
             doc = pg.evaluate("""n => fetch('api/v1/pages', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
                 .then(r => r.json()).then(d => d.pages.filter(p => p.id === n)[0].page)""", name)
             assert doc["graphics"] == {"scene": "observatory", "source": "obs", "title": "Dome", "stars": False,
-                                       "east": "right"}, doc
+                                       "east": "right", "sky": "sky1"}, doc
             pg.goto(base + f"pages?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='heading']")
             assert not pg.is_checked("[aria-label='stars']")
             assert pg.input_value("[aria-label='East on the chart']") == "right"
+            assert pg.input_value("[aria-label='sky source']") == "sky1"
             assert not errors, errors
         finally:
             br.close()

@@ -147,6 +147,10 @@ A graphics display draws these widgets as pictures inside an ordinary page; a te
 <tr>
 <td align="center" valign="top"><a href="images/skycast-now-box.webp"><img src="images/skycast-now-box.webp" width="300" alt="Sky forecast, now"></a><br><sub><a href="plugins/skycast.md">Sky forecast, now</a></sub></td>
 <td align="center" valign="top"><a href="images/ships-box.webp"><img src="images/ships-box.webp" width="300" alt="Ships chart"></a><br><sub><a href="plugins/ais.md">Ships chart</a></sub></td>
+<td align="center" valign="top"><a href="images/guiding-box.webp"><img src="images/guiding-box.webp" width="300" alt="Guiding"></a><br><sub><a href="plugins/observatory.md">Guiding</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="images/pointing-box.webp"><img src="images/pointing-box.webp" width="300" alt="Telescope pointing"></a><br><sub><a href="plugins/observatory.md">Telescope pointing</a></sub></td>
 </tr>
 </table>
 

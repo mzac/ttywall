@@ -437,7 +437,7 @@ async def test_golden(alpaca, phd, run):
     mount["altitude"], mount["azimuth"] = pointing(-3.15 + 30 / 3600, mount["declination"])
     snap = await r.poll()
     view = view_of(snap, now=r.t)
-    for name in ("status", "guiding", "equipment", "conditions", "problems"):
+    for name in ("status", "pointing", "guiding", "equipment", "conditions", "problems"):
         check_golden(f"observatory_{name}", ObservatoryPlugin.widgets[name]({}), view)
 
 
