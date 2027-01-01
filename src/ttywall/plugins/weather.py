@@ -25,6 +25,7 @@ import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_alerts as wa
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
                                      ProblemsWidget, draw_big, notice, parse_location, private_url, spark, draw_range_bars, temp_colour)
 
@@ -236,7 +237,7 @@ class WeatherPlugin(Plugin):
     name = "weather"
     title = "Weather (Open-Meteo)"
     category = "weather"
-    page_scenes = ("weather",)
+    page_scenes = ("weather", "daypicture")
     summary = "Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts."
     keywords = ("forecast", "temperature", "rain", "wind", "open-meteo", "nws", "meteoalarm",
                 "environment canada", "alerts")
@@ -390,6 +391,7 @@ class WeatherPlugin(Plugin):
         if not loc:
             raise ValueError("the location secret is not set (lat,lon in decimal degrees, or a grid square)")
         lat, lon = parse_location(loc)
+        remember_home(ctx.id, (lat, lon))   # process memory only: the sky of the day picture (#827)
         params = {
             "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": str(cfg.get("timezone") or "auto"),
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"

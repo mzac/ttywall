@@ -40,6 +40,7 @@ REFERENCES: dict[str, frozenset[str]] = {
     "plugins": frozenset({
         "config.pages.*.boxes[].widget", "config.pages.*.graphics.source", "config.pages.*.graphics.forecast",
         "config.pages.*.graphics.fallback", "config.pages.*.graphics.conditions", "config.pages.*.graphics.transit",
+        "config.pages.*.graphics.inputs",
         "config.pages.*.graphics.satellites", "config.pages.*.graphics.space", "config.pages.*.graphics.cameras", "config.pages.*.graphics.lamps",
         "config.pages.*.graphics.machines", "config.pages.*.graphics.calendar", "config.pages.*.graphics.printer",
         "config.pages.*.graphics.sky",
@@ -161,6 +162,9 @@ def _graphics(g: dict, old: str, new: str) -> None:
     for key in ("lamps", "machines"):
         if isinstance(g.get(key), list):
             g[key] = [_source_entry(x, old, new) if isinstance(x, dict) else x for x in g[key]]
+    if isinstance(g.get("inputs"), dict):         # #827: "<source>.<fact>"
+        g["inputs"] = {k: f"{new}.{v.partition('.')[2]}" if isinstance(v, str) and v.startswith(old + ".") else v
+                       for k, v in g["inputs"].items()}
 
 
 def _bindings(holder: Any, old: str, new: str) -> None:

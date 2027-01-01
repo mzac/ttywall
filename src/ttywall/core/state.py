@@ -294,6 +294,9 @@ class Store:
 
         self.object_timeline = object_timeline()  # the same per object (item), only objects that had a problem
         self.annotations = Annotations()  # marks for acks, mutes and schedule boundaries on the timeline (#133)
+        from ttywall.core.daylog import DayLog
+
+        self.daylog = DayLog()  # what "The day as a picture" is painted from (#827), kept in the runtime state
         self._facts_up: dict[str, tuple[Any, int, Mapping[str, Any]]] = {}
         self._saved_at = self.clock()
         if self.path or self._runtime is not None:
@@ -430,6 +433,7 @@ class Store:
         for k in objects_of(self.object_timeline, old):
             self.object_timeline.rename(object_key(old, k), object_key(new, k))
         self.annotations.rename_source(old, new)
+        self.daylog.rename(old, new)
         self._bump()
         self._dirty_save()
 
@@ -863,6 +867,8 @@ class Store:
             self._observe(sid, now)  # a source past its start-up grace without data is a problem too
         if (self.timeline.has_open() or self.object_timeline.has_open()) and now - self._saved_at > TL_HEARTBEAT:
             # an open incident's end after a crash is the last save (core/timeline.py load): keep it recent
+            self._dirty_save()
+        if self.daylog.tick(self, now):
             self._dirty_save()
         changed = self._expire(now)
         seen = self._backups_state(now)
@@ -1324,6 +1330,7 @@ class Store:
             "timeline": self.timeline.to_doc(self.clock()),
             "object_timeline": self.object_timeline.to_doc(self.clock()),
             "annotations": self.annotations.to_doc(),
+            "daylog": self.daylog.to_doc(),
             "timers": self.timers_state,
             "boards": self.boards_state,
             "webhooks": self.webhook_state,
@@ -1388,6 +1395,7 @@ class Store:
             self.timeline.load(data.get("timeline"), self.clock())
             self.object_timeline.load(data.get("object_timeline"), self.clock())
             self.annotations.load(data.get("annotations"), self.clock())
+            self.daylog.load(data.get("daylog"))
             if isinstance(data.get("display_missing"), dict):
                 for k, v in data["display_missing"].items():
                     if isinstance(v, (int, float)) and not isinstance(v, bool):  # a bad entry only restarts its grace

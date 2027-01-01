@@ -188,6 +188,9 @@ def _page_image(scene: str, style: str = "dashboard"):
         return household_data.picture()
     if scene == "makerspace":  # an invented workshop
         return makerspace_data.picture()
+    if scene == "daypicture":  # an invented week at an invented place
+        from tests.render.gfx import daypicture_data
+        return daypicture_data.picture()
     if scene == "schoolday":  # an invented school
         return schoolday_data.picture()
     if scene == "wordwall":  # an invented list

@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Context, Item, Plugin, Severity, Snapshot
+from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import ProblemsWidget, parse_location, private_url
 import ttywall.plugins.weather as ow
 
@@ -58,7 +59,7 @@ class MetNoPlugin(Plugin):
     name = "metno"
     title = "Weather (MET Norway)"
     category = "weather"
-    page_scenes = ("weather",)
+    page_scenes = ("weather", "daypicture")
     summary = "Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key."
     keywords = ("forecast", "temperature", "rain", "wind", "met.no", "yr", "norway")
     provides = ("weather",)
@@ -111,6 +112,7 @@ class MetNoPlugin(Plugin):
         if not loc:
             raise ValueError("the location secret is not set (lat,lon in decimal degrees, or a grid square)")
         lat, lon = parse_location(loc)
+        remember_home(ctx.id, (lat, lon))   # process memory only: the sky of the day picture (#827)
         _zone(cfg.get("timezone"))  # a bad option fails with its own message, not as "unexpected answer"
         base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
         params = {"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"}

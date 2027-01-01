@@ -94,11 +94,11 @@ def test_preview(base, size, request):  # noqa: F811
                 pg.wait_for_selector(".sp-card")
                 pg.mouse.move(2, 2)
                 pg.wait_for_selector(".sp-card", state="detached")
-                # keyboard focus shows it too; two pages, two pictures
+                # keyboard focus shows it too; three pages, three pictures
                 pg.fill(".sp-search", "homeassistant")
                 pg.keyboard.press("ArrowDown")
                 pg.wait_for_selector(".sp-card")
-                assert pg.locator(".sp-card img").count() == 2
+                assert pg.locator(".sp-card img").count() == 3
                 pg.wait_for_function(LOADED)
                 assert pg.evaluate(INSIDE)
                 shot(pg, f"preview-two-{tag}")
@@ -108,7 +108,7 @@ def test_preview(base, size, request):  # noqa: F811
                 pg.fill(".sp-search", "homeassistant")
                 pg.locator(".sp-preview").first.tap()
                 pg.wait_for_function(LOADED)
-                assert pg.locator(".sp-card img").count() == 2 and pg.evaluate(INSIDE)
+                assert pg.locator(".sp-card img").count() == 3 and pg.evaluate(INSIDE)
                 shot(pg, f"preview-two-{tag}")
                 pg.tap(".sp-card-close")
                 assert pg.locator(".sp-card").count() == 0

@@ -58,6 +58,7 @@ PAGE_SCENES: dict[str, PageScene] = {
     "household": PageScene("ttywall.core.householdopts", (("bins", 0, 0, 4, 7), ("dinner", 4, 0, 4, 7),
                                                          ("turns", 8, 0, 4, 7), ("events", 0, 7, 12, 5)),
                            ("weather", "transit")),
+    "daypicture": PageScene("ttywall.core.daypictureopts", ()),   # #827: recorded by core/daylog.py
 }
 
 
@@ -100,6 +101,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "tonight": ("Tonight", "When it is dark, the forecast hour by hour and the targets that are well placed."),
     "wordwall": ("Word wall", "One word of your own list at a time, large, with what it means and a sentence."),
     "household": ("Household board", "Tonight's bin, dinner, whose turn it is, what is coming up and when to leave."),
+    "daypicture": ("The day as a picture", "A ring the wall paints from its own data, one stroke every five minutes."),
 }
 
 
@@ -117,7 +119,11 @@ def sources_of(g: Mapping[str, Any]) -> set[str]:
     values = [g.get(k) for k in keys]
     if entry and isinstance(g.get("machines"), (list, tuple)):       # the makerspace page (#823)
         values += [r.get("source") for r in g["machines"] if isinstance(r, Mapping)]
-    return {v.strip() for v in values if isinstance(v, str) and v.strip()}
+    out = {v.strip() for v in values if isinstance(v, str) and v.strip()}
+    inputs = g.get("inputs")
+    if isinstance(inputs, Mapping):           # #827: "<source>.<fact>" per role
+        out |= {v.partition(".")[0] for v in inputs.values() if isinstance(v, str) and "." in v}
+    return out
 
 
 def text_boxes(g: Mapping[str, Any]) -> list[dict[str, Any]]:

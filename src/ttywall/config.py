@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "birds", "museum", "household", "nowplaying", "makerspace", "wordwall", "seismo"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "birds", "museum", "household", "nowplaying", "makerspace", "wordwall", "seismo", "daypicture"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             # #813: scene scoreboard (core/scoreboardopts.py)
                             "board": {"type": "string", "maxLength": 40},
@@ -714,6 +714,15 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "east": {"enum": ["left", "right"]},
                             "stars": {"type": "boolean"},
                             "sky": {"type": "string", "maxLength": 64},
+                            # #827: scene daypicture (core/daypictureopts.py)
+                            "inputs": {"type": "object", "additionalProperties": False,
+                                       "properties": {r: {"type": "string", "maxLength": 128} for r in
+                                                      ("temperature", "wind", "cloud", "rain", "solar", "load")}},
+                            "keep_days": {"type": "integer", "minimum": 1, "maximum": 7},
+                            "day": {"type": "integer", "minimum": 0, "maximum": 7},
+                            "temp_min": {"type": "number", "minimum": -80, "maximum": 60},
+                            "temp_max": {"type": "number", "minimum": -80, "maximum": 70},
+                            "power_max": {"type": "number", "minimum": 0.1, "maximum": 1000},
                             # #800: scene tonight (core/tonightopts.py): optional companion sources and pinned targets
                             "conditions": {"type": "string", "maxLength": 64},
                             "satellites": {"type": "string", "maxLength": 64},

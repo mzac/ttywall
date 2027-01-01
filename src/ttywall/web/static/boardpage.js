@@ -58,6 +58,15 @@
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     schoolday: { name: 'school day page', widgets: ['now', 'day'], title: 'School day', titleHint: 'the name of the school',
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
+    daypicture: { name: 'day picture page', widgets: [], byType: true, title: 'Today as a picture',
+      texts: [['temp_min', 'Temperature of the shortest stroke, \u00b0C (empty: -10)', 6], ['temp_max', 'Temperature of the longest stroke, \u00b0C (empty: 35)', 6],
+        ['power_max', 'Power of the longest bar inside, kW (empty: 7)', 6]], numeric: ['temp_min', 'temp_max', 'power_max'],
+      refs: [['solar', 'Solar power: source.fact, such as roof.pv_w (optional)'], ['load', 'What the house uses: source.fact (optional)'],
+        ['temperature', 'Temperature from elsewhere: source.fact (optional)'], ['wind', 'Wind from elsewhere: source.fact (optional)'],
+        ['cloud', 'Cloud cover from elsewhere: source.fact (optional)'], ['rain', 'Rain from elsewhere: source.fact (optional)']],
+      selects: [['day', 'Show', [['0', 'today, with yesterday and the days before'], ['1', 'yesterday alone'], ['2', 'two days ago'], ['3', 'three days ago'], ['4', 'four days ago'], ['5', 'five days ago'], ['6', 'six days ago'], ['7', 'seven days ago']], true],
+        ['keep_days', 'Days kept', [['6', '6'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['7', '7']], true],
+        ['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     household: { name: 'household page', widgets: ['bins', 'turns', 'dinner'], title: 'the name of the board', titleHint: 'such as Our week',
       companions: [['weather', 'Weather source (a word about the weather), optional', null, 'weather'], ['transit', 'Transit source (when to leave), optional', ['board']]],
       number: ['walk', 'Minutes to walk to the stop (empty: 5)', 0, 90],
@@ -129,6 +138,11 @@
         i.addEventListener('change', o.onChange);
         return { key: d[0], label: d[1], node: i };
       });
+      dom.refs = (spec.refs || []).map(function (d) {  // options.inputs: role -> source.fact
+        var i = el('input', { type: 'text', maxlength: '128', 'aria-label': d[1], 'data-nodirty': true });
+        i.addEventListener('change', o.onChange);
+        return { key: d[0], label: d[1], node: i };
+      });
       dom.compass = null;
       if (spec.compass) {
         dom.compass = el('select', { 'aria-label': 'compass point the beach looks to', 'data-nodirty': true });
@@ -169,6 +183,7 @@
       root.appendChild(el('p', { class: 'actions' }, [field('Source', dom.source), spec.noTitle ? null : field('Heading', dom.title)].filter(Boolean)));
       dom.texts.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
       dom.companions.forEach(function (c) { root.appendChild(el('p', {}, [field(c.label, c.node)])); });
+      dom.refs.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
       if (dom.pinned) {
         root.appendChild(el('p', {}, ['Curves on the chart (at most 5; none ticked: the first of the source\'s list)']));
         root.appendChild(dom.pinned);
@@ -287,7 +302,7 @@
         seq++;                                  // answers for the form shown before are dropped
         build();
         g = JSON.parse(JSON.stringify(gfx || { scene: scene }));
-        var spec = SCENES[scene], ids = spec.photos ? [] : sources(spec.widgets, widgets);
+        var spec = SCENES[scene], ids = spec.photos || spec.byType ? [] : sources(spec.widgets, widgets);
         if (g.source && ids.indexOf(g.source) < 0) ids.push(g.source);
         ids.forEach(function (s) { dom.source.appendChild(el('option', { value: s, text: s })); });
         if (g.source) dom.source.value = g.source;
@@ -306,7 +321,8 @@
         if (dom.list) dom.list.value = (g[spec.list[0]] || []).join(', ');
         if (dom.number) dom.number.value = typeof g[spec.number[0]] === 'number' ? g[spec.number[0]] : '';
         compassOf();
-        dom.texts.forEach(function (d) { d.node.value = g[d.key] || ''; d.node.disabled = locked; });
+        dom.texts.forEach(function (d) { d.node.value = g[d.key] == null ? '' : String(g[d.key]); d.node.disabled = locked; });
+        dom.refs.forEach(function (d) { d.node.value = (g.inputs || {})[d.key] || ''; d.node.disabled = locked; });
         if (dom.compass) dom.compass.disabled = locked;
         if (dom.check) dom.check.checked = typeof g[spec.check[0]] === 'boolean' ? g[spec.check[0]] : !!spec.check[2];
         if (dom.select) dom.select.value = g[spec.select[0]] || spec.select[2][0][0];
@@ -319,6 +335,9 @@
         if (spec.photos) { dom.note.textContent = 'There is no source with photos yet: add one under Sources first.'; typed('photos', dom.source, g.source, function (found) {
           if (found.length) { dom.note.textContent = 'A picture on graphics displays; text displays and the preview show one line, never a photo.'; o.onChange(); }
         }); }
+        if (spec.byType) typed(scene, dom.source, g.source, function (found) {   // every type that names this scene
+          if (found.length) { dom.note.textContent = 'A picture on graphics displays; text displays and the preview show the incidents and values of the day.'; o.onChange(); }
+        });
         [dom.source, dom.title, dom.list, dom.number, dom.check, dom.select, dom.alerts].forEach(function (n) { if (n) n.disabled = locked; });
       },
       collect: function () {
@@ -327,7 +346,15 @@
         if (dom.source.value) out.source = dom.source.value; else delete out.source;
         var t = dom.title.value.trim();
         if (t) out.title = t; else delete out.title;
-        dom.texts.forEach(function (d) { var v = d.node.value.trim(); if (v) out[d.key] = v; else delete out[d.key]; });
+        dom.texts.forEach(function (d) {
+          var v = d.node.value.trim();
+          if (v) out[d.key] = (spec.numeric || []).indexOf(d.key) >= 0 && !isNaN(Number(v)) ? Number(v) : v; else delete out[d.key];
+        });
+        if (dom.refs.length) {
+          var refs = {};
+          dom.refs.forEach(function (d) { var v = d.node.value.trim(); if (v) refs[d.key] = v; });
+          if (Object.keys(refs).length) out.inputs = refs; else delete out.inputs;
+        }
         dom.companions.forEach(function (c) { if (c.node.value) out[c.key] = c.node.value; else delete out[c.key]; });
         if (dom.pinned) { var pins = picked(); if (pins.length) out.pinned = pins; else delete out.pinned; }
         if (dom.rows) { var rows = rowValues(); if (rows.length) out[spec.rows[0]] = rows; else delete out[spec.rows[0]]; }

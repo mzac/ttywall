@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import Context, Item, Plugin, Severity, Snapshot
+from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import ProblemsWidget, parse_location, private_url
 from ttywall.plugins._station import MS_TO, number
 import ttywall.plugins.weather as ow
@@ -125,7 +126,7 @@ class NwsPlugin(Plugin):
     name = "nws"
     title = "Weather (US National Weather Service)"
     category = "weather"
-    page_scenes = ("weather",)
+    page_scenes = ("weather", "daypicture")
     summary = "Hourly and daily forecast of the US National Weather Service (api.weather.gov), US only, no key."
     keywords = ("forecast", "temperature", "wind", "nws", "noaa", "weather.gov", "usa")
     provides = ("weather",)
@@ -209,6 +210,7 @@ class NwsPlugin(Plugin):
         if not loc:
             raise ValueError("the location secret is not set (lat,lon in decimal degrees, or a grid square)")
         lat, lon = parse_location(loc)
+        remember_home(ctx.id, (lat, lon))   # process memory only: the sky of the day picture (#827)
         base = str(cfg.get("url") or DEFAULT_URL).rstrip("/")
         units = cfg.get("units") or "imperial"
         bodies = []

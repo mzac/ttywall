@@ -1912,6 +1912,18 @@ axis for the page), `hours_only`, `minor` (faint grid lines every N hours); `Ser
 The card can also carry `marks`, thin dashed lines at a value with their word (#810), and `decimals` for the peak
 and low words; both off by default. A mark further from every value than the values span is left out of the axis.
 
+Scene `daypicture` (#827: `core/daypictureopts.py`, `core/daylog.py`, `render/gfx/daypicture.py`; user doc
+`docs/daypicture.md`): options `source`, `title`, `inputs` (`{role: "<source>.<fact>"}`, roles `temperature`, `wind`,
+`cloud`, `rain`, `solar`, `load`; `sources_of` and a rename include them), `keep_days` (1-7, default 6), `day` (0-7),
+`temp_min`, `temp_max`, `power_max`, `tz`, `hour_format`, `alerts`. Unlike the other pages it shows a record of the
+store's own: `Store.daylog` (`DayLog.tick` from `Store.tick`) keeps, per distinct `source|tz|inputs` of the configured
+pages (at most 4), one int16 array of 288 five-minute means per role, a mask of the slots ttywall saw and the message
+slots, compressed, in the runtime state key `daylog` (far below 64 KiB each). Default facts: `temperature` (`temp_unit`),
+`wind` (`wind_unit`), `cloud_cover`, `rain_rate` or `precipitation` (the last 15 minutes, times 4) of `source`; `solar`
+and `load` only through `inputs`. The scene gets `set_record(DayLog.record(...))` (days newest first, incidents from
+`Store.timeline`) and `set_home` (memory only; `weather`, `metno`, `nws` and `weatherflow` call `remember_home`). The
+text version is the core widgets `timeline` and `value` (`text_boxes` with an empty source id is a core widget).
+
 Scene `rivers` (#810: `core/riversopts.py`, `render/gfx/rivers.py`, model `render/riversmodel.py`): options `source`,
 `title`, `gauge` (name or station of the large one; default the first), `days` (3|5|7, default 5), `tz` (default: the
 source's, else the server's), `hour_format`, `alerts`. It reads the facts `unit`, `tz` and `gauges` (per gauge `key`,
