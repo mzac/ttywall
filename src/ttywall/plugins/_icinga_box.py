@@ -14,7 +14,8 @@ _WORD = {"crit": "CRIT", "warn": "WARN", "unknown": "UNKN"}
 
 class StatusWidget:
     """What needs attention, folded into causes. Options: ``group_checks`` (hosts before the same check is one
-    cause), ``agent_checks`` (services of one host with the same agent failure before they are one cause), ``hours`` (6, 12 or 24 in the picture), ``pixels``."""
+    cause), ``agent_checks`` (services of one host with the same agent failure before they are one cause), ``hours``
+    (6, 12 or 24 in the picture), ``pixels``."""
 
     options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
         "group_checks": {"type": "integer", "minimum": 2, "maximum": 50, "default": 3,

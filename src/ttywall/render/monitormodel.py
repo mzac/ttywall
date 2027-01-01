@@ -4,8 +4,9 @@ it by publishing the same labels and facts (docs/INTERFACES.md 30). Used by the 
 text of the ``status`` widget. Hashable, so a picture is drawn again only when it changes. Pure: no Pillow, no I/O.
 
 Item labels read: ``host``, ``service``, ``state`` (the source's word), ``soft``, ``parent`` (key of the problem it is
-behind), ``handled`` (``ack``, ``downtime``, ``maintenance``), ``handled_since``, ``until``, ``comment``, ``agent`` (the kind of
-agent or connection failure, set only when the check could not reach what it asks; ``plugins/_agentfail.py``)."""
+behind), ``handled`` (``ack``, ``downtime``, ``maintenance``), ``handled_since``, ``until``, ``comment``, ``agent``
+(the kind of agent or connection failure, set only when the check could not reach what it asks;
+``plugins/_agentfail.py``)."""
 from __future__ import annotations
 
 import re
@@ -207,6 +208,7 @@ def causes(probs: Sequence[Problem], now: float, group_checks: int = 3, big: int
     4. everything else on its own."""
     by_key = {p.key: p for p in probs}
     down = {p.host: p for p in probs if not p.service}
+    leads = {p.parent for p in probs if p.parent and not p.handled}     # what other open problems are behind
     groups: dict[str, list[Problem]] = {}
     rest: list[Problem] = []
     for p in probs:
@@ -217,7 +219,7 @@ def causes(probs: Sequence[Problem], now: float, group_checks: int = 3, big: int
         if up.service and up.host in down:
             host = down[up.host]
             at = host.parent if host.parent in by_key else host.key
-        if not at and p.service:
+        if not at and p.service and p.key not in leads:
             rest.append(p)
         else:
             groups.setdefault(at or p.key, []).append(p)

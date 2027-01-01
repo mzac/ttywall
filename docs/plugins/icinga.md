@@ -144,8 +144,8 @@ or `ERROR: ` may precede it; case does not matter):
 | Kind | Output begins with |
 |---|---|
 | NRPE timeout | `CHECK_NRPE: Socket timeout after N seconds` (also `CHECK_NRPE STATE CRITICAL: ...`) |
-| NRPE handshake | `CHECK_NRPE: Error - Could not complete SSL handshake` (also `CHECK_NRPE: (ssl) ...`) |
-| NRPE connection | `connect to address A port N: ` followed by a network error (*) |
+| NRPE handshake | `CHECK_NRPE: Error - Could not complete SSL handshake` (also `CHECK_NRPE: (ssl_err != 5) ...`) |
+| NRPE connection | `connect to address A port N: ` followed by a network error (*), or `CHECK_NRPE: Error - Could not connect to A: Connection reset by peer` |
 | SSH (`check_by_ssh`) | `ssh: connect to host H port N: ` and a network error (*), with or without `Remote command execution failed: ` |
 | SSH login | `Remote command execution failed: ... Permission denied (publickey` or `(password` |
 | SSH host key | `Remote command execution failed: Host key verification failed` |

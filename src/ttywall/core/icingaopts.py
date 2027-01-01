@@ -7,7 +7,8 @@ from typing import Any, Mapping
 HOUR_FORMATS = ("inherit", "24h", "12h")
 HOURS = (6, 12, 24)
 # the numeric options: name -> (default, lowest, highest)
-LIMITS = {"group_checks": (3, 2, 50), "agent_checks": (3, 2, 50), "outage_hosts": (10, 1, 10000), "outage_problems": (50, 2, 100000)}
+LIMITS = {"group_checks": (3, 2, 50), "agent_checks": (3, 2, 50),
+          "outage_hosts": (10, 1, 10000), "outage_problems": (50, 2, 100000)}
 
 
 def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graphics") -> dict[str, Any]:
@@ -39,4 +40,6 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
 
 def widget_options(widget: str, o: Mapping[str, Any]) -> dict[str, Any]:
     """The options of the text version's boxes (never pixels: the picture of the page is the scene)."""
-    return {"pixels": "off", "group_checks": o["group_checks"], "agent_checks": o["agent_checks"]} if widget == "status" else {}
+    if widget != "status":
+        return {}
+    return {"pixels": "off", "group_checks": o["group_checks"], "agent_checks": o["agent_checks"]}

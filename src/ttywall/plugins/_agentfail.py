@@ -9,7 +9,7 @@ import re
 
 # an optional "CRITICAL - ", "SNMP UNKNOWN: ", "ERROR: " in front of the message
 _STATE = r"(?:(?:SNMP )?(?:CRITICAL|UNKNOWN|WARNING|ERROR) ?[-:] ?)?"
-_NRPE = r"CHECK_NRPE(?: STATE (?:CRITICAL|UNKNOWN|WARNING))? ?: ?(?:\(?ssl\)? ?)?(?:Error ?[-:] ?)?"
+_NRPE = r"CHECK_NRPE(?: STATE (?:CRITICAL|UNKNOWN|WARNING))? ?: ?(?:\(ssl[^)]{0,20}\) ?)?(?:Error ?[-:] ?)?"
 _NET = (r"(?P<why>Connection refused|Connection timed out|No route to host|Host is unreachable|"
         r"Network is unreachable)")
 _SSH = r"(?:Remote command execution failed: ?)?ssh: connect to host \S+ port \d+: " + _NET
@@ -17,6 +17,7 @@ _SSH = r"(?:Remote command execution failed: ?)?ssh: connect to host \S+ port \d
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple((kind, re.compile(_STATE + p, re.I)) for kind, p in (
     ("nrpe timeout", _NRPE + r"Socket timeout after \d+ seconds"),
     ("nrpe handshake", _NRPE + r"Could not complete SSL handshake"),
+    ("nrpe", _NRPE + r"Could not connect to \S+: (?P<why>Connection reset by peer)"),
     # check_nrpe writes "address A port N", check_tcp and check_http write "address A and port N" (not matched)
     ("nrpe", r"(?:CHECK_NRPE: Error - )?connect to address \S+ port \d+: " + _NET),
     ("ssh", _SSH),

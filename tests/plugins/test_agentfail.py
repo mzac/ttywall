@@ -9,6 +9,8 @@ from ttywall.plugins._agentfail import agent_failure
     ("CHECK_NRPE: Socket timeout after 60 seconds.", "nrpe timeout"),
     ("CHECK_NRPE: (ssl) Error - Could not complete SSL handshake.", "nrpe handshake"),
     ("CHECK_NRPE: Error - Could not complete SSL handshake with 192.0.2.10", "nrpe handshake"),
+    ("CHECK_NRPE: (ssl_err != 5) Error - Could not complete SSL handshake with 192.0.2.10: 1", "nrpe handshake"),
+    ("CHECK_NRPE: Error - Could not connect to 192.0.2.10: Connection reset by peer", "nrpe connection reset by peer"),
     ("connect to address 192.0.2.10 port 5666: Connection refused\nconnect to host node1 port 5666",
      "nrpe connection refused"),
     ("Remote command execution failed: ssh: connect to host node1.example.com port 22: Connection timed out",

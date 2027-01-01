@@ -49,7 +49,8 @@ def test_page_options_reach_the_scene():
 
 
 @pytest.mark.parametrize("bad,word", [({"source": ""}, "source"), ({"hours": 48}, "hours"),
-                                      ({"group_checks": 1}, "group_checks"), ({"agent_checks": 1}, "agent_checks"), ({"comments": "x"}, "comments")])
+                                      ({"group_checks": 1}, "group_checks"), ({"agent_checks": 1}, "agent_checks"),
+                                      ({"comments": "x"}, "comments")])
 def test_bad_options_are_refused(bad, word):
     with pytest.raises(ConfigError, match=word):
         cfg(bad)

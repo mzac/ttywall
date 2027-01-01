@@ -225,3 +225,19 @@ def test_acknowledged_ones_stay_under_handled_and_a_down_host_wins():
     assert [(c.title, c.n) for c in m.causes] == [("node1", 3)] and m.n_handled == 1
     down = causes(item("node1", None, "DOWN", 12, "PING CRITICAL"), *silent("node1", 3))
     assert [(c.word, c.n) for c in down] == [("DOWN", 4)]
+
+
+def test_a_check_that_others_depend_on_is_listed_once():
+    root = item("node1", "agent", "CRITICAL", 10, NRPE, agent="nrpe timeout")
+    (c,) = causes(root, *silent("node1", 3, parent=root.key))
+    assert (c.title, c.tag, c.n) == ("node1 / agent", "3 services behind it", 4)
+
+
+def test_the_text_box_shows_the_silent_host():
+    from tests.plugins import harness
+    from ttywall.plugins._icinga_box import StatusWidget
+
+    v = replace(view(), items=tuple(silent("node1", 11)))
+    for w, h in ((40, 8), (160, 45), (240, 67)):
+        rows = harness.render(StatusWidget({}), v, w, h, harness.LINUX).splitlines()
+        assert "11 problems in 1 cause" in rows[0] and "node1 (11)" in rows[1] and "agent not ans" in rows[1]
