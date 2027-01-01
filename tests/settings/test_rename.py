@@ -105,6 +105,7 @@ def build(st):
                                                     "fallback": [OLD]}})
     st.put_object("pages", "night", {"graphics": {"scene": "tonight", "source": OLD, "conditions": OLD,
                                                   "satellites": OLD, "space": OLD}})
+    st.put_object("pages", "home", {"graphics": {"scene": "household", "source": OLD, "transit": OLD}})
     st.put_object("pages", "clock", {"graphics": {"scene": "clock", "lamps": [
         {"label": "a", "source": OLD, "fact": "a"}]}})
     st.put_object("pages", "cams", {"graphics": {"scene": "cameras", "cameras": [

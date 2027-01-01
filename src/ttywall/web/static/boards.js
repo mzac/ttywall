@@ -231,6 +231,24 @@
     if (b.counter.last) kids.push(el('p', { 'class': 'dim', text: 'last entry: ' + b.counter.last }));
     return el('div', {}, kids);
   }
+  // ---- households (#825): done and swap per turn; the privacy level and the dinners are the fields below
+  function householdBlock(b) {
+    var can = data.can_control, h = b.household;
+    var rows = h.turns.map(function (t, i) {
+      var who = t.who || (h.privacy === 'hidden' ? 'name hidden' : '');
+      var kids = [el('span', { 'class': 'turn-task', text: (i + 1) + '. ' + t.task + (who ? ': ' + who : '') + (t.done ? ' (done)' : '') })];
+      if (can) {
+        [['done', t.done ? 'Not done' : 'Done'], ['swap', t.swapped ? 'Swap back' : 'Swap']].forEach(function (a) {
+          var x = btn(a[1], function () { act(b, a[0], { value: i + 1 }); }, 'big', t.task + ': ' + a[1]);
+          x.dataset.act = a[0] + ':' + i;
+          kids.push(x);
+        });
+      }
+      return el('li', {}, kids);
+    });
+    return el('div', {}, [el('h3', { text: 'Whose turn today' }),
+      rows.length ? el('ul', { 'class': 'turns' }, rows) : el('p', { 'class': 'dim', text: 'no turns in the source' })]);
+  }
   function card(b) {
     var head = [el('h2', { text: b.label })];
     var acts = [];
@@ -238,11 +256,11 @@
       var undo = btn('Undo', function () { act(b, 'undo'); }, 'big', 'Undo the last change of ' + b.label);
       undo.dataset.act = 'undo'; undo.disabled = !b.undo;
       var reset = btn('Reset', function () {
-        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : b.kind === 'schoolday' ? 'Take today\'s plan and notice away? The pasted timetable stays. Undo brings them back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
+        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : b.household ? 'Take the done and swapped marks off "' + visible(b.label) + '"? The dinners and the names setting stay. Undo brings them back.' : b.kind === 'schoolday' ? 'Take today\'s plan and notice away? The pasted timetable stays. Undo brings them back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
       }, '', 'Reset ' + b.label);
       acts.push(undo, reset);
     }
-    if (data.can_admin && writable(b.source)) {
+    if (data.can_admin && writable(b.source) && !b.household) {
       acts.push(btn('Edit', function () { edit(b); }, 'cfg', 'Edit ' + b.label), btn('Delete', function () { remove(b); }, 'cfg danger', 'Delete ' + b.label));
     }
     head.push(el('span', { 'class': 'head-acts' }, acts));
@@ -254,6 +272,7 @@
       more.addEventListener('toggle', function () { openMore[b.key] = more.open; });
       body = [b.score ? scoreBlock(b) : counterBlock(b), more];
     }
+    if (b.household) body = [householdBlock(b), fields];
     return el('article', { 'class': 'board', 'data-key': b.key }, [el('div', { 'class': 'sec-head' }, head),
       el('p', { 'class': 'dim', text: 'source ' + b.source + (b.kind !== 'generic' ? ', ' + b.kind : '') + (b.by ? ', last change: ' + b.by : '') })].concat(body));
   }

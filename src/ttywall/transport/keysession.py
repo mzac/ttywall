@@ -186,6 +186,7 @@ class KeyState:
     cam: CamView = field(default_factory=CamView)
     wx: WxView = field(default_factory=WxView)
     game: GameSession | None = None
+    home_swap_until: float = 0.0  # a household: "w" was pressed, a number follows (#825)
     score_reset_until: float = 0.0  # a scoreboard: the second "r" resets (#813)
     counter_typed: str = ""  # a counter: the order number typed so far (#818) ...
     counter_until: float = 0.0  # ... forgotten after this
@@ -263,6 +264,9 @@ class Keyboard:
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         if cfg.mode == K.OPERATE and self.school_target(v) is not None:  # a school day page (#822)
             keep = list(dict.fromkeys((*K.SCHOOL_KEYS, *names)))[:K.MAX_SEND]
+            names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
+        if cfg.mode == K.OPERATE and self.household_target(v) is not None:  # a household page (#825)
+            keep = list(dict.fromkeys((*K.HOUSEHOLD_KEYS, *names)))[:K.MAX_SEND]
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         if cfg.mode == K.OPERATE and self.counter_target(v) is not None:  # a counter page (#818)
             keep = list(dict.fromkeys((*K.COUNTER_KEYS, *names)))[:K.MAX_SEND]
@@ -538,6 +542,10 @@ class Keyboard:
             return
         if ctx == K.PAGE and mode == K.OPERATE and name in K.SCHOOL_KEYS and (sd := self.school_target(v)) is not None:
             self._do_school(v, ks, now, sd, name)
+            return
+        if ctx == K.PAGE and mode == K.OPERATE and name in K.HOUSEHOLD_KEYS \
+                and (hh := self.household_target(v)) is not None:
+            self._do_household(v, ks, now, hh, name)
             return
         if ctx == K.PAGE and mode == K.OPERATE and (ct := self.counter_target(v)) is not None:
             if name in K.COUNTER_KEYS:
@@ -907,6 +915,50 @@ class Keyboard:
             return
         self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
         self._say(ks, "undone" if action == "undo" else f"today: {value or 'as timetabled'}", now)
+
+    # -- households (#825)
+    def household_target(self, v: "Viewer") -> Any:
+        """The ``BoardDef`` of the household on the page on screen, else None."""
+        from ttywall.core import boards as B
+        from ttywall.core import household as H
+
+        g = dash.page_graphics(self.reg.config, v.page)
+        if g is None or g.get("scene") != H.KIND:
+            return None
+        return next(iter(B.engine().defs(str(g.get("source") or "").strip())), None)
+
+    def _do_household(self, v, ks, now, d, name: str) -> None:
+        from ttywall.core import boards as B
+
+        act = K.HOUSEHOLD_KEYS[name]
+        if act == "home_swap":
+            ks.home_swap_until = now + MESSAGE_SECONDS + 2
+            self._say(ks, "swap: press the number of the turn", now)
+            return
+        swap, ks.home_swap_until = now < ks.home_swap_until, 0.0
+        action, fid, value, said = "undo", None, None, "undone"
+        if act == "home_digit":
+            action, value = "swap" if swap else "done", name
+            said = f"turn {name}: {'swapped' if swap else 'done'}"
+        elif act == "home_privacy":  # one key: everything hidden, and back to the source's setting
+            hidden = B.engine().privacy(d) == "hidden"
+            action, fid, value = "clear" if hidden else "set", "privacy", None if hidden else "hidden"
+            said = "names: as set in the source" if hidden else "names hidden"
+        out: dict = {}
+        try:
+            self.reg.command_by_keyboard(lambda c: out.update(c.board_command(
+                d.key, action, fid, value, by=self.origin(v), origin="keyboard", audit=False)))
+        except B.BoardError as e:
+            self._say(ks, e.message, now)
+            return
+        if not out.get("changed"):
+            return
+        self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
+        if action in ("done", "swap"):  # a toggle: say what it is now
+            turn = B.engine().turns(d)[int(name) - 1]
+            if not turn["done" if action == "done" else "swapped"]:
+                said = f"turn {name}: {'not done' if action == 'done' else 'swapped back'}"
+        self._say(ks, said, now)
 
     # -- counters (#818)
     def counter_target(self, v: "Viewer") -> Any:
@@ -1850,11 +1902,14 @@ class Keyboard:
         npages, gk = len(self.reg.pages_for(v.display_id)), self.goto_key(v, ks.cfg)
         score = self.score_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
         counter = self.counter_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
+        household = self.household_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
         school = self.school_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
         if score is not None:  # as text or as a picture: its keys are not the page's (#813)
             hints = tuple(K.score_hints(score.score))
         elif school is not None:  # and for a school day (#822)
             hints = tuple(K.school_hints())
+        elif household is not None:  # and for a household (#825)
+            hints = tuple(K.household_hints())
         elif counter is not None:  # the same for a counter (#818)
             hints = tuple(K.counter_hints())
         elif show and graphics and pic == "clock":
@@ -1905,6 +1960,8 @@ class Keyboard:
             rows = K.score_help(sd.score) + [row for row in rows if row[0] not in ("Space", "1-9")]
         if ks.cfg.mode == K.OPERATE and self.school_target(v) is not None:
             rows = K.school_help() + rows
+        if ks.cfg.mode == K.OPERATE and self.household_target(v) is not None:
+            rows = K.household_help() + [row for row in rows if row[0] != "1-9"]
         if ks.cfg.mode == K.OPERATE and self.counter_target(v) is not None:
             rows = K.counter_help() + [row for row in rows if row[0] != "1-9"]
         return rows

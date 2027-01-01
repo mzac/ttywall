@@ -1,0 +1,25 @@
+# Built-in template "Household" (#825): one page for the hallway and a dashboard. The page shows the full-screen board on
+# a display in graphics mode and these boxes elsewhere.
+id: household
+order: 10
+title: Household
+description: Bins, dinner, turns and what is coming up for a family, with the weather, the bus and timers beside them.
+prefix: household
+roles:
+  household: {label: Household source (bins, turns and dinner), types: [household], help: "A source of type household."}
+  weather: {label: Weather source, types: [weather], help: "A source of type weather."}
+  transit: {label: Transit source, types: [transit], help: "Your stop: a source of type transit."}
+  timer: {label: Timers and countdowns, types: [timer], help: "A source of type timer."}
+pages:
+  home:
+    graphics: {scene: household, source: "@household", weather: "@weather", transit: "@transit"}
+    grid: {cols: 24, rows: 12}
+    boxes:
+      - {widget: "@household.bins", at: [0, 0, 8, 6], title: Bins}
+      - {widget: "@household.dinner", at: [8, 0, 8, 6], title: Dinner}
+      - {widget: "@household.turns", at: [16, 0, 8, 6], title: Turns}
+      - {widget: "@household.events", at: [0, 6, 12, 6], title: Coming up}
+      - {widget: "@weather.current", at: [12, 6, 6, 3], flex: side, title: Weather}
+      - {widget: "@timer.list", at: [18, 6, 6, 3], flex: side, title: Countdowns}
+      - {widget: "@transit.board", at: [12, 9, 12, 3], title: Bus}
+dashboard: {every: 30}

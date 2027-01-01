@@ -491,3 +491,10 @@ Mockup approved with the curve ideas of #804. Built as drawn: `docs/plugins/grid
 the footer starts with the source's credit line; the day card is the kit's curve card (axis words 20 units); a zone
 with more than six sources sums the smallest in "All others"; what a provider does not forecast is left out and said
 so.
+
+## Household board (#825)
+
+Built to the approved mockup of #804 (idea 17), as described in `docs/plugins/household.md`. Differences from the
+mockup: the card "Holiday" is "Marked date" (any typed date); "Tomorrow morning" is "Next bus" with "Leave by" for the
+first departure that can still be walked to, because a departure feed does not reach the next morning reliably; coming
+up shows a person only for an event marked as theirs ("Swimming (Nora)"); names are initials by default.

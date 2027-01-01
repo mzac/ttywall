@@ -6,7 +6,7 @@
 ``add`` (``field``, ``value`` = a row), ``remove`` (``field``, optional ``value`` = row number from 0, first cell or the whole row),
 ``reset``, ``undo``, and of a scoreboard ``clock`` (``value``: start, stop, toggle, reset or a time) and ``next_period``; of a counter
 ``order``, ``call`` and ``collect`` (``value``: an order number; without one the next, the one waiting longest and the
-one ready longest).
+one ready longest); of a household ``done`` and ``swap`` (``value``: a task's number or name).
 ``POST /boards/<source>/<id>/import`` (control): ``{"field", "text", "mode", "dry_run"}`` (a dry
 run unless ``dry_run`` is false). Every change goes through the controller (the same one MQTT and the keys use) and is
 audited without free text. Values are runtime state, not configuration: they change with

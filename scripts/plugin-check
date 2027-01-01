@@ -54,6 +54,7 @@ ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 BUILTIN_ONLY_IMPORTS = {
     "ttywall.core.astro",
     "ttywall.core.boards",
+    "ttywall.core.household",
     "ttywall.core.schoolday",
     "ttywall.core.shore",
     "ttywall.core.skycalc",
@@ -149,6 +150,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.render",
     "ttywall.render.bikesharemodel",
     "ttywall.render.birdsmodel",
+    "ttywall.render.householdmodel",
     "ttywall.render.prayermodel",
     "ttywall.render.resourcemodel",
     "ttywall.render.roomsmodel",

@@ -24,14 +24,16 @@ from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
 from ttywall.core import counter as C
+from ttywall.core import household as H
 from ttywall.core import scoreboard as S
 from ttywall.core import timers as T
 from ttywall.core.messages import clean
 
 TYPES = ("number", "text", "choice", "list")
 ACTIONS = ("set", "inc", "dec", "next", "prev", "clear", "add", "remove", "reset", "undo", "clock", "next_period",
-           *C.ACTIONS)
-BOARD_ACTIONS = ("reset", "undo", "clock", "next_period", *C.ACTIONS)  # the ones without a field
+           *C.ACTIONS, "done", "swap")
+# the ones without a field
+BOARD_ACTIONS = ("reset", "undo", "clock", "next_period", *C.ACTIONS, "done", "swap")
 CLOCK_ACTIONS = ("start", "stop", "toggle", "reset")  # or a time for the face: "07:30"
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}\Z")
 
@@ -75,6 +77,7 @@ class FieldDef:
     numbers: bool = False  # a list of order numbers (#818): digits only, no number twice
     times: bool = False  # a timetable (#822): rows of start, end, label, kind, plan (core/schoolday.py)
     today: bool = False  # a value for today only (#822): it reads as empty from the next local midnight
+    dinner: bool = False  # the dinner list of a household (#825): day, dish, cook, time (core/household.py)
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"id": self.id, "label": self.label, "type": self.type}
@@ -99,6 +102,7 @@ class BoardDef:
     score: S.Rules | None = None  # a board of kind scoreboard (#813, core/scoreboard.py)
     counter: C.Options | None = None  # a board of kind counter (#818, core/counter.py)
     tz: str = "UTC"  # whose midnight ends the ``today`` fields
+    home: H.Home | None = None  # the board of a household source (#825): the rota and who may be named
 
     @property
     def key(self) -> str:
@@ -262,6 +266,11 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
         out[0] = n
     if not any(out):
         raise BoardError("invalid", f"{f.id}: an empty row")
+    if f.dinner:
+        try:
+            return H.check_row(out)
+        except ValueError as e:
+            raise BoardError("invalid", f"{f.id}: {e}") from None
     if f.times:
         from ttywall.core.schoolday import check_row
 
@@ -353,7 +362,7 @@ def parse_lines(f: FieldDef, text: Any) -> tuple[list[list[str]], list[str]]:
         try:
             rows.append(_row(f, cells))
         except BoardError as e:
-            why = e.message.partition(": ")[2] if f.times else "nothing to show"
+            why = e.message.partition(": ")[2] if f.times or f.dinner else "nothing to show"
             notes.append(f"line {n}: {why}, left out")
     if len(notes) > 20:
         notes = notes[:20] + [f"and {len(notes) - 20} more notes"]
@@ -439,6 +448,59 @@ class BoardEngine:
     def values(self, d: BoardDef) -> dict[str, Any]:
         return {f.id: self.value(d, f) for f in d.fields}
 
+    # ---- households (#825): what may leave the server ----------------------------------------------------------
+    def privacy(self, d: BoardDef) -> str:
+        """The level of a household board: what was chosen on the board, else the source's option."""
+        assert d.home is not None
+        chosen = self.value(d, d.field_def("privacy"))
+        return chosen if chosen in H.LEVELS else d.home.privacy
+
+    def people(self, d: BoardDef) -> tuple[str, ...]:
+        """Every name of a household: the options' and the cooks of the dinner list."""
+        assert d.home is not None
+        cooks = (n for r in self.value(d, d.field_def("dinner")) for n in H.names_in(r[H.NAME_COLUMN]))
+        return H.people_of(d.home.people, cooks)
+
+    def public_value(self, d: BoardDef, f: FieldDef) -> Any:
+        """``value`` as it may be shown outside the engine (API, MQTT): a household's names follow its privacy."""
+        if d.home is not None:
+            if f.id == "privacy":
+                return self.privacy(d)
+            if f.dinner:
+                return H.public_rows(self.value(d, f), self.people(d), self.privacy(d))
+        return self.value(d, f)
+
+    def turns(self, d: BoardDef) -> list[dict[str, Any]]:
+        """Today's turns of a household, names as the privacy allows."""
+        assert d.home is not None
+        level, people = self.privacy(d), self.people(d)
+        today = datetime.fromtimestamp(self.clock(), ZoneInfo(d.tz)).date()
+        return [{"task": H.scrub(t.task, people, level), **H.person(who, people, level), "done": done,
+                 "swapped": swapped, "every": t.every}
+                for t, who, done, swapped in H.turns_on(d.home.turns, today, self.clock_state(d))]
+
+    def _turn_command(self, d: BoardDef, action: str, value: Any, by: str, origin: str) -> bool:
+        """``done``: this period's turn of a task is done (again: not done). ``swap``: this period's person changes
+        places with the next one's (again: back)."""
+        assert d.home is not None
+        t = H.find_turn(d.home.turns, value)
+        if t is None:
+            raise BoardError("invalid", "value: the number or the name of a task")
+        today = datetime.fromtimestamp(self.clock(), ZoneInfo(d.tz)).date()
+        period = H.period_of(t, today)
+        meta = self.clock_state(d)
+        key = "done" if action == "done" else "swap"
+        marks = dict(meta.get(key) or {})
+        if action == "swap":
+            marks[t.task] = H.toggle_swap(H.swaps_of(meta, t), period)
+        elif marks.get(t.task) == period:
+            del marks[t.task]
+        else:
+            marks[t.task] = period
+        self._rate(f"{origin}:{by}")
+        self._write(d, {}, by, {"op": "reset", "old": {}, "c": meta}, clock={**meta, key: marks})
+        return True
+
     def clock_state(self, d: BoardDef) -> dict[str, Any]:
         return dict(self._state.get(d.key, {}).get("c") or {})
 
@@ -465,8 +527,10 @@ class BoardEngine:
             sb = {"counter": {"called": str(meta.get("called") or ""), "since": meta.get("since"),
                               "prefix": d.counter.prefix,
                               "last": str((st.get("u") or [{}])[-1].get("t", ""))}}
+        if d.home is not None:
+            sb = {"household": {"turns": self.turns(d), "privacy": self.privacy(d)}}
         return {**sb, "key": d.key, "source": d.source, "id": d.id, "label": d.label, "kind": d.kind,
-                "fields": [{**f.public(), "value": self.value(d, f)} for f in d.fields],
+                "fields": [{**f.public(), "value": self.public_value(d, f)} for f in d.fields],
                 "undo": len(st.get("u") or []), "by": st.get("by", ""), "at": st.get("at")}
 
     def rows(self, source: str | None = None) -> list[dict[str, Any]]:
@@ -503,6 +567,11 @@ class BoardEngine:
                 raise BoardError("invalid", f"{action}: only a counter has it")
             n = self._counter_command(d, action, value, by, origin)
             return {"key": d.key, "action": action, "field": None, "changed": n is not None, "value": n}
+        if action in ("done", "swap"):
+            if d.home is None:
+                raise BoardError("invalid", f"{action}: only a household has it")
+            return {"key": d.key, "action": action, "field": None,
+                    "changed": self._turn_command(d, action, value, by, origin), "value": None}
         entry: dict[str, Any]
         updates: dict[str, Any]
         f: FieldDef | None = None
@@ -519,6 +588,8 @@ class BoardEngine:
                 from ttywall.core.schoolday import KEPT_ON_RESET
 
                 old = {k: v for k, v in old.items() if k not in KEPT_ON_RESET}
+            if d.home is not None:
+                old = {k: v for k, v in old.items() if k not in H.KEPT_ON_RESET}
             updates, entry = {k: None for k in old}, {"op": "reset", "old": old}
         else:
             f = d.field_def(field_id)
@@ -533,6 +604,9 @@ class BoardEngine:
                     new = _check_list(f, [*cur, _row(f, value)])
                     updates, entry = {f.id: new}, {"op": "unadd", "f": f.id, "i": len(cur)}
                 else:
+                    if f.dinner and isinstance(value, list) and value not in cur:
+                        shown = self.public_value(d, f)  # the row as the board shows it, names reduced
+                        value = cur[shown.index(value)] if value in shown else value
                     i = self._index(f, cur, value)
                     if i is None:
                         updates, entry = {}, {}
@@ -543,6 +617,11 @@ class BoardEngine:
                 new = self._step(f, cur, action, value)
                 updates, entry = {f.id: new} if new != cur else {}, {"op": "set", "f": f.id, "old": cur}
         clock = None
+        if d.home is not None:
+            if action == "reset" and self.clock_state(d):  # done and swapped marks go
+                clock, entry = {}, {**entry, "c": self.clock_state(d)}
+            elif f is not None and f.id == "privacy":
+                entry = None  # "undo" never shows a hidden name again
         if d.score is not None:
             if action == "reset":
                 if self.clock_state(d):
@@ -566,9 +645,9 @@ class BoardEngine:
             if arrived:
                 self._ring(d)
             return {"key": d.key, "action": action, "field": f.id if f else None, "changed": True,
-                    "value": self.value(d, f) if f else None}
+                    "value": self.public_value(d, f) if f else None}
         return {"key": d.key, "action": action, "field": f.id if f else None, "changed": bool(updates),
-                "value": self.value(d, f) if f else None}
+                "value": self.public_value(d, f) if f else None}
 
     @staticmethod
     def _index(f: FieldDef, rows: list[list[str]], value: Any) -> int | None:
@@ -950,7 +1029,9 @@ class BoardEngine:
             if d.counter:
                 updates, entry, clock = self._counter_entry(d, updates, entry, f)
             self._write(d, updates, by, entry, clock=clock)
-        return {"key": d.key, "field": f.id, "columns": list(f.columns), "rows": rows[:50], "read": len(rows),
+        return {"key": d.key, "field": f.id, "columns": list(f.columns),
+                "rows": H.public_rows(rows[:50], self.people(d), self.privacy(d)) if f.dinner else rows[:50],
+                "read": len(rows),
                 "before": len(cur), "after": len(new), "notes": notes, "dry_run": dry_run,
                 "changed": changed and not dry_run}
 
