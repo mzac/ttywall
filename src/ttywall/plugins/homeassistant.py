@@ -81,6 +81,9 @@ DOMAIN_ATTRS = {
     "update": ("installed_version", "latest_version"),
     "timer": ("duration", "remaining", "finishes_at"),
     "input_datetime": ("has_date", "has_time", "timestamp"),
+    # for the nowplaying source (#824); entity_picture is never kept
+    "media_player": ("media_title", "media_artist", "media_album_name", "media_duration", "media_position",
+                     "media_position_updated_at"),
 }
 RING_DEDUPE = 30.0  # seconds: the timer.finished event and the active -> idle change of one end ring once
 EVENTS_REGISTRY = ("entity_registry_updated", "device_registry_updated", "area_registry_updated",
@@ -1036,6 +1039,11 @@ class HomeAssistantPlugin(Plugin):
                         facts[p + k] = float(st.attrs[a])
                 facts[p + "temp_unit"] = str(st.attrs.get("temperature_unit", ""))[:4]
                 facts[p + "wind_unit"] = str(st.attrs.get("wind_speed_unit", ""))[:6]
+            elif dom == "media_player":
+                for a in DOMAIN_ATTRS[dom]:
+                    v = st.attrs.get(a)
+                    if isinstance(v, (str, int, float)) and not isinstance(v, bool):
+                        facts[p + a] = v[:200] if isinstance(v, str) else v
             elif dom == "update":
                 facts[p + "installed"] = str(st.attrs.get("installed_version", ""))[:20]
                 facts[p + "latest"] = str(st.attrs.get("latest_version", ""))[:20]

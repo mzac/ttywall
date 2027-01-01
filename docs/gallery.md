@@ -28,6 +28,9 @@ Full-screen graphics pages.
 <tr>
 <td align="center" valign="top"><a href="images/launches.webp"><img src="../src/ttywall/web/static/preview-launches.webp" width="300" alt="Rocket launches"></a><br><sub><a href="plugins/launches.md">Rocket launches</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="images/nowplaying.webp"><img src="../src/ttywall/web/static/preview-nowplaying.webp" width="300" alt="Now playing"></a><br><sub><a href="plugins/nowplaying.md">Now playing</a></sub></td>
+</tr>
 </table>
 
 ## Energy and home

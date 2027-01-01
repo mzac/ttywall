@@ -66,6 +66,7 @@ text. All pictures are rendered by the code itself from made-up data. Click one 
 <tr>
 <td align="center" valign="top"><a href="docs/images/picture.webp"><img src="src/ttywall/web/static/preview-picture.webp" width="200" alt="The Earth from space"></a><br><sub><a href="docs/plugins/picture.md">The Earth from space</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/launches.webp"><img src="src/ttywall/web/static/preview-launches.webp" width="200" alt="Rocket launches"></a><br><sub><a href="docs/plugins/launches.md">Rocket launches</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/nowplaying.webp"><img src="src/ttywall/web/static/preview-nowplaying.webp" width="200" alt="Now playing"></a><br><sub><a href="docs/plugins/nowplaying.md">Now playing</a></sub></td>
 </tr>
 </table>
 

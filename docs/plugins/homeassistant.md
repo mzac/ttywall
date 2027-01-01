@@ -170,6 +170,9 @@ four snapshots a second. It sends a ping when the connection is quiet and treats
 hung connection (it then fails and reconnects with back-off). The forecast is read every `weather_interval`
 (30 min), the history at start.
 
+For a selected `media_player` entity the title, artist, album, duration and position are kept too, for the
+[`nowplaying`](nowplaying.md) source; never its `entity_picture`.
+
 ## Weather data contract
 
 This source fills the shared weather facts described in [weather-contract.md](../weather-contract.md) (the fields it fills are its `weather_fields`), so the core `wind`, `trend` and `forecast` widgets and the weather pages work with it.
