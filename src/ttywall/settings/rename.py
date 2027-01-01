@@ -61,7 +61,7 @@ REFERENCES: dict[str, frozenset[str]] = {
 # property names that look like a reference and are not one
 NOT_REFERENCES = frozenset({
     "config.general.self_source", "config.displays.*.schedules", "config.displays.*.bell_quiet.from",
-    "config.pages.*.graphics.forecast_label", "config.dashboards", "config.dashboards.*.kpi", "config.themes",
+    "config.pages.*.graphics.forecast_label", "plugin:rooms.schedule_url", "config.dashboards", "config.dashboards.*.kpi", "config.themes",
     "config.schedules", "config.problems.sources.*", "plugin:advisories.products", "plugin:bgp.sourceapp",
     "plugin:camera.cameras", "plugin:protect.cameras",  # camera names inside the source
     "plugin:frigate.severity.camera_offline", "plugin:protect.severity.camera_offline",

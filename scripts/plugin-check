@@ -74,6 +74,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._energy_direct",
     "ttywall.plugins._ffmpeg",
     "ttywall.plugins._fr24",
+    "ttywall.plugins._frab",
     "ttywall.plugins._grpcweb",
     "ttywall.plugins._gtfsrt",
     "ttywall.plugins._hazards_region",
@@ -120,10 +121,14 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._weather",
     "ttywall.plugins._weather_alerts",
     "ttywall.plugins._weather_pro",
+    "ttywall.plugins.calendar_ics",
     "ttywall.plugins.kubernetes",
     "ttywall.plugins.promql",
     "ttywall.plugins.tides",
     "ttywall.plugins.weather",
+    "ttywall.render",
+    "ttywall.render.resourcemodel",
+    "ttywall.render.roomsmodel",
     "yaml",
 }
 THIRD_PARTY_ALLOWED = {"aiohttp"}

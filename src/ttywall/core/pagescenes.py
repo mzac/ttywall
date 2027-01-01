@@ -33,6 +33,7 @@ PAGE_SCENES: dict[str, PageScene] = {
     "onthisday": PageScene("ttywall.core.onthisdayopts", (("one", 0, 0, 12, 5), ("today", 0, 5, 12, 7))),
     "tonight": PageScene("ttywall.core.tonightopts", (), ("conditions", "satellites", "space")),
     "icinga": PageScene("ttywall.core.icingaopts", (("status", 0, 0, 12, 8), ("summary", 0, 8, 12, 4))),
+    "rooms": PageScene("ttywall.core.roomsopts", (("rooms", 0, 0, 12, 12),)),
     "tides": PageScene("ttywall.core.tidesopts", (), ("marine", "weather")),
     "energy": PageScene("ttywall.core.energyopts", (("flow", 0, 0, 12, 6), ("today", 0, 6, 12, 3), ("power", 0, 9, 12, 3))),
 }
@@ -48,6 +49,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "weather": ("Weather", "Current conditions, history graphs and the forecast."),
     "clock": ("Studio clock", "A large clock with a seconds ring and status lamps such as NTP lock."),
     "icinga": ("Icinga", "Problems folded into causes, what is handled, the last hours and Icinga's own health."),
+    "rooms": ("Rooms", "Now and next by room, with a time bar of the next hours."),
     "tides": ("Tide and surf", "Tide now and next, the curve, swell and wind at the beach, sun, moon and the week."),
     "transit": ("Departure board", "The next departures of your stops, with delays and alerts."),
     "energy": ("Energy", "Power flowing between solar, battery, grid and home, with today's curves."),

@@ -50,6 +50,9 @@ Full-screen graphics pages.
 <tr>
 <td align="center" valign="top"><a href="images/night-red.webp"><img src="images/night-red.webp" width="300" alt="Red night look"></a><br><sub><a href="display-device.md">Red night look</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="images/rooms.webp"><img src="../src/ttywall/web/static/preview-rooms.webp" width="300" alt="Rooms, now and next"></a><br><sub><a href="plugins/rooms.md">Rooms, now and next</a></sub></td>
+</tr>
 </table>
 
 ## Network and servers

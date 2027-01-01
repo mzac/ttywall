@@ -468,3 +468,11 @@ than the other pages because it is read from across a shop. As described in `doc
 `docs/plugins/tides.md`. Differences from the mockup: the moon's figures come from `core/astro.py`; the air temperature
 is a small line in the water card when a weather source is named; without a marine source the week shows each day's
 highest water instead of swell. Not run on real hardware.
+
+## Rooms (#811)
+
+Built to the approved board mockup of #804 (idea 2), as described in `docs/INTERFACES.md` section 30 and
+`docs/plugins/rooms.md`. Differences from the mockup: no "no alarms" word in the strip (a public page); today's all-day
+notices stand at the right of the strip; rooms with old data have a grey edge, their age and a greyed free word; seven
+and eight rooms get lower rows and more rooms turn in pages. The resource rows (`render/gfx/resourcerows.py`) are meant
+for #794, #822 and #823. Not run on real hardware.

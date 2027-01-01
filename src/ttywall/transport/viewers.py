@@ -2421,7 +2421,7 @@ class ViewerRegistry:
             return None
         if o.get("hour_format") == "inherit":
             o["hour_format"] = "12h" if self.config.time_format == "12h" else "24h"
-            if g["scene"] == "satellites" and o["source"] in self.store.source_ids():      # the source's option (#782)
+            if g["scene"] in ("satellites", "rooms") and o["source"] in self.store.source_ids():      # the source's option (#782)
                 from ttywall.render.satmodel import source_format
 
                 o["hour_format"] = source_format(self.store.view(o["source"])) or o["hour_format"]

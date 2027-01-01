@@ -1922,6 +1922,20 @@ Icinga; another monitoring source can use it by publishing the same contract:
 
 The scene keeps at most `MAX_CAUSES` causes, so an outage of thousands of items draws like a small one.
 
+Scene `rooms` (#811: `core/roomsopts.py`, `render/gfx/rooms.py`, model `render/roomsmodel.py`, also used by the
+`rooms` text widgets): options `source`, `title`, `tz` (empty: the source's zone), `hour_format`, `turn` (5-120 s per
+page when more than 8 rooms), `alerts`. It reads the facts `rooms` (`[{id, name, read, stale, since}]`, in the order
+shown), `tz`, `free_text`, `soon_minutes`, `hide_empty`, `allday` (`notice`|`booking`), `busy_only`, `fetched` and
+`time_format`, and the items with the labels `kind` = `event`, `room` (the id), `start`, `end`, `allday`, `speakers`.
+
+**Resource rows** (for #794, #822, #823 too). `render/resourcemodel.py`: `Resource(name, slots, stale_since, known)`
+with `Slot(start, end, title, detail)` in epoch seconds; `row(resource, now, day_end=..., soon_s=0)` gives
+`Row(name, state, now, until, next, slots, stale_since)`, `state` = `free`|`busy`|`soon`|`unknown`.
+`render/gfx/resourcerows.py` draws it: `axis(now, tz, hours=7)` (the full hour before now plus `hours`),
+`hour_scale`, `row(c, y, h, row, board, axis, hour_format)` (card with name, on-now column and time bar; `board` gives
+`tz`, `now`, `free_text`, `state`, `age`), `now_line`, `heights(n)` for up to 8 rows. A page with other resources
+builds its own rows and reuses these.
+
 Scene `transit` (`core/transitopts.py`, `render/gfx/transit.py`, model `render/transitmodel.py`, also used by the
 `transit.board` pixel box in `plugins/_transit_board.py`): options `source`, `title`, `stops`, `tz`, `hour_format`,
 `alerts`. It reads the source's items and the facts `stops` (`[{id, name}]`), `look_ahead_minutes`, `feed_age`,
