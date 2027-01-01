@@ -111,6 +111,10 @@ async def test_calm_is_on_for_english_unless_said(fake):
     "A case of manslaughter opens.", "A homicide is reported.", "The rebel chief is beheaded.",
     "A thief is hanged.", "A man is stabbed at the fair.", "The king is slain.", "A printer is burned at the stake.",
     "A prisoner is tortured.", "A pogrom begins.", "A guard is gunned down.",
+    "A man shoots at a crowd.", "Two people are wounded.", "A fatal fall ends the race.", "A wave of suicides.",
+    "A Lynch mob gathers.", "A prisoner is electrocuted.", "A mass grave is found.", "A firing squad is called.",
+    "A sex trafficking ring is broken up.", "A case of sexual harassment.", "A sex offender is caught.",
+    "The deadliest day of the year.", "Two disasters in a week.", "Earthquakes strike the coast.",
 ])
 async def test_calm_catches_violence(fake, sentence):
     fake.feed["selected"] = [{"year": 1900, "text": sentence}, {"year": 1901, "text": "A library opens."}]
@@ -131,6 +135,11 @@ async def test_few_entries_are_said_and_nothing_is_filled_up(fake):
     view = view_of(snap, now=NOW)
     for name in ("today", "one"):
         assert "few entries pass" in render(OnThisDayPlugin.widgets[name](), view, 80, 24, XTERM)
+    long = view_of(Snapshot(facts={**snap.facts, "entries": [
+        {"year": 1900 + i, "kind": "event", "text": "A library opens in the old market hall of the town, " * 3}
+        for i in range(3)]}), now=NOW)
+    for name in ("today", "one"):                                      # no row to spare: beside the date
+        assert "filter: few" in render(OnThisDayPlugin.widgets[name](), long, 40, 8, XTERM).splitlines()[0]
     assert (await poll(fake, calm=False)).facts["few"] is False        # a short day is not the filter's doing
     fake.feed["selected"] = [{"year": 1900, "text": "A battle."}]
     snap = await poll(fake)

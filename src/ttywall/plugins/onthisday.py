@@ -26,19 +26,24 @@ STATE_LIMIT = 60_000
 
 # the ``calm`` preset (English): entries that speak of war, violence, sexual violence, killing, disaster or death
 CALM = re.compile(
-    r"\b(?:wars?|warfare|battles?|kill(?:s|ed|ers?|ing|ings)?|dead(?:ly)?|deaths?|die[sd]?|dying|murder\w*|"
-    r"massacr\w*|genocid\w*|holocaust|slaughter\w*|manslaughter|homicid\w*|femicide|infanticide|assassin\w*|"
-    r"execut(?:e[ds]?|ing|ions?|ioners?)|lynch(?:es|ed|ing|ings)|(?-i:lynch)|behead\w*|decapitat\w*|guillotin\w*|"
-    r"hanged|hangings?|strangl\w*|stab(?:s|bed|bing|bings)?|slain|slay(?:s|ing|ings|er|ers)?|poison(?:ed|ing|ings)?|"
-    r"drown\w*|burn(?:ed|t) (?:alive|at the stake)|tortur\w*|pogrom\w*|atrocit\w*|"
-    r"(?:gang[- ]?)?rap(?:e[sd]?|ing|ists?)|molest\w*|assault(?:s|ed|ing)?|"
-    r"sex(?:ual(?:ly)?)?[- ](?:abus\w*|assault\w*|violen\w*|exploit\w*|slave\w*|offen[cs]\w*|crimes?)|"
-    r"child abuse|bomb(?:s|ed|ing|ings|er)?|attack(?:s|ed|ers?)?|shootings?|shot|gun(?:ned|fire|shots?)|gunm[ae]n|"
-    r"terror\w*|hijack\w*|hostages?|kidnap\w*|suicide|invad\w*|invasion|siege|besiege\w*|riots?|"
-    r"rebel(?:s|lion)?|revolt\w*|uprising|coup|ambush\w*|air ?raids?|"
-    r"army|armies|troops|military|militants?|nazi\w*|crash(?:es|ed|ing)?|disaster|accident|earthquake|tsunami|"
-    r"hurricane|cyclone|typhoon|tornado|flood(?:s|ed|ing)?|famine|epidemic|pandemic|fire|explo(?:de|des|ded|sion|"
-    r"sions)|sank|sunk|sinks|sinking|collapse[sd]?|perish\w*|casualt\w*|victims?)\b", re.IGNORECASE)
+    r"\b(?:wars?|warfare|battles?|kill(?:s|ed|ers?|ing|ings)?|dead(?:ly|lier|liest)?|deaths?|die[sd]?|dying|murder\w*|"
+    r"massacr\w*|genocid\w*|holocaust|slaughter\w*|manslaughter|homicid\w*|femicides?|infanticides?|assassin\w*|"
+    r"execut(?:e[ds]?|ing|ions?|ioners?)|lynch(?:es|ed|ing|ings| mobs?)|(?-i:lynch)|behead\w*|decapitat\w*|"
+    r"guillotin\w*|hanged|hangings?|strangl\w*|suffocat\w*|garrot\w*|electrocut\w*|gassed|crucif\w*|bludgeon\w*|"
+    r"stab(?:s|bed|bing|bings)?|slain|slay(?:s|ed|ing|ings|er|ers)?|poison(?:ed|ing|ings)?|"
+    r"drown\w*|burn(?:ed|t) (?:alive|at the stake)|tortur\w*|pogrom\w*|atrocit\w*|ethnic cleansing|mass graves?|"
+    r"firing squads?|martyred|fatal(?:ly|ity|ities)?|wound(?:s|ed|ing)?|injur(?:y|ies|ed|ing)|corpses?|"
+    r"(?:gang[- ]?)?rap(?:e[sd]?|ing|ists?)|molest\w*|assault(?:s|ed|ing)?|incest\w*|pa?edophil\w*|"
+    r"sex(?:ual(?:ly)?)?[- ](?:abus\w*|assault\w*|violen\w*|exploit\w*|slave\w*|offen[cds]\w*|crimes?|"
+    r"traffick\w*|harass\w*|predators?|misconduct)|"
+    r"child abuse|bomb(?:s|ed|ing|ings|er)?|attack(?:s|ed|ers?|ing)?|shoot(?:s|ers?|ing|ings)?|shot|"
+    r"gun(?:ned|fire|fights?|shots?)|gunm[ae]n|"
+    r"terror\w*|hijack\w*|hostages?|kidnap\w*|suicid\w*|invad\w*|invasions?|sieges?|besiege\w*|riots?|"
+    r"rebel(?:s|lions?)?|revolt\w*|uprisings?|coups?|ambush\w*|air ?(?:raids?|strikes?)|"
+    r"army|armies|troops|military|militants?|nazi\w*|crash(?:es|ed|ing)?|disasters?|accidents?|earthquakes?|tsunamis?|"
+    r"hurricanes?|cyclones?|typhoons?|tornado(?:e?s)?|flood(?:s|ed|ing)?|famines?|epidemics?|pandemics?|fires?|"
+    r"explo(?:de|des|ded|ding|sion|sions)|sank|sunk|sinks|sinking|collapse[sd]?|perish\w*|casualt\w*|victims?)\b",
+    re.IGNORECASE)
 WORDS_REVISION = 2       # part of the saved set's key: a set filtered by an older list is fetched again
 FEW = 4                  # fewer than this left by the filter: the page says so (it shows one large and three beside it)
 _TAG = re.compile(r"<[/!a-zA-Z][^<>]{0,200}>")

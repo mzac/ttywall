@@ -106,7 +106,8 @@ def model(view: Any, now: float) -> Model:
             break
     rotate = f.get("rotate_seconds")
     filtered = str(f.get("filtered") or "")
-    return Model(reason="" if main else "no entries pass the filter" if filtered else "no entries today", old=old, day=day, this_year=today.year,
+    empty = "no entries pass the filter" if filtered else "no entries today"
+    return Model(reason="" if main else empty, old=old, day=day, this_year=today.year,
                  main=tuple(main), also=tuple(e for e in entries if e not in main),
                  language=str(f.get("language") or ""), filtered=filtered, few=bool(f.get("few")),
                  fetched=float(f.get("fetched") or 0.0),

@@ -102,6 +102,5 @@ them. Text displays show the `one` and `today` widgets.
 ## Facts
 
 For value widgets and rules: `onthisday_date`, `tz`, `language`, `entries` (`year`, `kind` = `event`, `birth`,
-`death` or `holiday`, `text`), `count`, `filtered`, `few` (the
-filter left only a few), `fetched`, `rotate_seconds`, `credit`, `licence`,
-`credit_required`.
+`death` or `holiday`, `text`), `count`, `filtered`, `few` (the filter left only a few), `fetched`,
+`rotate_seconds`, `credit`, `licence`, `credit_required`.
