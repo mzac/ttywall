@@ -9,6 +9,78 @@ ttywall's own state and its own MQTT topics. A board raises no problems.
 Do not put personal data on a board: free text is your responsibility and is shown on the wall, sent to your MQTT
 broker and returned by the API.
 
+## Scoreboards
+
+A board of kind `scoreboard` is a match: two names, a score read across a sports hall or club room, and a match clock.
+No network, no data source; the names are typed in (no logos, no league data). It has its own fields, so you give it
+none; on the Boards page choose **Kind: Scoreboard**.
+
+![The scoreboard page with two invented teams](../images/scoreboard.webp)
+
+```yaml
+plugins:
+  - id: hall
+    type: board
+    boards:
+      - {id: court, label: Court 1, kind: scoreboard, sport: basketball, horn: true}
+pages:
+  match: {graphics: {scene: scoreboard, source: hall, title: Example Sports Hall}}
+```
+
+| `sport` | Clock | Periods | One key adds | Also shown |
+|---|---|---|---|---|
+| `generic` (default; quiz, darts, games) | none | rounds, no end | 1, 2 or 3 | |
+| `football` | up | 2 halves of 45 min | 1 | |
+| `basketball` | down | 4 quarters of 10 min | 1, 2 or 3 | team fouls (5 marks), 3 timeouts |
+| `handball` | up | 2 halves of 30 min | 1 | 3 timeouts |
+| `volleyball` | none | sets to 25 (deciding 15), best of 5 | 1 | serve, 2 timeouts a set |
+| `table_tennis` | none | games to 11, best of 5 | 1 | serve, 1 timeout a game |
+| `badminton` | none | games to 21, best of 3 | 1 | serve |
+
+Options of a board entry: `sport`, `clock` (`auto`, `up`, `down`, `none`; not for sports in sets), `period_minutes`,
+`periods`, `set_points`, `best_of`, and `horn` (off by default: ring the display bell, on displays with a bell setting,
+when a period's time is up). The fields are `home`, `away` (names, 24 characters), `home_score`, `away_score`,
+`period`, `home_colour` / `away_colour` (`teal`, `violet`, `blue`, `sky`, `white`: never a state colour), `history`
+(the finished periods or sets) and, by sport, `*_fouls`, `*_timeouts` (taken), `*_sets` and `serving`.
+
+- **Clock.** It runs on the server: a display that reconnects, and a restarted server, show the right time. A
+  count-down stops at zero; a clock that counts up goes on past the period (stoppage time). No tenths are shown.
+- **Next period / set.** Stop the clock first. It keeps the score, writes the period's points into the results, starts
+  team fouls and the clock again; in a sport in sets it gives the set to the side that leads and starts the points again.
+  The two-points-clear rule is not enforced: the operator says when a set is over. Past the last period the page says
+  "Overtime", with the same length.
+- **Undo** takes back the last entry (points, fouls, timeouts, serve, names, a set clock, next period, reset). Starting
+  and stopping the clock are not entries: press again.
+- **A running match keeps its page.** While the clock runs, or something has been counted, the match is not decided and
+  somebody changed it in the last two hours, a display that shows it does not rotate away, does not jump to another
+  page for a critical problem and starts no screensaver. The problem still shows: the alert border, the count in the
+  page's top line, the banner and the bell. Page keys and commands still work. The page option `hold: false` turns
+  this off (a `score` box on a text page always holds).
+
+**Page** (`graphics: {scene: scoreboard, source, ...}`, graphics displays; text displays get the `score` widget):
+`board` (default: the first scoreboard of the source), `title`, `tz`, `hour_format`, `alerts`, `operator` (the strip
+with the last entry and the keys; turn it off on a screen only the public sees), `hold`. A change of score pulses the
+team's card once; a stopped clock says so in words with a pause mark.
+
+**Display keys** (keyboard mode `operate`, while the page is on screen; arrows and `n` still change the page):
+
+| Key | Does |
+|---|---|
+| `1` `2` `3` / `8` `9` `0` | home / guests +1 +2 +3 (one-point sports: `1` home, `0` or `8` guests) |
+| `4` / `7` | home / guests one point less |
+| Space | start or stop the clock |
+| `f` / `g` | foul home / guests |
+| `t` / `y` | timeout home / guests |
+| `s` | serve to the other side |
+| `p` | next period or set |
+| `u` | undo |
+| `r` `r` | reset (press twice; names and colours stay) |
+
+**Web, API, MQTT.** The Boards page has large buttons for all of it. Over the API, besides the field actions
+(`inc`/`dec` with `value` for the points, `set`, `undo`, `reset`), a scoreboard has `clock` (`value`: `start`, `stop`,
+`toggle`, `reset` or a time such as `07:30`) and `next_period`. Over MQTT it has the entities of its fields plus
+`Clock` (the word running, stopped or ready), `Clock start` / `stop` / `reset` and `Next <period>` buttons.
+
 ## The account to create
 
 None: this plugin reads nothing from outside ttywall.
@@ -121,6 +193,8 @@ The text widgets are the default and the fallback: any board can be put on a pag
 |---|---|---|
 | `board.fields` | one row per field: label and value (`-` = not set; a list shows its number of rows) | `board` (default: the first), `fields` (ids, in that order) |
 | `board.list` | the rows of one list field, with column headers when it has several | `board`, `field` (default: the first list) |
+| `board.score` | a scoreboard: names, the score in block digits, period and clock (from 40x8) | `board` (default: the first scoreboard) |
+| `board.line` | a scoreboard on one line, for a status row | `board` |
 
 ## Request rate
 

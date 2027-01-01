@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 
 from ttywall.config import Config
 from ttywall.control.metrics import Metrics
-from ttywall.core import pagescenes, photoopts, photowall
+from ttywall.core import boards, pagescenes, photoopts, photowall, scoreboard
 from ttywall.core import dashboards as dash
 from ttywall.core.keyboard import VIEWER_PREFIX  # noqa: F401  re-exported: registry id of an SSH pty viewer (#266)
 from ttywall.core.camentry import MIN_INTERVAL, VIDEO_MAX_CAMERAS, VIDEO_MIN_INTERVAL, CamEntry, parse_entry, parse_grid, reading_order
@@ -1003,6 +1003,9 @@ class ViewerRegistry:
                     v.cam_override is not None or (ks is not None and ks.cam.full)):
                 continue  # a camera is open full screen (by key or command) and shown: the page holds (a command
                 # that cannot be shown now, e.g. the display went to text mode, does not stop the rotation)
+            if self._match_holds(v):
+                v.next_rotate = now + (self._rotate_interval(v.display_id, v.page) or 10.0)
+                continue  # a running match (#813): no rotation and no jump to a problem, whose border and count show
             if self.keyboard.game_active(v):
                 continue  # a game is being played on this page (#604): it holds the display like an open camera
             if ks is not None and ks.active(now):
@@ -1023,6 +1026,11 @@ class ViewerRegistry:
                 if self._rotate_interval(v.display_id) <= 0:
                     continue  # rotation switched on by hand on a dashboard with no ``every``: stay
                 self._rotate_next(v)
+
+    def _match_holds(self, v: Viewer) -> bool:
+        """The page on screen shows a scoreboard of a running match and may keep it."""
+        hit = scoreboard.page_target(self.config, v.page)
+        return hit is not None and hit[2] and boards.engine().match_running(hit[0], hit[1])
 
     def _rotate_next(self, v: Viewer) -> None:
         names = self.rotation_pages(v)
@@ -1557,7 +1565,7 @@ class ViewerRegistry:
         cfg = ss.settings(self.config, v.display_id, dstate)
         if msgs:
             out.add("message")
-        if now < v.identify_until or v.cam_override is not None or not v.screen_on:
+        if now < v.identify_until or v.cam_override is not None or not v.screen_on or self._match_holds(v):
             out.add("other")
         if v.keys is not None and v.keys.active(now):
             out.add("key")
@@ -2498,6 +2506,8 @@ class ViewerRegistry:
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
             scene.set_data(view)
+            if scene_name == "scoreboard":
+                scene.set_operable(v.keys is not None and v.keys.cfg.mode == "operate")
             if scene_name == "photos":
                 scene.set_photos(photos)
             if companions:

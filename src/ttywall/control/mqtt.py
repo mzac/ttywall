@@ -258,6 +258,14 @@ def _board_entities(n: Names, d: Any, sdev: str, sa: list[dict[str, str]], add: 
             ent("text", f"add_{f.id}", f"{f.label}: add", command_topic=n.b_entity_set(d.source, d.id, f"{f.id}.add"),
                 min=0, max=255, icon="mdi:playlist-plus")
             button(f"remove_{f.id}", f"{f.id}.remove", f"{f.label}: remove last", "mdi:playlist-remove")
+    if d.score is not None:
+        if d.score.clock != "none":
+            ent("sensor", "clock", "Clock", state_topic=st, value_template="{{ value_json['clock'] }}",
+                icon="mdi:timer-outline")
+            for word, icon in (("start", "mdi:play"), ("stop", "mdi:pause"), ("reset", "mdi:restart")):
+                ent("button", f"clock_{word}", f"Clock {word}", command_topic=n.b_entity_set(d.source, d.id, "clock"),
+                    payload_press=word.upper(), icon=icon)
+        button("next_period", "next_period", f"Next {d.score.period.lower()}", "mdi:skip-next")
     button("undo", "undo", "Undo", "mdi:undo")
     button("reset", "reset", "Reset", "mdi:restart")
 
@@ -275,6 +283,9 @@ def board_messages(config: Config, engine: Any) -> list[Message]:
                 doc[f.id], doc[f"{f.id}.rows"] = len(v), v[:BOARD_ATTR_ROWS]
             else:
                 doc[f.id] = v
+        if d.score is not None and d.score.clock != "none":  # the word, not the ticking time
+            state = engine.clock_state(d).get("state")
+            doc["clock"] = {"running": "running", "paused": "stopped"}.get(state, "ready")
         out.append((n.b_state(d.source, d.id), json.dumps(doc, sort_keys=True), True))
     return out
 
@@ -285,7 +296,11 @@ def _parse_board(config: Config, src: str, bid: str, entity: str, p: str) -> Com
     d = next((x for x in board_defs(config) if x.source == src and x.id == bid), None)
     if d is None or len(p) > 4000:
         return None
-    if entity in ("undo", "reset"):
+    if d.score is not None and entity == "clock":
+        word = p.lower()
+        ok = word in ("start", "stop", "toggle", "reset") or (":" in word and len(word) <= 8)
+        return Command("board", None, (d.key, "clock", None, word)) if ok else None
+    if entity in ("undo", "reset") or (entity == "next_period" and d.score is not None):
         return Command("board", None, (d.key, entity, None, None)) if p.upper() == "PRESS" else None
     fid, _, op = entity.partition(".")
     f = next((x for x in d.fields if x.id == fid), None)

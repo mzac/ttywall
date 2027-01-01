@@ -105,3 +105,18 @@ def test_state_survives_a_restart():
     e2 = B.BoardEngine(state=Store(runtime=st).boards_state)
     e2.configure("hall", B.parse_defs("hall", OPTIONS))
     assert e2.rows()[0]["fields"][0]["value"] == 1
+
+
+async def test_scoreboard_actions(benv):
+    options = {"boards": [{"id": "court", "kind": "scoreboard", "sport": "basketball"}]}
+    benv.eng.configure("hall", B.parse_defs("hall", options))
+    st, d = await call(benv, "post", "boards/hall/court/inc", {"field": "home_score", "value": 3})
+    assert st == 200 and d["board"]["score"]["last"].startswith("+3  Home")
+    st, d = await call(benv, "post", "boards/hall/court/clock", {"value": "start"})
+    assert st == 200 and d["board"]["score"]["clock"]["state"] == "running"
+    st, d = await call(benv, "post", "boards/hall/court/next_period", {})
+    assert st == 422 and "stop the clock" in d["error"]["message"]
+    st, d = await call(benv, "post", "boards/hall/court/clock", {"value": 5})
+    assert st == 422
+    st, d = await call(benv, "get", "boards")
+    assert st == 200 and d["now"] and d["boards"][0]["score"]["sport"] == "basketball"

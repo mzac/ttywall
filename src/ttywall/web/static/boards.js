@@ -35,6 +35,7 @@
   function btn(label, fn, cls, name) { var b = el('button', { type: 'button', 'class': cls, text: label, 'aria-label': name }); b.addEventListener('click', fn); return b; }
 
   // ---- operating ------------------------------------------------------------------------------------------------
+  var openMore = {};  // scoreboards whose field list is open
   var boards = [], sig = null, typed = {};  // typed: what stands in an input, kept across a redraw
   function path(b, action) { return 'boards/' + encodeURIComponent(b.source) + '/' + encodeURIComponent(b.id) + '/' + action; }
   function act(b, action, body) {
@@ -112,6 +113,81 @@
     }
     return box;
   }
+  // ---- scoreboards (#813): large buttons per side, the clock, the period; the plain fields stay below for corrections
+  var skew = 0;  // server time minus this browser's, in seconds
+  function faceText(b) {
+    var r = b.score.rules, c = b.score.clock || {};
+    var el_ = (c.accum || 0) + (c.state === 'running' ? Math.max(0, Date.now() / 1000 + skew - c.since) : 0);
+    var s = r.clock === 'down' ? Math.ceil(Math.max(0, r.minutes * 60 - el_) - 1e-6) : Math.floor(el_);
+    var m = Math.floor(s / 60), h = Math.floor(m / 60), two = function (n) { return (n < 10 ? '0' : '') + n; };
+    var word = r.clock === 'down' && s <= 0 ? 'time is up' : c.state === 'running' ? 'running' : c.state === 'paused' ? 'stopped' : 'ready';
+    return { text: (h ? h + ':' + two(m % 60) : two(m)) + ':' + two(s % 60), word: word };
+  }
+  function tick() {
+    boards.forEach(function (b) {
+      if (!b.score || b.score.rules.clock === 'none') return;
+      var n = document.querySelector('article[data-key="' + b.key + '"] .score-clock');
+      if (!n) return;
+      var f = faceText(b);
+      if (n.textContent !== f.text + ' ' + f.word) { n.firstChild.textContent = f.text; n.lastChild.textContent = f.word; }
+    });
+  }
+  setInterval(tick, 250);
+  function scoreBlock(b) {
+    var r = b.score.rules, v = {}, can = data.can_control;
+    b.fields.forEach(function (f) { v[f.id] = f.value; });
+    function op(action, text, body, name, id) {
+      var x = btn(text, function () { act(b, action, body); }, 'big', name);
+      x.dataset.act = id || action + ':' + text;
+      return x;
+    }
+    function sideName(s) { return v[s] || (s === 'home' ? 'Home' : 'Guests'); }
+    function side(s) {
+      var name = sideName(s), f = s + '_score';
+      var kids = [el('h3', { text: name + (v.serving === s ? ' (serving)' : '') }),
+        el('output', { 'class': 'board-value', text: String(v[f] || 0), 'aria-label': name + ' score' })];
+      if (can) {
+        var row = r.points.map(function (p) { return op('inc', '+' + p, { field: f, value: p }, name + ': add ' + p, f + '+' + p); });
+        row.push(op('dec', '\u22121', { field: f, value: 1 }, name + ': take 1 away', f + '-'));
+        kids.push(el('div', { 'class': 'score-keys' }, row));
+        var more = [];
+        if (r.fouls) more.push(op('inc', 'Foul', { field: s + '_fouls' }, name + ': foul', s + '_fouls'));
+        if (r.timeouts) more.push(op('inc', 'Timeout', { field: s + '_timeouts' }, name + ': timeout', s + '_timeouts'));
+        if (r.serving) more.push(op('set', 'Serves', { field: 'serving', value: s }, name + ' serves', s + '_serve'));
+        if (more.length) kids.push(el('div', { 'class': 'score-keys' }, more));
+      }
+      var counts = [];
+      if (r.set_points) counts.push(r.period.toLowerCase() + 's ' + (v[s + '_sets'] || 0));
+      if (r.fouls) counts.push('fouls ' + (v[s + '_fouls'] || 0));
+      if (r.timeouts) counts.push('timeouts left ' + Math.max(0, r.timeouts - (v[s + '_timeouts'] || 0)));
+      if (counts.length) kids.push(el('p', { 'class': 'dim', text: counts.join(', ') }));
+      return el('div', { 'class': 'score-side', role: 'group', 'aria-label': name }, kids);
+    }
+    var mid = [el('h3', { text: r.period + ' ' + (v.period || 1) })];
+    if (r.clock !== 'none') {
+      var face = faceText(b);
+      mid.push(el('output', { 'class': 'board-value score-clock', 'aria-label': 'match clock' },
+        [el('span', { text: face.text }), ' ', el('small', { text: face.word })]));
+      if (can) {
+        mid.push(el('div', { 'class': 'score-keys' }, [op('clock', 'Start', { value: 'start' }, 'Start the clock', 'clock_start'),
+          op('clock', 'Stop', { value: 'stop' }, 'Stop the clock', 'clock_stop'),
+          op('clock', 'Reset clock', { value: 'reset' }, 'Reset the clock', 'clock_reset')]));
+        var inp = input(b.key + '/clock', { type: 'text', maxlength: 8, placeholder: 'mm:ss', 'aria-label': 'Set the clock to' });
+        var form = el('form', { 'class': 'board-set' }, [inp, el('button', { type: 'submit', text: 'Set clock' })]);
+        form.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var t = inp.value.trim();
+          if (!t) return;
+          delete typed[b.key + '/clock'];
+          act(b, 'clock', { value: t });
+        });
+        mid.push(form);
+      }
+    }
+    if (can) mid.push(el('div', { 'class': 'score-keys' }, [op('next_period', 'Next ' + r.period.toLowerCase(), {}, 'Next ' + r.period.toLowerCase(), 'next_period')]));
+    if (b.score.last) mid.push(el('p', { 'class': 'dim', text: 'last entry: ' + b.score.last }));
+    return el('div', { 'class': 'score' }, [side('home'), el('div', { 'class': 'score-mid' }, mid), side('away')]);
+  }
   function card(b) {
     var head = [el('h2', { text: b.label })];
     var acts = [];
@@ -119,7 +195,7 @@
       var undo = btn('Undo', function () { act(b, 'undo'); }, 'big', 'Undo the last change of ' + b.label);
       undo.dataset.act = 'undo'; undo.disabled = !b.undo;
       var reset = btn('Reset', function () {
-        M.confirm({ title: 'Reset board', message: 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
+        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
       }, '', 'Reset ' + b.label);
       acts.push(undo, reset);
     }
@@ -127,9 +203,16 @@
       acts.push(btn('Edit', function () { edit(b); }, 'cfg', 'Edit ' + b.label), btn('Delete', function () { remove(b); }, 'cfg danger', 'Delete ' + b.label));
     }
     head.push(el('span', { 'class': 'head-acts' }, acts));
+    var fields = el('div', { 'class': 'board-fields' }, b.fields.map(function (f) { return fieldBlock(b, f); }));
+    var body = [fields];
+    if (b.score) {
+      var more = el('details', { 'class': 'score-more' }, [el('summary', { text: 'Names, colours and corrections' }), fields]);
+      more.open = !!openMore[b.key];
+      more.addEventListener('toggle', function () { openMore[b.key] = more.open; });
+      body = [scoreBlock(b), more];
+    }
     return el('article', { 'class': 'board', 'data-key': b.key }, [el('div', { 'class': 'sec-head' }, head),
-      el('p', { 'class': 'dim', text: 'source ' + b.source + (b.kind !== 'generic' ? ', ' + b.kind : '') + (b.by ? ', last change: ' + b.by : '') }),
-      el('div', { 'class': 'board-fields' }, b.fields.map(function (f) { return fieldBlock(b, f); }))]);
+      el('p', { 'class': 'dim', text: 'source ' + b.source + (b.kind !== 'generic' ? ', ' + b.kind : '') + (b.by ? ', last change: ' + b.by : '') })].concat(body));
   }
   function render() {
     var now = JSON.stringify([boards, Object.keys(sources).map(function (s) { return [s, writable(s)]; })]);
@@ -150,7 +233,7 @@
   function refresh() {
     if (busy) { wanted = true; return busy; }
     busy = api('GET', 'boards').then(function (d) {
-      busy = null; boards = d.boards; data.max_cell = d.limits.max_cell; render();
+      busy = null; boards = d.boards; data.max_cell = d.limits.max_cell; skew = d.now - Date.now() / 1000; render(); tick();
       if (wanted) { wanted = false; return refresh(); }
     }, function (e) { busy = null; err(e); });
     return busy;
@@ -310,12 +393,22 @@
     $('b-source-wrap').hidden = !!b || open.length < 2;
     var def = b ? listOf(b.source, 'boards').filter(function (x) { return x.id === b.id; })[0] || {} : {};
     $('b-label').value = def.label || ''; $('b-id').value = def.id || ''; $('b-id').disabled = !!b;
+    $('b-kind').value = def.kind === 'scoreboard' ? 'scoreboard' : 'generic'; $('b-kind').disabled = !!b;
+    $('b-sport').value = def.sport || 'generic';
+    $('b-minutes').value = def.period_minutes == null ? '' : def.period_minutes;
+    $('b-horn').checked = !!def.horn;
+    kindShown();
     var fields = b ? listOf(b.source, 'fields').filter(function (f) { return f.board === b.id; }) : [];
     rowsOfForm = (fields.length ? fields : [null]).map(fieldRow);
     drawRows();
     M.openBox($('board-box'), { focus: $('b-label') });
   }
+  function kindShown() {
+    var sb = $('b-kind').value === 'scoreboard';
+    $('b-score').hidden = !sb; $('b-fields').hidden = sb; $('b-add-field').hidden = sb;
+  }
   if (data.can_admin) {
+    $('b-kind').addEventListener('change', kindShown);
     $('board-add').addEventListener('click', function () { edit(null); });
     $('board-cancel').addEventListener('click', function () { M.close($('board-box')); });
     $('b-add-field').addEventListener('click', function () { var r = fieldRow(null); rowsOfForm.push(r); drawRows(); r.focus(); });
@@ -333,9 +426,15 @@
           def = { id: id };
         }
         if (label) def.label = label; else delete def.label;
-        if (!rowsOfForm.length) throw new Error('a board needs at least one field');
-        var taken = [];
-        rowsOfForm.forEach(function (r) { var f = r.get(id, taken); taken.push(f.id); fields.push(f); });
+        if ($('b-kind').value === 'scoreboard') {  // its fields come with the sport
+          def.kind = 'scoreboard'; def.sport = $('b-sport').value;
+          if ($('b-minutes').value !== '') def.period_minutes = Number($('b-minutes').value); else delete def.period_minutes;
+          if ($('b-horn').checked) def.horn = true; else delete def.horn;
+        } else {
+          if (!rowsOfForm.length) throw new Error('a board needs at least one field');
+          var taken = [];
+          rowsOfForm.forEach(function (r) { var f = r.get(id, taken); taken.push(f.id); fields.push(f); });
+        }
       } catch (e) { return err(e); }
       $('board-save').disabled = true;
       var target = sid || 'boards';

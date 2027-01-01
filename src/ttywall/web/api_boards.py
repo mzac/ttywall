@@ -4,7 +4,8 @@
 (``may_operate``). ``POST /boards/<source>/<id>/<action>``: ``set``
 (``field``, ``value``), ``inc`` / ``dec`` (``field``, optional ``value`` = how much), ``next`` / ``prev``, ``clear``,
 ``add`` (``field``, ``value`` = a row), ``remove`` (``field``, optional ``value`` = row number from 0, first cell or the whole row),
-``reset``, ``undo``. ``POST /boards/<source>/<id>/import`` (control): ``{"field", "text", "mode", "dry_run"}`` (a dry
+``reset``, ``undo``, and of a scoreboard ``clock`` (``value``: start, stop, toggle, reset or a time) and ``next_period``.
+``POST /boards/<source>/<id>/import`` (control): ``{"field", "text", "mode", "dry_run"}`` (a dry
 run unless ``dry_run`` is false). Every change goes through the controller (the same one MQTT and the keys use) and is
 audited without free text. Values are runtime state, not configuration: they change with
 ``TTYWALL_CONFIG_READONLY`` too. The boards themselves are edited like any source (``PUT /plugins/<id>``)."""
@@ -52,7 +53,7 @@ async def boards_list(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     eng = _engine(ctx)
     return web.json_response({
-        "boards": eng.rows(),
+        "boards": eng.rows(), "now": eng.clock(),
         "sources": sorted(p.id for p in ctx.config_getter().plugins if p.type == "board"),
         "limits": {"max_text": B.MAX_TEXT, "max_cell": B.MAX_CELL, "max_rows": B.MAX_ROWS, "max_import": B.MAX_IMPORT}})
 
@@ -75,6 +76,8 @@ async def board_action(request: web.Request) -> web.Response:
     field = body.get("field")
     if action not in B.BOARD_ACTIONS and not isinstance(field, str):
         raise ApiError(422, "invalid", "field: which field of the board")
+    if action == "clock" and not isinstance(body.get("value"), (str, type(None))):
+        raise ApiError(422, "invalid", "value: start, stop, toggle, reset or a time like 07:30")
     if action == "set" and "value" not in body:
         raise ApiError(422, "invalid", "value: what to set it to (clear empties it)")
     origin = _origin(p.kind)
