@@ -22,6 +22,7 @@ from ttywall.plugins._nowplaying import History, HistoryWidget, NowWidget, Queue
 PORT = 6600
 HISTORY = 10
 QUEUE = 3
+SETTLE = 0.2                 # seconds after a change before the next read
 TITLE_MAX, NAME_MAX = 200, 120
 HA_EVERY = 2.0               # facts of the other source are in memory: asking them costs nothing
 MISSING_AFTER = 60.0         # so long a player may be unknown at the start
@@ -163,8 +164,11 @@ class NowPlayingPlugin(Plugin):
                     span = f"{int(nxt)}:{int(nxt) + 1}"
                 else:
                     span = f"{int(nxt)}:{int(nxt) + QUEUE}"
-                queue = [{k: t[k] for k in ("title", "artist", "length")}
-                         for t in map(track, _mpd.songs(await client.command("playlistinfo", span)))][:QUEUE]
+                try:
+                    rows = _mpd.songs(await client.command("playlistinfo", span))
+                except _mpd.MpdRefused:            # the queue got shorter since ``status``
+                    rows = []
+                queue = [{k: t[k] for k in ("title", "artist", "length")} for t in map(track, rows)][:QUEUE]
         except _mpd.MpdAuthError as e:
             raise AuthError(str(e)) from None
         elapsed = _seconds(status.get("elapsed"))
@@ -182,6 +186,8 @@ class NowPlayingPlugin(Plugin):
                 if not await client.idle(("player", "playlist", "options"), ctx.interval):
                     await client.close()       # no other command may follow an idle: a new connection
                     client = None
+                else:
+                    await asyncio.sleep(SETTLE)    # a seek or an edited queue is many changes: MPD keeps them for us
         finally:
             if client is not None:
                 await client.close()

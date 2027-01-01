@@ -58,6 +58,13 @@ class Model:
     def word(self) -> str:
         return WORDS.get(self.state, "No data")
 
+    @property
+    def no_queue(self) -> str:
+        """Why there is no queue. MPD's is read only while a song is on, so a stopped player may well have one."""
+        if self.mode == "homeassistant":
+            return "Not reported by Home Assistant"
+        return "Nothing queued" if self.on else "Shown while a song is on"
+
     def elapsed(self, now: float) -> float | None:
         v = now - self.started if self.state == "playing" and self.started is not None else self.position
         if v is None:

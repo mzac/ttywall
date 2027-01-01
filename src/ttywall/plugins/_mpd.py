@@ -23,6 +23,10 @@ class MpdAuthError(MpdError):
     pass
 
 
+class MpdRefused(MpdError):
+    """An ACK: the connection is fine and can be used again."""
+
+
 def line(command: str, *args: str) -> bytes:
     """One command line. ``ValueError`` for a command outside the allow-list or an argument with a control character."""
     if command not in COMMANDS:
@@ -68,6 +72,10 @@ class Client:
         assert self._reader is not None
         try:
             raw = await asyncio.wait_for(self._reader.readline(), self.timeout if timeout is None else timeout)
+        except asyncio.TimeoutError:
+            if timeout is not None:              # ``idle``: nothing happened
+                raise
+            raise MpdError("MPD does not answer") from None
         except ValueError:                       # longer than LINE_LIMIT
             raise MpdError("MPD sent a line that is too long") from None
         if not raw.endswith(b"\n"):
@@ -92,7 +100,7 @@ class Client:
                 if int(ack.group(1)) in AUTH_CODES:
                     raise MpdAuthError("MPD refused the password" if command == "password"
                                        else "MPD does not allow reading without a password")
-                raise MpdError(f"MPD refused the {command} command")
+                raise MpdRefused(f"MPD refused the {command} command")
             key, sep, value = text.partition(": ")
             if not sep:
                 raise MpdError("unexpected answer from MPD")

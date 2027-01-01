@@ -115,6 +115,26 @@ async def test_wrong_credentials_unreachable_and_malformed_answer(mpd, caplog):
     await h.sessions.close()
 
 
+async def test_queue_that_got_shorter_and_a_silent_server(mpd):
+    mpd.short_queue = True
+    h, _ = harness(mpd)
+    client = await h.plugin._connect(h.ctx)
+    f = (await h.plugin.read_mpd(h.ctx, client)).facts
+    assert f["title"] == "Paper Lanterns Over the Harbour" and f["queue"] == []
+    await client.close()
+    await h.sessions.close()
+    mpd.silent = True
+    with pytest.raises(_mpd.MpdError, match="does not answer"):
+        await _mpd.Client(mpd.host, mpd.port, timeout=0.1).connect()
+
+
+def test_titles_of_a_radio_stream_begin_when_they_changed():
+    h = History()
+    for n in range(4):                                           # elapsed runs on since the stream was started
+        h.update(NOW + n * 200, "playing", f"s{n}", "x", 7200 + n * 200)
+    assert [p["at"] for p in h.earlier(10)] == [NOW + 200, NOW, NOW - 7200]
+
+
 def test_tags_are_untrusted():
     assert clean("A\x1b[2J\nsong\u202e" + "x" * 900, 200).isprintable() and len(clean("x" * 900, 200)) == 200
     assert clean(None) == "" and clean(5) == ""
@@ -241,7 +261,7 @@ def demo(state: str = "playing") -> Snapshot:
                        song={"title": "Paper Lanterns Over the Harbour", "artist": "The Quiet Ferries",
                              "album": "Low Tide Radio", "year": "2019", "length": 246},
                        queue=[{"title": "Salt Road", "artist": "Ines Marrow", "length": 221},
-                              {"title": "Half a Sky", "artist": "Tin Orchard", "length": 312}])
+                              {"title": "Half a Sky", "artist": "Tin Orchard", "length": 312}] if state != "stopped" else [])
 
 
 def widget(name, snap, w=80, h=24, state=SourceState.FRESH):
@@ -256,6 +276,7 @@ def test_widgets_states():
     assert "Paused" in widget("now", demo("paused"))
     stopped = widget("now", demo("stopped"))
     assert "Nothing is playing" in stopped and "Paper" not in stopped
+    assert "while a song is on" in widget("queue", demo("stopped"))     # it may have a queue: not "nothing queued"
     stale = widget("now", snap, state=SourceState.FAILED)
     assert "cannot be read" in stale and "Paper" not in stale
     assert "Nine Small Hours" in widget("history", snap, state=SourceState.FAILED)   # said to be old in the title

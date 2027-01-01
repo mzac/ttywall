@@ -44,9 +44,12 @@ class History:
                      and self._elapsed + (now - (self.seen or now)) > length - 20 and self._elapsed > elapsed + 10)
             if not same or again:
                 self._close(now - min(elapsed or 0.0, max(0.0, now - (self.seen or 0.0))))
-                end = max((s["b"] for s in self.spans if s["b"] is not None), default=now - HOUR)
-                a = round(min(now, max(end, now - (elapsed or 0.0))))
-                self.plays.append({"title": title, "artist": artist, "at": round(now - (elapsed or 0.0))})
+                # not before the end of the last one: the elapsed time of a radio stream runs on over its titles
+                end = max((s["b"] for s in self.spans if s["b"] is not None), default=None)
+                at = now - (elapsed or 0.0)
+                at = at if end is None else min(now, max(end, at))
+                a = round(max(at, now - HOUR))
+                self.plays.append({"title": title, "artist": artist, "at": round(at)})
                 self._open(a, title, artist)
             elif running is None or running["paused"]:
                 self._close(now)
@@ -132,8 +135,7 @@ class QueueWidget(_Widget):
             return
         _head(canvas, view, m, "Up next")
         if not m.queue:
-            text = "not reported by Home Assistant" if m.mode == "homeassistant" else "nothing queued"
-            canvas.text_ellipsis(0, 1, text, canvas.w, C_GREY)
+            canvas.text_ellipsis(0, 1, m.no_queue, canvas.w, C_GREY)
             return
         draw_table(canvas.sub(0, 1, canvas.w, canvas.h - 1),
                    [Column("TITLE", 12, 9), Column("ARTIST", 10, 6), Column("LENGTH", 6, 3, "r")],

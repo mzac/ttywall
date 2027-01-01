@@ -24,6 +24,8 @@ class FakeMpd:
         self.violations: list[str] = []       # commands that are not a read
         self.connections = 0
         self.garbage = False
+        self.silent = False                   # accepts the connection and says nothing
+        self.short_queue = False              # the queue got shorter after ``status``
         self.idlers: list[asyncio.Event] = []
         self._server: asyncio.base_events.Server | None = None
         self._writers: set[asyncio.StreamWriter] = set()
@@ -52,6 +54,8 @@ class FakeMpd:
         self._writers.add(writer)
         changed = asyncio.Event()
         self.idlers.append(changed)
+        if self.silent:
+            await changed.wait()
         writer.write(b"garbage\n" if self.garbage else b"OK MPD 0.23.5\n")
         authed = not self.password
         try:
@@ -77,6 +81,9 @@ class FakeMpd:
                             out += f"nextsong: {self.pos + 1}\n"
                 elif name == "currentsong":
                     out = "" if self.state == "stop" else self._song(self.pos)
+                elif name == "playlistinfo" and self.short_queue:
+                    writer.write(b"ACK [2@0] {playlistinfo} Bad song index\n")
+                    continue
                 elif name == "playlistinfo":
                     a, _, b = args[0].partition(":")
                     out = "".join(self._song(i) for i in range(int(a), min(int(b), len(self.songs))))

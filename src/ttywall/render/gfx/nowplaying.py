@@ -151,9 +151,12 @@ class NowPlayingScene(P.PartsScene):
             c.text(X0 - size * 0.04, y, text, size, ink, bold=True)
             y += lh
         y += 2
-        artist, fs = shrink(c, m.artist, 72, WIDE, least=0.6)
-        c.text(X0, y, artist, fs, acc)
-        y += 70
+        if m.artist:                              # a radio stream often has none
+            artist, fs = shrink(c, m.artist, 72, WIDE, least=0.6)
+            c.text(X0, y, artist, fs, acc)
+            y += 70
+        else:
+            y -= 20
         album = "  ·  ".join(x for x in (m.album, m.year) if x)
         if album:
             text, fs = shrink(c, album, 36, WIDE)
@@ -187,8 +190,7 @@ class NowPlayingScene(P.PartsScene):
             c.caps(RX, y, "Up next", 17)
             queue = m.queue[:3] if m.on else ()
             if not queue:
-                text = "Not reported by Home Assistant" if m.mode == "homeassistant" else "Nothing queued"
-                c.text(RX, y + 48, text, 26, wx.SOFT)
+                c.text(RX, y + 48, m.no_queue, 26, wx.SOFT)
             cy = y + 26
             for q in queue:
                 P.card(c, RX, cy, RW, 108)
