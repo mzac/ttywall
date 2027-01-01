@@ -23,8 +23,8 @@ def entries(events=None) -> list[dict]:
 
 
 def view(now: float = NOW, *, state: SourceState = SourceState.FRESH, day: str = "2026-10-04", rows=None,
-         rotate: int = 120) -> SourceView:
+         rotate: int = 120, filtered: str = "calm") -> SourceView:
     facts = {"onthisday_date": day, "tz": "UTC", "language": "en", "entries": entries() if rows is None else rows,
-             "filtered": "", "fetched": int(now - 10 * 3600), "rotate_seconds": rotate,
+             "filtered": filtered, "fetched": int(now - 10 * 3600), "rotate_seconds": rotate,
              "credit": "Wikipedia contributors", "licence": "CC BY-SA 4.0", "credit_required": True}
     return SourceView("onthisday", (), facts, SourceStatus(state=state, last_ok=now - 60), now)

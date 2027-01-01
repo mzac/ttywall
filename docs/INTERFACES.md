@@ -2075,7 +2075,8 @@ than 2.5 `interval`s or a `null` breaks the line.
 Scene `onthisday` (#807: `core/onthisdayopts.py`, `render/gfx/onthisday.py`, model `render/onthisdaymodel.py`, also
 used by the `onthisday` text widgets): options `source`, `title`, `tz`, `hour_format`, `alerts`; what is shown belongs
 to the source. It reads the facts `onthisday_date` (the date the set is for), `tz` (whose date that is), `language`,
-`entries` (`[{year, kind, text}]`, `year` null for a holiday, negative for BC), `filtered`, `fetched`,
+`entries` (`[{year, kind, text}]`, `year` null for a holiday, negative for BC), `filtered`, `few` (bool: the filter
+left only a few), `fetched`,
 `rotate_seconds`. The entry that is up follows from the clock (`epoch // rotate_seconds`), so page and text agree. A set
 that is not today's, or of a source that is not fresh, is shown under its own date as old.
 

@@ -13,6 +13,7 @@ from ttywall.render.onthisdaymodel import date_text, local_now  # noqa: F401 (re
 
 
 _WORD = {"birth": "born: ", "death": "died: ", "event": "", "holiday": ""}
+FEW_NOTE = "few entries pass the filter today"
 
 
 def _wrap(text: str, width: int, lines: int) -> list[str]:
@@ -75,6 +76,8 @@ class TodayWidget(_Widget):
                     break
                 canvas.text_ellipsis(left, y, line, width, C_WHITE if hot else C_GREY, bold=hot)
                 y += 1
+        if m.few and y < canvas.h:
+            canvas.text_ellipsis(0, canvas.h - 1, FEW_NOTE, canvas.w, C_DIM)
 
 
 class OneWidget(_Widget):
@@ -103,6 +106,8 @@ class OneWidget(_Widget):
         if canvas.h - y > 4:
             y += 1
         count = f"{at + 1} of {len(m.main)}" if canvas.h - y > 3 else ""
+        if count and m.few:
+            count += f"  ·  {FEW_NOTE}"
         room = canvas.h - y - (1 if count else 0)
         for line in _wrap(_WORD[e.kind] + e.text, min(canvas.w, 100), max(1, room)):
             if y >= canvas.h:
