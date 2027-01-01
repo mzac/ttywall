@@ -1926,7 +1926,10 @@ Scene `gridmix` (#809: `core/gridmixopts.py`, `render/gfx/gridmix.py`, model `re
 the facts `provider`, `region`, `unit`, `at`, `mix`, `load_mw`, `renewable_pct`, `share_of`, `carbon_g_kwh`, `tz` and
 the series `day.<source>`, `day.load`, `day.renewable`, `day.carbon`, `forecast.wind|solar|load|renewable|carbon` of a
 `gridmix` source. The hourly lane is the renewable share, or the carbon intensity where only that is forecast. A source
-that is not fresh, or a newest value 6 h old, draws grey with the reason.
+that is not fresh, or a newest value 6 h old, draws grey with the reason. It also reads the facts
+`missing` (`key`, `name`, `renewable`: sources not published yet, drawn `---`) and through them what the share leaves
+out. A provider in `core/gridmixopts.NO_FORECAST` (`hydroquebec`) gets the last 24 hours up to `at` instead of today,
+no lane, and one "Last 24 hours" card in place of greenest hours and tomorrow.
 
 Scene `icinga` (#832: `core/icingaopts.py`, `render/gfx/icinga.py`, model `render/monitormodel.py`, also used by the
 `icinga.status` widget and pixel box in `plugins/_icinga_box.py`): options `source`, `title`, `tz`, `hour_format`,
