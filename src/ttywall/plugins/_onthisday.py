@@ -13,6 +13,8 @@ from ttywall.render.onthisdaymodel import date_text, local_now  # noqa: F401 (re
 
 
 _WORD = {"birth": "born: ", "death": "died: ", "event": "", "holiday": ""}
+FEW_NOTE = "few entries pass the filter today"
+FEW_SHORT = "filter: few"       # beside the date, when the box has no row for the note
 
 
 def _wrap(text: str, width: int, lines: int) -> list[str]:
@@ -40,9 +42,12 @@ class _Widget:
                              bold=True)
         if old:
             canvas.text_ellipsis(max(0, canvas.w - len(old)), 0, old, canvas.w, C_YELLOW)
-        self.draw(m, canvas, M.index(m, view.now))
+        noted = self.draw(m, canvas, M.index(m, view.now))
+        if m.few and not old and not noted and canvas.w >= len(title) + 1 + len(FEW_SHORT):
+            canvas.text(canvas.w - len(FEW_SHORT), 0, FEW_SHORT, C_DIM)
 
-    def draw(self, m: M.Model, canvas: Canvas, at: int) -> None:
+    def draw(self, m: M.Model, canvas: Canvas, at: int) -> bool:
+        """Draws below the title line; true when it had room to say that the filter left only a few."""
         raise NotImplementedError
 
 
@@ -51,7 +56,7 @@ class TodayWidget(_Widget):
 
     size_hints = SizeHints((40, 8), (80, 20), None, "both")
 
-    def draw(self, m: M.Model, canvas: Canvas, at: int) -> None:
+    def draw(self, m: M.Model, canvas: Canvas, at: int) -> bool:
         rows = list(m.main) + list(m.also)
         years = max((len(M.year_text(e.year)) for e in rows), default=4)
         left = years + 2 if years else 0
@@ -75,6 +80,10 @@ class TodayWidget(_Widget):
                     break
                 canvas.text_ellipsis(left, y, line, width, C_WHITE if hot else C_GREY, bold=hot)
                 y += 1
+        if not m.few or y >= canvas.h:
+            return False
+        canvas.text_ellipsis(0, canvas.h - 1, FEW_NOTE, canvas.w, C_DIM)
+        return True
 
 
 class OneWidget(_Widget):
@@ -82,7 +91,7 @@ class OneWidget(_Widget):
 
     size_hints = SizeHints((40, 8), (80, 20), None, "both")
 
-    def draw(self, m: M.Model, canvas: Canvas, at: int) -> None:
+    def draw(self, m: M.Model, canvas: Canvas, at: int) -> bool:
         e = m.main[at]
         y = 1
         ago = M.ago_text(e.year, m.this_year)
@@ -103,6 +112,8 @@ class OneWidget(_Widget):
         if canvas.h - y > 4:
             y += 1
         count = f"{at + 1} of {len(m.main)}" if canvas.h - y > 3 else ""
+        if count and m.few:
+            count += f"  ·  {FEW_NOTE}"
         room = canvas.h - y - (1 if count else 0)
         for line in _wrap(_WORD[e.kind] + e.text, min(canvas.w, 100), max(1, room)):
             if y >= canvas.h:
@@ -111,3 +122,4 @@ class OneWidget(_Widget):
             y += 1
         if count and y < canvas.h:
             canvas.text_ellipsis(0, canvas.h - 1, count, canvas.w, C_DIM)
+        return bool(count) and m.few

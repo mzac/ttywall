@@ -53,13 +53,27 @@ def test_shows_the_entry_that_is_up_with_credit(monkeypatch):
     (D.view(day="2026-10-03"), "set of 3 October"),
     (D.view(state=SourceState.FAILED), "feed not read lately"),
     (None, "source not found"),
-    (D.view(rows=[]), "no entries pass the filter"),
+    (D.view(rows=[], filtered=""), "no entries today"),
 ])
 def test_states_are_said(monkeypatch, view, expect):
     seen = words(monkeypatch)
     scene(view).render(D.NOW)
     assert expect.lower() in " | ".join(seen).lower()
     assert "today's set" not in " | ".join(seen).lower()
+
+
+def test_filtered_out_and_few_are_said_calmly(monkeypatch):
+    seen = words(monkeypatch)
+    empty = D.view(rows=[])
+    empty.facts.update(few=True)
+    scene(empty).render(D.NOW)
+    text = " | ".join(seen).lower()
+    assert "no entries pass the filter" in text and "today's set" in text and "filter: calm" in text
+    seen.clear()
+    few = D.view(rows=D.entries([(1883, "A library opens.")]))
+    few.facts.update(few=True)
+    scene(few).render(D.NOW)
+    assert "only 1 entry today after the filter" in " | ".join(seen)
 
 
 def test_extremes_draw(monkeypatch):

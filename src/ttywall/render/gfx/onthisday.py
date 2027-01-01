@@ -57,7 +57,7 @@ class OnThisDayScene(P.PartsScene):
         m, at, minute, left, step = model
         head = (0, 0, 1920, 116)
         foot = (0, 1048, 1920, 32)
-        out = [("head", head, (m.reason, m.old, m.day, m.fetched, m.main, m.language, m.filtered, minute),
+        out = [("head", head, (m.reason, m.old, m.day, m.fetched, m.main, m.language, m.filtered, m.few, minute),
                 lambda c: self._head(c, m, minute * 60.0)),
                ("foot", foot, (m.filtered, m.language), lambda c: self._foot(c, m))]
         if m.day is None or not m.main:
@@ -72,6 +72,11 @@ class OnThisDayScene(P.PartsScene):
                 ("line", LINE, (m.main, m.also, at, m.day, m.this_year), lambda c: self._line(c, m, at))]
         return out
 
+    @staticmethod
+    def _filtered_out(m: M.Model) -> bool:
+        """Today's set was read and the filter left nothing of it: said calmly, no fault."""
+        return m.day is not None and not m.old and not m.main and bool(m.filtered)
+
     # ---- parts
     def _head(self, c: wx.C, m: M.Model, now: float) -> None:
         from datetime import datetime
@@ -84,14 +89,20 @@ class OnThisDayScene(P.PartsScene):
                 got = datetime.fromtimestamp(m.fetched, self.tz)
                 parts.append(f"fetched {clock_text(got, self.hour_format)}")
             n = len(m.main)
-            parts.append(f"{n} {'entry' if n == 1 else 'entries'}" + (" after your filter" if m.filtered else ""))
+            count = f"{n} {'entry' if n == 1 else 'entries'}"
+            if m.few and n:
+                count = f"only {count} today after the filter"
+            elif m.filtered:
+                count += " after the filter"
+            parts.append(count)
             info = " · ".join(parts)
             years = [M.year_text(e.year) for e in m.main if e.year is not None]
             strip = "    ".join([M.date_text(m.day).upper(), *years])
-        word = "Today's set" if not (m.old or m.reason) else "Old set" if m.old else m.reason
+        bad = bool(m.old or m.reason) and not self._filtered_out(m)
+        word = "Today's set" if not bad else "Old set" if m.old else m.reason
         P.header(c, self.title, P.clock_label(when, self.hour_format), f"{when:%A}",
-                 f"{when.day} {when:%B} {when.year}", live=not (m.old or m.reason), live_word=word, info=info,
-                 strip=strip, alarms=[("unknown", m.old or m.reason)] if (m.old or m.reason) else [],
+                 f"{when.day} {when:%B} {when.year}", live=not bad, live_word=word, info=info,
+                 strip=strip, alarms=[("unknown", m.old or m.reason)] if bad else [],
                  quiet="")
 
     def _foot(self, c: wx.C, m: M.Model) -> None:
@@ -101,8 +112,10 @@ class OnThisDayScene(P.PartsScene):
         P.footer(c, note)
 
     def _empty(self, c: wx.C, m: M.Model) -> None:
-        P.card(c, 32, 124, 1856, 916, "On this day", level="unknown")
-        P.sev_glyph(c, 960, 520, 60, "unknown")
+        calm = self._filtered_out(m)
+        P.card(c, 32, 124, 1856, 916, "On this day", level="ok" if calm else "unknown")
+        if not calm:
+            P.sev_glyph(c, 960, 520, 60, "unknown")
         c.text(960, 620, P.fit(c, (m.reason or "waiting for data").capitalize(), 40, 1600, True), 40, wx.TXT,
                anchor="ms", bold=True)
 

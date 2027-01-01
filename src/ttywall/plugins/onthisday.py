@@ -24,18 +24,34 @@ KIND = {"selected": "event", "events": "event", "births": "birth", "deaths": "de
 CREDIT, LICENCE = "Wikipedia contributors", "CC BY-SA 4.0"
 STATE_LIMIT = 60_000
 
-# the ``calm`` preset (English): entries that speak of war, violence, disaster or death
+# the ``calm`` preset (English): entries that speak of war, violence, sexual violence, killing, disaster or death
 CALM = re.compile(
-    r"\b(?:wars?|warfare|battles?|kill(?:s|ed|ing|ings)?|dead(?:ly)?|deaths?|die[sd]?|dying|murder\w*|massacre\w*|"
-    r"genocide|holocaust|slaughter\w*|assassinat\w*|execut(?:e|ed|es|ing|ion|ions)|bomb(?:s|ed|ing|ings|er)?|"
-    r"attack(?:s|ed|ers?)?|shootings?|shot|gunm[ae]n|terror\w*|hijack\w*|hostages?|kidnap\w*|suicide|rape[sd]?|"
-    r"invad\w*|invasion|siege|besiege\w*|riots?|rebel(?:s|lion)?|revolt\w*|uprising|coup|ambush\w*|air ?raids?|"
-    r"army|armies|troops|military|militants?|nazi\w*|crash(?:es|ed|ing)?|disaster|accident|earthquake|tsunami|"
-    r"hurricane|cyclone|typhoon|tornado|flood(?:s|ed|ing)?|famine|epidemic|pandemic|fire|explo(?:de|des|ded|sion|"
-    r"sions)|sank|sunk|sinks|sinking|collapse[sd]?|perish\w*|casualt\w*|victims?)\b", re.IGNORECASE)
+    r"\b(?:wars?|warfare|battles?|kill(?:s|ed|ers?|ing|ings)?|dead(?:ly|lier|liest)?|deaths?|die[sd]?|dying|murder\w*|"
+    r"massacr\w*|genocid\w*|holocaust|slaughter\w*|manslaughter|homicid\w*|femicides?|infanticides?|assassin\w*|"
+    r"execut(?:e[ds]?|ing|ions?|ioners?)|lynch(?:es|ed|ing|ings| mobs?)|(?-i:lynch)|behead\w*|decapitat\w*|"
+    r"guillotin\w*|hanged|hangings?|strangl\w*|suffocat\w*|garrot\w*|electrocut\w*|gassed|crucif\w*|bludgeon\w*|"
+    r"stab(?:s|bed|bing|bings)?|slain|slay(?:s|ed|ing|ings|er|ers)?|poison(?:ed|ing|ings)?|"
+    r"drown\w*|burn(?:ed|t) (?:alive|at the stake)|tortur\w*|pogrom\w*|atrocit\w*|ethnic cleansing|mass graves?|"
+    r"firing squads?|martyred|fatal(?:ly|ity|ities)?|wound(?:s|ed|ing)?|injur(?:y|ies|ed|ing)|corpses?|"
+    r"(?:gang[- ]?)?rap(?:e[sd]?|ing|ists?)|molest\w*|assault(?:s|ed|ing)?|incest\w*|pa?edophil\w*|"
+    r"sex(?:ual(?:ly)?)?[- ](?:abus\w*|assault\w*|violen\w*|exploit\w*|slave\w*|offen[cds]\w*|crimes?|"
+    r"traffick\w*|harass\w*|predators?|misconduct)|"
+    r"child abuse|bomb(?:s|ed|ing|ings|er)?|attack(?:s|ed|ers?|ing)?|shoot(?:s|ers?|ing|ings)?|shot|"
+    r"gun(?:ned|fire|fights?|shots?)|gunm[ae]n|"
+    r"terror\w*|hijack\w*|hostages?|kidnap\w*|suicid\w*|invad\w*|invasions?|sieges?|besiege\w*|riots?|"
+    r"rebel(?:s|lions?)?|revolt\w*|uprisings?|coups?|ambush\w*|air ?(?:raids?|strikes?)|"
+    r"army|armies|troops|military|militants?|nazi\w*|crash(?:es|ed|ing)?|disasters?|accidents?|earthquakes?|tsunamis?|"
+    r"hurricanes?|cyclones?|typhoons?|tornado(?:e?s)?|flood(?:s|ed|ing)?|famines?|epidemics?|pandemics?|fires?|"
+    r"explo(?:de|des|ded|ding|sion|sions)|sank|sunk|sinks|sinking|collapse[sd]?|perish\w*|casualt\w*|victims?)\b",
+    re.IGNORECASE)
+WORDS_REVISION = 2       # part of the saved set's key: a set filtered by an older list is fetched again
+FEW = 4                  # fewer than this left by the filter: the page says so (it shows one large and three beside it)
 _TAG = re.compile(r"<[/!a-zA-Z][^<>]{0,200}>")
 # "(pictured)", "(example pictured)": points at a picture of the feed, which is never shown
 _PICTURED = re.compile(r"\s*\([^()]{0,60}\bpictured\b[^()]{0,60}\)", re.IGNORECASE)
+# the space before a comma or full stop where the feed's text lost a part ("the choice of Ottawa , then"); a
+# spaced ellipsis and words that begin with a full stop (".example") stay
+_LOOSE = re.compile(r"(?<=[^\s.,]) +([,.])(?=$|[\s\"')\]\u2019\u201d])")
 
 
 def clean(text: Any, limit: int) -> str:
@@ -45,7 +61,7 @@ def clean(text: Any, limit: int) -> str:
         return ""
     s = _PICTURED.sub("", _TAG.sub("", text[:4000]))
     s = s.strip().replace(":\n", ": ").replace("\n", " · ")
-    s = " ".join(sanitize(s).split())
+    s = _LOOSE.sub(r"\1", " ".join(sanitize(s).split()))
     if len(s) <= limit:
         return s
     cut = s[:limit]
@@ -68,9 +84,10 @@ def spread(rows: list, n: int) -> list:
     return [rows[int((i + 0.5) * len(rows) / n)] for i in range(n)]
 
 
-def entries_of(doc: Any, kind: str, *, latest: int, max_items: int, max_chars: int,
-               exclude: Callable[[str], bool]) -> list[dict[str, Any]]:
-    """The entries of one type of the feed's answer, filtered and cut. ``ValueError`` when it is not that answer."""
+def entries_of(doc: Any, kind: str, *, latest: int, max_chars: int, exclude: Callable[[str], bool],
+               dropped: set[str]) -> list[dict[str, Any]]:
+    """The entries of one type of the feed's answer, filtered and cut; the text of each one the filter leaves out
+    goes into ``dropped``. ``ValueError`` when it is not that answer."""
     rows = doc.get(kind) if isinstance(doc, Mapping) else None
     if not isinstance(rows, list):
         raise ValueError("Wikimedia: the answer has no list of entries")
@@ -84,9 +101,17 @@ def entries_of(doc: Any, kind: str, *, latest: int, max_items: int, max_chars: i
             continue
         full = " ".join(row["text"][:4000].split())
         text = clean(row["text"], max_chars)
-        if text and not exclude(full):
+        if not text:
+            continue
+        if exclude(full):
+            dropped.add(text)
+        else:
             out.append({"year": year, "kind": name, "text": text})
-    return spread(out, max_items)
+    return out
+
+
+def english(language: str) -> bool:
+    return language.split("-")[0] == "en"
 
 
 def excluder(calm: bool, words: list[str]) -> Callable[[str], bool]:
@@ -115,9 +140,10 @@ class OnThisDayPlugin(Plugin):
                       "default": ["selected"], "title": "What to show",
                       "description": "selected (the editors' pick), events, births, deaths, holidays",
                       "x-ttywall": {"order": 2}},
-            "calm": {"type": "boolean", "default": False, "title": "Calm",
-                     "description": "For public rooms: leaves out wars, violence, disasters and deaths by a list of "
-                                    "words (English only; not every case is caught)", "x-ttywall": {"order": 3}},
+            "calm": {"type": "boolean", "default": True, "title": "Calm",
+                     "description": "Leaves out wars, violence, disasters and deaths by a list of words (not every "
+                                    "case is caught). On unless you say no, when the language is English; other "
+                                    "languages are not filtered: use Leave out", "x-ttywall": {"order": 3}},
             "exclude": {"type": "array", "items": {"type": "string", "minLength": 2, "maxLength": 40},
                         "maxItems": 50, "title": "Leave out",
                         "description": "Entries with one of these words or phrases are not shown",
@@ -149,7 +175,7 @@ class OnThisDayPlugin(Plugin):
     def check_config(cls, opts: Mapping[str, Any]) -> Any:
         if str(opts.get("language") or "en").split("-")[0] == "zh":
             return ("language",), "the wall's fonts have no Chinese characters"
-        if opts.get("calm") and str(opts.get("language") or "en") != "en":
+        if opts.get("calm") and not english(str(opts.get("language") or "en")):
             return ("calm",), "calm knows English words only: use exclude for other languages"
         return None
 
@@ -157,10 +183,11 @@ class OnThisDayPlugin(Plugin):
     def _options(ctx: Context) -> dict[str, Any]:
         c = ctx.config
         types = [t for t in TYPES if t in (c.get("types") or ["selected"])]
-        calm = bool(c.get("calm"))
+        language = str(c.get("language") or "en")
+        calm = english(language) if c.get("calm") is None else bool(c["calm"])
         if calm:
             types = [t for t in types if t != "deaths"] or ["selected"]
-        return {"language": str(c.get("language") or "en"), "types": types, "calm": calm,
+        return {"language": language, "types": types, "calm": calm,
                 "exclude": [str(w) for w in c.get("exclude") or []], "max_items": int(c.get("max_items") or 8),
                 "max_chars": int(c.get("max_chars") or 220), "url": str(c.get("url") or "").rstrip("/")}
 
@@ -190,21 +217,29 @@ class OnThisDayPlugin(Plugin):
         out: list[dict[str, Any]] = []
         seen: set[str] = set()
         skip = excluder(o["calm"], o["exclude"])
+        dropped: set[str] = set()
+        passed: dict[str, set[str]] = {}      # by kind, before the pick of ``max_items``
         for kind in o["types"]:
             doc = await self._get(ctx, o, kind, day)
-            for e in entries_of(doc, kind, latest=day.year, max_items=o["max_items"], max_chars=o["max_chars"],
-                                exclude=skip):
+            rows = entries_of(doc, kind, latest=day.year, max_chars=o["max_chars"], exclude=skip, dropped=dropped)
+            passed.setdefault(KIND[kind], set()).update(e["text"] for e in rows)
+            for e in spread(rows, o["max_items"]):
                 if e["text"] not in seen:       # "selected" and "events" share entries
                     seen.add(e["text"])
                     out.append(e)
         out.sort(key=lambda e: (e["year"] is None, e["year"] or 0))
         while len(json.dumps(out)) > STATE_LIMIT:
             out = spread(out, len(out) * 3 // 4)
-        return {"day": day.isoformat(), "key": self._key(o), "entries": out, "fetched": int(self._now())}
+        # what turns on the page: events, else births and deaths, else holidays (as in render/onthisdaymodel.py)
+        main = next((n for n in (len(passed.get("event", ())),
+                                 len(passed.get("birth", ())) + len(passed.get("death", ())),
+                                 len(passed.get("holiday", ()))) if n), 0)
+        return {"day": day.isoformat(), "key": self._key(o), "entries": out, "fetched": int(self._now()),
+                "few": bool(dropped) and main < FEW}
 
     @staticmethod
     def _key(o: Mapping[str, Any]) -> str:
-        return json.dumps(o, sort_keys=True)
+        return json.dumps({**o, "words": WORDS_REVISION}, sort_keys=True)
 
     def _saved(self, ctx: Context, o: Mapping[str, Any]) -> dict[str, Any] | None:
         """The set of an earlier run, only when it was made with the same options."""
@@ -220,6 +255,7 @@ class OnThisDayPlugin(Plugin):
         return Snapshot(facts={
             "onthisday_date": table["day"], "tz": str(ctx.config.get("timezone") or ""), "language": o["language"],
             "entries": table["entries"], "count": len(table["entries"]), "filtered": ", ".join(words),
+            "few": bool(table.get("few")),
             "fetched": table["fetched"], "rotate_seconds": int(ctx.config.get("rotate_seconds") or 120),
             "credit": CREDIT, "licence": LICENCE, "credit_required": True})
 

@@ -66,15 +66,15 @@ def test_schema():
 async def test_healthy(fake):
     snap = await poll(fake)
     f = snap.facts
-    assert snap.items == () and f["onthisday_date"] == "2026-10-04" and f["count"] == 6 and f["filtered"] == ""
-    assert [e["year"] for e in f["entries"]] == [1204, 1650, 1883, 1931, 1957, 2004]
+    assert snap.items == () and f["onthisday_date"] == "2026-10-04" and f["count"] == 5 and f["filtered"] == "calm"
+    assert [e["year"] for e in f["entries"]] == [1204, 1650, 1883, 1957, 2004] and f["few"] is False
     assert f["credit"] == "Wikipedia contributors" and f["licence"] == "CC BY-SA 4.0" and f["credit_required"] is True
     assert fake.days == [("selected", "10/04")] and fake.agents == [PROJECT_USER_AGENT]
     assert fake.violations == []
 
 
 async def test_types_dedupe_and_holidays(fake):
-    snap = await poll(fake, types=["holidays", "selected", "events", "births", "deaths"])
+    snap = await poll(fake, types=["holidays", "selected", "events", "births", "deaths"], calm=False)
     f = snap.facts
     assert [k for k, _ in fake.days] == ["selected", "events", "births", "deaths", "holidays"]
     assert sum("radio telescope" in t for t in texts(snap)) == 1
@@ -82,6 +82,77 @@ async def test_types_dedupe_and_holidays(fake):
     assert "Christian feast day: Saint Example · Saint Sample" in texts(snap)
     m = M.model(view_of(snap, now=NOW), NOW)
     assert {e.kind for e in m.main} == {"event"} and {e.kind for e in m.also} == {"birth", "death", "holiday"}
+
+
+async def test_calm_is_on_for_english_unless_said(fake):
+    for config, filtered in (({}, "calm"), ({"language": "en"}, "calm"), ({"language": "de"}, ""),
+                             ({"language": "fr"}, ""), ({"calm": False}, "")):
+        snap = await poll(fake, **config)
+        assert snap.facts["filtered"] == filtered, config
+        assert any("battle" in t for t in texts(snap)) == (not filtered), config
+    fake.days.clear()
+    await poll(fake, types=["deaths"])                        # never asks for the deaths
+    await poll(fake, types=["deaths"], language="de")
+    assert [k for k, _ in fake.days] == ["selected", "deaths"]
+
+
+@pytest.mark.parametrize("sentence", [
+    "A clerk is raped in Exampleton.", "Raiders rape the people of a village.", "A man is charged with raping a guest.",
+    "The Exampleton rapist is caught.", "A gang-rape in the harbour is reported.",
+    "The court hears of sexual abuse at a school.", "A report on sexual violence is published.",
+    "A miller is sexually assaulted.", "Two people are molested on a ferry.",
+    "The baker is murdered.", "A murderer flees the town.",
+    "A crowd lynches a stranger.", "A stranger is lynched.", "The lynching of a farmer shocks the county.",
+    "A mob threatens to lynch the mayor.",
+    "The massacre at Example Bridge.", "Villagers are massacred.", "Soldiers go on massacring for a week.",
+    "The duke is assassinated.", "An assassin waits at the gate.", "An attempt to assassinate the mayor fails.",
+    "A forger is executed.", "The town executes a pirate.", "The executioner retires.", "Three executions in one day.",
+    "A killer is on the loose.", "Floods kill hundreds.", "A monk is killed.", "The killings stop.",
+    "A case of manslaughter opens.", "A homicide is reported.", "The rebel chief is beheaded.",
+    "A thief is hanged.", "A man is stabbed at the fair.", "The king is slain.", "A printer is burned at the stake.",
+    "A prisoner is tortured.", "A pogrom begins.", "A guard is gunned down.",
+    "A man shoots at a crowd.", "Two people are wounded.", "A fatal fall ends the race.", "A wave of suicides.",
+    "A Lynch mob gathers.", "A prisoner is electrocuted.", "A mass grave is found.", "A firing squad is called.",
+    "A sex trafficking ring is broken up.", "A case of sexual harassment.", "A sex offender is caught.",
+    "The deadliest day of the year.", "Two disasters in a week.", "Earthquakes strike the coast.",
+])
+async def test_calm_catches_violence(fake, sentence):
+    fake.feed["selected"] = [{"year": 1900, "text": sentence}, {"year": 1901, "text": "A library opens."}]
+    assert texts(await poll(fake)) == ["A library opens."]
+
+
+async def test_calm_keeps_harmless_words(fake):
+    kept = ["The first rapeseed oil press opens.", "David Lynch shows a film in Exampleton.",
+            "A new executive is appointed.", "The therapist opens a practice.", "A skilled grape grower wins a prize."]
+    fake.feed["selected"] = [{"year": 1900 + i, "text": s} for i, s in enumerate(kept)]
+    assert texts(await poll(fake)) == kept
+
+
+async def test_few_entries_are_said_and_nothing_is_filled_up(fake):
+    fake.feed["selected"] = [{"year": 1900, "text": "A battle."}, {"year": 1901, "text": "A library opens."}]
+    snap = await poll(fake)
+    assert texts(snap) == ["A library opens."] and snap.facts["few"] is True
+    view = view_of(snap, now=NOW)
+    for name in ("today", "one"):
+        assert "few entries pass" in render(OnThisDayPlugin.widgets[name](), view, 80, 24, XTERM)
+    long = view_of(Snapshot(facts={**snap.facts, "entries": [
+        {"year": 1900 + i, "kind": "event", "text": "A library opens in the old market hall of the town, " * 3}
+        for i in range(3)]}), now=NOW)
+    for name in ("today", "one"):                                      # no row to spare: beside the date
+        assert "filter: few" in render(OnThisDayPlugin.widgets[name](), long, 40, 8, XTERM).splitlines()[0]
+    assert (await poll(fake, calm=False)).facts["few"] is False        # a short day is not the filter's doing
+    fake.feed["selected"] = [{"year": 1900, "text": "A battle."}]
+    snap = await poll(fake)
+    assert texts(snap) == [] and M.model(view_of(snap, now=NOW), NOW).reason == "no entries pass the filter"
+
+
+def test_no_space_before_a_comma_or_full_stop():
+    assert clean("the choice of Ottawa , then a town .", 100) == "the choice of Ottawa, then a town."
+    assert clean("Ottawa <span></span> , then", 100) == "Ottawa, then"
+    assert clean('They call it "the end ." Later (see above) , it opens.', 100) == \
+        'They call it "the end." Later (see above), it opens.'
+    assert clean("The .example domain , worth .5 of it . . . or not", 100) == \
+        "The .example domain, worth .5 of it. . . or not"
 
 
 async def test_calm_and_exclude(fake):
@@ -141,7 +212,7 @@ async def test_new_options_do_not_show_the_saved_set(fake):
     try:
         await h.plugin.poll(h.ctx)
         fake.status = 503
-        other = make(fake, calm=True)
+        other = make(fake, calm=False)
         other.ctx._state_mem = h.ctx.load_state()
         with pytest.raises(ConnectionError):
             await OnThisDayPlugin(now=Clock()).poll(other.ctx)
@@ -168,7 +239,7 @@ async def test_malformed(fake):
 async def test_test_button(fake):
     h = make(fake)
     try:
-        assert await h.plugin.test(h.ctx) == "connected; 4 October: 6 entries pass the filter"
+        assert await h.plugin.test(h.ctx) == "connected; 4 October: 5 entries pass the filter"
     finally:
         await h.sessions.close()
 
@@ -232,7 +303,7 @@ async def test_auth_failed_unreachable_and_the_problem_clears(fake):
         await h.plugin.poll(h.ctx)
     await h.sessions.close()
     fake.status = 200
-    assert (await poll(fake)).facts["count"] == 6     # the problem clears with the next good answer
+    assert (await poll(fake)).facts["count"] == 5     # the problem clears with the next good answer
 
 
 async def test_no_marker_leaks(fake, caplog):

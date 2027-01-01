@@ -39,9 +39,15 @@ Arabic is drawn letter by letter from left to right on text displays, which is h
 
 The feed has no categories and much of it is about wars, disasters and deaths.
 
-* `calm: true` leaves out entries whose text has one of a list of English words for war, violence, disaster and death,
-  and never asks for `deaths`. It is a word list: it misses cases and drops some harmless ones. English only.
+* `calm` is **on by default when `language` is English**. It leaves out entries whose text has one of a list of English
+  words for war, violence, sexual violence, killing, disaster and death, and never asks for `deaths` (with only
+  `deaths` chosen, `selected` is shown instead). It is a word list: it misses cases and drops some harmless ones.
+  `calm: false` shows everything again.
+* Other languages are not filtered: the word list is English and does not apply, and `calm: true` is refused there.
 * `exclude` leaves out entries with one of your words or phrases (whole words, any case). Use it for other languages.
+
+When the filter leaves fewer than four entries, the page and the boxes say so and show what there is; nothing that
+was left out is used to fill up. When it leaves none, the page says that no entries pass the filter.
 
 ## The new day and failures
 
@@ -62,7 +68,7 @@ where one ends. No picture is fetched (their licences are mixed), and "(pictured
 |---|---|---|---|
 | `language` | string | `"en"` | **Language.** Wikipedia language code. The feed exists for some only: en, de, fr, es, pt, ru, sv, ar, bs, it, tr, uk |
 | `types` | list of text | `["selected"]` | **What to show.** selected (the editors' pick), events, births, deaths, holidays |
-| `calm` | boolean | `false` | **Calm.** For public rooms: leaves out wars, violence, disasters and deaths by a list of words (English only; not every case is caught) |
+| `calm` | boolean | `true` | **Calm.** Leaves out wars, violence, disasters and deaths by a list of words (not every case is caught). On unless you say no, when the language is English; other languages are not filtered: use Leave out |
 | `exclude` | list of text |  | **Leave out.** Entries with one of these words or phrases are not shown |
 | `max_items` | integer | `8` | **Entries per type.** Picked evenly over the centuries |
 | `max_chars` | integer | `220` | **Longest text.** Characters per entry |
@@ -96,5 +102,5 @@ them. Text displays show the `one` and `today` widgets.
 ## Facts
 
 For value widgets and rules: `onthisday_date`, `tz`, `language`, `entries` (`year`, `kind` = `event`, `birth`,
-`death` or `holiday`, `text`), `count`, `filtered`, `fetched`, `rotate_seconds`, `credit`, `licence`,
-`credit_required`.
+`death` or `holiday`, `text`), `count`, `filtered`, `few` (the filter left only a few), `fetched`,
+`rotate_seconds`, `credit`, `licence`, `credit_required`.

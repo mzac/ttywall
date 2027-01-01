@@ -35,6 +35,7 @@ class Model:
     also: tuple[Entry, ...] = ()      # the rest
     language: str = ""
     filtered: str = ""          # what the source left out, in words
+    few: bool = False           # the filter left only a few entries
     fetched: float = 0.0
     rotate: int = 120
 
@@ -104,9 +105,11 @@ def model(view: Any, now: float) -> Model:
         if main:
             break
     rotate = f.get("rotate_seconds")
-    return Model(reason="" if main else "no entries pass the filter", old=old, day=day, this_year=today.year,
+    filtered = str(f.get("filtered") or "")
+    empty = "no entries pass the filter" if filtered else "no entries today"
+    return Model(reason="" if main else empty, old=old, day=day, this_year=today.year,
                  main=tuple(main), also=tuple(e for e in entries if e not in main),
-                 language=str(f.get("language") or ""), filtered=str(f.get("filtered") or ""),
+                 language=str(f.get("language") or ""), filtered=filtered, few=bool(f.get("few")),
                  fetched=float(f.get("fetched") or 0.0),
                  rotate=rotate if type(rotate) is int and rotate >= 10 else 120)
 
