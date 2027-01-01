@@ -59,6 +59,9 @@ docker compose -f compose.yml -f deploy/docker/compose.weatherflow.yml up -d
 Leave the source's `port` at 50222 (the port inside the container). The relay only listens and forwards to the
 loopback port; the web interface keeps its normal bridge-network ports.
 
+A Raspberry Shake ([`seismo`](plugins/seismo.md)) sends unicast to an address you enter on the device, so it needs no
+relay: publish `"8888:8888/udp"` on an address the device can reach.
+
 ## Layer 2 services (broadcast and multicast)
 
 Broadcasts (the Tempest hub) and multicast (mDNS 224.0.0.251 / ff02::fb port 5353, SSDP 239.255.255.250 port 1900)

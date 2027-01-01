@@ -120,7 +120,9 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._rivers",
     "ttywall.plugins._satellites_pixels",
     "ttywall.plugins._sbs",
+    "ttywall.plugins._seismo_widgets",
     "ttywall.plugins._series",
+    "ttywall.plugins._shake",
     "ttywall.plugins._sigv4",
     "ttywall.plugins._skycast_box",
     "ttywall.plugins._snapshot",
@@ -159,6 +161,8 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.render.resourcemodel",
     "ttywall.render.roomsmodel",
     "ttywall.render.schooldaymodel",
+    "ttywall.render.seismomodel",
+    "ttywall.render.transitmodel",
     "ttywall.render.wordwallmodel",
     "yaml",
 }

@@ -19,6 +19,8 @@ class PageScene:
 
 
 PAGE_SCENES: dict[str, PageScene] = {
+    "seismo": PageScene("ttywall.core.seismoopts", (("trace", 0, 0, 12, 8), ("activity", 0, 8, 12, 4)),
+                        ("hazards",)),
     "makerspace": PageScene("ttywall.core.makerspaceopts", (), ("calendar", "printer")),
     "quakes": PageScene("ttywall.core.quakeopts", (("region", 0, 0, 12, 12),)),
     "picture": PageScene("ttywall.core.pictureopts", (("info", 0, 0, 12, 12),)),
@@ -63,6 +65,7 @@ PAGE_SCENES: dict[str, PageScene] = {
 # name, one line). The source picker shows them with the picture ``web/static/preview-<scene>.webp``, made by
 # ``scripts/gfx-screenshots.py``; a plugin names its scenes in ``Plugin.page_scenes`` (#796).
 SCENE_INFO: dict[str, tuple[str, str]] = {
+    "seismo": ("Seismograph", "The ground under the building as a paper drum, from a Raspberry Shake."),
     "makerspace": ("Makerspace", "The open sign, which machines are free and what is coming up."),
     "radar": ("Radar", "Aircraft on a radar scope with a flight list."),
     "photos": ("Photos", "Photos of a source, one at a time, full screen."),

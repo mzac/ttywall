@@ -1997,6 +1997,14 @@ with `Slot(start, end, title, detail)` in epoch seconds; `row(resource, now, day
 `tz`, `now`, `free_text`, `state`, `age`), `now_line`, `heights(n)` for up to 8 rows. A page with other resources
 builds its own rows and reuses these.
 
+Scene `seismo` (#826: `core/seismoopts.py`, `render/gfx/seismo.py`, model `render/seismomodel.py`): options `source`,
+`title`, `tz`, `hour_format`, `hours` (6|12|24), `gain` (`auto` or counts per line height), `hazards` (companion: a
+`hazards` source; its items with label `kind: quake` are marked where the first waves are due), `alerts`. It reads the
+facts `station`, `channel`, `rate`, `last`, `unit`, `scale` (counts per unit), `rms` (counts, last 60 s), `word`,
+`usual` (`(lo, hi)` counts or none), `quarters` (`(epoch, sum of squares, samples, peak)` per quarter hour), `drum`
+(`seismomodel.Trace` envelopes of 450 s in 0.75 s steps, 24 h; an unchanged one is the same object) and `live` (the
+last 60 s in 0.1 s steps) of a `seismo` source. No severities.
+
 Scene `makerspace` (#823: `core/makerspaceopts.py`, `render/gfx/makerspace.py`, model `render/makerspacemodel.py`):
 options `source` (a `spaceapi` source), `title`, `subtitle`, `welcome`, `machines`, `calendar`, `printer`, `tz`,
 `hour_format`, `alerts`; the companions are `calendar` (items of kind `event`) and `printer` (a `printer3d` source). It

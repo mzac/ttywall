@@ -19,7 +19,7 @@ from ttywall.render import gfx
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 
-from tests.render.gfx import (makerspace_data, wordwall_data, nowplaying_data, bikeshare_data, household_data, birds_data, counter_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, museum_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, quakes_data, rivers_data, rooms_data,
+from tests.render.gfx import (seismo_data, makerspace_data, wordwall_data, nowplaying_data, bikeshare_data, household_data, birds_data, counter_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, museum_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, quakes_data, rivers_data, rooms_data,
                               satellites_data, schoolday_data, scoreboard_data, ships_data, starlink_data,
                               tides_data, tonight_data, transit_data, weather_data)
 
@@ -37,11 +37,12 @@ DATA = {"transit": transit_data, "energy": energy_data, "starlink": starlink_dat
         "onthisday": onthisday_data, "tides": tides_data, "rooms": rooms_data, "ships": ships_data, "gridmix": gridmix_data,
         "scoreboard": scoreboard_data, "counter": counter_data, "rivers": rivers_data, "prayer": prayer_data, "garden": garden_data,
         "schoolday": schoolday_data, "picture": picture_data, "bikeshare": bikeshare_data, "launches": launches_data, "birds": birds_data, "museum": museum_data, "household": household_data,
-        "nowplaying": nowplaying_data, "makerspace": makerspace_data, "wordwall": wordwall_data}
+        "nowplaying": nowplaying_data, "makerspace": makerspace_data, "wordwall": wordwall_data,
+        "seismo": seismo_data}
 PAGES = [*DATA, "weather", "weather-pro"]
 
 # the modules that draw full pages (not the kit itself: wxcanvas, pagekit, and wx for the weather boxes)
-PAGE_MODULES = ("makerspace", "wordwall", "nowplaying", "household", "birds", "launches", "bikeshare", "museum", "picture", "schoolday", "garden", "counter", "prayer", "rivers", "gridmix", "scoreboard", "icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
+PAGE_MODULES = ("seismo", "makerspace", "wordwall", "nowplaying", "household", "birds", "launches", "bikeshare", "museum", "picture", "schoolday", "garden", "counter", "prayer", "rivers", "gridmix", "scoreboard", "icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
                 "skycast", "spacebox", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
 # the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
 OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",
@@ -55,6 +56,8 @@ OWN_COLOURS = {
     "makerspace": "#14462e #78e896",
     # the approved Now playing mockup (#824): three more identity colours for artists (none is a state colour)
     "nowplaying": "#6e96ff #d6c8a0 #f48fb1",
+    # the approved Seismograph mockup (#826): the paper, its grid and the lines of odd hours (none is a state)
+    "seismo": "#0f131b #181e29 #222a38 #80b2e2",
     # the approved Museum frame mockup (#816): the warm wall, the gilded frame, its liner and shadow (none is a state)
     "museum": "#07080a #0d0e11 #181410 #544022 #8a6e3e #bc9e62",
     # the approved Field and garden mockup (#817): sky, grass and plants, the soil by its moisture, the temperature line

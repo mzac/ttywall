@@ -237,6 +237,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `metno` | [Weather (MET Norway)](plugins/metno.md) | Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key. |
 | `nws` | [Weather (US National Weather Service)](plugins/nws.md) | Hourly and daily forecast of the US National Weather Service (api.weather.gov), US only, no key. |
 | `rivers` | [Rivers](plugins/rivers.md) | How high your river is, rising or falling: public gauges in England, Germany and Canada. |
+| `seismo` | [Seismograph (Raspberry Shake)](plugins/seismo.md) | The ground under the building as a moving line, from a Raspberry Shake's local UDP data. |
 | `tides` | [Tides](plugins/tides.md) | High and low water and the tide curve: NOAA (US), CHS (Canada) or a model estimate. |
 | `weather` | [Weather (Open-Meteo)](plugins/weather.md) | Current conditions, hourly and daily forecast from Open-Meteo, optional official weather alerts. |
 | `weatherflow` | [WeatherFlow Tempest](plugins/weatherflow.md) | A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API. |

@@ -125,7 +125,8 @@ with `ttywall tokens revoke backup-job`.
   `restricted` and `baseline` forbid host networking, so the namespace must be labelled `privileged`, and ports 8080
   and 8443 are then taken on the node (pin the pod to the node that is on the weather station's network with
   `nodeSelector`). The alternative that needs no host network: a UDP relay (`ttywall relay udp --listen 0.0.0.0:50222 --to <service>:50222`, docs/docker.md) on a LAN host that forwards the broadcasts
-  to the pod (a Service of type `LoadBalancer`/`NodePort` for UDP) and the source's `port` set to the relay's port.
+  to the pod (a Service of type `LoadBalancer`/`NodePort` for UDP) and the source's `port` set to the relay's port. A Raspberry Shake (`seismo`, UDP 8888) sends unicast: point it at such a
+  Service directly, no relay needed.
 - Talos support needs the `talosctl` binary and its credential Secret; see `docs/plugins/talos.md`. To keep the
   credential out of the ttywall container, enable the sidecar: `talos.sidecar.enabled: true` and
   `talos.sidecar.existingSecret: <the Secret Talos writes for the ServiceAccount>` (empty with

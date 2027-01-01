@@ -52,6 +52,7 @@ DOMAIN_OK_SUFFIX = (
     "cisa.gov", "nvd.nist.gov", "adsb.fi", "adsb.lol", "hexdb.io", "opendatacommons.org", "ripe.net", "usgs.gov", "noaa.gov", "gdacs.org", "commission.europa.eu", "weather.gov", "weather.gc.ca", "tides.gc.ca", "api-iwls.dfo-mpo.gc.ca", "meteoalarm.org", "open-meteo.com", "weatherflow.com", "7timer.info", "tempestwx.com", "pagerduty.com",
     "eia.gov", "carbonintensity.org.uk", "donnees.hydroquebec.com",  # gridmix
     "thespacedevs.com",  # launches
+    "raspberryshake.org",  # seismo: the maker of the device
     "spaceapi.io",  # spaceapi: the schema's documentation
     "digitraffic.fi", "barentswatch.no", "aiscatcher.org", "aishub.net", "aisstream.io", "kystverket.no", "norge.no",  # ais
     "environment.data.gov.uk", "pegelonline.wsv.de", "eccc-msc.github.io",  # rivers

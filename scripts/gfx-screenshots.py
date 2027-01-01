@@ -170,7 +170,7 @@ def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
-    from tests.render.gfx import (makerspace_data, wordwall_data, bikeshare_data, birds_data, nowplaying_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, rivers_data, rooms_data, satellites_data,
+    from tests.render.gfx import (seismo_data, makerspace_data, wordwall_data, bikeshare_data, birds_data, nowplaying_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, rivers_data, rooms_data, satellites_data,
                                   counter_data, household_data, schoolday_data, scoreboard_data, ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
@@ -222,12 +222,14 @@ def _page_image(scene: str, style: str = "dashboard"):
         return sc.render(picture_data.NOW)
     data = {"bikeshare": bikeshare_data, "transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
             "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
-            "onthisday": onthisday_data, "gridmix": gridmix_data, "rivers": rivers_data, "prayer": prayer_data, "garden": garden_data, "launches": launches_data, "birds": birds_data, "nowplaying": nowplaying_data}[scene]
+            "onthisday": onthisday_data, "gridmix": gridmix_data, "rivers": rivers_data, "prayer": prayer_data, "garden": garden_data, "launches": launches_data, "birds": birds_data, "nowplaying": nowplaying_data, "seismo": seismo_data}[scene]
     view = data.view(full=True) if scene == "observatory" else data.view()
     extra, companions = {}, None
     if scene == "tonight":  # the forecast, the passes and the space weather come from companion sources
         companions = {"conditions": data.cond_view(), "satellites": data.sats_view(), "space": data.space_view()}
         extra = {"pinned": data.PINNED, **{k: k for k in companions}}
+    if scene == "seismo":    # the earthquake marks come from a hazards source
+        companions, extra = {"hazards": data.hazards_view()}, {"hazards": "hazards"}
     if scene == "observatory":    # the planets and the Moon come from a sky source
         companions, extra = {"sky": data.sky_view()}, {"sky": "sky"}
     sc = gfx.make_scene(scene, 1920, 1080, fmt="xrgb8888", source=scene, **extra)
