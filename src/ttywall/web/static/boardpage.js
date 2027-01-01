@@ -28,6 +28,8 @@
     onthisday: { name: 'on this day page', widgets: ['today', 'one'], title: 'On this day' },
     bikeshare: { name: 'bike share page', widgets: ['stations'], title: 'Bikes nearby',
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
+    launches: { name: 'rocket launches page', widgets: ['next', 'list'], title: 'Rocket launches',
+      selects: [['hour_format', 'Clock', [['inherit', 'as the source says'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     prayer: { name: 'prayer times page', widgets: ['today', 'next'], title: 'Prayer times',
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     rooms: { name: 'rooms page', widgets: ['rooms', 'now_next'], title: 'Rooms', number: ['turn', 'Seconds per page when the rooms do not fit on one (empty: 10)', 5, 120],

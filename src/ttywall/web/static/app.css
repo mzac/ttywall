@@ -634,6 +634,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=onthisday] .pe-boxonly { display:none; }
 #page-form[data-kind=prayer] .pe-boxonly { display:none; }
 #page-form[data-kind=bikeshare] .pe-boxonly { display:none; }
+#page-form[data-kind=launches] .pe-boxonly { display:none; }
 #page-form[data-kind=photos] .pe-boxonly { display:none; }
 #page-form[data-kind=picture] .pe-boxonly { display:none; }
 #page-form[data-kind=starlink] .pe-boxonly { display:none; }

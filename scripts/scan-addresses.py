@@ -51,6 +51,7 @@ DOMAIN_OK_SUFFIX = (
     # Public services that source plugins read (their docs pages name them); a tenant domain only as "example.".
     "cisa.gov", "nvd.nist.gov", "adsb.fi", "adsb.lol", "hexdb.io", "opendatacommons.org", "ripe.net", "usgs.gov", "noaa.gov", "gdacs.org", "commission.europa.eu", "weather.gov", "weather.gc.ca", "tides.gc.ca", "api-iwls.dfo-mpo.gc.ca", "meteoalarm.org", "open-meteo.com", "weatherflow.com", "7timer.info", "tempestwx.com", "pagerduty.com",
     "eia.gov", "carbonintensity.org.uk", "donnees.hydroquebec.com",  # gridmix
+    "thespacedevs.com",  # launches
     "environment.data.gov.uk", "pegelonline.wsv.de", "eccc-msc.github.io",  # rivers
     "nationalarchives.gov.uk", "govdata.de",  # rivers: the licences
     "gbfs.org", "creativecommons.org", "opendatacommons.org",  # bikeshare: the specification and licences

@@ -250,6 +250,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `hfprop` | [HF propagation (HAMQSL)](plugins/hfprop.md) | Solar flux, K index, X-ray and calculated day/night HF band conditions (HAMQSL.com). |
+| `launches` | [Rocket launches](plugins/launches.md) | The next rocket launches with a countdown, from Launch Library 2 (The Space Devs). |
 | `observatory` | [Observatory (ASCOM Alpaca, PHD2)](plugins/observatory.md) | Telescope mount, guiding, camera, roof and safety monitor. Watch only, no commands. |
 | `pskreporter` | [Digital-mode spots (PSK Reporter)](plugins/pskreporter.md) | Who hears your station and whom it hears (FT8 and other digital modes), from PSK Reporter. |
 | `satellites` | [Satellites (TLE tracking)](plugins/satellites.md) | ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4). |
