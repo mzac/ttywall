@@ -109,7 +109,8 @@ def build(st):
         f"{OLD}/camera.one", {"source": OLD, "camera": "camera.two"}, {"camera": f"{OLD}/camera.three"}]}})
     st.put_object("dashboards", "main", {"pages": ["boxes"], "kpi": [{"source": OLD, "fact": "a"}]})
     st.put_object("webhooks", "hook", {"secret_sha256": "0" * 64, "rules": [
-        {"when": ['a == "b"'], "do": {"camera": f"{OLD}/camera.one"}}]})
+        {"when": ['a == "b"'], "do": {"camera": f"{OLD}/camera.one"}},
+        {"when": ['a == "c"'], "do": {"counter": {"board": f"{OLD}/counter"}}}]})
     st.set_section("rules", [{"match": {"source": OLD}, "action": "ignore"}])
     st.set_section("problems", {"sources": {OLD: {"never_flash": True}}})
 
