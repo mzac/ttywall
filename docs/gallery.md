@@ -84,10 +84,11 @@ The graphics pages, then the text dashboards every display can show.
 <table>
 <tr>
 <td align="center" valign="top"><a href="images/transit.webp"><img src="../src/ttywall/web/static/preview-transit.webp" width="300" alt="Departure board"></a><br><sub><a href="plugins/transit.md">Departure board</a></sub></td>
+<td align="center" valign="top"><a href="images/bikeshare.webp"><img src="../src/ttywall/web/static/preview-bikeshare.webp" width="300" alt="Bike share"></a><br><sub><a href="plugins/bikeshare.md">Bike share</a></sub></td>
 <td align="center" valign="top"><a href="images/radar.webp"><img src="../src/ttywall/web/static/preview-radar.webp" width="300" alt="ADS-B radar, atc look"></a><br><sub><a href="plugins/adsb.md">ADS-B radar, atc look</a></sub></td>
-<td align="center" valign="top"><a href="images/radar-tracker.webp"><img src="images/radar-tracker.webp" width="300" alt="Radar, tracker look"></a><br><sub><a href="plugins/adsb.md">Radar, tracker look</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/radar-tracker.webp"><img src="images/radar-tracker.webp" width="300" alt="Radar, tracker look"></a><br><sub><a href="plugins/adsb.md">Radar, tracker look</a></sub></td>
 <td align="center" valign="top"><a href="images/radar-phosphor.webp"><img src="images/radar-phosphor.webp" width="300" alt="Radar, phosphor look"></a><br><sub><a href="plugins/adsb.md">Radar, phosphor look</a></sub></td>
 </tr>
 </table>

@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             # #813: scene scoreboard (core/scoreboardopts.py)
                             "board": {"type": "string", "maxLength": 40},

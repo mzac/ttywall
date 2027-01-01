@@ -1961,6 +1961,14 @@ Icinga; another monitoring source can use it by publishing the same contract:
 
 The scene keeps at most `MAX_CAUSES` causes, so an outage of thousands of items draws like a small one.
 
+Scene `bikeshare` (#821: `core/bikeshareopts.py`, `render/gfx/bikeshare.py`, model `render/bikesharemodel.py`, also used
+by the `stations` text widget): options `source`, `title`, `tz`, `hour_format`, `alerts`. It reads the facts `stations`
+(`[{key, name, bikes, ebikes, docks, broken, mark, since, reported, trend: [change, epoch], metres, walk_min}]`, nearest
+first when the source has a place; a value the feed does not give is null; `mark` is `empty`, `full`, `few_bikes`,
+`few_docks`, `closed`, `no_rentals`, `no_returns`, `missing` or empty), `updated` (epoch of the feed's station status)
+and `system` of a `bikeshare` source. No count is shown when the source is not fresh or `updated` is more than 15
+minutes old, and none for a station silent for 2 hours. The position is in no fact; distances are rounded to 10 m.
+
 Scene `prayer` (#814: `core/prayeropts.py`, `render/gfx/prayer.py`, model `render/prayermodel.py`, also used by the
 `prayer` text widgets): options `source`, `title`, `hour_format` (`inherit`: the source's, else the server's),
 `alerts`; the time zone is the source's. It reads the facts `prayer_days` (yesterday, today and tomorrow: `{date, times: {fajr,
@@ -2111,17 +2119,18 @@ size, sends at most `per_hour` requests in any hour and backs off after 403, 429
 
 ### 30.1 Credit and licence of a source (#805; `core/credit.py`, `render/creditline.py`)
 
-A source names its data provider with three facts, cleaned like every text from a source:
+A source names its data provider with these facts, cleaned like every text from a source:
 
 | Fact | |
 |---|---|
 | `credit` | Who to name, one line, at most 100 characters (cut with `~`). |
 | `licence` | Optional SPDX id or short name, at most 40 characters. |
+| `licence_url` | Optional `http(s)` link to terms that have no short name; shown in the details view only, as text. |
 | `credit_required` | True when the provider's terms oblige the wall to show it. No user option hides it. |
 
 The line is `credit, licence`, or `credit` alone when it already names the licence. The rule:
 
-- **Details view** (`i` on a box): `credit` and `licence` of every source the box shows, required or not.
+- **Details view** (`i` on a box): `credit`, `licence` and `licence_url` of every source the box shows, required or not.
 - **Boxes on a text page** (source widgets, groups, `value`, `template` and the weather boxes; status boxes such as
   `problems`, `strip`, `timeline` and `sla` show none): a required credit goes on the bottom border, right aligned;
   on a box without a border, on its last row when that row is empty (a pixel box
@@ -2139,7 +2148,7 @@ The line is `credit, licence`, or `credit` alone when it already names the licen
   `radar`, `cameras`, `clock`) do not print it from these facts.
 
 Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `onthisday`, `gridmix`, `hazards` (with `gdacs`), `adsb`
-(public feeds), `advisories` (with NVD products).
+(public feeds), `advisories` (with NVD products), `bikeshare` (from the feed).
 
 ## 31. Sun and moon (`core/astro.py`, #783)
 

@@ -26,6 +26,8 @@
     tonight: { name: 'Tonight page', widgets: ['night', 'targets', 'altitude'], title: 'Tonight', pinned: true,
       companions: [['conditions', 'Sky forecast (skycast), optional', ['hours']], ['satellites', 'Satellites, optional', ['passes']], ['space', 'Hazards (Kp index), optional', ['space']]] },
     onthisday: { name: 'on this day page', widgets: ['today', 'one'], title: 'On this day' },
+    bikeshare: { name: 'bike share page', widgets: ['stations'], title: 'Bikes nearby',
+      selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     prayer: { name: 'prayer times page', widgets: ['today', 'next'], title: 'Prayer times',
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     rooms: { name: 'rooms page', widgets: ['rooms', 'now_next'], title: 'Rooms', number: ['turn', 'Seconds per page when the rooms do not fit on one (empty: 10)', 5, 120],
