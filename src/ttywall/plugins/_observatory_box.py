@@ -23,7 +23,7 @@ def _known(view: Any) -> bool:
 class PixelGuiding:
     """Mixin of the guiding widget: ``pixel_state`` and ``render_pixels``. Option read: ``pixels``."""
 
-    pixel_min = (36, 10)    # cells inside the border; smaller boxes keep the text
+    pixel_min = (48, 14)    # cells inside the border; smaller boxes keep the text, which is easier to read there
 
     def init_pixels(self, o: Mapping[str, Any]) -> None:
         px = o.get("pixels", "auto")
@@ -53,7 +53,7 @@ class PixelPointing:
     """Mixin of the pointing widget. Options read: ``pixels``, ``east``, ``stars``, ``hour_format``. The stars and the
     target's path come from the tilt of the sky, which one pointing of a tracking mount tells."""
 
-    pixel_min = (30, 10)
+    pixel_min = (48, 14)
     east_left: bool
 
     def init_pixels(self, o: Mapping[str, Any]) -> None:

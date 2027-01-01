@@ -58,3 +58,15 @@ def test_pointing_text_marks_the_spot_and_turns_east():
     mark = [line.index("+") for line in left.splitlines() if "+ M 66" in line][0]
     assert mark < 30 and right != left              # the target is in the east
     assert "below horizon" in render(widget("pointing"), D.view(extra={"mount.alt": -5.0}), 60, 27, LINUX_BLOCKS)
+
+
+def test_a_guider_alone_is_no_missing_data(monkeypatch):
+    from ttywall.render.gfx import observatory as G
+
+    def fail(*a):
+        raise AssertionError("drawn as missing data")
+
+    monkeypatch.setattr(G, "_no_data", fail)
+    w, view = widget("pointing"), D.view(alpaca=None)
+    assert w.pixel_state(view, ENV, D.NOW) is not None
+    assert w.render_pixels(view, ENV, 640, 400, D.NOW).size == (640, 400)

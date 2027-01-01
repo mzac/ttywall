@@ -122,8 +122,8 @@ adapters and are absent.
 ## Boxes as pictures
 
 On a graphics display `guiding` is the page's guiding card and `pointing` the sky chart with the time to the meridian.
-`pixels: off` keeps the text, as do text displays, the mirror, `/view` and boxes smaller than 36x10 (`guiding`) or
-30x10 (`pointing`) characters inside their border.
+`pixels: off` keeps the text, as do text displays, the mirror, `/view` and boxes smaller than 48x14 characters
+inside their border.
 
 ![Guiding box](../images/guiding-box.webp)
 

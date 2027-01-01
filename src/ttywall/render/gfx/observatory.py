@@ -132,8 +132,7 @@ def mount_state(c: wx.C, x: float, y: float, room: float, mt: M.Mount) -> None:
 
 # ---- the sky chart
 def chart(c: wx.C, cx: float, cy: float, r: float, mt: M.Mount, sky: tuple[float, float] | None, *,
-          bodies: Sequence[tuple[str, str, int, int]] = (), east_left: bool = True, stars_on: bool = True,
-          k: float = 1.0) -> None:
+          bodies: Sequence[tuple[str, str, int, int]] = (), east_left: bool = True, stars_on: bool = True) -> None:
     """Polar chart: horizon = rim, zenith = centre. Stars, lines and the target's path only when the sky is known;
     a label is left out rather than put on the path or another label."""
     side = -1.0 if east_left else 1.0
@@ -725,8 +724,12 @@ def pointing_picture(reason: str, mt: M.Mount | None, sky: tuple[float, float] |
     scale = max(0.3, min(w / 960, h / 540) if wide else min(w / 600, h / 760))
     c = P.canvas(w, h, scale)
     rw, rh = w / scale, h / scale
-    if reason or mt is None:
-        _no_data(c, rw, rh, reason or "there is no telescope")
+    if reason:
+        _no_data(c, rw, rh, reason)
+        return c.done(w, h)
+    if mt is None:              # only a guider: calm, nothing is wrong
+        P.card(c, 4, 4, rw - 8, rh - 8, "Telescope points at")
+        c.text(28, 88, "No telescope connected", 28, wx.LABEL)
         return c.done(w, h)
     P.card(c, 4, 4, rw - 8, rh - 8, "Telescope points at", level=mt.level)
     if mt.state in ("unreachable", "disconnected"):
