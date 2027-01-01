@@ -1,8 +1,9 @@
-"""ais plugin: vessels heard by a local AIS receiver (AIS-catcher's read API, or raw NMEA over TCP or UDP;
-docs/plugins/ais.md). Not for navigation.
+"""ais plugin: vessels heard by a local AIS receiver (AIS-catcher's read API, or raw NMEA over TCP or UDP) or given by
+a regional online service (docs/plugins/ais.md). Not for navigation.
 
 Read-only: ``GET`` of a closed list of paths (``_aiscatcher``); the NMEA inputs (``_ais_nmea``) only read their TCP
-connection or only receive datagrams. Vessels are facts, not items; items are the feed and,
+connection or only receive datagrams; the online inputs (``_ais_online``) have a closed list of requests, of which two
+``POST`` to BarentsWatch only read. Vessels are facts, not items; items are the feed and,
 opt-in, watched vessels, distress devices and safety messages. No latitude or longitude is published or logged, and
 nothing is stored: the vessel table, trails and movements live in memory only.
 """
@@ -26,6 +27,7 @@ from ttywall.plugins._ais import (CLASSES, DISTRESS_PREFIXES, F_DISTRESS, F_HIDD
                                   fmt_dist, hidden_by, is_distress, kind_of, normalise, type_code, under_way, watch_hit,
                                   watch_rules, whole)
 from ttywall.plugins._ais_nmea import NmeaTable, tcp_read, udp_listen
+from ttywall.plugins._ais_online import FEEDS, MAX_RANGE_NM, Feed
 from ttywall.plugins._aiscatcher import (MAX_PAGES, PAGE_LIMIT, Gone, Limited, NotOffered, base_url, cursor_of, get,
                                          key_may_go, listing)
 from ttywall.plugins._common import parse_location
@@ -74,25 +76,33 @@ class AisPlugin(Plugin):
     name = "ais"
     title = "AIS ships"
     category = "transport"
-    summary = "Ships heard by your own AIS receiver (AIS-catcher or raw NMEA). Not for navigation."
+    summary = "Ships from your own AIS receiver or a regional online feed. Not for navigation."
     keywords = ("ships", "vessels", "boats", "marine", "harbour", "sdr", "aiscatcher", "nmea", "aivdm",
-                "rtl-ais")
+                "rtl-ais", "digitraffic", "barentswatch", "aishub")
     default_interval = 10.0
     min_interval = MIN_INTERVAL
     page_scenes = ("ships",)
     secrets = {"location": "Observer position as 'lat,lon' or a grid square (locator) of 6 or 8 characters. Optional: "
                            "without it the station's own distances and bearings are used. It is converted to km on "
-                           "arrival and never sent anywhere",
-               "api_key": "AIS-catcher bearer key, if the station has keys. Sent only over https or to an address "
-                          "on the local network"}
+                           "arrival. Never sent anywhere, except by the online inputs: they send the service an area "
+                           "round it, rounded to 0.1 degree",
+               "api_key": "aiscatcher: the station's bearer key, if it has keys (sent only over https or to an address "
+                          "on the local network). aiscatcher_community and aishub: your key of that service",
+               "client_id": "barentswatch only: the id of your API client",
+               "client_secret": "barentswatch only: the secret of your API client"}
     config_schema = {
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "input": {"enum": ["aiscatcher", "nmea_tcp", "nmea_udp"], "default": "aiscatcher", "title": "Input",
+            "input": {"enum": ["aiscatcher", "nmea_tcp", "nmea_udp", *FEEDS], "default": "aiscatcher",
+                      "title": "Input",
                       "description": "aiscatcher: the read API of AIS-catcher v0.71 or later. nmea_tcp: connect to a "
                                      "stream of AIVDM sentences and only read (rtl-ais -T, AIS-catcher -S, ser2net). "
-                                     "nmea_udp: receive AIVDM datagrams that a sender pushes here",
+                                     "nmea_udp: receive AIVDM datagrams that a sender pushes here. Online, and each of these "
+                                     "tells the service roughly where you are (an area from your location, rounded to "
+                                     "0.1 degree): digitraffic (Finnish waters, no account), barentswatch (Norway), "
+                                     "aiscatcher_community (for stations that feed it), aishub (for members who share "
+                                     "a station)",
                       "x-ttywall": {"order": 0.5}},
             "url": {"type": "string", "format": "uri", "title": "Station URL",
                     "description": "aiscatcher input only, required there. The address of AIS-catcher's server, e.g. http://192.0.2.10:8100 (the "
@@ -127,7 +137,8 @@ class AisPlugin(Plugin):
                       "description": "nautical: knots and nautical miles; metric: km/h and km",
                       "x-ttywall": {"order": 2}},
             "max_range": {"type": "number", "minimum": 0, "default": 0, "title": "Ignore vessels beyond",
-                          "description": "nm or km; 0 keeps everything", "x-ttywall": {"order": 3}},
+                          "description": "nm or km; 0 keeps everything. The online inputs need it, at most 60 nm "
+                                         "(111 km)", "x-ttywall": {"order": 3}},
             "expire": {"type": "integer", "minimum": 60, "default": 600, "title": "Forget after",
                        "description": "A vessel not heard this long is dropped (the station's own limit wins when "
                                       "shorter)", "x-ttywall": {"order": 4, "unit": "s"}},
@@ -181,6 +192,10 @@ class AisPlugin(Plugin):
         if interval is not None and interval < MIN_INTERVAL:
             return ["interval"], "interval-below-5s"
         kind = options.get("input")
+        if kind in FEEDS:
+            most = MAX_RANGE_NM * (NM_KM if options.get("units") == "metric" else 1.0)
+            if not 0 < float(options.get("max_range") or 0) <= most + 0.01:
+                return ["max_range"], "online-inputs-need-a-range-of-at-most-60-nm"
         if kind == "nmea_tcp":
             host = str(options.get("host") or "").strip()
             if not host or any(c in host for c in "/ @[]") or host.count(":") == 1:  # more colons: an IPv6 address
@@ -205,6 +220,9 @@ class AisPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        self._clock = time.monotonic if now is time.time else now  # for the request floors of the online inputs
+        self._feed: Feed | None = None
+        self._fetched: float | None = None
         self._table: dict[int, dict[str, Any]] = {}
         self._poll_cursor: str | None = None
         self._event_cursor: str | None = None
@@ -535,10 +553,11 @@ class AisPlugin(Plugin):
             why = f"{rate} messages per minute, below {low:g}"
         elif quiet and now - self._last_heard > quiet:
             why = f"nothing heard for {int(now - self._last_heard)} s"
+        title = "AIS feed" if cfg.get("input") in FEEDS else "AIS receiver"
         if why:
-            return Item("receiver/feed", "AIS receiver", Severity.parse(sev["receiver"]), why, labels={"kind": "ais"})
+            return Item("receiver/feed", title, Severity.parse(sev["receiver"]), why, labels={"kind": "ais"})
         detail = f"{count} vessels" + (f", {rate} msg/min" if rate is not None else "")
-        return Item("receiver/feed", "AIS receiver", Severity.OK, detail, labels={"kind": "ais"})
+        return Item("receiver/feed", title, Severity.OK, detail, labels={"kind": "ais"})
 
     # ---- plugin ---------------------------------------------------------------------------------------------
 
@@ -560,6 +579,68 @@ class AisPlugin(Plugin):
         snap = replace(snap, facts={**snap.facts, "interval": ctx.interval})
         self._loaded = True
         return snap
+
+    # ---- online ---------------------------------------------------------------------------------------------
+
+    def _online(self, ctx: Context) -> tuple[Feed, tuple[float, float], float]:
+        """The service, the observer and the range in km; raises before any request when one is missing."""
+        cfg = ctx.config
+        home = self._home(ctx)
+        if home is None:
+            raise ValueError("the online inputs need the location secret")
+        range_km = float(cfg.get("max_range") or 0) * (1.0 if cfg.get("units") == "metric" else NM_KM)
+        if not 0 < range_km <= MAX_RANGE_NM * NM_KM + 0.01:
+            raise ValueError("the online inputs need max_range, at most 60 nm")
+        if self._feed is None:
+            self._feed = FEEDS[cfg["input"]](self._now, self._clock)
+        return self._feed, home, range_km
+
+    async def poll_online(self, ctx: Context) -> Snapshot:
+        """The snapshot of now. The service is asked only when its floor has passed; in between the vessels of the last
+        answer are published again with their new ages, so the source stays fresh at any ``interval``."""
+        cfg = ctx.config
+        feed, home, range_km = self._online(ctx)
+        remember_home(ctx.id, home)
+        identity = str(cfg.get("identity") or "all")
+        if self._fetched is None or self._clock() - self._fetched >= feed.floor:
+            self._fetched = self._clock()  # a failed request counts: never a fast retry
+            rows = await feed.vessels(ctx, home, range_km, float(cfg.get("expire", 600)))
+            now = self._now()
+            if feed.whole_picture:
+                self._table = {}
+            self._truncated = feed.truncated
+            for raw in rows:
+                r = normalise(raw, home, now)
+                if r is not None and (r["mmsi"] in self._table or len(self._table) < MAX_TABLE):
+                    self._table[r["mmsi"]] = r
+                elif r is not None:
+                    self._truncated = True
+        now = self._now()
+        self._age_out(cfg, now)
+        if self._started is None:
+            self._started = self._last_heard = now
+        self._last_heard = max([self._last_heard] + [r["seen"] for r in self._table.values()])
+        snap = self._snapshot(cfg, {}, {}, now)
+        self._loaded = True
+        return replace(snap, facts={**snap.facts, **feed.credit, "feed": feed.name,
+                                    "interval": max(ctx.interval, feed.floor)})
+
+    async def _run_online(self, ctx: Context) -> None:
+        feed = self._online(ctx)[0]
+        step = max(ctx.interval, self.min_interval)
+        while True:
+            try:
+                ctx.publish(await self.poll_online(ctx))
+                delay = step
+            except (ConnectionError, ValueError) as e:  # an AuthError goes to the scheduler: no fast retry there
+                ctx.set_status("failed", str(e))
+                delay = max(step, feed.floor)
+            await asyncio.sleep(delay)
+
+    async def _test_online(self, ctx: Context) -> str:
+        feed, home, range_km = self._online(ctx)
+        rows = await feed.vessels(ctx, home, range_km, float(ctx.config.get("expire", 600)))
+        return f"{feed.name}: {len(rows)} vessels in the area asked for"
 
     # ---- raw NMEA -------------------------------------------------------------------------------------------
 
@@ -710,6 +791,9 @@ class AisPlugin(Plugin):
         return f"NMEA on {where}: {d.sentences} sentences, {d.messages} messages, {len(table.vessels)} vessels"
 
     async def run(self, ctx: Context) -> None:
+        if ctx.config.get("input") in FEEDS:
+            await self._run_online(ctx)
+            return
         if ctx.config.get("input") in NMEA_INPUTS:
             await self._run_nmea(ctx)
             return
@@ -723,6 +807,8 @@ class AisPlugin(Plugin):
             await asyncio.sleep(delay)
 
     async def test(self, ctx: Context) -> str:
+        if ctx.config.get("input") in FEEDS:
+            return await self._test_online(ctx)
         if ctx.config.get("input") in NMEA_INPUTS:
             return await self._test_nmea(ctx)
         base = base_url(str(ctx.config.get("url") or ""))

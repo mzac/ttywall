@@ -85,7 +85,7 @@ def test_schema_is_valid_and_strict():
                 {**ok, "api_key": "x"}, {**ok, "interval": 2}, {**ok, "severity": {"watch": "loud"}}):
         with pytest.raises(jsonschema.ValidationError):
             validate_options(AisPlugin, bad)
-    assert AisPlugin.api == 1 and set(AisPlugin.secrets) == {"location", "api_key"} and AisPlugin.default_interval == 10.0
+    assert AisPlugin.api == 1 and set(AisPlugin.secrets) == {"location", "api_key", "client_id", "client_secret"} and AisPlugin.default_interval == 10.0
 
 
 async def test_healthy_vessels_are_facts_not_items(fake, run):

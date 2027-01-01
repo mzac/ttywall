@@ -516,8 +516,11 @@ def legend(c: wx.C, m: M.Model, o: dict, x: float, y: float, w: float) -> None:
     c.text(xx + 14, y, "position over 3 min old", 14, wx.LABEL)
 
 
-def footer_text(o: dict) -> str:
-    parts = [NOT_FOR_NAVIGATION, "positions as received by your own receiver (AIS-catcher), up to minutes late",
+def footer_text(o: dict, feed: str = "", credit: str = "") -> str:
+    """``feed``: the online service the vessels come from, with its required ``credit`` line."""
+    where = ([credit or feed, "positions a minute old or more"] if feed else
+             ["positions as received by your own receiver (AIS-catcher), up to minutes late"])
+    parts = [NOT_FOR_NAVIGATION, *where,
              "ships without AIS are not shown"]
     if o["map"] == "detailed":
         parts.append("map © OpenStreetMap contributors")
@@ -621,7 +624,8 @@ class ShipsScene(P.PartsScene):
             out += self._pulse(m, n, d, (x, y, w, h), chart)
         if cards:
             out += self._side(m, cards)
-        out.append(("footer", (0, 1040, 1920, 40), o["map"], lambda c: P.footer(c, footer_text(o))))
+        out.append(("footer", (0, 1040, 1920, 40), (o["map"], m.feed, m.credit),
+                    lambda c: P.footer(c, footer_text(o, m.feed, m.credit))))
         return out
 
     def _pulse(self, m: M.Model, n: int, d: M.Distress, rect: tuple, chart: Callable) -> list[Part]:

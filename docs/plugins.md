@@ -243,7 +243,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `adsb` | [ADS-B aircraft](plugins/adsb.md) | Aircraft near you from your own ADS-B receiver, or (opt-in) a public feed. |
-| `ais` | [AIS ships](plugins/ais.md) | Ships heard by your own AIS receiver (AIS-catcher or raw NMEA). Not for navigation. |
+| `ais` | [AIS ships](plugins/ais.md) | Ships from your own AIS receiver or a regional online feed. Not for navigation. |
 | `bikeshare` | [Bike share](plugins/bikeshare.md) | Bikes and free docks at your stations, from a bike share system's public GBFS feed. |
 | `transit` | [Transit departures (GTFS-realtime)](plugins/transit.md) | Next departures, delays, cancellations and service alerts for your stops (GTFS-realtime). |
 
