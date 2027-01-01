@@ -13,6 +13,7 @@ from ttywall.render.transitmodel import clock_text, zone
 ACCENT = wx.HUMID           # the page's own colour: never a state
 AXIS_FROM = 1500            # years before it sit at the left end of the line
 BAR_STEPS = 60              # the bar under the entry fills in this many steps
+TEXT_LAST = 700             # the lowest baseline of the entry's text: the row of dots begins at 723
 HERO = (32, 124, 1240, 640)
 SIDE = (1288, 124, 600, 640)
 LINE = (32, 780, 1856, 260)
@@ -139,10 +140,12 @@ class OnThisDayScene(P.PartsScene):
             extra = " ".join(x for x in (KINDS.get(e.kind, ""), "BC" if e.year < 0 else "") if x)
             if extra:
                 c.caps(bar + 34, 440, extra, 22, wx.LABEL)
+        top = 540 if e.year is not None else 440
         for size, lines in ((57, 3), (48, 3), (44, 4), (40, 4)):
-            if len(wrap(c, e.text, size, 1180)) <= lines:
+            n = len(wrap(c, e.text, size, 1180))
+            if n <= lines and top + (n - 1) * size * 1.3 <= TEXT_LAST:
                 break
-        para(c, 64, 540 if e.year is not None else 440, e.text, size, wx.TXT, 1180, lines)
+        para(c, 64, top, e.text, size, wx.TXT, 1180, lines)
 
     def _turn(self, c: wx.C, m: M.Model, at: int, step: int) -> None:
         """Which entry is up, and how much of its time has passed."""

@@ -117,7 +117,7 @@ def temp_card(c, x, y, w, h, d):
             c.line([(tx - 14, ty(v)), (tx - 6, ty(v))], SOFT, width=2, round_cap=False)
     hx = x + 96
     num = fnum(u.v(t))
-    c.text(hx, y + 172, num, 122 if u.native else c.fit(num, 122, w - (hx - x) - 20), TXT)
+    c.text(hx, y + 172, num, c.fit(num, 122, w - (hx - x) - 20), TXT)      # "-10.8" and F are smaller
     ch = d["temp_24h"]
     rows = (("max", fnum(u.v(d["hi"])), f"@{d['hi_t']}" if d["hi_t"] else ""), ("min", fnum(u.v(d["lo"])), f"@{d['lo_t']}" if d["lo_t"] else ""),
             ("Td", fnum(u.v(d["dew"])), f"RH {d['rh']:.0f} %" if d["rh"] is not None else ""),

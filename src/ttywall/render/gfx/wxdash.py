@@ -123,7 +123,9 @@ def temperature_card(c, x, y, w, h, d):
     # hero
     hx = x + 104
     num = fnum(u.v(t))
-    size = 150 if u.native else c.fit(num, 150, w - (hx - x) - 80)    # three digits of F must fit
+    # full size for a short value of the design unit; else ("-10.8", F) smaller, so the degree ring stays in the card
+    full = u.native and c.tw(num, 150) <= w - (hx - x) - 4 - c.tw("°", 110)
+    size = 150 if full else c.fit(num, 150, w - (hx - x) - 80)
     nw = c.text(hx, y + 214, num, size, TXT)
     c.text(hx + nw + 4, y + 214, "°", 110, tc)
     # feels like + trend per hour
@@ -549,7 +551,8 @@ def forecast_card(c, x, y, w, h, d):
         tx = cx0 + 98
         if hi is not None:
             s_hi, ut = f"{d['u'].temp.f(hi, 0)}°", d["u"].temp      # "104°" must stay left of the next day
-            c.text(tx, y + 128, s_hi, 34 if ut.native else c.fit(s_hi, 34, cw - 98 - 6), temp_col(hi))
+            full = ut.native and c.tw(s_hi, 34) <= cw - 98                  # "-18°" too
+            c.text(tx, y + 128, s_hi, 34 if full else c.fit(s_hi, 34, cw - 98 - 6), temp_col(hi))
         if lo is not None:
             c.text(tx, y + 158, f"{d['u'].temp.f(lo, 0)}°", 24, mix(temp_col(lo), LABEL, 0.45))
 

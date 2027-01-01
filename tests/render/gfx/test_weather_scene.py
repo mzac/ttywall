@@ -456,3 +456,56 @@ def test_the_observation_table_steps_with_the_span():
     assert [r[0][0] for r in rows[6]] == ["14:00*", "13:00", "12:00", "11:00", "10:00"]
     assert [r[0][0] for r in rows[24]] == [r[0][0] for r in rows[6]]  # up to 24 h: hourly, the look before the span keys
     assert [r[0][0] for r in rows[48]] == ["14:00*", "12:00", "10:00", "08:00", "06:00"]
+
+
+# ---- long temperatures stay in their card (#956) --------------------------------------------------------------------------
+
+def drawn_text(monkeypatch, card, box, data):
+    """``(text, left, right, size)`` of every string the card draws, measured with the font it is drawn with."""
+    from ttywall.render.gfx import wxcanvas
+    said = []
+    old = wxcanvas.C.text
+
+    def text(self, x, y, s, size, fill, anchor="ls", bold=False):
+        w = self.tw(s, size, bold)
+        left = x - (w if anchor[0] == "r" else w / 2 if anchor[0] == "m" else 0)
+        said.append((s, left, left + w, size))
+        return old(self, x, y, s, size, fill, anchor, bold)
+
+    monkeypatch.setattr(wxcanvas.C, "text", text)
+    card(wxcanvas.C(size=(1920, 1080)), *box, data)
+    return said
+
+
+def cold_facts(t, unit):
+    return {**full(), "temp_unit": unit, "temperature": t, "feels_like": t, "dew_point": t, "temp_high": t, "temp_low": t,
+            "daily": [{"date": f"2026-06-{13 + i}", "high": t, "low": t, "code": "rain"} for i in range(6)]}
+
+
+@pytest.mark.parametrize("t, unit", [(-10.8, "C"), (-40.0, "C"), (104.5, "F"), (-40.0, "F"), (-10.8, "F")])
+def test_long_temperature_stays_in_its_card(monkeypatch, t, unit):
+    opts = {"tz": "UTC", "units": ("f", "kmh", "hpa", "mm", "km")} if unit == "F" else {"tz": "UTC"}
+    num = f"{t:.1f}"
+    for make, card, box in ((WD.dash_data, wxdash.temperature_card, wxdash.layout()["temp"]),
+                            (WD.pro_data, wxpro.temp_card, wxpro.PL["temp"])):
+        said = drawn_text(monkeypatch, card, box, make(cold_facts(t, unit), None, T, opts))
+        assert any(s == num for s, *_ in said)
+        x, _, w, _ = box
+        for s, left, right, _size in said:
+            assert left >= x and right <= x + w, (card.__name__, s, right - x - w)
+        if card is wxdash.temperature_card:
+            assert any(s == "°" for s, *_ in said)      # its ring was the part that ran out
+    box = wxdash.layout()["forecast"]
+    said = drawn_text(monkeypatch, wxdash.forecast_card, box, WD.dash_data(cold_facts(t, unit), None, T, opts))
+    column = (box[2] - 40) / 5
+    for s, left, right, _size in said:
+        if s.endswith("°"):
+            assert right <= box[0] + 20 + (int((left - box[0] - 20) / column) + 1) * column, s
+
+
+@pytest.mark.parametrize("t", [21.4, -9.9, 38.8])
+def test_short_temperature_keeps_its_size(monkeypatch, t):
+    for make, card, box, size in ((WD.dash_data, wxdash.temperature_card, wxdash.layout()["temp"], 150),
+                                  (WD.pro_data, wxpro.temp_card, wxpro.PL["temp"], 122)):
+        said = drawn_text(monkeypatch, card, box, make(cold_facts(t, "C"), None, T, {"tz": "UTC"}))
+        assert [z for s, _, _, z in said if s == f"{t:.1f}"][0] == size
