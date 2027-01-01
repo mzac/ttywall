@@ -170,6 +170,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `board` | [Boards (scores, numbers, lists)](plugins/board.md) | Values somebody in the room sets: scores, numbers, short texts and lists. |
 | `calendar` | [Calendar (ICS, CalDAV, Home Assistant)](plugins/calendar.md) | Upcoming events of an ICS feed, a CalDAV calendar or Home Assistant calendars: agenda, next, today. |
 | `clock` | [clock](plugins/clock.md) | Time and date as a clock box. |
+| `household` | [Household (bins, turns and dinner)](plugins/household.md) | Which bin goes out tonight, whose turn it is, what is for dinner and what is coming up. |
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
 | `onthisday` | [On this day](plugins/onthisday.md) | What happened on today's date: events from Wikipedia. |
 | `prayer` | [Prayer times](plugins/prayer.md) | Prayer times of the day with a countdown, calculated or from your timetable. |

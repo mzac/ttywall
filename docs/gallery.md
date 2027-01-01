@@ -116,6 +116,7 @@ The graphics pages, then the text dashboards every display can show.
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/schoolday.webp"><img src="../src/ttywall/web/static/preview-schoolday.webp" width="300" alt="School day of an invented school: Period 3, 12 minutes until the bell, and the day's bells"></a><br><sub><a href="plugins/schoolday.md">School day</a></sub></td>
+<td align="center" valign="top"><a href="images/household.webp"><img src="../src/ttywall/web/static/preview-household.webp" width="300" alt="Household board of an invented family: tonight's bin, dinner, whose turn it is and what is coming up"></a><br><sub><a href="plugins/household.md">Household board</a></sub></td>
 </tr>
 </table>
 

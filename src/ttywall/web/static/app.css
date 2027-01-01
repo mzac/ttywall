@@ -627,6 +627,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=scoreboard] .pe-boxonly { display:none; }
 #page-form[data-kind=counter] .pe-boxonly { display:none; }
 #page-form[data-kind=schoolday] .pe-boxonly { display:none; }
+#page-form[data-kind=household] .pe-boxonly { display:none; }
 #page-form[data-kind=rivers] .pe-boxonly { display:none; }
 #page-form[data-kind=garden] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }
@@ -907,3 +908,6 @@ fieldset.board-def [hidden] { display:none; }
 .counter-new input { max-width:7rem; }
 @media (max-width:700px) { .counter { grid-template-columns:1fr; } }
 @media (max-width:700px) { .score { grid-template-columns:repeat(2, minmax(0, 1fr)); } .score-mid { grid-column:1 / -1; order:-1; } }
+.turns { list-style:none; margin:0 0 .8rem; padding:0; }
+.turns li { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.3rem 0; }
+.turns .turn-task { flex:1 1 14rem; overflow-wrap:anywhere; }

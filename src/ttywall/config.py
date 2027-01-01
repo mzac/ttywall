@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "birds", "museum"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "birds", "museum", "household"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             # #813: scene scoreboard (core/scoreboardopts.py)
                             "board": {"type": "string", "maxLength": 40},
@@ -610,7 +610,11 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "duration": {"type": "number", "minimum": 10, "maximum": 3600},
                             "order": {"enum": ["shuffle", "newest", "oldest", "chronological"]},
                             "caption": {"enum": ["none", "date"]},
-                            "weather": {"type": "string", "maxLength": 64},   # layout frame, scene tides
+                            "weather": {"type": "string", "maxLength": 64},   # layout frame, scenes tides, household
+                            # #825: scene household (core/householdopts.py)
+                            "transit": {"type": "string", "maxLength": 64},
+                            "walk": {"type": "number", "minimum": 0, "maximum": 90},
+                            "privacy": {"enum": ["source", "initials", "hidden"]},
                             # #810: scene rivers (core/riversopts.py)
                             "gauge": {"type": "string", "maxLength": 64},
                             "days": {"enum": [3, 5, 7]},

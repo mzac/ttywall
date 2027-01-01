@@ -171,7 +171,7 @@ def _page_image(scene: str, style: str = "dashboard"):
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
     from tests.render.gfx import (bikeshare_data, birds_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, rivers_data, rooms_data, satellites_data,
-                                  counter_data, schoolday_data, scoreboard_data, ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
+                                  counter_data, household_data, schoolday_data, scoreboard_data, ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
         sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style=style, title="Northfield", tz="UTC")
@@ -184,6 +184,8 @@ def _page_image(scene: str, style: str = "dashboard"):
         sc = gfx.make_scene("rooms", 1920, 1080, fmt="xrgb8888", source="rooms", title="Riverside Centre")
         sc.set_data(rooms_data.view())
         return sc.render(rooms_data.NOW)
+    if scene == "household":  # an invented family
+        return household_data.picture()
     if scene == "schoolday":  # an invented school
         return schoolday_data.picture()
     if scene == "counter":  # an invented bakery

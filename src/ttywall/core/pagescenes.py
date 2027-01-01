@@ -50,6 +50,9 @@ PAGE_SCENES: dict[str, PageScene] = {
     "tides": PageScene("ttywall.core.tidesopts", (), ("marine", "weather")),
     "ships": PageScene("ttywall.core.shipsopts", (("list", 0, 0, 8, 12), ("stats", 8, 0, 4, 6), ("movements", 8, 6, 4, 6))),
     "energy": PageScene("ttywall.core.energyopts", (("flow", 0, 0, 12, 6), ("today", 0, 6, 12, 3), ("power", 0, 9, 12, 3))),
+    "household": PageScene("ttywall.core.householdopts", (("bins", 0, 0, 4, 7), ("dinner", 4, 0, 4, 7),
+                                                         ("turns", 8, 0, 4, 7), ("events", 0, 7, 12, 5)),
+                           ("weather", "transit")),
 }
 
 
@@ -87,6 +90,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "bikeshare": ("Bike share", "Bikes and free docks at your stations, nearest first."),
     "prayer": ("Prayer times", "Today's prayer times and the countdown to the next one."),
     "tonight": ("Tonight", "When it is dark, the forecast hour by hour and the targets that are well placed."),
+    "household": ("Household board", "Tonight's bin, dinner, whose turn it is, what is coming up and when to leave."),
 }
 
 

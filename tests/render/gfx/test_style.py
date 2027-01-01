@@ -19,7 +19,7 @@ from ttywall.render import gfx
 from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 
-from tests.render.gfx import (bikeshare_data, birds_data, counter_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, museum_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, quakes_data, rivers_data, rooms_data,
+from tests.render.gfx import (bikeshare_data, household_data, birds_data, counter_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, museum_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, quakes_data, rivers_data, rooms_data,
                               satellites_data, schoolday_data, scoreboard_data, ships_data, starlink_data,
                               tides_data, tonight_data, transit_data, weather_data)
 
@@ -36,11 +36,11 @@ DATA = {"transit": transit_data, "energy": energy_data, "starlink": starlink_dat
         "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
         "onthisday": onthisday_data, "tides": tides_data, "rooms": rooms_data, "ships": ships_data, "gridmix": gridmix_data,
         "scoreboard": scoreboard_data, "counter": counter_data, "rivers": rivers_data, "prayer": prayer_data, "garden": garden_data,
-        "schoolday": schoolday_data, "picture": picture_data, "bikeshare": bikeshare_data, "launches": launches_data, "birds": birds_data, "museum": museum_data}
+        "schoolday": schoolday_data, "picture": picture_data, "bikeshare": bikeshare_data, "launches": launches_data, "birds": birds_data, "museum": museum_data, "household": household_data}
 PAGES = [*DATA, "weather", "weather-pro"]
 
 # the modules that draw full pages (not the kit itself: wxcanvas, pagekit, and wx for the weather boxes)
-PAGE_MODULES = ("birds", "launches", "bikeshare", "museum", "picture", "schoolday", "garden", "counter", "prayer", "rivers", "gridmix", "scoreboard", "icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
+PAGE_MODULES = ("household", "birds", "launches", "bikeshare", "museum", "picture", "schoolday", "garden", "counter", "prayer", "rivers", "gridmix", "scoreboard", "icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
                 "skycast", "spacebox", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
 # the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
 OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",
@@ -48,6 +48,8 @@ OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encod
                  "scene", "status", "studioclock", "truecolour", "wx", "wxcanvas"}
 # module -> the colours written out in it that the kit does not have
 OWN_COLOURS = {
+    # the approved Household mockup (#825): bin colours (identities, not states), a person's pink and the plate
+    "household": "#000000 #408cec #464e5c #4e5666 #56b068 #808896 #9470dc #966846 #969eac #b0b8c8 #ced4e0 #f08cbe #ffffff",
     # the approved Museum frame mockup (#816): the warm wall, the gilded frame, its liner and shadow (none is a state)
     "museum": "#07080a #0d0e11 #181410 #544022 #8a6e3e #bc9e62",
     # the approved Field and garden mockup (#817): sky, grass and plants, the soil by its moisture, the temperature line
@@ -117,6 +119,8 @@ def draw_states(page: str) -> None:
     failed = SourceView(page, (), {}, SourceStatus(state=SourceState.FAILED), data.NOW, "UTC")
     for view in (data.view(full=True) if page == "observatory" else data.view(), failed, None):
         extra, companions = {}, None
+        if page == "household":
+            extra = {"weather": "wx", "transit": "bus"}
         if page == "tonight":
             companions = {"conditions": data.cond_view(), "satellites": data.sats_view(), "space": data.space_view()}
             extra = {"pinned": data.PINNED, **{k: k for k in companions}}
@@ -124,6 +128,8 @@ def draw_states(page: str) -> None:
         sc.set_data(view)
         if companions:
             sc.set_companions(companions)
+        if page == "household":
+            sc.set_companions({"weather": data.weather(), "transit": data.transit()})
         if page in ("picture", "museum"):
             sc.set_pictures(data.pictures() if view is not None else None)
         sc.render(data.NOW)

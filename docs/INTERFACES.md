@@ -2455,3 +2455,15 @@ school day page in operate mode. Scene `schoolday` (`core/schooldayopts.py`, `re
 `alerts`): facts `tz`, `today` and `next` (`date`, `week`, `plan`, `override`, `holiday`, `holiday_until`, `periods`
 `[start, end, label, kind]` epoch seconds), `empty`, `notice`, `notice_period`, `notice_detail`, `time_format`. Now and
 next are a resource row (`render/resourcemodel.py`).
+
+**Household** (#825, `plugins/household.py`, `core/household.py`): source type `household` with one board
+`<source>/home` (`kind: household`, `BoardDef.home` = rota, known names, the source's privacy) with the fields `privacy`
+(choice) and `dinner` (`FieldDef.dinner`: `Day, Dish, Cook, Time`). Actions `done` and `swap` (`value`: task number or
+name; a toggle for the task's current period, kept in the board's clock state; undoable). A change of `privacy` makes no
+undo step, and `reset` keeps `privacy` and `dinner`. The level (`names|initials|hidden`, default `initials`) is applied
+before anything leaves the engine or the source: `BoardEngine.public_value`/`turns` (API rows, MQTT) and
+`household.redact(facts, level)` (the snapshot; run again with a stricter level by the widget option and the page option
+`privacy`). `people` is in the facts only at `names`. Keys on a household page in operate mode: `1`-`9` done, `w` then a
+digit swap, `v` hide names and back, `u` undo. Scene `household` (`core/householdopts.py`, `render/gfx/household.py`,
+model `render/householdmodel.py`; options `source`, `title`, `weather`, `transit`, `walk`, `privacy`, `hour_format`,
+`alerts`; companions `weather` and `transit`, only read while fresh). Template `household`.

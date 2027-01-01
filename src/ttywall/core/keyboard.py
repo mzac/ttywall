@@ -166,6 +166,23 @@ def school_help() -> list[tuple[str, str]]:
     return [("School day", ""), ("V", "another plan for today, until midnight"), ("U", "undo")]
 
 
+# a household page in operate mode (#825): turns and guests. Asked of the client only while such a page is on screen.
+HOUSEHOLD_KEYS = {**{str(d): "home_digit" for d in range(1, 10)}, "w": "home_swap", "v": "home_privacy",
+                  "u": "home_undo"}
+
+
+def household_hints() -> list[Hint]:
+    """The footer keys on a household page."""
+    return [("1-9", "turn done", 1), ("W", "swap", 2), ("V", "hide names", 3), ("U", "undo", 4), ("< >", "page", 10),
+            ("?", "help", 0)]
+
+
+def household_help() -> list[tuple[str, str]]:
+    return [("Household", ""), ("1-9", "that turn is done (again: not done)"),
+            ("W, 1-9", "that turn changes places with the next one"), ("V", "hide every name, and back"),
+            ("U", "undo done or swap")]
+
+
 def game_action(key: str, state: str, game: str = "snake") -> str | None:
     """The action of ``key`` on a game page whose game is ``state`` (ready | running | paused | over), or None: the
     key then does what it does on any page."""

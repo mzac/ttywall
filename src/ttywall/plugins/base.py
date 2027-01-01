@@ -81,6 +81,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "healthchecks": "ttywall.plugins.healthchecks:HealthchecksPlugin",
     "hfprop": "ttywall.plugins.hfprop:HfPropPlugin",
     "homeassistant": "ttywall.plugins.homeassistant:HomeAssistantPlugin",
+    "household": "ttywall.plugins.household:HouseholdPlugin",
     "http_json": "ttywall.plugins.http_json:HttpJsonPlugin",
     "http_snapshot": "ttywall.plugins.http_snapshot:HttpSnapshotPlugin",
     "icinga": "ttywall.plugins.icinga:IcingaPlugin",

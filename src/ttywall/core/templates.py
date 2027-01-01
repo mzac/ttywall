@@ -31,7 +31,8 @@ def _load_all() -> dict[str, dict[str, Any]]:
         if f.name.endswith(".yaml"):
             doc = yamlload.load(f.read_text(encoding="utf-8"))
             out[str(doc["id"])] = doc
-    return out
+    # the dialog offers the first one: ``order`` (default 0) keeps the weather templates in front
+    return dict(sorted(out.items(), key=lambda kv: kv[1].get("order", 0)))
 
 
 _CACHE: dict[str, dict[str, Any]] | None = None

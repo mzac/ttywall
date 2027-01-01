@@ -217,10 +217,17 @@ def board_defs(config: Config) -> list[Any]:
     from ttywall.core import boards as B
     from ttywall.core import schoolday as S
 
+    from ttywall.core import household as H
+
     out = [d for p in config.plugins if p.type == "board" for d in B.parse_defs(p.id, p.raw)]
     for p in config.plugins:  # today's override of a school day (#822), with the plans of the pasted rows
         if p.type == S.KIND and (d := S.current_def(p.id, p.raw, B.engine())) is not None:
             out.append(d)
+    for p in config.plugins:  # a household's privacy, dinner list and turns (#825)
+        if p.type == H.KIND:
+            from ttywall.plugins.household import board_def
+
+            out.append(board_def(p.id, p.raw))
     return out
 
 
@@ -247,6 +254,12 @@ def _board_entities(n: Names, d: Any, sdev: str, sa: list[dict[str, str]], add: 
     def button(obj: str, topic: str, name: str, icon: str) -> None:
         ent("button", obj, name, command_topic=n.b_entity_set(d.source, d.id, topic), payload_press="PRESS", icon=icon)
 
+    if d.home is not None:  # #825: a button per task
+        for i, t in enumerate(d.home.turns, 1):
+            for action, word, icon in (("done", "Done", "mdi:check"), ("swap", "Swap", "mdi:swap-horizontal")):
+                # the task's number, not its name: a name in a task name must not be announced
+                ent("button", f"{action}_{i}", f"{word}: turn {i}", command_topic=n.b_entity_set(d.source, d.id, action),
+                    payload_press=str(i), icon=icon)
     for f in d.fields:
         cmd = n.b_entity_set(d.source, d.id, f.id)
         tpl = f"{{{{ value_json['{f.id}'] }}}}"
@@ -299,7 +312,7 @@ def board_messages(config: Config, engine: Any) -> list[Message]:
     for d in board_defs(config):
         doc: dict[str, Any] = {}
         for f in d.fields:
-            v = engine.value(d, f)
+            v = engine.public_value(d, f)
             if f.type == "list":
                 doc[f.id], doc[f"{f.id}.rows"] = len(v), v[:BOARD_ATTR_ROWS]
             else:
@@ -331,6 +344,8 @@ def _parse_board(config: Config, src: str, bid: str, entity: str, p: str) -> Com
         if value is None and p.upper() != "PRESS":
             return None
         return Command("board", None, (d.key, entity, None, value))
+    if d.home is not None and entity in ("done", "swap"):
+        return Command("board", None, (d.key, entity, None, p))
     if entity in ("undo", "reset") or (entity == "next_period" and d.score is not None):
         return Command("board", None, (d.key, entity, None, None)) if p.upper() == "PRESS" else None
     fid, _, op = entity.partition(".")
