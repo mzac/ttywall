@@ -4,6 +4,8 @@ there, and no graphics page without a gallery entry."""
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 from ttywall.core.pagescenes import SCENE_INFO
@@ -49,12 +51,13 @@ def test_pictures_are_small_and_used():
                 and p.name != "logo.svg"]
 
 
-def test_readme_shows_a_handful_and_links_the_gallery():
-    shown = [t for t in re.findall(r"<img\b[^>]*?src=\"([^\"]+)\"|!\[[^\]]*\]\(([^)]+)\)",
-                                   (ROOT / "README.md").read_text(encoding="utf-8")) for t in t if t]
-    shots = [t for t in shown if t.startswith("docs/images/") and not t.endswith(".svg")]
-    assert 1 <= len(shots) <= 5
-    assert (ROOT / "docs" / "gallery.md") in targets(ROOT / "README.md")
+def test_readme_shows_every_graphics_page_and_links_the_gallery():
+    run = subprocess.run([sys.executable, str(ROOT / "scripts" / "readme-pages.py")], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    readme = targets(ROOT / "README.md")
+    missing = [s for s in SCENE_INFO if ROOT / "src" / "ttywall" / "web" / "static" / f"preview-{s}.webp" not in readme]
+    assert not missing
+    assert ROOT / "docs" / "gallery.md" in readme
 
 
 def test_every_graphics_page_is_in_the_gallery_and_on_its_docs_pages():

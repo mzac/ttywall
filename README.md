@@ -41,7 +41,110 @@
 <p align="center"><img src="docs/images/web-overview.png" width="72%" alt="The web interface: problem, source and display counts with tables of displays and sources"><br>
 <sub>Everything is configured in the web interface.</sub></p>
 
-<p align="center"><b><a href="docs/gallery.md">More pictures: gallery</a></b> (synthetic data only)</p>
+### Graphics pages
+
+Full-screen pages for a display in [graphics mode](docs/display-device.md); every other display shows the same page as
+text. All pictures are rendered by the code itself from made-up data. Click one for the full size, its name for the docs.
+
+<!-- BEGIN GENERATED:pages (scripts/readme-pages.py --write) -->
+
+**Weather and sky**
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="docs/images/weather.webp"><img src="src/ttywall/web/static/preview-weather.webp" width="200" alt="Weather"></a><br><sub><a href="docs/plugins/weather.md">Weather</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/weather-pro.webp"><img src="docs/images/weather-pro.webp" width="200" alt="Weather, style pro"></a><br><sub><a href="docs/weather.md">Weather, style pro</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/tonight.webp"><img src="src/ttywall/web/static/preview-tonight.webp" width="200" alt="Tonight (astronomy)"></a><br><sub><a href="docs/plugins/sky.md">Tonight (astronomy)</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/satellites.webp"><img src="src/ttywall/web/static/preview-satellites.webp" width="200" alt="Satellites"></a><br><sub><a href="docs/plugins/satellites.md">Satellites</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/hfprop.webp"><img src="src/ttywall/web/static/preview-hfprop.webp" width="200" alt="HF propagation"></a><br><sub><a href="docs/plugins/hfprop.md">HF propagation</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/quakes.webp"><img src="src/ttywall/web/static/preview-quakes.webp" width="200" alt="Earthquake map"></a><br><sub><a href="docs/plugins/hazards.md">Earthquake map</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/observatory.webp"><img src="src/ttywall/web/static/preview-observatory.webp" width="200" alt="Observatory"></a><br><sub><a href="docs/plugins/observatory.md">Observatory</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/tides.webp"><img src="src/ttywall/web/static/preview-tides.webp" width="200" alt="Tide and surf"></a><br><sub><a href="docs/plugins/tides.md">Tide and surf</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/picture.webp"><img src="src/ttywall/web/static/preview-picture.webp" width="200" alt="The Earth from space"></a><br><sub><a href="docs/plugins/picture.md">The Earth from space</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/launches.webp"><img src="src/ttywall/web/static/preview-launches.webp" width="200" alt="Rocket launches"></a><br><sub><a href="docs/plugins/launches.md">Rocket launches</a></sub></td>
+</tr>
+</table>
+
+**Energy and home**
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="docs/images/energy.webp"><img src="src/ttywall/web/static/preview-energy.webp" width="200" alt="Energy"></a><br><sub><a href="docs/plugins/energy.md">Energy</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/household.webp"><img src="src/ttywall/web/static/preview-household.webp" width="200" alt="Household board of an invented family: tonight's bin, dinner, whose turn it is and what is coming up"></a><br><sub><a href="docs/plugins/household.md">Household board</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/cameras.webp"><img src="src/ttywall/web/static/preview-cameras.webp" width="200" alt="Cameras"></a><br><sub><a href="docs/plugins/camera.md">Cameras</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/photos.webp"><img src="src/ttywall/web/static/preview-photos.webp" width="200" alt="Photos"></a><br><sub><a href="docs/photos.md">Photos</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/photos-pair.webp"><img src="docs/images/photos-pair.webp" width="200" alt="Photos, two side by side"></a><br><sub><a href="docs/photos.md">Photos, two side by side</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/photos-frame.webp"><img src="docs/images/photos-frame.webp" width="200" alt="Photo frame"></a><br><sub><a href="docs/photos.md">Photo frame with clock and weather</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/photos-collage.webp"><img src="docs/images/photos-collage.webp" width="200" alt="Photo collage"></a><br><sub><a href="docs/photos.md">Photo collage</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/photos-polaroids.webp"><img src="docs/images/photos-polaroids.webp" width="200" alt="Polaroid prints"></a><br><sub><a href="docs/photos.md">Polaroids</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/photos-filmstrip.webp"><img src="docs/images/photos-filmstrip.webp" width="200" alt="Filmstrip"></a><br><sub><a href="docs/photos.md">Filmstrip</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/night-red.webp"><img src="docs/images/night-red.webp" width="200" alt="Red night look"></a><br><sub><a href="docs/display-device.md">Red night look</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/rooms.webp"><img src="src/ttywall/web/static/preview-rooms.webp" width="200" alt="Rooms, now and next"></a><br><sub><a href="docs/plugins/rooms.md">Rooms, now and next</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/gridmix.webp"><img src="src/ttywall/web/static/preview-gridmix.webp" width="200" alt="Grid now"></a><br><sub><a href="docs/plugins/gridmix.md">Grid now</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/rivers.webp"><img src="src/ttywall/web/static/preview-rivers.webp" width="200" alt="River levels"></a><br><sub><a href="docs/plugins/rivers.md">River levels</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/garden.webp"><img src="src/ttywall/web/static/preview-garden.webp" width="200" alt="Field and garden"></a><br><sub><a href="docs/plugins/garden.md">Field and garden</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/birds.webp"><img src="src/ttywall/web/static/preview-birds.webp" width="200" alt="Birds heard today"></a><br><sub><a href="docs/plugins/birds.md">Birds heard today</a></sub></td>
+</tr>
+</table>
+
+**Network and servers**
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="docs/images/starlink.webp"><img src="src/ttywall/web/static/preview-starlink.webp" width="200" alt="Starlink"></a><br><sub><a href="docs/plugins/starlink.md">Starlink</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/internet-graph.webp"><img src="docs/images/internet-graph.webp" width="200" alt="Internet traffic graph"></a><br><sub><a href="docs/graph.md">Internet traffic graph</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/icinga.webp"><img src="src/ttywall/web/static/preview-icinga.webp" width="200" alt="Icinga"></a><br><sub><a href="docs/plugins/icinga.md">Icinga</a></sub></td>
+</tr>
+</table>
+
+**Travel**
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="docs/images/transit.webp"><img src="src/ttywall/web/static/preview-transit.webp" width="200" alt="Departure board"></a><br><sub><a href="docs/plugins/transit.md">Departure board</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/bikeshare.webp"><img src="src/ttywall/web/static/preview-bikeshare.webp" width="200" alt="Bike share"></a><br><sub><a href="docs/plugins/bikeshare.md">Bike share</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/radar.webp"><img src="src/ttywall/web/static/preview-radar.webp" width="200" alt="ADS-B radar, atc look"></a><br><sub><a href="docs/plugins/adsb.md">ADS-B radar, atc look</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/radar-tracker.webp"><img src="docs/images/radar-tracker.webp" width="200" alt="Radar, tracker look"></a><br><sub><a href="docs/plugins/adsb.md">Radar, tracker look</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/radar-phosphor.webp"><img src="docs/images/radar-phosphor.webp" width="200" alt="Radar, phosphor look"></a><br><sub><a href="docs/plugins/adsb.md">Radar, phosphor look</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/ships.webp"><img src="src/ttywall/web/static/preview-ships.webp" width="200" alt="Ships"></a><br><sub><a href="docs/plugins/ais.md">Ships</a></sub></td>
+</tr>
+</table>
+
+**Public screens, clocks and fun**
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="docs/images/studio-clock.webp"><img src="src/ttywall/web/static/preview-clock.webp" width="200" alt="Studio clock"></a><br><sub><a href="docs/display-device.md">Studio clock</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/prayer.webp"><img src="src/ttywall/web/static/preview-prayer.webp" width="200" alt="Prayer times"></a><br><sub><a href="docs/plugins/prayer.md">Prayer times</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/onthisday.webp"><img src="src/ttywall/web/static/preview-onthisday.webp" width="200" alt="On this day"></a><br><sub><a href="docs/plugins/onthisday.md">On this day</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/museum.webp"><img src="src/ttywall/web/static/preview-museum.webp" width="200" alt="Museum picture frame"></a><br><sub><a href="docs/plugins/museum.md">Museum picture frame</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/screensaver-scribe.webp"><img src="docs/images/screensaver-scribe.webp" width="200" alt="The scribe screensaver"></a><br><sub><a href="docs/screensavers.md#scribe">scribe: a network learns to write</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/screensaver-orb.webp"><img src="docs/images/screensaver-orb.webp" width="200" alt="The orb screensaver"></a><br><sub><a href="docs/screensavers.md#orb">orb: a memory that recalls</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/scoreboard.webp"><img src="src/ttywall/web/static/preview-scoreboard.webp" width="200" alt="Scoreboard with two invented teams"></a><br><sub><a href="docs/plugins/board.md#scoreboards">Scoreboard and match clock</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/counter.webp"><img src="src/ttywall/web/static/preview-counter.webp" width="200" alt="Counter board of an invented bakery: order numbers ready and preparing, specials and hours"></a><br><sub><a href="docs/plugins/board.md#order-counters">Counter board</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/schoolday.webp"><img src="src/ttywall/web/static/preview-schoolday.webp" width="200" alt="School day of an invented school: Period 3, 12 minutes until the bell, and the day's bells"></a><br><sub><a href="docs/plugins/schoolday.md">School day</a></sub></td>
+</tr>
+</table>
+
+<!-- END GENERATED:pages -->
+
+<p align="center"><b><a href="docs/gallery.md">More pictures: gallery</a></b> (boxes, screensavers, games, text themes and the web interface)</p>
 
 ---
 
