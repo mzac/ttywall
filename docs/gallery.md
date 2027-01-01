@@ -33,6 +33,7 @@ Full-screen graphics pages.
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/nowplaying.webp"><img src="../src/ttywall/web/static/preview-nowplaying.webp" width="300" alt="Now playing"></a><br><sub><a href="plugins/nowplaying.md">Now playing</a></sub></td>
+<td align="center" valign="top"><a href="images/daypicture.webp"><img src="../src/ttywall/web/static/preview-daypicture.webp" width="300" alt="The day as a picture: a ring painted from the weather, power and problems of the day"></a><br><sub><a href="daypicture.md">The day as a picture</a></sub></td>
 </tr>
 </table>
 

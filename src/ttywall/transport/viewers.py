@@ -2444,7 +2444,7 @@ class ViewerRegistry:
         scene_name, opts = spec
         src = opts.pop("source")
         opts = {**opts, "tc": self.base_theme_for(v.display_id).scene_colours()}
-        if scene_name in ("energy", "observatory"):      # named in the header even when there is no such source
+        if scene_name in ("energy", "observatory", "daypicture"):      # named in the header even when there is no such source
             opts["source"] = src
         if scene_name == "ships":
             opts["osm_cache"] = self._osm_cache_dir()
@@ -2488,6 +2488,13 @@ class ViewerRegistry:
         hints = self.keyboard.footer(v, now, graphics=True) if v.keys is not None else ((), "", "")
         help_rows = self.keyboard.gfx_help(v) if v.keys is not None else None
         view = self.store.view(src) if src in self.store.source_ids() else None
+        record = None
+        if scene_name == "daypicture":     # #827: the store's own record and incident history, taken on this loop
+            from ttywall.core import daypictureopts
+
+            mine = {**opts, "source": src}
+            record = self.store.daylog.record(daypictureopts.log_key(mine), mine["tz"] or mine["server_tz"],
+                                              self.store.timeline, self.store.clock())
         photos = None
         if scene_name == "photos" and view is not None:   # asked only while the screen is on: that is the demand
             ask = self.photos.want if v.screen_on else self.photos.peek
@@ -2512,6 +2519,8 @@ class ViewerRegistry:
             scene.set_data(view)
             if scene_name in ("picture", "museum"):
                 scene.set_pictures(pictures)
+            if scene_name == "daypicture":
+                scene.set_record(record)
             if scene_name == "scoreboard":
                 scene.set_operable(v.keys is not None and v.keys.cfg.mode == "operate")
             if scene_name == "photos":

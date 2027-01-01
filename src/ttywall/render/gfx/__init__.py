@@ -16,7 +16,7 @@ def available() -> bool:
 
 
 def make_scene(name: str, w: int, h: int, **options: Any):
-    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "museum", "birds", "household", "nowplaying", "makerspace", "wordwall", "seismo") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
+    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "museum", "birds", "household", "nowplaying", "makerspace", "wordwall", "seismo", "daypicture") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
     if not available():
         raise RuntimeError("graphics pages need Pillow")
     if name == "radar":
@@ -40,6 +40,10 @@ def make_scene(name: str, w: int, h: int, **options: Any):
     if name == "scoreboard":
         from ttywall.render.gfx.scoreboard import ScoreboardScene
         return ScoreboardScene(w, h, **options)
+    if name == "daypicture":
+        from ttywall.render.gfx.daypicture import DayPictureScene
+
+        return DayPictureScene(w, h, **options)
     if name == "household":
         from ttywall.render.gfx.household import HouseholdScene
         return HouseholdScene(w, h, **options)

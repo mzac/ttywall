@@ -629,6 +629,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=schoolday] .pe-boxonly { display:none; }
 #page-form[data-kind=wordwall] .pe-boxonly { display:none; }
 #page-form[data-kind=household] .pe-boxonly { display:none; }
+#page-form[data-kind=daypicture] .pe-boxonly { display:none; }
 #page-form[data-kind=rivers] .pe-boxonly { display:none; }
 #page-form[data-kind=garden] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }

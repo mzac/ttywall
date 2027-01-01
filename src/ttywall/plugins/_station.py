@@ -61,7 +61,7 @@ class StationPlugin(Plugin):
 
     api = 1
     category = "weather"
-    page_scenes = ("weather",)
+    page_scenes = ("weather", "daypicture")
     provides = ("weather",)
     default_interval = 30.0
     path = ""

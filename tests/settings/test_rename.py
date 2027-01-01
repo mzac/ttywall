@@ -112,6 +112,7 @@ def build(st):
     st.put_object("pages", "dome", {"graphics": {"scene": "observatory", "source": OLD, "sky": OLD}})
     st.put_object("pages", "door", {"graphics": {"scene": "makerspace", "source": OLD, "calendar": OLD, "printer": OLD,
                                                  "machines": [{"name": "Saw", "source": OLD, "fact": "a"}]}})
+    st.put_object("pages", "day", {"graphics": {"scene": "daypicture", "source": OLD, "inputs": {"solar": f"{OLD}.pv_w"}}})
     st.put_object("pages", "clock", {"graphics": {"scene": "clock", "lamps": [
         {"label": "a", "source": OLD, "fact": "a"}]}})
     st.put_object("pages", "cams", {"graphics": {"scene": "cameras", "cameras": [

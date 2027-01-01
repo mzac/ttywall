@@ -35,6 +35,8 @@ def test_a_source_page_scene_is_named_by_the_types_that_feed_it():
     assert d["adsb"] == ("radar",) and d["ntp"] == ("clock",)
     assert {n for n, s in d.items() if "energy" in s} == {"energy", "enphase", "fronius", "p1", "shelly_em", "solaredge", "victron"}
     assert {n for n, s in d.items() if "tonight" in s} == {"sky", "skycast"}  # the night and its forecast
+    # the day picture takes the weather sources and stations (#827)
+    assert {n for n, s in d.items() if "daypicture" in s} == {n for n, s in d.items() if "weather" in s}
     # the camera pages take the types with pictures
     reg = PluginRegistry()
     reg.load_builtins()

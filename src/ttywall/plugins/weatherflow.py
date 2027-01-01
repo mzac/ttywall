@@ -29,6 +29,7 @@ import ttywall.plugins._tempest as tp
 import ttywall.plugins._tempest_api as tapi
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
+from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, draw_big, fmt_age,
                                      notice, spark, zone, temp_colour)
 
@@ -125,7 +126,7 @@ class WeatherFlowPlugin(Plugin):
     name = "weatherflow"
     title = "WeatherFlow Tempest"
     category = "weather"
-    page_scenes = ("weather",)
+    page_scenes = ("weather", "daypicture")
     summary = "A Tempest weather station: the hub's UDP broadcasts, optionally the Tempest cloud API."
     keywords = ("weather", "tempest", "weatherflow", "wind", "rain", "lightning", "udp", "api", "forecast")
     secrets = {"token": "Tempest personal access token (tempestwx.com > Settings > Data Authorizations). Only for mode "
@@ -622,6 +623,10 @@ class WeatherFlowPlugin(Plugin):
             b["d"] = L["wind_dir"]
 
     # ---- facts and items -------------------------------------------------------------------------------------
+
+    def _place(self) -> tuple[float, float] | None:
+        """The station's position when it is known, from the options or the cloud station."""
+        return (self.lat, self.lon) if self.lat is not None and self.lon is not None else self.station_pos
 
     def _setup(self, ctx: Context) -> None:
         cfg = ctx.config
@@ -1239,6 +1244,7 @@ class WeatherFlowPlugin(Plugin):
             if self.mode == "api":
                 tasks.append(asyncio.create_task(self._ws_loop()))
         try:
+            remember_home(ctx.id, self._place())   # process memory only (#827)
             ctx.publish(self.snapshot(now))
             last_pub = last_alive = now
             was_offline = False
@@ -1269,6 +1275,7 @@ class WeatherFlowPlugin(Plugin):
                     last_pub = now
                     was_offline = off
                     self._save_rain(ctx, now)
+                    remember_home(ctx.id, self._place())   # process memory only (#827)
                     ctx.publish(self.snapshot(now))
                 if not off and now - last_alive >= ctx.interval / 2:
                     last_alive = now

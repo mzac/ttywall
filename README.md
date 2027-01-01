@@ -69,6 +69,9 @@ text. All pictures are rendered by the code itself from made-up data. Click one 
 <td align="center" valign="top"><a href="docs/images/launches.webp"><img src="src/ttywall/web/static/preview-launches.webp" width="200" alt="Rocket launches"></a><br><sub><a href="docs/plugins/launches.md">Rocket launches</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/nowplaying.webp"><img src="src/ttywall/web/static/preview-nowplaying.webp" width="200" alt="Now playing"></a><br><sub><a href="docs/plugins/nowplaying.md">Now playing</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/daypicture.webp"><img src="src/ttywall/web/static/preview-daypicture.webp" width="200" alt="The day as a picture: a ring painted from the weather, power and problems of the day"></a><br><sub><a href="docs/daypicture.md">The day as a picture</a></sub></td>
+</tr>
 </table>
 
 **Energy and home**
