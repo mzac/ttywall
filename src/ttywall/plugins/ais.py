@@ -1,6 +1,8 @@
-"""ais plugin: vessels heard by a local AIS decoder (AIS-catcher's read API; docs/plugins/ais.md). Not for navigation.
+"""ais plugin: vessels heard by a local AIS receiver (AIS-catcher's read API, or raw NMEA over TCP or UDP;
+docs/plugins/ais.md). Not for navigation.
 
-Read-only: ``GET`` of a closed list of paths (``_aiscatcher``). Vessels are facts, not items; items are the feed and,
+Read-only: ``GET`` of a closed list of paths (``_aiscatcher``); the NMEA inputs (``_ais_nmea``) only read their TCP
+connection or only receive datagrams. Vessels are facts, not items; items are the feed and,
 opt-in, watched vessels, distress devices and safety messages. No latitude or longitude is published or logged, and
 nothing is stored: the vessel table, trails and movements live in memory only.
 """
@@ -8,11 +10,12 @@ nothing is stored: the vessel table, trails and movements live in memory only.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import math
 import time
 from collections import deque
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Context, Item, Plugin, Severity, SizeHints, Snapshot
@@ -22,6 +25,7 @@ from ttywall.plugins._ais import (CLASSES, DISTRESS_PREFIXES, F_DISTRESS, F_HIDD
                                   STALE_S, STATUS_WORDS, ListWidget, Motion, MovementsWidget, StatsWidget, anonymous, clean,
                                   fmt_dist, hidden_by, is_distress, kind_of, normalise, type_code, under_way, watch_hit,
                                   watch_rules, whole)
+from ttywall.plugins._ais_nmea import NmeaTable, tcp_read, udp_listen
 from ttywall.plugins._aiscatcher import (MAX_PAGES, PAGE_LIMIT, Gone, Limited, NotOffered, base_url, cursor_of, get,
                                          key_may_go, listing)
 from ttywall.plugins._common import parse_location
@@ -33,8 +37,29 @@ MIN_INTERVAL = 5.0
 MAX_TABLE = 5000
 MAX_LISTED = 1000  # nearest first
 MAX_MOVEMENTS = 50  # of arrivals and departures, and as many of first and last heard
+NMEA_INPUTS = ("nmea_tcp", "nmea_udp")
+NMEA_PORT = 10110
+SILENCE_S = 120.0
+SETTLE_S = 360.0  # raw NMEA: every vessel in range has been heard by then; before it nothing is "first heard"
+TEST_READ_S = 6.0
+MAX_NUMBERS = 20000
 EVENT_HISTORY_S = 24 * 3600.0
 MERGE_S = 600.0  # a place event and a derived movement this close are the same one
+
+
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def _networks(entries: Any) -> list[Any]:
+    return [ipaddress.ip_network(str(e).strip(), strict=False) for e in entries or () if str(e).strip()]
+
+
+def _hidden_kinds(cfg: Mapping[str, Any]) -> set[str]:
+    if "hide" in cfg:
+        return set(cfg["hide"])
+    extra = ("aircraft",) if cfg.get("input") in NMEA_INPUTS else ()
+    return {"aton", "base_station", *extra}
 
 
 def _epoch(text: Any) -> float | None:
@@ -49,8 +74,9 @@ class AisPlugin(Plugin):
     name = "ais"
     title = "AIS ships"
     category = "transport"
-    summary = "Ships heard by your own AIS receiver (AIS-catcher). Not for navigation."
-    keywords = ("ships", "vessels", "boats", "marine", "harbour", "sdr", "aiscatcher")
+    summary = "Ships heard by your own AIS receiver (AIS-catcher or raw NMEA). Not for navigation."
+    keywords = ("ships", "vessels", "boats", "marine", "harbour", "sdr", "aiscatcher", "nmea", "aivdm",
+                "rtl-ais")
     default_interval = 10.0
     min_interval = MIN_INTERVAL
     page_scenes = ("ships",)
@@ -63,12 +89,40 @@ class AisPlugin(Plugin):
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "input": {"enum": ["aiscatcher"], "default": "aiscatcher", "title": "Input",
-                      "description": "aiscatcher: the read API of AIS-catcher v0.71 or later",
+            "input": {"enum": ["aiscatcher", "nmea_tcp", "nmea_udp"], "default": "aiscatcher", "title": "Input",
+                      "description": "aiscatcher: the read API of AIS-catcher v0.71 or later. nmea_tcp: connect to a "
+                                     "stream of AIVDM sentences and only read (rtl-ais -T, AIS-catcher -S, ser2net). "
+                                     "nmea_udp: receive AIVDM datagrams that a sender pushes here",
                       "x-ttywall": {"order": 0.5}},
             "url": {"type": "string", "format": "uri", "title": "Station URL",
-                    "description": "Required. The address of AIS-catcher's server, e.g. http://192.0.2.10:8100 (the "
+                    "description": "aiscatcher input only, required there. The address of AIS-catcher's server, e.g. http://192.0.2.10:8100 (the "
                                    "plugin adds /api/v1)", "x-ttywall": {"order": 1}},
+            "host": {"type": "string", "maxLength": 253, "title": "NMEA host",
+                     "description": "nmea_tcp only, required there: host name or address to connect to, without a port",
+                     "x-ttywall": {"order": 1.1}},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": NMEA_PORT, "title": "NMEA port",
+                     "description": "nmea_tcp only: the TCP port (rtl-ais 10110, AIS-catcher -S 5010)",
+                     "x-ttywall": {"order": 1.2}},
+            "bind": {"type": "string", "maxLength": 64, "default": "127.0.0.1", "title": "Listen address",
+                     "description": "nmea_udp only: the IP address to receive on. 127.0.0.1 hears this machine (or "
+                                    "container) alone; enter its own network address, or 0.0.0.0 for every interface",
+                     "x-ttywall": {"order": 1.3}},
+            "listen_port": {"type": "integer", "minimum": 1, "maximum": 65535, "default": NMEA_PORT,
+                            "title": "UDP port", "description": "nmea_udp only: the port to receive on",
+                            "x-ttywall": {"order": 1.4}},
+            "allow_from": {"type": "array", "items": {"type": "string", "maxLength": 64}, "maxItems": 20,
+                           "title": "Only from",
+                           "description": "nmea_udp only: one address or network per line (192.0.2.10, 192.0.2.0/24); "
+                                          "datagrams from others are dropped. Empty: any sender",
+                           "x-ttywall": {"order": 1.5}},
+            "silence": {"type": "integer", "minimum": 10, "maximum": 3600, "default": int(SILENCE_S),
+                        "title": "Failed after silence of",
+                        "description": "NMEA inputs: no good AIS sentence for this long and the source is failed "
+                                       "(a TCP connection is opened anew). A quiet bay is normal",
+                        "x-ttywall": {"order": 1.6, "advanced": True, "unit": "s"}},
+            "own_ship": {"type": "boolean", "default": False, "title": "Show own ship",
+                         "description": "NMEA inputs: also take VDO sentences (the receiver's own vessel)",
+                         "x-ttywall": {"order": 1.7, "advanced": True}},
             "units": {"enum": ["nautical", "metric"], "default": "nautical", "title": "Units",
                       "description": "nautical: knots and nautical miles; metric: km/h and km",
                       "x-ttywall": {"order": 2}},
@@ -79,7 +133,8 @@ class AisPlugin(Plugin):
                                       "shorter)", "x-ttywall": {"order": 4, "unit": "s"}},
             "hide": {"type": "array", "items": {"type": "string", "enum": list(HIDE)}, "default": ["aton", "base_station"],
                      "title": "Do not list",
-                     "description": "Any of: aton (navigation aids), base_station, moored, class_b, aircraft",
+                     "description": "Any of: aton (navigation aids), base_station, moored, class_b, aircraft. The "
+                                    "NMEA inputs leave out aircraft too while this is not set",
                      "x-ttywall": {"order": 5}},
             "identity": {"enum": ["all", "commercial", "none"], "default": "all", "title": "Show names of",
                          "description": "all: every vessel; commercial: not Class B, sailing and pleasure craft or "
@@ -125,7 +180,28 @@ class AisPlugin(Plugin):
     def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
         if interval is not None and interval < MIN_INTERVAL:
             return ["interval"], "interval-below-5s"
+        kind = options.get("input")
+        if kind == "nmea_tcp":
+            host = str(options.get("host") or "").strip()
+            if not host or any(c in host for c in "/ @"):
+                return ["host"], "host-required-without-scheme-or-path"
+        if kind == "nmea_udp":
+            try:
+                ipaddress.ip_address(str(options.get("bind", "127.0.0.1")))
+            except ValueError:
+                return ["bind"], "not-an-ip-address"
+            try:
+                _networks(options.get("allow_from"))
+            except ValueError:
+                return ["allow_from"], "not-an-address-or-network"
         return None
+
+    @classmethod
+    def listen_claims(cls, options: Mapping[str, Any]) -> list[tuple[str, str, int, str]]:
+        if options.get("input") != "nmea_udp":
+            return []
+        return [("udp", str(options.get("bind", "127.0.0.1")), int(options.get("listen_port", NMEA_PORT)),
+                 "listen_port")]
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
@@ -136,6 +212,9 @@ class AisPlugin(Plugin):
         self._expire_s: float | None = None
         self._truncated = False
         self._numbers: dict[int, int] = {}  # per run: the "#12" of a vessel shown without a name
+        self._next_number = 0
+        self.publish_every: float | None = None  # NMEA inputs: None = the poll interval
+        self.reconnect = (1.0, 30.0)
         self._motion: dict[int, Motion] = {}
         self._motion_labels: dict[int, str] = {}
         self._movements: list[dict[str, Any]] = []
@@ -228,7 +307,13 @@ class AisPlugin(Plugin):
     # ---- the model ------------------------------------------------------------------------------------------
 
     def _number(self, mmsi: int) -> int:
-        return self._numbers.setdefault(mmsi, len(self._numbers) + 1)
+        n = self._numbers.get(mmsi)
+        if n is None:
+            if len(self._numbers) >= MAX_NUMBERS:  # a feed that makes up MMSIs must not grow this for ever
+                self._numbers = {m: v for m, v in self._numbers.items() if m in self._table}
+            self._next_number += 1
+            n = self._numbers[mmsi] = self._next_number
+        return n
 
     def _label(self, r: Mapping[str, Any], identity: str) -> str:
         if not anonymous(r, identity) and (r["name"] or r["callsign"]):
@@ -280,7 +365,7 @@ class AisPlugin(Plugin):
 
     def _take_events(self, cfg: Mapping[str, Any], identity: str, events: list[Mapping[str, Any]], now: float) -> None:
         ttl = float(cfg.get("safety_ttl", 600))
-        hide = set(cfg.get("hide", ["aton", "base_station"]))
+        hide = _hidden_kinds(cfg)
         for e in events:
             kind, t, mmsi = e.get("kind"), _epoch(e.get("time")), whole(e.get("mmsi"), 1, 999_999_999)
             if t is None or mmsi is None or now - t > EVENT_HISTORY_S:
@@ -311,7 +396,7 @@ class AisPlugin(Plugin):
         unit_km = 1.0 if units == "metric" else NM_KM
         identity = str(cfg.get("identity") or "all")
         show_mmsi = cfg.get("show_mmsi", True) is not False
-        hide = set(cfg.get("hide", ["aton", "base_station"]))
+        hide = _hidden_kinds(cfg)
         max_km = float(cfg.get("max_range") or 0) * unit_km
         within = float(cfg.get("arrive_within") or 0) * unit_km
         rules = watch_rules(cfg.get("watch"))
@@ -476,7 +561,145 @@ class AisPlugin(Plugin):
         self._loaded = True
         return snap
 
+    # ---- raw NMEA -------------------------------------------------------------------------------------------
+
+    def nmea_snapshot(self, ctx: Context, table: NmeaTable, mono: float, listened: float,
+                      refused: int = 0) -> Snapshot:
+        """The same model as the AIS-catcher input, from what the sentences have told so far."""
+        cfg = ctx.config
+        home = table.home
+        if home is None and cfg.get("max_range"):
+            cfg = {**cfg, "max_range": 0}  # nothing to measure from: a limit would hide every vessel
+        identity = str(cfg.get("identity") or "all")
+        now = self._now()
+        expire = float(cfg.get("expire", 600))
+        table.expire(now, expire)
+        unit_km = 1.0 if cfg.get("units") == "metric" else NM_KM
+        fresh: dict[int, dict[str, Any]] = {}
+        for raw in table.rows(now, float(cfg.get("max_range") or 0) * unit_km, bool(cfg.get("distress"))):
+            r = normalise(raw, home, now)
+            if r is not None:
+                fresh[r["mmsi"]] = r
+        self._table = fresh
+        self._take_events(cfg, identity, table.safety_events(_iso), now)
+        if self._started is None:
+            self._started = self._last_heard = now
+        if table.last_valid is not None:
+            self._last_heard = max(self._last_heard, now - (mono - table.last_valid))
+        stats = {"last_minute": {"messages": table.rate(mono)}} if listened >= 60 else {}
+        snap = self._snapshot(cfg, {}, stats, now)
+        items = snap.items
+        if home is None:
+            items = (replace(items[0], detail=f"{items[0].detail}; no distances without the location secret"),
+                     *items[1:])
+        facts = {**snap.facts, "interval": ctx.interval, "bad_sentences": table.decoder.bad,
+                 "jumps_dropped": table.jumps}
+        if cfg.get("input") == "nmea_udp":
+            facts["senders_refused"] = refused
+        self._loaded = listened >= SETTLE_S  # until then a vessel heard for the first time was simply there
+        return replace(snap, items=items, facts=facts)
+
+    def _nmea_table(self, ctx: Context) -> NmeaTable:
+        home = self._home(ctx)
+        remember_home(ctx.id, home)
+        return NmeaTable(home, bool(ctx.config.get("own_ship")), bool(ctx.config.get("safety_messages")))
+
+    async def _open_udp(self, ctx: Context, table: NmeaTable):
+        cfg = ctx.config
+        return await udp_listen(str(cfg.get("bind", "127.0.0.1")), int(cfg.get("listen_port", NMEA_PORT)), table,
+                                _networks(cfg.get("allow_from")), self._now)
+
+    async def _run_nmea(self, ctx: Context) -> None:
+        cfg = ctx.config
+        table = self._nmea_table(ctx)
+        silence = float(cfg.get("silence", SILENCE_S))
+        loop = asyncio.get_running_loop()
+        state: dict[str, str | None] = {"error": None}
+        udp = reader = None
+        if cfg.get("input") == "nmea_udp":
+            udp = await self._open_udp(ctx, table)
+        else:
+            host = str(cfg.get("host") or "").strip()
+            if not host:
+                raise ValueError("the nmea_tcp input needs the 'host' option")
+            reader = asyncio.create_task(tcp_read(host, int(cfg.get("port", NMEA_PORT)), table, silence, state,
+                                                  self._now, self.reconnect))
+        every = self.publish_every or max(ctx.interval, self.min_interval)
+        start = loop.time()
+        due = start
+        try:
+            while True:
+                await asyncio.sleep(min(0.5, every))
+                if reader is not None and reader.done():
+                    reader.result()
+                mono = loop.time()
+                if mono < due:
+                    continue
+                heard = table.last_valid
+                if heard is not None and mono - heard <= silence:  # freshness follows sentences, not the connection
+                    ctx.publish(self.nmea_snapshot(ctx, table, mono, mono - start, udp.refused if udp else 0))
+                elif mono - (start if heard is None else heard) > silence:
+                    ctx.set_status("failed", state["error"] or f"no AIS sentences for {silence:g} s")
+                elif heard is None and state["error"]:
+                    ctx.set_status("failed", state["error"])
+                else:
+                    continue  # still waiting for the first sentence: look again soon
+                due = mono + every
+        finally:
+            if udp is not None:
+                udp.close()
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+
+    async def _test_nmea(self, ctx: Context) -> str:
+        cfg = ctx.config
+        table = self._nmea_table(ctx)
+        loop = asyncio.get_running_loop()
+        end = loop.time() + TEST_READ_S
+        udp = writer = None
+        if cfg.get("input") == "nmea_udp":
+            port = int(cfg.get("listen_port", NMEA_PORT))
+            udp = await self._open_udp(ctx, table)
+        else:
+            port = int(cfg.get("port", NMEA_PORT))
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(str(cfg.get("host") or "").strip(), port), TEST_READ_S)
+            except (OSError, asyncio.TimeoutError):
+                raise ConnectionError(f"cannot connect to the NMEA source (port {port})") from None
+        try:
+            if writer is None:
+                await asyncio.sleep(TEST_READ_S)
+            else:
+                lines = table.lines(loop.time, self._now)
+                while (left := end - loop.time()) > 0:
+                    try:
+                        data = await asyncio.wait_for(reader.read(65536), left)
+                    except asyncio.TimeoutError:
+                        break
+                    if not data:
+                        break
+                    lines.feed(data)
+                    await asyncio.sleep(0)
+        finally:
+            if udp is not None:
+                udp.close()
+            if writer is not None:
+                writer.close()
+        d = table.decoder
+        where = f"udp port {port}" if udp is not None else f"port {port}"
+        if not d.sentences:
+            extra = f" ({d.bad} other lines)" if d.bad else ""
+            if udp is not None and udp.refused:
+                extra += f" ({udp.refused} datagrams from senders outside allow_from)"
+            raise ConnectionError(f"no AIS sentence on {where} within {TEST_READ_S:g} s{extra}")
+        return f"NMEA on {where}: {d.sentences} sentences, {d.messages} messages, {len(table.vessels)} vessels"
+
     async def run(self, ctx: Context) -> None:
+        if ctx.config.get("input") in NMEA_INPUTS:
+            await self._run_nmea(ctx)
+            return
         while True:
             try:
                 ctx.publish(await self.poll(ctx))
@@ -487,6 +710,8 @@ class AisPlugin(Plugin):
             await asyncio.sleep(delay)
 
     async def test(self, ctx: Context) -> str:
+        if ctx.config.get("input") in NMEA_INPUTS:
+            return await self._test_nmea(ctx)
         base = base_url(str(ctx.config.get("url") or ""))
         self._home(ctx)
         doc = await get(ctx, "health")
