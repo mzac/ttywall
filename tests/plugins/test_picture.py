@@ -17,6 +17,7 @@ from ttywall.core.state import SourceState  # noqa: E402
 from ttywall.plugin_api import AuthError  # noqa: E402
 from ttywall.plugins import _picture  # noqa: E402
 from ttywall.plugins.base import validate_options  # noqa: E402
+from ttywall.plugins import picture as picture_module  # noqa: E402
 from ttywall.plugins.picture import SMALL, PicturePlugin  # noqa: E402
 from ttywall.render.term import LINUX_BLOCKS  # noqa: E402
 
@@ -96,6 +97,77 @@ async def test_epic_is_the_default_and_takes_the_set_in_turn(fake):
         with pytest.raises(ValueError):
             await h.plugin.picture(h.ctx, "../../etc/passwd")
         assert fake.violations == []
+    finally:
+        await h.sessions.close()
+
+
+async def test_epic_keeps_the_last_list_while_nasa_does_not_answer(fake):
+    clock = Clock()
+    h = make(fake, clock)
+    lists = lambda: [p for _m, p in fake.asked].count("/api/natural")  # noqa: E731
+    try:
+        await h.plugin.poll(h.ctx)
+        for bad in ({"status": 503}, {"status": 200, "list": "not json"}):
+            vars(fake).update(bad)
+            clock.t += 3600
+            before = lists()
+            snap = await h.plugin.poll(h.ctx)
+            assert snap.facts["frames"] == 5 and lists() == before + 1
+            clock.t += 300
+            await h.plugin.poll(h.ctx)
+            assert lists() == before + 1                             # not asked again at once
+        clock.t += 86400
+        with pytest.raises(ValueError):                              # a day without an answer is a failure
+            await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+
+
+async def test_epic_waits_longer_than_other_pictures(fake, monkeypatch):
+    monkeypatch.setattr(picture_module, "WAIT", 0.05)
+    monkeypatch.setattr(picture_module, "EPIC_LIST_WAIT", 5.0)
+    monkeypatch.setattr(picture_module, "EPIC_PICTURE_WAIT", 5.0)
+    fake.slow = 0.3
+    h = make(fake, timeout=0.1)                                      # the session's own limit does not count for EPIC
+    try:
+        await h.plugin.poll(h.ctx)
+        assert await h.plugin.picture(h.ctx, h.plugin.photos(h.ctx)[0].id) == fake.body
+    finally:
+        await h.sessions.close()
+    with pytest.raises(TimeoutError, match="no answer"):
+        await poll(make(fake, preset="goes_east"))
+    monkeypatch.setattr(picture_module, "EPIC_LIST_WAIT", 0.1)
+    with pytest.raises(TimeoutError, match="EPIC: no answer within 0.1 s"):
+        await poll(make(fake))
+
+
+async def test_epic_files_are_fetched_once_and_leave_with_the_set(fake):
+    clock = Clock()
+    h = make(fake, clock)
+    try:
+        await h.plugin.poll(h.ctx)
+        first = h.plugin.photos(h.ctx)[0].id
+        for _ in range(2):
+            assert await h.plugin.picture(h.ctx, first) == fake.body
+            await h.plugin.picture(h.ctx, first + SMALL)
+        assert len([p for _m, p in fake.asked if "/archive/" in p]) == 2
+        fake.list = [e for e in fake.list if e["image"] != first]
+        clock.t += 3600
+        await h.plugin.poll(h.ctx)
+        assert h.plugin._files == {}
+        with pytest.raises(ValueError):
+            await h.plugin.picture(h.ctx, first)
+    finally:
+        await h.sessions.close()
+
+
+async def test_the_test_button_says_that_nasa_is_slow(fake, monkeypatch):
+    monkeypatch.setattr(picture_module, "TEST_WAIT", 0.05)
+    fake.slow = 0.5
+    h = make(fake)
+    try:
+        with pytest.raises(ConnectionError, match="NASA did not answer"):
+            await h.plugin.test(h.ctx)
     finally:
         await h.sessions.close()
 

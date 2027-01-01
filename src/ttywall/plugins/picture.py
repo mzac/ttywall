@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -20,6 +21,8 @@ from ttywall.plugin_api import AuthError, Context, Item, Photo, Plugin, Severity
 from ttywall.plugins._camera import check_url
 from ttywall.plugins._picture import InfoWidget, PictureWidget, check_pixels, fetch, taken_text
 
+log = logging.getLogger(__name__)
+
 PRESETS = ("epic", "goes_east", "goes_west", "custom")
 EPIC_BASE = "https://epic.gsfc.nasa.gov"
 GOES_BASE = "https://cdn.star.nesdis.noaa.gov"
@@ -27,6 +30,11 @@ GOES_BASE = "https://cdn.star.nesdis.noaa.gov"
 GOES = {"goes_east": ("GOES-19", "GOES19", -75.2), "goes_west": ("GOES-18", "GOES18", -137.0)}
 MIN_INTERVAL = 600
 EPIC_LIST_AGE = 3600.0
+EPIC_LIST_KEEP = 86400.0                            # a list this old is still used while NASA does not answer
+EPIC_LIST_WAIT, EPIC_PICTURE_WAIT = 150.0, 70.0     # seen: 20 to 60 s for the list, 25 s for a picture
+EPIC_KEEP_BYTES = 12 * 1024 * 1024                  # the day's set as files is 2 to 3 MB
+WAIT = 25.0
+TEST_WAIT = 17.0                                    # below the time the web interface gives a test
 LIST_LIMIT = 2 * 1024 * 1024
 MAX_BYTES, MAX_PIXELS = 8 * 1024 * 1024, 40_000_000
 OLD_HOURS = {"epic": 96.0, "goes_east": 1.0, "goes_west": 1.0, "custom": 0.0}
@@ -129,6 +137,8 @@ class PicturePlugin(Plugin):
         self._now = now
         self._list: list[dict[str, Any]] = []          # EPIC: the day's set
         self._listed = -EPIC_LIST_AGE
+        self._list_retry = 0.0
+        self._files: dict[str, bytes] = {}             # EPIC: the files of the current set
         self._photos: list[Photo] | None = None
         self._refs: dict[str, tuple[str, str]] = {}    # photo id -> (full address, small address); never published
 
@@ -163,7 +173,34 @@ class PicturePlugin(Plugin):
     async def _fetch(self, ctx: Context, url: str, **kw: Any) -> tuple[bytes, Mapping[str, str]]:
         kw.setdefault("limit", int(ctx.config.get("max_bytes") or MAX_BYTES))
         kw.setdefault("headers", {})
-        return await asyncio.wait_for(fetch(ctx.http(), url, **kw), 25)
+        wait = kw.pop("wait", None)
+        try:
+            return await asyncio.wait_for(fetch(ctx.http(), url, timeout=wait, **kw), wait or WAIT)
+        except asyncio.TimeoutError:
+            limit = f" within {wait:g} s" if wait else " in time"
+            raise TimeoutError(f"{kw.get('what', 'the picture')}: no answer{limit}") from None
+
+    async def _epic_list(self, ctx: Context, base: str, now: float) -> None:
+        """Read the day's set once an hour. While NASA does not answer, the last one stays: every picture has its
+        own time, so the page and ``old_after`` still tell the truth."""
+        if self._list and now - self._listed < EPIC_LIST_AGE or now < self._list_retry:
+            return
+        try:
+            body, _h = await self._fetch(ctx, f"{base}/api/natural", limit=LIST_LIMIT, what="EPIC",
+                                         wait=EPIC_LIST_WAIT)
+            try:
+                doc = json.loads(body)
+            except (ValueError, RecursionError):
+                raise ValueError("EPIC: the answer is not JSON") from None
+            self._list, self._listed = _epic_entries(doc), now
+        except (AuthError, OSError, ValueError) as e:      # OSError: ConnectionError and TimeoutError too
+            if not self._list or now - self._listed >= EPIC_LIST_KEEP:
+                raise
+            self._list_retry = now + MIN_INTERVAL
+            log.info("the list of EPIC pictures could not be read (%s), the last one is kept", type(e).__name__)
+            return
+        held = {e["image"] for e in self._list}
+        self._files = {k: v for k, v in self._files.items() if k.removesuffix(SMALL) in held}
 
     # -- what is current
 
@@ -173,13 +210,7 @@ class PicturePlugin(Plugin):
         now = self._now()
         if preset == "epic":
             base = str(ctx.config.get("mirror") or EPIC_BASE).rstrip("/")
-            if not self._list or now - self._listed >= EPIC_LIST_AGE:
-                body, _h = await self._fetch(ctx, f"{base}/api/natural", limit=LIST_LIMIT, what="EPIC")
-                try:
-                    doc = json.loads(body)
-                except (ValueError, RecursionError):
-                    raise ValueError("EPIC: the answer is not JSON") from None
-                self._list, self._listed = _epic_entries(doc), now
+            await self._epic_list(ctx, base, now)
             at = int(now // max(MIN_INTERVAL, ctx.interval)) % len(self._list)     # the set in turn, one per interval
             photos, refs = [], {}
             for e in self._list:
@@ -231,9 +262,16 @@ class PicturePlugin(Plugin):
         ref = self._refs.get(pid)
         if ref is None:
             raise ValueError("no such picture")
-        headers = _headers(ctx.secret("headers") or "") if self._preset(ctx) == "custom" else {}
-        body, _h = await self._fetch(ctx, ref[1] if small else ref[0], headers=headers)
+        preset = self._preset(ctx)
+        if photo_id in self._files:
+            return self._files[photo_id]
+        headers = _headers(ctx.secret("headers") or "") if preset == "custom" else {}
+        wait = {"wait": EPIC_PICTURE_WAIT} if preset == "epic" else {}
+        body, _h = await self._fetch(ctx, ref[1] if small else ref[0], headers=headers, **wait)
         check_pixels(body, int(ctx.config.get("max_pixels") or MAX_PIXELS))
+        # an EPIC picture never changes and comes round again: keep the file, so NASA is asked once for each
+        if preset == "epic" and pid in self._refs and sum(map(len, self._files.values())) + len(body) <= EPIC_KEEP_BYTES:
+            self._files[photo_id] = body
         return body
 
     async def frames(self, ctx: Context, camera: str, *, interval: float):  # type: ignore[override]
@@ -276,8 +314,15 @@ class PicturePlugin(Plugin):
         return Snapshot(items=items, facts=facts)
 
     async def test(self, ctx: Context) -> str:
-        current = await self._current(ctx)
-        data = await self.picture(ctx, self._photos[0].id)  # type: ignore[index]
+        try:
+            async with asyncio.timeout(TEST_WAIT):
+                current = await self._current(ctx)
+                data = await self.picture(ctx, self._photos[0].id)  # type: ignore[index]
+        except TimeoutError:
+            if self._preset(ctx) != "epic":
+                raise ConnectionError("the picture's server did not answer in time") from None
+            raise ConnectionError(f"NASA did not answer within {TEST_WAIT:g} s. Its service is often this slow: the "
+                                  "source itself waits longer, so save it and look at it in a few minutes") from None
         from ttywall.plugins._camera import describe
 
         word = "taken" if self._preset(ctx) == "epic" else "published"

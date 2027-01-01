@@ -52,6 +52,9 @@ picture was taken.
 * The picture is fetched only while a display shows it, scaled once per size, shared by the displays, kept in memory
   only and forgotten 30 seconds after the last one stopped. Never in the database, a backup or an export.
 * At most one request per interval (at least 10 minutes) besides the pictures; the EPIC list is read once an hour.
+* NASA's service is often slow (20 to 60 seconds for the list): the source waits up to 150 seconds for it and 70 for a
+  picture, so the page can take a minute or two after a start. When the list cannot be read again, the last one is used
+  for up to a day. The files of the current EPIC set (2 to 3 MB) stay in memory, so each is fetched once.
 
 ## Options
 
