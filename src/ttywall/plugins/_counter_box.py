@@ -68,9 +68,13 @@ class SpecialsWidget(_Widget):
     def draw(self, m: M.Counter, canvas: Canvas) -> None:
         opening = "  ·  ".join(t for t in (m.status.capitalize(), m.hours, *m.notes) if t)
         room = canvas.h - (1 if opening else 0)          # the hours keep the last line
-        canvas.text_ellipsis(0, 0, "Today's specials" if m.specials else "No specials today", canvas.w, C_GREY,
-                             bold=bool(m.specials))
-        for y, (name, note, price) in enumerate(m.specials[:max(0, room - 1)], 1):
+        shown = m.specials[:max(0, room - 1)]
+        head = "Today's specials" if m.specials else "No specials today"
+        if len(shown) < len(m.specials):
+            head += f" ({len(shown)} of {len(m.specials)})"
+        canvas.text_ellipsis(0, 0, head, canvas.w, C_GREY, bold=bool(m.specials))
+        for y, (name, note, price) in enumerate(shown, 1):
+            price = price[:canvas.w // 2]                # a sentence as the price leaves room for the name
             width = canvas.w - len(price) - 1 if price else canvas.w
             used = min(len(name), max(0, width))
             canvas.text_ellipsis(0, y, name, width, C_WHITE)

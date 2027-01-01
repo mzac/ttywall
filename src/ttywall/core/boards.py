@@ -591,8 +591,8 @@ class BoardEngine:
     # ---- counters (#818) ----------------------------------------------------------------------------------------
     def _counter_entry(self, d: BoardDef, updates: Mapping[str, Any], entry: Mapping[str, Any],
                        f: FieldDef) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
-        """One undo step for a change of a counter's field, with what goes along: a number that becomes ready leaves
-        "preparing", and the newest ready number and the last one given out are remembered."""
+        """One undo step for a change of a counter's field, with what goes along: a number added to one list leaves
+        the other, and the newest ready number and the last one given out are remembered."""
         out, old = dict(updates), {f.id: self.value(d, f)}
         clock = None
         if f.numbers:
@@ -600,13 +600,13 @@ class BoardEngine:
             before = set(C.numbers(old[f.id]))
             added = [n for n in C.numbers(out[f.id]) if n not in before]
             if added:
+                other = d.field_def("preparing" if f.id == "ready" else "ready")
+                cur = self.value(d, other)
+                left = [r for r in cur if r[0] not in added]
+                if left != cur:
+                    old[other.id], out[other.id] = cur, left
                 if f.id == "ready":
-                    field = d.field_def("preparing")
-                    cur = self.value(d, field)
-                    left = [r for r in cur if r[0] not in added]
-                    if left != cur:
-                        old["preparing"], out["preparing"] = cur, left
-                    meta = self._arrived(meta, added)
+                    meta = self._arrived(d, meta, added)
                 seen = C.numbers(self.value(d, d.field_def("preparing"))) + C.numbers(self.value(d, d.field_def("ready")))
                 if f.id == "preparing" or not set(added) <= set(seen):
                     meta = {**meta, "last": added[-1]}
@@ -650,7 +650,7 @@ class BoardEngine:
                 updates["preparing"] = [r for r in preparing if r[0] != n]
             # a full list loses the number that has waited longest
             updates["ready"] = [*ready, [n]][-C.MAX_ORDERS:]
-            clock = self._arrived(meta, [n])
+            clock = self._arrived(d, meta, [n])
             if n not in waiting:
                 clock["last"] = n
             text = f"Number {n} ready"
@@ -672,10 +672,12 @@ class BoardEngine:
             self._ring(d)
         return n
 
-    def _arrived(self, meta: Mapping[str, Any], added: list[str]) -> dict[str, Any]:
-        """``meta`` with ``added`` as ready since now (the times are what ``ready_keep_minutes`` counts)."""
-        now = self.clock()
-        return {**meta, "called": added[-1], "since": now, "at": {**(meta.get("at") or {}), **{n: now for n in added}}}
+    def _arrived(self, d: BoardDef, meta: Mapping[str, Any], added: list[str]) -> dict[str, Any]:
+        """``meta`` with ``added`` as ready since now (the times are what ``ready_keep_minutes`` counts). Only numbers
+        still on the board keep their time: the state is saved with every change and copied into the undo steps."""
+        now, ready = self.clock(), set(C.numbers(self.value(d, d.field_def("ready"))))
+        at = {n: t for n, t in (meta.get("at") or {}).items() if n in ready}
+        return {**meta, "called": added[-1], "since": now, "at": {**at, **{n: now for n in added}}}
 
     def _ring(self, d: BoardDef) -> None:
         if d.counter and d.counter.bell:

@@ -77,6 +77,37 @@ def test_a_generic_change_of_a_list_moves_and_remembers():
     assert nums(e, "preparing") == ["5"] and nums(e, "ready") == []
 
 
+def test_a_number_is_never_on_both_lists():
+    e, _ = D.engine()
+    D.do(e, "call", 5)
+    D.do(e, "add", 5, "preparing")                  # a correction: it is not ready after all
+    assert nums(e, "preparing") == ["5"] and nums(e, "ready") == []
+    D.do(e, "undo")
+    assert nums(e, "preparing") == [] and nums(e, "ready") == ["5"]
+
+
+def test_the_state_does_not_grow_with_every_number():
+    e, _ = D.engine()
+    for n in range(1, 300):
+        D.do(e, "call", n)
+        D.do(e, "collect", n)
+    st = e._state["shop/counter"]
+    assert len(st["c"]["at"]) == 1 and len(st["u"]) == B.UNDO_STEPS
+
+
+def test_specials_that_do_not_fit_are_counted():
+    from ttywall.render import countermodel as M
+    from ttywall.plugin_api import Canvas
+    from ttywall.render.term import XTERM
+    from ttywall.render.cells import Grid
+    e, _ = D.engine()
+    D.do(e, "set", [[f"Dish {i}", "", "9" * 100] for i in range(9)], "specials")
+    g = Grid(40, 4)
+    P.SpecialsWidget().draw(M.counter_of(e.rows()[0], D.NOW), Canvas(g, 0, 0, 40, 4, XTERM.glyphs))
+    text = "\n".join(g.text_lines())
+    assert "(3 of 9)" in text and "Dish 0" in text
+
+
 def test_undo_and_reset_keep_the_specials():
     e, t = D.bakery()
     D.do(e, "collect", 47)
