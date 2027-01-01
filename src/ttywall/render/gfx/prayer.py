@@ -173,7 +173,8 @@ class PrayerScene(P.PartsScene):
             return
         c.caps(cx, cy - 112, f"{nxt.name}{' tomorrow' if nxt.tomorrow else ''} in", 30, ACCENT, anchor="m")
         left = M.countdown_text(nxt.at, now)
-        c.text(cx, cy + 52, left, c.fit(left, 126, 440), wx.TXT, anchor="ms")
+        # between the 6 and 18 o'clock words of the ring, which are wider as "6 AM" and "6 PM"
+        c.text(cx, cy + 52, left, c.fit(left, 126, 364 if m.hour_format == "12h" else 404), wx.TXT, anchor="ms")
         c.text(cx, cy + 124, f"at {M.clock(nxt.at, tz, m.hour_format)}", 46, wx.TXT, anchor="ms", bold=True)
         if nxt.meet is not None:
             c.text(cx, cy + 172, f"congregation {M.clock(nxt.meet, tz, m.hour_format)}", 26, wx.SOFT, anchor="ms")
