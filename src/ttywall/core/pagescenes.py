@@ -35,6 +35,7 @@ PAGE_SCENES: dict[str, PageScene] = {
     "icinga": PageScene("ttywall.core.icingaopts", (("status", 0, 0, 12, 8), ("summary", 0, 8, 12, 4))),
     "rooms": PageScene("ttywall.core.roomsopts", (("rooms", 0, 0, 12, 12),)),
     "tides": PageScene("ttywall.core.tidesopts", (), ("marine", "weather")),
+    "ships": PageScene("ttywall.core.shipsopts", (("list", 0, 0, 8, 12), ("stats", 8, 0, 4, 6), ("movements", 8, 6, 4, 6))),
     "energy": PageScene("ttywall.core.energyopts", (("flow", 0, 0, 12, 6), ("today", 0, 6, 12, 3), ("power", 0, 9, 12, 3))),
 }
 
@@ -54,6 +55,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "transit": ("Departure board", "The next departures of your stops, with delays and alerts."),
     "energy": ("Energy", "Power flowing between solar, battery, grid and home, with today's curves."),
     "quakes": ("Earthquake map", "Recent earthquakes on a map of the region you choose."),
+    "ships": ("Ships", "A harbour chart from your own AIS receiver, the closest vessel, arrivals and departures."),
     "starlink": ("Starlink", "The dish's link, latency, obstructions and outages."),
     "satellites": ("Satellites", "A sky plot, a world map and the next passes."),
     "hfprop": ("HF propagation", "Band conditions by day and night, and the solar numbers."),

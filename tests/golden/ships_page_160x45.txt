@@ -1,0 +1,45 @@
+ TTYWALL  page 1/2 SHIPS                                           Fri 2027-01-15   08:03:20                       CRIT 0   WARN 0   UNKNOWN 0   ACKED 0   OK 1
+┌─ ais list ──────────────────────────────────────────────────────────────────────────────────────── ok ─┐┌─ ais stats ─────────────────────────────────── ok ─┐
+│NAME              TYPE   SOG  COG  DIST  BRG  STATUS      DEST        ETA           LEN   AGE  MMSI     ││vessels          under way        nearest           │
+│BRAMBLE           TUG    0.0  -     0.1  218  moored      -           -              28    8s  100000015││24               11               0.1 nm            │
+│SILVER TERN       FSH    0.0  -     0.3  242  moored      -           -              18    8s  100000016││                                                    │
+│KESTREL BAY       CGO    0.0  E     0.3  132  moored      -           -             190    8s  100000011││                                                    │
+│GANNET II         FSH    0.0  -     0.3  228  moored      -           -              15    8s  100000017││24 with position                  BRAMBLE           │
+│SAND MARTIN       DRG    1.2  ENE   0.5  194  restricted  DREDGING    -              70    8s  100000032││                                                    │
+│NORDIC LARCH      CGO    0.0  W     0.5  114  moored      -           -             140    8s  100000012││fastest          farthest         msg/min           │
+│PETREL TIDE       TNK    0.0  N     0.7  220  moored      -           -             120    8s  100000013││17.5 kn          1.7 nm           312               │
+│GREYHOLM FLYER    HSC    6.0  SW    0.7  145  under way   GULL ISLA…  18 Jun 14:31   42    8s  100000027││                                                    │
+│ORIEL             TNK    4.5  ESE   0.7  203  under way   PORT ASHBY  19 Jun 06:00  130    8s  100000033││                                                    │
+│HAZEL             TUG    2.4  SSE   0.7  167  under way   GREYHOLM    -              30    8s  100000025││PILOT 2          today 1.7 nm                       │
+│ISLE OF MERROW    PAX    0.0  N     0.7  103  moored      -           -             110    8s  100000014││                                                    │
+│LIFEBOAT 17-04    SAR    4.5  SSW   0.9  117  under way   -           -              17    8s  100000034││receiver                                            │
+│WINDFALL          SAIL   0.0  -     0.9  095  moored      -           -              11    8s  100000018││ok                                                  │
+│ALBA SPIRIT       CGO    6.1  N     1.0  168  under way   GREYHOLM …  18 Jun 14:25  210    8s  100000024││                                                    │
+│LITTLE AUK        PLS    0.0  -     1.0  094  moored      -           -               9    8s  100000019││                                                    │
+│SEA THRIFT        SAIL   0.0  -     1.1  095  moored      -           -              12    8s  100000020││                                                    │
+│MOONRAKER         PLS    0.0  -     1.2  095  moored      -           -              10    8s  100000021││                                                    │
+│KITTIWAKE         SAIL   5.2  E     1.2  190  sailing     -           -              12    8s  100000031││                                                    │
+│WHIMBREL          SAIL   4.8  ENE   1.3  135  sailing     -           -              11    8s  100000030│└────────────────────────────────────────────────────┘
+│PILOT 2           PIL   17.5  NW    1.3  157  under way   GREYHOLM    -              14    8s  100000026│┌─ ais movements ─────────────────────────────── ok ─┐
+│BALTIC HERON      CGO    0.0  SW    1.4  212  anchored    -           -             180    8s  100000022││TIME        NAME              FROM/TO               │
+│CORMORANT TRADER  TNK    0.0  SW    1.4  200  anchored    -           -             150    8s  100000023││14:02  ARR  HAZEL             -                     │
+│LADY SORREL       PAX   13.2  SE    1.5  153  under way   PORT ASHBY  18 Jun 17:40   86    8s  100000028││13:48  DEP  ORIEL             from Oil Jetty        │
+│HONEST TOIL       FSH    7.0  W     1.7  119  under way   GREYHOLM …  -              22    4m  100000029││13:41  DEP  GREYHOLM FLYER    from Ferry Terminal   │
+│                                                                                                        ││13:20  ARR  NORDIC LARCH      to North Quay         │
+│                                                                                                        ││12:57  ARR  CORMORANT TRADER  to Anchorage          │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+│                                                                                                        ││                                                    │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────┘└────────────────────────────────────────────────────┘
+ display desk-1 (160x45)   connected 1d 01:03   screen on   flash on   sources 1/1 fresh

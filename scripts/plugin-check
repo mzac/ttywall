@@ -61,6 +61,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._adsb_scope",
     "ttywall.plugins._aircraftdb",
     "ttywall.plugins._ais",
+    "ttywall.plugins._ais_chart",
     "ttywall.plugins._aiscatcher",
     "ttywall.plugins._alpaca",
     "ttywall.plugins._caldav",

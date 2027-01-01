@@ -11,11 +11,13 @@ import asyncio
 import math
 import time
 from collections import deque
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
 from ttywall.plugin_api import Context, Item, Plugin, Severity, SizeHints, Snapshot
-from ttywall.plugins._adsb import NM_KM
+from ttywall.plugins._adsb import NM_KM, remember_home
+from ttywall.plugins._ais_chart import ChartWidget
 from ttywall.plugins._ais import (CLASSES, DISTRESS_PREFIXES, F_DISTRESS, F_HIDDEN, F_NOPOS, F_STALE, F_UNDERWAY, F_WATCH,
                                   STALE_S, STATUS_WORDS, ListWidget, Motion, MovementsWidget, StatsWidget, anonymous, clean,
                                   fmt_dist, hidden_by, is_distress, kind_of, normalise, type_code, under_way, watch_hit,
@@ -51,6 +53,7 @@ class AisPlugin(Plugin):
     keywords = ("ships", "vessels", "boats", "marine", "harbour", "sdr", "aiscatcher")
     default_interval = 10.0
     min_interval = MIN_INTERVAL
+    page_scenes = ("ships",)
     secrets = {"location": "Observer position as 'lat,lon' or a grid square (locator) of 6 or 8 characters. Optional: "
                            "without it the station's own distances and bearings are used. It is converted to km on "
                            "arrival and never sent anywhere",
@@ -102,7 +105,7 @@ class AisPlugin(Plugin):
             "trail_points": {"type": "integer", "minimum": 0, "maximum": 60, "default": 20, "title": "Trail length",
                              "description": "Points kept per vessel for a chart (0 = none)",
                              "x-ttywall": {"order": 13, "advanced": True}},
-            "trail_step": {"type": "number", "minimum": 5, "default": 60, "title": "Trail point every",
+            "trail_step": {"type": "number", "minimum": 5, "default": 30, "title": "Trail point every",
                            "x-ttywall": {"order": 14, "advanced": True, "unit": "s"}},
             "min_message_rate": {"type": "number", "minimum": 0, "default": 0, "title": "Warn below messages per minute",
                                  "description": "0 = off. With this or the next one set, a station that calls itself "
@@ -137,6 +140,7 @@ class AisPlugin(Plugin):
         self._motion_labels: dict[int, str] = {}
         self._movements: list[dict[str, Any]] = []
         self._safety: dict[str, tuple[float, int, str]] = {}  # event id -> (time, mmsi, text)
+        self._distress: dict[int, float] = {}  # MMSI -> first heard as a distress device
         self._trails: dict[int, deque[tuple[float, float, float]]] = {}
         self._count_series: deque[int] = deque(maxlen=90)
         self._rate_series: deque[int] = deque(maxlen=90)
@@ -312,7 +316,7 @@ class AisPlugin(Plugin):
         within = float(cfg.get("arrive_within") or 0) * unit_km
         rules = watch_rules(cfg.get("watch"))
         distress_on = bool(cfg.get("distress"))
-        trail_n, step = int(cfg.get("trail_points", 20)), float(cfg.get("trail_step", 60))
+        trail_n, step = int(cfg.get("trail_points", 20)), float(cfg.get("trail_step", 30))
 
         def km(r: Mapping[str, Any]) -> float:
             return math.hypot(*r["pos"]) if r["pos"] else math.inf
@@ -356,12 +360,15 @@ class AisPlugin(Plugin):
                 # 970, 972 and 974 number a device; a ship that sends "SART active" keeps its MMSI as elsewhere
                 device = f"{r['mmsi']:09d}".startswith(DISTRESS_PREFIXES) or (show_mmsi and not hidden)
                 key = f"distress/{r['mmsi']}" if device else f"distress/n{self._number(r['mmsi'])}"
+                heard = self._distress.setdefault(r["mmsi"], now)
                 items.append(Item(key, f"distress {label}", Severity.parse(sev["distress"]),
-                                  self._where(r, units, "distress device heard (may be a test)"), labels={"kind": "ais"}))
+                                  self._where(r, units, "distress device heard (may be a test)"),
+                                  labels={"kind": "ais", "row": str(i), "heard": str(int(heard))}))
             e, n = r["pos"] or (0.0, 0.0)
             tracks += [round(e, 2), round(n, 2), -1 if r["speed"] is None else round(r["speed"], 1),
                        -1 if r["course"] is None else round(r["course"]), -1 if r["heading"] is None else r["heading"],
-                       r["length"], r["beam"], CLASSES.index(r["cls"]), r["status"], max(0, round(now - r["seen"])), flags]
+                       r["length"], r["beam"], CLASSES.index(r["cls"]), r["status"], max(0, round(now - r["seen"])), flags,
+                       round(r["draught"], 1), r["to_bow"], r["to_port"]]
             anon_fields = ("", "") if hidden else (r["destination"], r["eta"])
             names.append("\t".join((label, "" if hidden else r["callsign"], type_code(r), *anon_fields,
                                     "" if hidden else r["flag"], str(r["mmsi"]) if show_mmsi and not hidden else "")))
@@ -375,6 +382,7 @@ class AisPlugin(Plugin):
                     trails += [i, round(te, 2), round(tn, 2)]
 
         self._track_motion(identity, now, followed)
+        self._distress = {m: t for m, t in self._distress.items() if m in self._table}
 
         for ident, (_, mmsi, text) in self._safety.items():
             r = self._table.get(mmsi)
@@ -407,6 +415,7 @@ class AisPlugin(Plugin):
             "under_way": sum(1 for r in listed if under_way(r)), "farthest_today_nm": round(self._far_today / NM_KM, 1),
             "count_series": list(self._count_series), "rate_series": list(self._rate_series),
             "tracks": tracks, "names": "\n".join(names), "trails": trails,
+            "trail_step": float(cfg.get("trail_step", 30)),
             "movements": "\n".join(f"{m['t']:.0f}\t{m['kind']}\t{m['label']}\t{m['place']}" for m in self._movements)}
         if placed:
             nearest = min(placed, key=km)
@@ -451,6 +460,7 @@ class AisPlugin(Plugin):
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
         home = self._home(ctx)
+        remember_home(ctx.id, home)  # for the chart of the ships page: process memory only
         identity = str(cfg.get("identity") or "all")
         await self._pull_vessels(ctx, home)
         now = self._now()
@@ -462,6 +472,7 @@ class AisPlugin(Plugin):
             self._started = self._last_heard = now
         self._last_heard = max([self._last_heard] + [r["seen"] for r in self._table.values()])
         snap = self._snapshot(cfg, health, stats, now)
+        snap = replace(snap, facts={**snap.facts, "interval": ctx.interval})
         self._loaded = True
         return snap
 
@@ -490,8 +501,9 @@ class AisPlugin(Plugin):
         return out
 
 
-AisPlugin.widgets = {"list": ListWidget, "stats": StatsWidget, "movements": MovementsWidget}
+AisPlugin.widgets = {"chart": ChartWidget, "list": ListWidget, "stats": StatsWidget, "movements": MovementsWidget}
 
+ChartWidget.size_hints = SizeHints((40, 8), (96, 30), None, "both")
 ListWidget.size_hints = SizeHints((40, 8), (100, 24), None, "both")
 StatsWidget.size_hints = SizeHints((40, 8), (60, 12), (120, 20), "both")
 MovementsWidget.size_hints = SizeHints((40, 8), (60, 14), None, "both")

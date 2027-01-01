@@ -20,7 +20,7 @@ from ttywall.render.gfx import pagekit as P
 from ttywall.render.gfx import wxcanvas as wx
 
 from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, quakes_data, rooms_data,
-                              satellites_data, starlink_data,
+                              satellites_data, ships_data, starlink_data,
                               tides_data, tonight_data, transit_data, weather_data)
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -34,11 +34,11 @@ SMALL_TEXT = {"starlink": 12, "satellites": 12, "observatory": 11, "tonight": 11
 OWN_LOOKS = {"radar", "cameras", "clock", "photos"}
 DATA = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
         "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
-        "onthisday": onthisday_data, "tides": tides_data, "rooms": rooms_data}
+        "onthisday": onthisday_data, "tides": tides_data, "rooms": rooms_data, "ships": ships_data}
 PAGES = [*DATA, "weather", "weather-pro"]
 
 # the modules that draw full pages (not the kit itself: wxcanvas, pagekit, and wx for the weather boxes)
-PAGE_MODULES = ("icinga", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
+PAGE_MODULES = ("icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
                 "skycast", "spacebox", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
 # the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
 OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",
@@ -47,6 +47,9 @@ OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encod
 # module -> the colours written out in it that the kit does not have
 OWN_COLOURS = {
     "transit": "#171d28 #1a202b",
+    # the approved ship class colours and the sea, land, coast and quay of the chart (#789; none is a state colour)
+    "ships": ("#60a0ff #6ece7c #9ca6b6 #b896ff #e2a47a #f07ca0 #f0da5c"),
+    "shipsmap": ("#0c1524 #1c283c #303948 #3a4e6c #424c5e #68768e #707e96"),
     "energy": "#1a202b #343e50 #3a4458 #70684e #e2e7f0",
     "starlink": "#424b5e #4e586c #788498 #ecc86e",
     "satellites": "#0c1016 #161c26 #1e344c #242c3b #2c3546 #4c8c08 #566176 #5c80a0 #606c84 #68748c #8490a6",
