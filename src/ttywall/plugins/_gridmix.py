@@ -158,7 +158,8 @@ async def energy_charts(ctx: Context, polite: PoliteFetch, base: str, zone: str,
     return t
 
 
-async def energy_charts_forecast(ctx: Context, polite: PoliteFetch, base: str, zone: str) -> dict[str, dict[float, float]]:
+async def energy_charts_forecast(ctx: Context, polite: PoliteFetch, base: str, zone: str,
+                                 now: float) -> dict[str, dict[float, float]]:
     """Wind, solar and load in MW and the renewable share of load, today and as far as published. Each part is
     optional: what fails is left out. Four requests, three of them to one endpoint (it allows a burst of four)."""
     out: dict[str, dict[float, float]] = {}
@@ -176,8 +177,11 @@ async def energy_charts_forecast(ctx: Context, polite: PoliteFetch, base: str, z
         ident = next((i for i in got[0] if "share" in i.lower()), None)
         if ident:
             out["renewable"] = {t: v for t, values in got[1] if (v := number(values.get(ident))) is not None}
+    today = datetime.fromtimestamp(now, timezone.utc).date()      # to the end of tomorrow, where it is published
+    span = {"start": (today - timedelta(days=1)).isoformat(), "end": (today + timedelta(days=2)).isoformat()}
     for kind, ftype in (("wind", "current"), ("solar", "current"), ("load", "day-ahead")):
-        got = await one("public_power_forecast", {"country": zone, "production_type": kind, "forecast_type": ftype})
+        got = await one("public_power_forecast",
+                        {"country": zone, "production_type": kind, "forecast_type": ftype, **span})
         if not got or not got[0]:
             continue
         points = {t: v for t, values in got[1] if (v := number(values.get(got[0][0]))) is not None}

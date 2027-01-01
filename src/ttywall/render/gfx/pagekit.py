@@ -260,13 +260,24 @@ _NIGHT_DASHES = (None, (18, 5), (4, 4), (11, 3))        # red night look: lines 
 class Series:
     """One curve. ``points`` were measured and are drawn solid, ``forecast`` is drawn dashed (and dimmed when
     stacked). ``colour`` says what the series is (never amber or red). ``line`` keeps a series out of a stack and
-    draws it as a line on top (the load over the generation)."""
+    draws it as a line on top (the load over the generation).
+
+    For a curve with its words on it instead of a legend: ``name_size`` (0: the card's), ``name_at`` (the time the
+    name should stand at when there is room), ``name_ink``; ``forecast_name`` and ``forecast_name_at`` name the
+    forecast part; ``forecast_colour`` and ``dot`` (a mark at the last value) are for a ``line`` series."""
 
     points: Points
     colour: RGB
     name: str = ""
     forecast: Points = ()
     line: bool = False
+    name_size: float = 0
+    name_at: float | None = None
+    name_ink: RGB | None = None
+    forecast_name: str = ""
+    forecast_name_at: float | None = None
+    forecast_colour: RGB | None = None
+    dot: bool = False
 
 
 @dataclass(frozen=True)
@@ -277,7 +288,10 @@ class Curve:
     typical range as ``(epoch, low, high)``. ``daylight``: ``(sunrise, sunset)`` pairs, the rest of the window is
     shaded. ``max_gap``: points further apart in seconds are not joined (default: 2.5 times the usual step).
     ``head``: the words at the top of the "now" line (default: the current value of the first series, "now" when
-    stacked or when there is no current value)."""
+    stacked or when there is no current value). ``legend`` off: a ``line`` series is named at its line instead.
+    ``days``: ``(start, name)`` of the days in the window, named at the top, a line at each that begins inside it.
+    ``foot``: room left free at the bottom of the card, for what a page adds under the time axis. ``hours_only``:
+    the time axis of the 24 h clock says ``06``, not ``06:00``. ``minor``: faint grid lines every so many hours."""
 
     series: tuple[Series, ...]
     t0: float
@@ -298,6 +312,11 @@ class Curve:
     vmax: float | None = None
     head: str | None = None
     empty: str = "No data in this time"
+    legend: bool = True
+    days: tuple[tuple[float, str], ...] = ()
+    foot: float = 0
+    hours_only: bool = False
+    minor: int = 0
 
 
 def _curve_number(v: float, decimals: int) -> str:
@@ -534,7 +553,7 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
     labels = [_curve_number(v, decimals) for v in ticks]
 
     # ---- places
-    legend = [(i, s) for i, s in enumerate(curve.series) if s.name]
+    legend = [(i, s) for i, s in enumerate(curve.series) if s.name and curve.legend]
     gx0 = x + 24 + max(_text_width(s, size) for s in [*labels, curve.unit]) + 12
     gx1 = x + w - 24
     rows = []                                            # the legend, in as many rows as it needs
@@ -556,7 +575,7 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
                 stroke([(lx, ry - 7), (lx + 22, ry - 7)], s.colour, 4, _NIGHT_DASHES[i % 4] if night else None)
             text(lx + 30, ry, name, wx.SOFT)
     gy0 = y + 46 + len(rows) * 28 + (38 if curve.now is not None else 14)
-    gy1 = y + h - 46
+    gy1 = y + h - 46 - curve.foot
     tz = ZoneInfo(curve.tz)
 
     def X(t: float) -> float:
@@ -595,17 +614,26 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
             text(gx0 - 12, Y(v) + 7, s, wx.LABEL, "rs")
     if curve.unit:
         text(gx0 - 12, gy0 - 14, curve.unit, wx.LABEL, "rs")
+    if curve.minor:
+        t = math.ceil(curve.t0 / 900) * 900
+        while t <= curve.t1:
+            d = datetime.fromtimestamp(t, tz)
+            if not d.minute and d.hour % curve.minor == 0:
+                line([(X(t), gy0), (X(t), gy1)], wx.mix(wx.GRID, wx.CARD, 0.4), 1)
+            t += 900
     right = -math.inf
     xn = None if curve.now is None or not inside(curve.now) else X(curve.now)
     by_day = curve.t1 - curve.t0 > 54 * 3600
     for at, s, label_at in _time_ticks(curve, tz):
         if curve.t0 <= at <= curve.t1:
             line([(X(at), gy0), (X(at), gy1)], wx.GRID, 1)
+        if curve.hours_only and curve.hour_format != "12h":
+            s = s.removesuffix(":00")
         if s:
             half = _text_width(s, size) / 2
             cx = max(x + 8 + half, min(x + w - 8 - half, X(label_at)))
             if cx - half > right + 14 and (not by_day or gx0 <= cx <= gx1):
-                text(cx, y + h - 16, s, wx.LABEL, "ms")
+                text(cx, y + h - 16 - curve.foot, s, wx.LABEL, "ms")
                 right = cx + half
     # ---- the curves
     for i in stacked:
@@ -621,7 +649,7 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
                 down = [(X(t), Y(floor[t])) for t, _ in seen]
                 ops.append(("poly", tuple(up + down[::-1]), fill))
                 if is_forecast:
-                    stroke(up, s.colour, 2, (8, 6))
+                    stroke(up, s.forecast_colour or s.colour, 2, (8, 6))
                 else:
                     line(up, wx.CARD, 1.5)
     for i, s in enumerate(curve.series):
@@ -637,7 +665,8 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
                     ops.append(("circle", pts[0][0], pts[0][1], 2.5, s.colour))
                     continue
                 dash = (8, 7) if is_forecast else _NIGHT_DASHES[i % 4] if night else None
-                stroke(pts, s.colour, 1.5 if curve.dense else 3, dash)
+                colour = s.forecast_colour or s.colour if is_forecast else s.colour
+                stroke(pts, colour, 1.5 if curve.dense else 3, dash)
 
     if len(band) >= 2:                                   # over the curves, or a filled area would hide them
         for word, pts, dy in (("typical high", highs, -7), ("typical low", lows, 22)):
@@ -647,28 +676,61 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
     # ---- the names inside the bands of a stack: the colour is not the only sign
     for i in stacked:
         s = curve.series[i]
-        if not s.name or not layers[i] or layers[i][0][2]:
-            continue
-        base, top, _ = layers[i][0]
-        need = _text_width(s.name[:40], size, True) + 16
-        columns = [(X(t), None if a is None or b is None else (Y(a), Y(b)))
-                   for (t, a), (_, b) in zip(base, top) if inside(t)]
-        limit = gx1 if xn is None else xn
-        best = None
-        for cx, _ in columns:
-            if not gx0 + need / 2 <= cx <= limit - need / 2:
+        for base, top, is_forecast in layers[i]:
+            name = (s.forecast_name if is_forecast else s.name)[:40]
+            if not name:
                 continue
-            first = max((i for i, (px, _) in enumerate(columns) if px <= cx - need / 2), default=0)
-            last = min((i for i, (px, _) in enumerate(columns) if px >= cx + need / 2), default=len(columns) - 1)
-            under = [v for _, v in columns[first:last + 1]]
-            if any(v is None for v in under):                  # never over a hole in the data
+            sz = size + 2 if is_forecast else s.name_size or size
+            need = _text_width(name, sz, True) + 16
+            columns = [(X(t), None if a is None or b is None else (Y(a), Y(b)))
+                       for (t, a), (_, b) in zip(base, top) if inside(t)]
+            left = xn if is_forecast and xn is not None else gx0
+            limit = gx1 if is_forecast or xn is None else xn
+            wanted = s.forecast_name_at if is_forecast else s.name_at
+            thick = 26 if is_forecast or not s.name_size else sz * 0.9
+            best = None
+            for cx, _ in columns:
+                if not left + need / 2 <= cx <= limit - need / 2:
+                    continue
+                first = max((k for k, (px, _) in enumerate(columns) if px <= cx - need / 2), default=0)
+                last = min((k for k, (px, _) in enumerate(columns) if px >= cx + need / 2), default=len(columns) - 1)
+                under = [v for _, v in columns[first:last + 1]]
+                if any(v is None for v in under):                  # never over a hole in the data
+                    continue
+                floor_y, roof_y = min(v[0] for v in under), max(v[1] for v in under)
+                if floor_y - roof_y < thick or (wanted is not None and cx - need / 2 + 8 < columns[0][0]):
+                    continue
+                score = floor_y - roof_y if wanted is None else -abs(cx - X(wanted))
+                if best is None or score > best[0]:
+                    best = (score, cx, (floor_y + roof_y) / 2)
+            if best:
+                ink = s.colour if is_forecast else s.name_ink or (INK if sum(s.colour) > 380 else wx.TXT)
+                text(best[1], best[2], name, ink, "mm", True, sz)
+    if not curve.legend:                                 # the lines are named at themselves
+        for i, s in enumerate(curve.series):
+            if i in layers:
                 continue
-            floor_y, roof_y = min(v[0] for v in under), max(v[1] for v in under)
-            if floor_y - roof_y >= 26 and (best is None or floor_y - roof_y > best[0]):
-                best = (floor_y - roof_y, cx, (floor_y + roof_y) / 2)
-        if best:
-            ink = INK if sum(s.colour) > 380 else wx.TXT
-            text(best[1], best[2], s.name[:40], ink, "mm", True)
+            for name, at, pts, dy, colour, bold in (
+                    (s.name, s.name_at, s.points, -14, s.colour, True),
+                    (s.forecast_name, s.forecast_name_at, s.forecast, -28, s.forecast_colour or s.colour, False)):
+                seen = [(t, v) for t, v in pts if v is not None and inside(t)]
+                if not name or at is None or not seen:
+                    continue
+                half = _text_width(name, size, bold) / 2
+                near = [v for t, v in seen if abs(X(t) - X(at)) <= half + 6]
+                if near:
+                    text(X(at), max(gy0 + size, Y(max(near)) + dy), name[:40], colour, "ms", bold)
+    for i, s in enumerate(curve.series):
+        seen = [(t, v) for t, v in s.points if v is not None and inside(t)]
+        if s.dot and seen and i not in layers:
+            ops.append(("circle", X(seen[-1][0]), Y(seen[-1][1]), 6, s.colour))
+    if curve.days:
+        for at, name in curve.days:
+            if not curve.t0 <= at < curve.t1:
+                continue
+            if at > curve.t0:
+                line([(X(at), gy0 - 26), (X(at), gy1)], wx.LABEL, 1.5)
+            text(X(at) + 8, gy0 - 8, name.upper(), wx.SOFT, "ls", True, 18)
 
     # ---- "now" and the value at its head
     current = None

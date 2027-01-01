@@ -476,3 +476,10 @@ Built to the approved board mockup of #804 (idea 2), as described in `docs/INTER
 notices stand at the right of the strip; rooms with old data have a grey edge, their age and a greyed free word; seven
 and eight rooms get lower rows and more rooms turn in pages. The resource rows (`render/gfx/resourcerows.py`) are meant
 for #794, #822 and #823. Not run on real hardware.
+
+## Grid now (#809, scene `gridmix`)
+
+Mockup approved with the curve ideas of #804. Built as drawn: `docs/plugins/gridmix.md`. Differences from the mockup:
+the footer starts with the source's credit line; the day card is the kit's curve card (axis words 20 units); a zone
+with more than six sources sums the smallest in "All others"; what a provider does not forecast is left out and said
+so.

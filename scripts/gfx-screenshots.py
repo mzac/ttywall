@@ -170,7 +170,7 @@ def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
-    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, rooms_data, satellites_data,
+    from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, observatory_data, onthisday_data, rooms_data, satellites_data,
                                   ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
@@ -192,7 +192,7 @@ def _page_image(scene: str, style: str = "dashboard"):
         return sc.render(now)
     data = {"transit": transit_data, "energy": energy_data, "starlink": starlink_data, "satellites": satellites_data,
             "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data, "icinga": icinga_data,
-            "onthisday": onthisday_data}[scene]
+            "onthisday": onthisday_data, "gridmix": gridmix_data}[scene]
     view = data.view(full=True) if scene == "observatory" else data.view()
     extra, companions = {}, None
     if scene == "tonight":  # the forecast, the passes and the space weather come from companion sources
@@ -235,10 +235,11 @@ def pages(out: Path) -> None:
 def boxes(out: Path) -> None:
     """<name>-box.webp: the pixel box of a source's widget, as a graphics display draws it on a text page."""
     sys.path.insert(0, str(ROOT))
-    from tests.render.gfx import (energy_data, hfprop_data, icinga_data, satellites_data, skycast_data, space_data,
+    from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, satellites_data, skycast_data, space_data,
                                   starlink_data, tides_data, tonight_data, transit_data)
     from ttywall.plugins.base import PixelEnv
     from ttywall.plugins.energy import EnergyPlugin
+    from ttywall.plugins.gridmix import GridMixPlugin
     from ttywall.plugins.hazards import HazardsPlugin
     from ttywall.plugins.hfprop import HfPropPlugin
     from ttywall.plugins.icinga import IcingaPlugin
@@ -253,6 +254,7 @@ def boxes(out: Path) -> None:
             ("transit", TransitPlugin, "board", transit_data, (960, 420)),
             ("energy", EnergyPlugin, "flow", energy_data, (960, 540)),
             ("tides", TidesPlugin, "board", tides_data, (960, 540)),
+            ("gridmix", GridMixPlugin, "mix", gridmix_data, (960, 540)),
             ("starlink", StarlinkPlugin, "status", starlink_data, (960, 420)),
             ("satellites", SatellitesPlugin, "sky", satellites_data, (640, 640)),
             ("hfprop", HfPropPlugin, "bands", hfprop_data, (960, 420)),

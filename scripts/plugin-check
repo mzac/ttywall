@@ -76,6 +76,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._ffmpeg",
     "ttywall.plugins._fr24",
     "ttywall.plugins._frab",
+    "ttywall.plugins._grid_box",
     "ttywall.plugins._gridmix",
     "ttywall.plugins._grpcweb",
     "ttywall.plugins._gtfsrt",

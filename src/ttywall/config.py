@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
@@ -605,6 +605,10 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "order": {"enum": ["shuffle", "newest", "oldest", "chronological"]},
                             "caption": {"enum": ["none", "date"]},
                             "weather": {"type": "string", "maxLength": 64},   # layout frame, scene tides
+                            # #809: scene gridmix (core/gridmixopts.py)
+                            "hero": {"enum": ["renewable", "wind_solar", "carbon"]},
+                            "stack": {"type": "array", "maxItems": 14, "uniqueItems": True,
+                                      "items": {"type": "string", "maxLength": 20}},
                             # #786: scene tides (core/tidesopts.py)
                             "marine": {"type": "string", "maxLength": 64},
                             "subtitle": {"type": "string", "maxLength": 40},

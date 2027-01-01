@@ -53,6 +53,7 @@ Full-screen graphics pages.
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/rooms.webp"><img src="../src/ttywall/web/static/preview-rooms.webp" width="300" alt="Rooms, now and next"></a><br><sub><a href="plugins/rooms.md">Rooms, now and next</a></sub></td>
+<td align="center" valign="top"><a href="images/gridmix.webp"><img src="../src/ttywall/web/static/preview-gridmix.webp" width="300" alt="Grid now"></a><br><sub><a href="plugins/gridmix.md">Grid now</a></sub></td>
 </tr>
 </table>
 
