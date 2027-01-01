@@ -25,7 +25,7 @@ LIST_AGE = 86400.0
 MIN_CHANGE = 60
 LIST_BYTES = 8 * 1024 * 1024
 MAX_BYTES, MAX_PIXELS = 8 * 1024 * 1024, 40_000_000
-TRIES = 8                           # works looked at in one poll before giving up until the next
+TRIES = 8                           # works looked at in one poll; at a change a minute that is 480 requests an hour
 
 
 class MuseumPlugin(Plugin):
@@ -77,7 +77,7 @@ class MuseumPlugin(Plugin):
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
-        self._api = PoliteFetch(per_hour=120, max_bytes=LIST_BYTES, entries=2)
+        self._api = PoliteFetch(per_hour=600, max_bytes=LIST_BYTES, entries=2)
         self._ids: list[str] = []                    # the day's works, in the order they are shown
         self._works: dict[str, M.Work] = {}          # Cleveland: from the list; The Met: as their turn comes
         self._refused: set[str] = set()

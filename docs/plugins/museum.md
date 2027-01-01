@@ -22,7 +22,7 @@ None: no account and no permission anywhere. The ttywall host must reach `openac
 
 **Terms.** The Cleveland Museum of Art releases CC0 works "in any application"; citing the museum is appreciated, not
 required, and its trademarks may not be used or an endorsement implied. The Met publishes its data set under CC0, asks
-for at most 80 requests a second (ttywall sends a few an hour) and its terms and conditions apply to the API. The
+for at most 80 requests a second (ttywall sends a few an hour, never more than 600) and its terms and conditions apply to the API. The
 museum is named in plain words on the page and in the footer; no logos. The Art Institute of Chicago is not offered:
 its API answered automated requests with a bot challenge.
 
@@ -87,7 +87,7 @@ The source also has one camera, `work`, so that it can stand on a camera page.
 default; `fill`: cropped to a fixed frame), `tz`, `hour_format`, `alerts`.
 
 A work wider than about 1.2:1 has one caption line below it; any other has its label beside it. The corner holds the
-clock, the time of the next picture and "all well" while no problem is open; open problems take its place with their
+clock, the time of the next picture and "all well" while no unacknowledged problem is open; those problems take its place with their
 count. Text displays show the `label` widget.
 
 To show the frame only while nothing happens, choose the page as a display's screensaver (`page:<name>`, see

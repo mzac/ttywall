@@ -74,6 +74,25 @@ def test_open_problems_replace_all_well(monkeypatch):
     assert "all well" not in seen and "1 CRITICAL" in seen and "2 WARNING" in seen
 
 
+def test_a_new_problem_takes_all_well_away_at_once(monkeypatch):
+    sc = scene(D.view(), D.pictures())
+    sc.render(D.NOW)
+    seen = words(monkeypatch)
+    sc.set_alert(1, 0)
+    sc.set_data(D.view())                                # as at every pass; the minute is still the same
+    sc.render(D.NOW + 1)
+    assert "1 CRITICAL" in seen and "all well" not in seen and sc.scalings == 1
+
+
+def test_the_words_below_a_work_make_room_for_the_pills(monkeypatch):
+    seen = words(monkeypatch)
+    sc = scene(D.view(state=SourceState.FAILED), D.pictures())
+    sc.set_alert(3, 2, unknown=1)
+    sc.render(D.NOW)
+    about = next(s for s in seen if s.startswith("Edmond Vauclair"))
+    assert about.endswith("…") and "3 CRITICAL" in seen and "Evening over the Mill Pond" in seen
+
+
 def test_a_failed_source_keeps_the_picture_and_says_since_when(monkeypatch):
     seen = words(monkeypatch)
     scene(D.view(state=SourceState.FAILED), D.pictures()).render(D.NOW)

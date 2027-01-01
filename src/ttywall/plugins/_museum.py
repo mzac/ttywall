@@ -75,7 +75,10 @@ def image_ok(url: Any, provider: str, mirror: str = "") -> str:
     """``url`` when it is on the museum's picture host (or the mirror's, for tests), else ``""``."""
     if not isinstance(url, str) or len(url) > 1000:
         return ""
-    u = urlsplit(url)
+    try:
+        u = urlsplit(url)
+    except ValueError:                                  # one broken address must not cost the whole list
+        return ""
     if u.username or u.password:
         return ""
     if mirror:

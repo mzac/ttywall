@@ -200,7 +200,7 @@ def test_filters(fake=None):
 
 def test_a_picture_must_be_on_the_museums_host():
     for bad in ("http://images.metmuseum.org/a.jpg", "https://example.com/a.jpg", "https://192.0.2.1/a.jpg",
-                "https://images.metmuseum.org@example.com/a.jpg", "file:///etc/passwd", 5):
+                "https://images.metmuseum.org@example.com/a.jpg", "https://[broken/a.jpg", "file:///etc/passwd", 5):
         assert M.met_work({"objectID": 1, "isPublicDomain": True, "primaryImageSmall": bad}) is None
     assert M.image_ok("https://openaccess-cdn.clevelandart.org/a.jpg", "cleveland")
 

@@ -40,6 +40,7 @@ class Model:
     next_at: str
     down: bool
     since: str
+    alert: tuple[int, int, bool, int]     # critical, warning, muted, unknown: part of the picture ("all well")
 
 
 def place(iw: int, ih: int, fit: str) -> tuple[bool, float, float, float, float]:
@@ -125,7 +126,7 @@ class MuseumScene(P.PageScene):
             since = self._when(stamp) if stamp else ""
         nxt = facts.get("next_at")
         next_at = self._when(nxt) if not down and isinstance(nxt, (int, float)) and nxt > t else ""
-        return Model(note, picture, size, *words, self._when(t), next_at, down, since)
+        return Model(note, picture, size, *words, self._when(t), next_at, down, since, self.alert)
 
     # ---- drawing
     def _frame(self, c: wx.C, x: float, y: float, w: float, h: float) -> None:
@@ -138,9 +139,9 @@ class MuseumScene(P.PageScene):
         c.rect(x - f * .45, y - f * .45, w + f * .9, h + f * .9, None, outline=GOLD_LO, width=1.5)
         c.rect(x - 4, y - 4, w + 8, h + 8, LINER)
 
-    def _state_words(self, c: wx.C, x: float, y: float, anchor: str) -> None:
-        """"all well" while nothing is open, else the pills of what is."""
-        crit, warn, muted, unknown = self.alert
+    def _state_words(self, c: wx.C, m: Model, x: float, y: float, anchor: str) -> float:
+        """"all well" while nothing is open, else the pills of what is. Returns where they end (``anchor`` "r": begin)."""
+        crit, warn, muted, unknown = m.alert
         if crit or warn or unknown:
             for level, n, word in (("unknown", unknown, "unknown"), ("warn", warn, "warning"),
                                    ("crit", crit, "critical")):
@@ -152,6 +153,7 @@ class MuseumScene(P.PageScene):
                 x -= 26 + c.tw("all well", 22)
             P.sev_glyph(c, x + 9, y - 7, 18, "ok", bg=WALL)
             c.text(x + 26, y, "all well", 22, wx.GOOD)
+        return x
 
     def _status(self, m: Model) -> tuple[str, str]:
         """``(line, mark)`` under the clock."""
@@ -167,7 +169,7 @@ class MuseumScene(P.PageScene):
             P.sev_glyph(c, 960, 440, 44, "unknown" if bad else "info", bg=WALL)
             c.text(960, 520, m.note, 32, wx.SOFT, anchor="ms")
             c.text(1888, 996, m.clock, 36, wx.LABEL, anchor="rs")
-            self._state_words(c, 1888, 1030, "r")
+            self._state_words(c, m, 1888, 1030, "r")
         else:
             wide, x, y, w, h = place(*m.size, self.fit)
             self._frame(c, x, y, w, h)
@@ -183,9 +185,9 @@ class MuseumScene(P.PageScene):
             if mark:
                 P.sev_glyph(c, right - width + 10, 1022, 18, mark, bg=WALL)
                 width += 26
-        self._state_words(c, right - width, 1030, "r")
-        room = right - left - max(width + 190, 480)
-        c.text(left, 992, P.fit(c, m.title, 38, room, True), 38, wx.TXT, bold=True)
+        room = self._state_words(c, m, right - width, 1030, "r") - 30 - left
+        beside_clock = right - left - c.tw(m.clock, 36) - 30
+        c.text(left, 992, P.fit(c, m.title, 38, beside_clock, True), 38, wx.TXT, bold=True)
         about = "  ·  ".join(filter(None, (m.artist, m.date, m.medium, m.museum)))
         size = max(20.0, c.fit(about, 24, room))
         c.text(left, 1030, P.fit(c, about, size, room), size, wx.SOFT)
@@ -207,7 +209,7 @@ class MuseumScene(P.PageScene):
         if title:
             c.rect(lx - 36, top - 60, 3, yy - top + 78, wx.TRACK)
         cw = c.text(lx, 1000, m.clock, 38, wx.LABEL)
-        self._state_words(c, lx + cw + 28, 1000, "l")
+        self._state_words(c, m, lx + cw + 28, 1000, "l")
         if line:
             tx = lx
             if mark:
