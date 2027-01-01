@@ -30,6 +30,9 @@ Full-screen graphics pages.
 <td align="center" valign="top"><a href="images/tides.webp"><img src="../src/ttywall/web/static/preview-tides.webp" width="300" alt="Tide and surf"></a><br><sub><a href="plugins/tides.md">Tide and surf</a></sub></td>
 <td align="center" valign="top"><a href="images/ships.webp"><img src="../src/ttywall/web/static/preview-ships.webp" width="300" alt="Ships"></a><br><sub><a href="plugins/ais.md">Ships</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="images/picture.webp"><img src="../src/ttywall/web/static/preview-picture.webp" width="300" alt="The Earth from space"></a><br><sub><a href="plugins/picture.md">The Earth from space</a></sub></td>
+</tr>
 </table>
 
 ## Energy and home

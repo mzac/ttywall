@@ -113,6 +113,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "p1": "ttywall.plugins.p1:P1Plugin",
     "pagerduty": "ttywall.plugins.pagerduty:PagerDutyPlugin",
     "pbs": "ttywall.plugins.pbs:PbsPlugin",
+    "picture": "ttywall.plugins.picture:PicturePlugin",
     "pihole": "ttywall.plugins.pihole:PiholePlugin",
     "ping": "ttywall.plugins.ping:PingPlugin",
     "plex": "ttywall.plugins.plex:PlexPlugin",

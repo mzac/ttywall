@@ -18,6 +18,10 @@ are forgotten. What stays is which ids were shown (random strings, so that a pag
 also in memory only. Nothing here reaches the database, the state, MQTT, an export or a backup, and no log line holds
 an id, a caption or a message of the source: only the source's id and the kind of failure.
 
+Still pictures (scene ``picture``, #815): ``picture_set`` gives a page one source's current picture, small copies of
+its other ones (or of the ones shown earlier) and keeps the last good one while a new one cannot be had. Same decode,
+limits, memory bound and forgetting as the slideshows.
+
 ``want()`` is called by every render pass of a display that shows the photos (never blocks); without it nothing is
 fetched and the slideshow stands still. ``peek()`` (text displays, the mirror) never fetches."""
 from __future__ import annotations
@@ -52,6 +56,12 @@ ACTIVE = 5.0                         # a show nobody asked for this long stands 
 FETCH_TIMEOUT = 30.0
 ATTEMPTS = 3                         # pictures tried one after the other before a pause
 BACKOFF_START, BACKOFF_MAX, AUTH_WAIT = 5.0, 60.0, 900.0
+MAX_STILLS = 24                      # still pictures held by id at once
+EARLIER = 8                          # small pictures beside the current one
+THUMB_SIDE = 330
+THUMB = "#small"                     # added to an id for a plugin with ``small_pictures``
+HISTORY = 8                          # of a source with one picture at a time: earlier ones, kept small
+HISTORY_STEP, HISTORY_SPAN = 3 * 3600 - 300, 86400.0
 MEMORIES = 32                        # shows whose position is remembered after their pictures are gone
 ORDERS = ("shuffle", "newest", "oldest", "chronological")
 
@@ -158,6 +168,51 @@ class PhotoFrame:
     @property
     def nbytes(self) -> int:
         return sum(_nbytes(i) for i in {id(i): i for i in self.images}.values())
+
+
+@dataclass(frozen=True)
+class Still:
+    """A small earlier picture of a ``PictureState``; ``image`` is None while it is fetched."""
+
+    photo: Photo
+    image: Any = None
+
+
+@dataclass(frozen=True)
+class PictureState:
+    """What the picture page reads (hashable by identity of its images)."""
+
+    listed: bool = False             # the source has listed its pictures (``current`` None: it has none)
+    current: Photo | None = None     # what the source says is current
+    shown: Photo | None = None       # the photo of ``image``: the current one, or the last good one
+    image: Any = None
+    error: str = ""                  # why the current one cannot be had, a kind word only
+    earlier: tuple[Still, ...] = ()  # in time order
+    history: bool = False            # ``earlier`` are pictures shown before, not the source's set
+
+
+@dataclass
+class _Fetch:
+    """One picture by id, fetched once and kept while it is asked for."""
+
+    token: Any
+    image: Any = None
+    error: str = ""
+    task: asyncio.Task | None = None
+    retry_at: float = 0.0
+    backoff: float = BACKOFF_START
+    last_want: float = 0.0
+
+
+@dataclass
+class _Board:
+    """Per source: the last good picture and the small copies of earlier ones."""
+
+    token: Any
+    shown: Photo | None = None
+    image: Any = None
+    history: "deque[Still]" = field(default_factory=lambda: deque(maxlen=HISTORY))
+    last_want: float = 0.0
 
 
 @dataclass
@@ -350,6 +405,122 @@ class PhotoHub:
         self._reaper: asyncio.Task | None = None
         self._logged: set[tuple[str, str]] = set()
         self._seq = 0
+        self._stills: dict[tuple[str, str, int], _Fetch] = {}
+        self._boards: dict[str, _Board] = {}
+        self._gate: asyncio.Semaphore | None = None
+
+    # ---- still pictures (scene ``picture``) ----------------------------------------------------------------
+
+    def picture_set(self, source: str, *, fetch: bool = True) -> PictureState:
+        """The source's current picture (``photos()[0]``) and up to ``EARLIER`` others: the source's other pictures
+        when it lists several, else small copies of those shown here before (``HISTORY_STEP`` apart, one day).
+        Never blocks; ``fetch`` False (a dark screen) starts nothing. Call on every render pass that shows it."""
+        src = self.provider(source)
+        if src is None:
+            return PictureState()
+        now = self.clock()
+        board = self._boards.get(source)
+        if board is None or board.token != src.token:
+            board = self._boards[source] = _Board(src.token)
+        board.last_want = now
+        lst = self._listing(src)
+        if lst is None:
+            return PictureState(False, None, board.shown, board.image, "", tuple(board.history), True)
+        photos = [p for p in list(lst)[:MAX_PHOTOS] if isinstance(p, Photo) and isinstance(p.id, str)
+                  and 0 < len(p.id) <= MAX_ID]
+        if not photos:
+            board.shown = board.image = None
+            return PictureState(True)
+        current = photos[0]
+        got = self._still(src, source, current, 0, fetch)
+        if got is not None and got.image is not None and got.image is not board.image:
+            board.shown, board.image = current, got.image
+            self._remember(board, current, got.image, now)
+        elif got is not None and got.image is not None:
+            board.shown = current
+        error = got.error if got is not None else ""
+        others = {p.id: p for p in photos}
+        if len(others) > 1:
+            ordered = sorted(others.values(), key=lambda p: (p.taken, p.id))
+            if len(ordered) > EARLIER:
+                at = next((i for i, p in enumerate(ordered) if p.id == current.id), 0)
+                step = len(ordered) / EARLIER
+                picked = [int(i * step) for i in range(EARLIER)]
+                if at not in picked:                       # the one on the screen is always among them
+                    picked[min(range(EARLIER), key=lambda i: abs(picked[i] - at))] = at
+                ordered = [ordered[i] for i in sorted(picked)]
+            small = []
+            for p in ordered:
+                one = self._still(src, source, p, THUMB_SIDE, fetch)
+                small.append(Still(p, None if one is None else one.image))
+            return PictureState(True, current, board.shown, board.image, error, tuple(small))
+        return PictureState(True, current, board.shown, board.image, error, tuple(board.history), True)
+
+    @staticmethod
+    def _remember(board: _Board, photo: Photo, image: Any, now: float) -> None:
+        taken = photo.taken
+        if not taken:
+            return
+        while board.history and board.history[0].photo.taken < taken - HISTORY_SPAN:
+            board.history.popleft()
+        if board.history and taken - board.history[-1].photo.taken < HISTORY_STEP:
+            return
+        small = image.copy()
+        small.thumbnail((THUMB_SIDE, THUMB_SIDE))
+        board.history.append(Still(photo, small))
+
+    def _still(self, src: Any, source: str, photo: Photo, side: int, fetch: bool) -> _Fetch | None:
+        key = (source, photo.id, side)
+        now = self.clock()
+        s = self._stills.get(key)
+        if s is not None and s.token != src.token:
+            self._drop_still(key)
+            s = None
+        if s is None:
+            if not fetch or len(self._stills) >= MAX_STILLS:
+                return None
+            s = self._stills[key] = _Fetch(src.token)
+        s.last_want = now
+        if fetch and s.image is None and now >= s.retry_at and (s.task is None or s.task.done()):
+            s.task = asyncio.get_running_loop().create_task(self._fetch_still(key, s), name=f"picture:{source}")
+        if self.autorun and (self._reaper is None or self._reaper.done()):
+            self._reaper = asyncio.get_running_loop().create_task(self._reap_loop(), name="photo-reaper")
+        return s
+
+    async def _fetch_still(self, key: tuple[str, str, int], s: _Fetch) -> None:
+        source, photo_id, side = key
+        if self._gate is None:
+            self._gate = asyncio.Semaphore(2)
+        try:
+            async with self._gate:
+                src = self.provider(source)
+                if src is None:
+                    raise ConnectionError("the source is not running")
+                ask = photo_id + THUMB if side and getattr(src.plugin, "small_pictures", False) else photo_id
+                data = await asyncio.wait_for(src.plugin.picture(src.ctx, ask), FETCH_TIMEOUT)
+                image = await asyncio.get_running_loop().run_in_executor(_decoder_pool(), decode, data,
+                                                                        *((side,) if side else ()))
+            self._make_room(_nbytes(image))
+            if self.held_bytes() + _nbytes(image) > MAX_MEMORY:
+                raise DecodeError("no room for the picture")
+            s.image, s.error, s.backoff = image, "", BACKOFF_START
+            self._logged = {k for k in self._logged if k[0] != source or k[1] == "list"}
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 anything a source does is a failure of that picture
+            kind = _kind(e)
+            if (source, kind) not in self._logged:       # the kind only: a message may hold a URL
+                self._logged.add((source, kind))
+                log.warning("a picture of source %s could not be shown (%s)", source, kind)
+            s.error = kind
+            s.retry_at = self.clock() + (AUTH_WAIT if kind == "auth" else s.backoff)
+            s.backoff = min(s.backoff * 2, BACKOFF_MAX)
+        self._changed()
+
+    def _drop_still(self, key: tuple[str, str, int]) -> None:
+        s = self._stills.pop(key, None)
+        if s is not None and s.task is not None:
+            s.task.cancel()
 
     # ---- demand ------------------------------------------------------------------------------------------
 
@@ -407,6 +578,10 @@ class PhotoHub:
                     images[id(image)] = _nbytes(image)
             for _photo, image in s.ahead.values():
                 images[id(image)] = _nbytes(image)
+        stills = [f.image for f in self._stills.values()]
+        for b in self._boards.values():
+            stills += [b.image, *(h.image for h in b.history)]
+        images.update({id(i): _nbytes(i) for i in stills if i is not None})
         return sum(images.values())
 
     @staticmethod
@@ -968,10 +1143,14 @@ class PhotoHub:
         gone = [k for k, s in self._shows.items() if now - s.last_want > self.linger]
         for k in gone:
             self._stop(k)
+        for key in [k for k, f in self._stills.items() if now - f.last_want > self.linger]:
+            self._drop_still(key)
+        for sid in [k for k, b in self._boards.items() if now - b.last_want > self.linger]:
+            del self._boards[sid]
         return gone
 
     async def _reap_loop(self) -> None:
-        while self._shows:
+        while self._shows or self._stills or self._boards:
             await asyncio.sleep(max(0.2, min(2.0, self.linger / 3)))
             self.reap()
 
@@ -979,6 +1158,10 @@ class PhotoHub:
         tasks = [s.task for s in self._shows.values() if s.task is not None]
         for key in list(self._shows):
             self._stop(key)
+        tasks += [f.task for f in self._stills.values() if f.task is not None]
+        for still in list(self._stills):
+            self._drop_still(still)
+        self._boards.clear()
         if self._reaper is not None:
             self._reaper.cancel()
             tasks.append(self._reaper)

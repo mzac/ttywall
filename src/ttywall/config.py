@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             # #813: scene scoreboard (core/scoreboardopts.py)
                             "board": {"type": "string", "maxLength": 40},
@@ -603,7 +603,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "cameras": {"type": "array", "minItems": 1, "maxItems": 9,
                                         "items": {"type": ["string", "object"]}},
                             "layout": {"enum": ["auto", "1", "2x2", "3x3", "1+3", "custom", "fit", "fill", "pair", "frame", "collage",
-                                                "polaroids", "filmstrip"]},  # auto, fit and on: scene photos
+                                                "polaroids", "filmstrip", "full", "earth"]},  # auto, fit and on: scene photos; full, earth: picture
+                            # #815: scene picture (core/pictureopts.py): x, y, width, height in percent
+                            "crop": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
                             # #905: scene photos (core/photoopts.py)
                             "duration": {"type": "number", "minimum": 10, "maximum": 3600},
                             "order": {"enum": ["shuffle", "newest", "oldest", "chronological"]},

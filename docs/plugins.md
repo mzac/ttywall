@@ -216,6 +216,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `hdhomerun` | [HDHomeRun](plugins/hdhomerun.md) | HDHomeRun tuners in use, signal quality, firmware and lineup scan. |
 | `immich` | [Immich photos](plugins/immich.md) | Immich: the photos of your albums on a full-screen photo page. |
 | `jellyfin` | [Jellyfin](plugins/jellyfin.md) | Who is streaming from a Jellyfin or Emby server, and how many transcodes. |
+| `picture` | [Picture from a URL (Earth from space)](plugins/picture.md) | One picture that changes over the day: the Earth from space, or a URL of your own. |
 | `plex` | [Plex](plugins/plex.md) | Who is streaming from a Plex Media Server, and how many transcodes. |
 | `servarr` | [Sonarr / Radarr / Prowlarr](plugins/servarr.md) | Health checks of Sonarr, Radarr, Lidarr, Readarr and Prowlarr. |
 
@@ -948,7 +949,7 @@ loaded and shown under "Generic and scripts" with its title only.
 the filter "With full-screen page" (the search finds "graphics" and "full screen") and shows an example picture of
 each page on hover, on keyboard focus or, on touch screens, with the "Preview" button; the form of a new source
 repeats it. The scenes are built into the server (`core/pagescenes.py` `SCENE_INFO`: `radar`, `cameras`, `weather`,
-`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `schoolday`); any other name is ignored. An
+`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `picture`, `schoolday`); any other name is ignored. An
 external plugin should name a scene only when it publishes that scene's data. Graphics are an option per display;
 text displays show the page's text version.
 

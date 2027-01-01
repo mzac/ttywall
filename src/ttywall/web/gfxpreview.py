@@ -29,7 +29,7 @@ from ttywall.control.metrics import Metrics
 from ttywall.core.cameras import CameraState
 from ttywall.core.dashboards import FONT_NAME, font_cell
 from ttywall.core import photowall
-from ttywall.core.photos import PhotoFrame, PhotoState, Tile
+from ttywall.core.photos import PhotoFrame, PhotoState, PictureState, Tile
 from ttywall.plugins.base import Photo
 from ttywall.render import themes as T
 from ttywall.render.cells import Grid
@@ -82,6 +82,10 @@ class _PlaceholderPhotos:
         return PhotoState(frame, 12, 3)
 
     peek = want
+
+    def picture_set(self, source: str, *, fetch: bool = True) -> Any:
+        photo = Photo("placeholder", taken=1718000000.0)
+        return PictureState(True, photo, photo, _landscape(2))
 
 
 def _landscape(n: int) -> Any:
