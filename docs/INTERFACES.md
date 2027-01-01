@@ -2374,3 +2374,18 @@ last}`; `last` is the entry `undo` takes back. Each change of a scoreboard is on
 and, with `horn`, emits a `timers.Event` with `bell` to the registry. Keys: `core.keyboard.SCORE_KEYS`, asked of a
 client only while a scoreboard is on screen in operate mode. Scene `scoreboard` (`core/scoreboardopts.py`,
 `render/gfx/scoreboard.py`, model `render/scoreboardmodel.py`, also used by the `score` and `line` widgets).
+
+**Counters** (#818, `core/counter.py`): a `boards` entry with `kind: counter` takes no `fields`; `make_def` generates
+`preparing` and `ready` (lists with `FieldDef.numbers`: one column, whole numbers 1-9999 stored as text, no number
+twice, at most 30), `specials` (Name, Note, Price), `status` (open|closed), `hours`, `hours_note`, `hours_note2`, and
+sets `BoardDef.counter`. Three more actions without a field, `value` optional: `order`, `call`, `collect` (answer
+`value` = the number). The board's `c` state holds `{called, since, last}`: the newest ready number, when it arrived,
+and the last number given out; a generic change of the two lists keeps it too (a number added to one list
+leaves the other), `undo` restores it and `reset` clears it. The row has `counter: {called, since, last}` (`last` here is the
+entry `undo` takes back). MQTT: `<...>/order|call|collect/set` with `PRESS` or a number, state key `called`. Keys:
+`core.keyboard.COUNTER_KEYS`, as for a scoreboard. Scene `counter` (`core/counteropts.py`, `render/gfx/counter.py`,
+model `render/countermodel.py`, also used by the `numbers` and `specials` widgets, `plugins/_counter_box.py`).
+`BoardDef.counter` is `core.counter.Options` (`ready_keep_minutes`, `bell`, `number_prefix`): `c.at` holds the time each
+number on the ready list arrived, `BoardEngine.tick` removes the expired ones without an undo step, and `bell` emits the same
+`timers.Event` as a scoreboard's horn. Inbound webhooks have the action `counter: {board, action, number}`. `pagekit.header` has
+`strip_mono=False` for a plain sentence in the strip.

@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 RATE = 30.0  # keys a second the server accepts, burst 60 (wire.md 4.3)
 BURST = 60.0
 MESSAGE_SECONDS = 3.0
+COUNTER_SECONDS = 15.0  # a typed order number is forgotten after this (#818)
 PAUSE_MAX = 3600.0  # a forgotten pause ends by itself
 REPAINT_GAP = 2.0
 GOTO_TYPE_GAP = 0.8  # go-to list: seconds a typed digit waits for a second one (#232)
@@ -186,6 +187,9 @@ class KeyState:
     wx: WxView = field(default_factory=WxView)
     game: GameSession | None = None
     score_reset_until: float = 0.0  # a scoreboard: the second "r" resets (#813)
+    counter_typed: str = ""  # a counter: the order number typed so far (#818) ...
+    counter_until: float = 0.0  # ... forgotten after this
+    counter_reset_until: float = 0.0
     view_saved: float = -1e9  # when the radar view was last written to the database
     view_unsaved: bool = False
 
@@ -256,6 +260,9 @@ class Keyboard:
         names = K.keys_for(cfg.mode, chooser=len(self.reachable(v, cfg)) > 1, custom=(*self.bindings(v, cfg), *((g,) if (g := self.goto_key(v, cfg)) else ())))
         if cfg.mode == K.OPERATE and self.score_target(v) is not None:  # a scoreboard page (#813)
             keep = list(dict.fromkeys((*K.SCORE_KEYS, *names)))[:K.MAX_SEND]
+            names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
+        if cfg.mode == K.OPERATE and self.counter_target(v) is not None:  # a counter page (#818)
+            keep = list(dict.fromkeys((*K.COUNTER_KEYS, *names)))[:K.MAX_SEND]
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         if cfg.mode in (K.NAVIGATE, K.OPERATE) and self.game_opts(v) is not None:  # a game page needs WASD and friends (#604)
             keep = list(dict.fromkeys((*sorted(K.GAME_KEYS), *names)))[:K.MAX_SEND]  # the game's keys come first
@@ -526,6 +533,14 @@ class Keyboard:
         if ctx == K.PAGE and mode == K.OPERATE and name in K.SCORE_KEYS and (sb := self.score_target(v)) is not None:
             self._do_score(v, ks, now, sb, name)
             return
+        if ctx == K.PAGE and mode == K.OPERATE and (ct := self.counter_target(v)) is not None:
+            if name in K.COUNTER_KEYS:
+                self._do_counter(v, ks, now, ct, name)
+                return
+            if name == "esc" and ks.counter_typed and now < ks.counter_until and not v.msg_banner:
+                ks.counter_typed = ""
+                self._say(ks, "number forgotten", now)
+                return
         if ctx == K.PAGE:
             b = self.bindings(v, ks.cfg).get(name)
             if b is not None:
@@ -854,6 +869,54 @@ class Keyboard:
             return
         self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
         if action == "undo":
+            self._say(ks, "undone", now)
+
+    # -- counters (#818)
+    def counter_target(self, v: "Viewer") -> Any:
+        """The ``BoardDef`` of the counter on the page on screen, else None."""
+        from ttywall.core import boards as B
+        from ttywall.core import counter as C
+
+        hit = C.page_target(self.reg.config, v.page)
+        return None if hit is None else B.engine().counter(hit[0], hit[1])
+
+    def _do_counter(self, v, ks, now, d, name: str) -> None:
+        from ttywall.core import boards as B
+        from ttywall.core import counter as C
+
+        act = K.COUNTER_KEYS[name][len("counter_"):]
+        typed = ks.counter_typed if now < ks.counter_until else ""
+        ks.counter_typed, ks.counter_until = "", 0.0
+        if act != "reset":
+            ks.counter_reset_until = 0.0
+        if act == "digit":
+            typed = (typed + name).lstrip("0")[-len(str(C.MAX_NUMBER)):]
+            ks.counter_typed, ks.counter_until = typed, now + COUNTER_SECONDS
+            if typed:
+                self._say(ks, f"number {typed}: Enter ready, O new order, C collected", now)
+            return
+        if act == "reset" and now >= ks.counter_reset_until:
+            ks.counter_reset_until = now + MESSAGE_SECONDS + 2
+            self._say(ks, "press r again to take all numbers off", now)
+            return
+        ks.counter_reset_until = 0.0
+        value = typed or None if act in C.ACTIONS else None
+        out: dict = {}
+        try:
+            self.reg.command_by_keyboard(lambda c: out.update(c.board_command(
+                d.key, act, None, value, by=self.origin(v), origin="keyboard", audit=False)))
+        except B.BoardError as e:
+            self._say(ks, e.message, now)
+            return
+        if not out.get("changed"):
+            self._say(ks, f"number {value} is ready already" if value else
+                      {"call": "no order is waiting", "collect": "nothing is ready"}.get(act, ""), now)
+            return
+        self._audit(v, "board_" + act, self.reg.controller.board_audit_text(out, "keyboard"))
+        if act in C.ACTIONS:
+            word = {"order": "new order", "call": "ready", "collect": "collected"}[act]
+            self._say(ks, f"{word}: {out.get('value')}", now)
+        elif act == "undo":
             self._say(ks, "undone", now)
 
     # -- games (#604)
@@ -1749,8 +1812,11 @@ class Keyboard:
         radar = graphics and pic not in ("cameras", "clock")
         npages, gk = len(self.reg.pages_for(v.display_id)), self.goto_key(v, ks.cfg)
         score = self.score_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
+        counter = self.counter_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
         if score is not None:  # as text or as a picture: its keys are not the page's (#813)
             hints = tuple(K.score_hints(score.score))
+        elif counter is not None:  # the same for a counter (#818)
+            hints = tuple(K.counter_hints())
         elif show and graphics and pic == "clock":
             hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk, span=self.wx_shown(v, now) if self.is_weather(v) else None), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and graphics and not radar:
@@ -1797,6 +1863,8 @@ class Keyboard:
                               goto_key=self.goto_key(v, ks.cfg), weather=self.is_weather(v))
         if ks.cfg.mode == K.OPERATE and (sd := self.score_target(v)) is not None:
             rows = K.score_help(sd.score) + [row for row in rows if row[0] not in ("Space", "1-9")]
+        if ks.cfg.mode == K.OPERATE and self.counter_target(v) is not None:
+            rows = K.counter_help() + [row for row in rows if row[0] != "1-9"]
         return rows
 
     def scroll_for(self, v: "Viewer") -> tuple[tuple[int, int], ...]:

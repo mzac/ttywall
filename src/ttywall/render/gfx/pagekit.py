@@ -207,7 +207,8 @@ def card(c: wx.C, x: float, y: float, w: float, h: float, label: str | None = No
 
 
 def header(c: wx.C, title: str, clock: str, weekday: str, date: str, *, live: bool = True, live_word: str = "",
-           info: str = "", strip: str = "", alarms: Sequence[tuple[str, str]] = (), quiet: str = "no alarms") -> None:
+           info: str = "", strip: str = "", alarms: Sequence[tuple[str, str]] = (), quiet: str = "no alarms",
+           strip_mono: bool = True) -> None:
     """The header of a page: title, live dot, source line, the clock at the right; below it one strip with the page's
     one-line summary (mono) and the alarm pills ``(level, text)`` at its right end."""
     y = 54
@@ -236,9 +237,10 @@ def header(c: wx.C, title: str, clock: str, weekday: str, date: str, *, live: bo
     if strip:
         s = strip[:400]
         room = xx - 46 - 20
-        while s and c.mono_width(s, 18) > room:
+        width = c.mono_width if strip_mono else c.tw            # a plain sentence for a page that hangs in public
+        while s and width(s, 18) > room:
             s = s[:-2].rstrip(" ·…") + "…" if len(s) > 2 else ""
-        c.mono(46, y2, s, 18, wx.SOFT)
+        (c.mono if strip_mono else c.text)(46, y2, s, 18, wx.SOFT)
 
 
 def footer(c: wx.C, text: str, y: float = 1064) -> None:

@@ -81,6 +81,68 @@ team's card once; a stopped clock says so in words with a pause mark.
 `toggle`, `reset` or a time such as `07:30`) and `next_period`. Over MQTT it has the entities of its fields plus
 `Clock` (the word running, stopped or ready), `Clock start` / `stop` / `reset` and `Next <period>` buttons.
 
+## Order counters
+
+A board of kind `counter` is the screen behind a counter: which order numbers are ready to collect, which are being
+prepared, today's specials and the opening hours. **Numbers only, never names**: the two number lists take nothing but
+whole numbers from 1 to 9999. It has its own fields, so you give it none; on the Boards page choose **Kind: Order
+counter**.
+
+![The counter page of an invented bakery](../images/counter.webp)
+
+```yaml
+plugins:
+  - id: shop
+    type: board
+    boards:
+      - {id: counter, label: Mill Lane Bakery, kind: counter}
+pages:
+  serving: {graphics: {scene: counter, source: shop}}
+```
+
+| Field | What |
+|---|---|
+| `preparing` | the orders being made, the one waiting longest first (at most 30) |
+| `ready` | the orders that can be collected (at most 30; when full, the one waiting longest makes room) |
+| `specials` | up to 500 rows of Name, Note and Price; the page shows four (six without opening hours). The price is the text you type, with or without a currency |
+| `status` | `open`, `closed` or nothing: the word in the page's header. Nothing is worked out from the hours |
+| `hours` | today's hours as text, for example `7:00 - 18:00`; with `open` the header adds "until 18:00" |
+| `hours_note`, `hours_note2` | two short lines under it, for example the Sunday hours and the closed day |
+
+A number moves through three steps. **New order** (`order`): the next number, or the one the till gives. **Ready**
+(`call`): it moves to "Ready to collect". **Collected** (`collect`): it leaves the board. Without a number, `call`
+takes the order waiting longest and `collect` the one ready longest. A number that was never ordered can be called
+directly. Each step is one **Undo**; **Reset** takes all numbers off and counts from 1 again, and keeps the specials,
+status and hours.
+
+Options of a counter entry: `ready_keep_minutes` (a ready number leaves by itself after so many minutes; default: it
+stays until collected), `bell` (ring the display bell, on displays with a bell setting, when a number becomes ready) and
+`number_prefix` (up to two letters shown before every number, `A47`; you still type and send `47`).
+
+**Page** (`graphics: {scene: counter, source, ...}`; text displays get the `numbers` and `specials` widgets): `board` (default: the
+first counter of the source), `title` (default: the board's label), `tz`, `hour_format`, `alerts`. The newest ready
+number is very large. It is inverted for two seconds when it arrives and marked **Just ready** for two minutes. Up to
+three earlier ones stand below it and five orders under "Preparing"; when there are more, the last tile says "+3".
+
+**Display keys** (keyboard mode `operate`, while the page is on screen; arrows and `n` still change the page):
+
+| Key | Does |
+|---|---|
+| `0` to `9` | type an order number (forgotten after 15 s, or with Esc) |
+| Enter | ready: the typed number, or the order waiting longest |
+| `o` | new order: the typed number, or the next one |
+| `c` | collected: the typed number, or the one ready longest |
+| `u` | undo |
+| `r` `r` | take all numbers off (press twice) |
+
+**Web, API, MQTT.** The Boards page has a number box, New order, Ready now, and a button per number; specials and hours
+are under "Specials, opening hours and corrections". A till uses the API: `POST
+/api/v1/boards/<source>/<id>/order|call|collect` with `{}` or `{"value": 47}` and a token of scope `control`, or an
+[inbound webhook](../webhooks.md) with the `counter` action. Over MQTT
+the board has buttons New order, Next ready and Collected, a text entity for each of the three with a number
+(`<instance>/board/<source>/<id>/call/set` with `47` or `PRESS`), a sensor "Now serving" and the entities of its
+fields.
+
 ## The account to create
 
 None: this plugin reads nothing from outside ttywall.
@@ -195,6 +257,8 @@ The text widgets are the default and the fallback: any board can be put on a pag
 | `board.list` | the rows of one list field, with column headers when it has several | `board`, `field` (default: the first list) |
 | `board.score` | a scoreboard: names, the score in block digits, period and clock (from 40x8) | `board` (default: the first scoreboard) |
 | `board.line` | a scoreboard on one line, for a status row | `board` |
+| `board.numbers` | an order counter: ready (the newest large when there is room) and preparing numbers | `board` (default: the first counter) |
+| `board.specials` | its specials and opening hours | `board` |
 
 ## Request rate
 

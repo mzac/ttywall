@@ -188,6 +188,49 @@
     if (b.score.last) mid.push(el('p', { 'class': 'dim', text: 'last entry: ' + b.score.last }));
     return el('div', { 'class': 'score' }, [side('home'), el('div', { 'class': 'score-mid' }, mid), side('away')]);
   }
+  // ---- counters (#818): a new order, ready, collected; the specials and hours are in the fields below
+  function counterBlock(b) {
+    var v = {}, can = data.can_control;
+    b.fields.forEach(function (f) { v[f.id] = f.value; });
+    function numbers(id) { return (v[id] || []).map(function (r) { return r[0]; }); }
+    function op(action, text, body, name, id) {
+      var x = btn(text, function () { act(b, action, body); }, 'big', name);
+      x.dataset.act = id || action;
+      return x;
+    }
+    function column(title, list, action, word, id) {
+      var kids = [el('h3', { text: title })];
+      if (!list.length) kids.push(el('p', { 'class': 'dim', text: 'none' }));
+      else if (!can) kids.push(el('p', { 'class': 'board-value', text: list.map(function (n) { return (b.counter.prefix || '') + n; }).join(', ') }));
+      else kids.push(el('div', { 'class': 'score-keys' }, list.map(function (n) {
+        return op(action, (b.counter.prefix || '') + n, { value: n }, 'Number ' + n + ': ' + word, id + ':' + n);
+      })));
+      if (can && list.length) kids.push(el('p', { 'class': 'dim', text: 'press a number when it is ' + word }));
+      return el('div', { 'class': 'counter-col', role: 'group', 'aria-label': title }, kids);
+    }
+    var kids = [];
+    if (can) {
+      var key = b.key + '/number';
+      var inp = input(key, { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 4, placeholder: 'next', 'aria-label': 'Order number' });
+      var form = el('form', { 'class': 'board-set counter-new' }, [inp, el('button', { type: 'submit', 'class': 'big', text: 'New order' }),
+        btn('Ready now', function () {
+          var n = inp.value.trim();
+          delete typed[key];
+          act(b, 'call', n ? { value: n } : {});
+        }, 'big', 'Mark as ready: the typed number, or the one waiting longest')]);
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var n = inp.value.trim();
+        delete typed[key];
+        act(b, 'order', n ? { value: n } : {});
+      });
+      kids.push(form);
+    }
+    kids.push(el('div', { 'class': 'counter' }, [column('Preparing', numbers('preparing'), 'call', 'ready', 'call'),
+      column('Ready to collect', numbers('ready').slice().reverse(), 'collect', 'collected', 'collect')]));
+    if (b.counter.last) kids.push(el('p', { 'class': 'dim', text: 'last entry: ' + b.counter.last }));
+    return el('div', {}, kids);
+  }
   function card(b) {
     var head = [el('h2', { text: b.label })];
     var acts = [];
@@ -195,7 +238,7 @@
       var undo = btn('Undo', function () { act(b, 'undo'); }, 'big', 'Undo the last change of ' + b.label);
       undo.dataset.act = 'undo'; undo.disabled = !b.undo;
       var reset = btn('Reset', function () {
-        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
+        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
       }, '', 'Reset ' + b.label);
       acts.push(undo, reset);
     }
@@ -205,11 +248,11 @@
     head.push(el('span', { 'class': 'head-acts' }, acts));
     var fields = el('div', { 'class': 'board-fields' }, b.fields.map(function (f) { return fieldBlock(b, f); }));
     var body = [fields];
-    if (b.score) {
-      var more = el('details', { 'class': 'score-more' }, [el('summary', { text: 'Names, colours and corrections' }), fields]);
+    if (b.score || b.counter) {
+      var more = el('details', { 'class': 'score-more' }, [el('summary', { text: b.score ? 'Names, colours and corrections' : 'Specials, opening hours and corrections' }), fields]);
       more.open = !!openMore[b.key];
       more.addEventListener('toggle', function () { openMore[b.key] = more.open; });
-      body = [scoreBlock(b), more];
+      body = [b.score ? scoreBlock(b) : counterBlock(b), more];
     }
     return el('article', { 'class': 'board', 'data-key': b.key }, [el('div', { 'class': 'sec-head' }, head),
       el('p', { 'class': 'dim', text: 'source ' + b.source + (b.kind !== 'generic' ? ', ' + b.kind : '') + (b.by ? ', last change: ' + b.by : '') })].concat(body));
@@ -393,10 +436,11 @@
     $('b-source-wrap').hidden = !!b || open.length < 2;
     var def = b ? listOf(b.source, 'boards').filter(function (x) { return x.id === b.id; })[0] || {} : {};
     $('b-label').value = def.label || ''; $('b-id').value = def.id || ''; $('b-id').disabled = !!b;
-    $('b-kind').value = def.kind === 'scoreboard' ? 'scoreboard' : 'generic'; $('b-kind').disabled = !!b;
+    $('b-kind').value = def.kind === 'scoreboard' || def.kind === 'counter' ? def.kind : 'generic'; $('b-kind').disabled = !!b;
     $('b-sport').value = def.sport || 'generic';
     $('b-minutes').value = def.period_minutes == null ? '' : def.period_minutes;
     $('b-horn').checked = !!def.horn;
+    $('b-keep').value = def.ready_keep_minutes || ''; $('b-prefix').value = def.number_prefix || ''; $('b-bell').checked = !!def.bell;
     kindShown();
     var fields = b ? listOf(b.source, 'fields').filter(function (f) { return f.board === b.id; }) : [];
     rowsOfForm = (fields.length ? fields : [null]).map(fieldRow);
@@ -404,8 +448,9 @@
     M.openBox($('board-box'), { focus: $('b-label') });
   }
   function kindShown() {
-    var sb = $('b-kind').value === 'scoreboard';
-    $('b-score').hidden = !sb; $('b-fields').hidden = sb; $('b-add-field').hidden = sb;
+    var sb = $('b-kind').value === 'scoreboard', own = $('b-kind').value !== 'generic';  // own: the kind brings its fields
+    $('b-counter').hidden = $('b-kind').value !== 'counter';
+    $('b-score').hidden = !sb; $('b-fields').hidden = own; $('b-add-field').hidden = own;
   }
   if (data.can_admin) {
     $('b-kind').addEventListener('change', kindShown);
@@ -430,6 +475,11 @@
           def.kind = 'scoreboard'; def.sport = $('b-sport').value;
           if ($('b-minutes').value !== '') def.period_minutes = Number($('b-minutes').value); else delete def.period_minutes;
           if ($('b-horn').checked) def.horn = true; else delete def.horn;
+        } else if ($('b-kind').value === 'counter') {
+          def.kind = 'counter';
+          if ($('b-keep').value !== '') def.ready_keep_minutes = Number($('b-keep').value); else delete def.ready_keep_minutes;
+          if ($('b-prefix').value.trim()) def.number_prefix = $('b-prefix').value.trim(); else delete def.number_prefix;
+          if ($('b-bell').checked) def.bell = true; else delete def.bell;
         } else {
           if (!rowsOfForm.length) throw new Error('a board needs at least one field');
           var taken = [];

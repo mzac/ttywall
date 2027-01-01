@@ -47,7 +47,8 @@ def _board_schema() -> dict[str, Any]:
             "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$", "title": "Id"},
             "label": {"type": "string", "maxLength": 60, "title": "Label"},
             "kind": {"type": "string", "maxLength": 30, "default": "generic", "title": "Kind",
-                     "description": "scoreboard: a match with the fields of its sport; generic otherwise"},
+                     "description": "scoreboard: a match with the fields of its sport; counter: order numbers and specials; "
+                                    "generic otherwise"},
             "sport": {"enum": list(S.SPORTS), "default": "generic", "title": "Sport",
                       "description": "Scoreboard only: the preset"},
             "clock": {"enum": ["auto", "up", "down", "none"], "default": "auto", "title": "Clock",
@@ -58,6 +59,12 @@ def _board_schema() -> dict[str, Any]:
             "best_of": {"type": "integer", "minimum": 1, "maximum": 9, "title": "Best of (sets)"},
             "horn": {"type": "boolean", "default": False, "title": "Horn",
                      "description": "Ring the display bell when a period's time is up"},
+            "ready_keep_minutes": {"type": "number", "minimum": 0, "maximum": 1440, "title": "Ready numbers leave after",
+                                   "description": "Counter only: minutes; empty or 0: until collected"},
+            "bell": {"type": "boolean", "default": False, "title": "Bell",
+                     "description": "Counter only: ring the display bell when a number becomes ready"},
+            "number_prefix": {"type": "string", "pattern": "^[A-Za-z]{0,2}$", "title": "Letter before a number",
+                              "description": "Counter only: up to two letters, such as A for A47"},
         },
     }
 
@@ -144,6 +151,7 @@ class ListWidget(_Base):
                    keys=[str(i) for i in range(len(rows))])
 
 
+from ttywall.plugins._counter_box import NumbersWidget, SpecialsWidget  # noqa: E402 (they use board_of)
 from ttywall.plugins._scoreboard import LineWidget, ScoreWidget  # noqa: E402 (they use board_of)
 
 FieldsWidget.size_hints = SizeHints((20, 3), (40, 8), None, "both")
@@ -164,8 +172,8 @@ class BoardPlugin(Plugin):
     title = "Boards (scores, numbers, lists)"
     category = "time"
     summary = "Values somebody in the room sets: scores, numbers, short texts and lists."
-    keywords = ("scoreboard", "counter", "list", "score")
-    page_scenes = ("scoreboard",)
+    keywords = ("scoreboard", "counter", "list", "score", "order", "now serving", "specials")
+    page_scenes = ("scoreboard", "counter")
     default_interval = 30.0
     config_schema = {
         "type": "object", "additionalProperties": False,
@@ -176,7 +184,9 @@ class BoardPlugin(Plugin):
                        "title": "Fields", "description": "The fields of the boards, in the order they are shown"},
         },
     }
-    widgets = {"fields": FieldsWidget, "list": ListWidget, "score": ScoreWidget, "line": LineWidget}
+    widgets = {"fields": FieldsWidget, "list": ListWidget, "score": ScoreWidget, "line": LineWidget,
+               "numbers": NumbersWidget,
+               "specials": SpecialsWidget}
 
     @classmethod
     def check_config(cls, options: Mapping[str, Any]) -> tuple[list[str | int], str] | None:

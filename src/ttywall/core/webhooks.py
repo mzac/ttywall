@@ -45,7 +45,7 @@ SECRET_BYTES = 24  # 192 bits, URL-safe text of 32 characters
 SIGNATURE_HEADER = "X-Ttywall-Signature"
 SECRET_NAME = "signing_secret"  # the stored secret of a hook that checks signatures (settings store, kind 'webhooks')
 HOOK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
-ACTIONS = ("page", "dashboard", "screen", "identify", "camera", "message", "problem", "clear")
+ACTIONS = ("page", "dashboard", "screen", "identify", "camera", "message", "problem", "clear", "counter")
 SOURCE_ID = "webhooks"  # the built-in source that holds the problems rules raise (#525)
 PROBLEM_TTL = 86400.0  # a problem without `for:` ends by itself after a day when no resolved delivery clears it
 MAX_KEYS = 200  # keyed messages and problems kept per hub
@@ -362,6 +362,15 @@ def parse_rule(where: str, doc: Mapping[str, Any], parse_duration: Callable[[Any
             raise WebhookError(f"{where}.do.clear: the key (a text, {{path}} placeholders allowed) of the message or "
                                f"problem to end, or a list of up to 10")
         do["clear"] = cl
+    if "counter" in do:
+        co = do["counter"]
+        if not (isinstance(co, Mapping) and set(co) <= {"board", "action", "number"}
+                and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_-]{1,40}", str(co.get("board", "")))
+                and co.get("action", "call") in ("order", "call", "collect")
+                and (co.get("number") is None or (isinstance(co["number"], (str, int)) and str(co["number"]).strip()))):
+            raise WebhookError(f"{where}.do.counter: {{board: source/board, action: order, call or collect, number: a "
+                               f"number or {{path}}}}")
+        do["counter"] = dict(co)
     if "camera" in do and not (isinstance(do["camera"], str) and do["camera"].strip()):
         raise WebhookError(f"{where}.do.camera: the name of a camera")
     for k in ("page", "dashboard"):
@@ -760,9 +769,25 @@ class WebhookHub:
                     notes.append(f"message refused: {e.code}")
         if "problem" in do:
             notes.append(self._raise_problem(hook, rule, body, now))
+        if "counter" in do:
+            notes.append(self._order_counter(do["counter"], body, by))
         if "message" in do or "problem" in do:
             self._persist()
         return notes
+
+    def _order_counter(self, spec: Mapping[str, Any], body: Any, by: str) -> str:
+        """An order counter (#818), once per delivery (displays play no part). Only digits get through: the engine
+        refuses anything else, and a ``{path}`` that is not in the body is ``?``."""
+        from ttywall.core.boards import BoardError
+
+        number = spec.get("number")
+        value = None if number is None else fill(str(number), body)
+        try:
+            out = self.controller.board_command(spec["board"], spec.get("action", "call"), None, value, by=by,
+                                                origin="webhook", audit=False)
+        except BoardError as e:
+            return f"counter refused: {e.code}"
+        return f"counter {out['action']} {out.get('value') or '(nothing to do)'}"
 
     def _end_key_message(self, k: str) -> None:
         v = self._keys.get(k, {})

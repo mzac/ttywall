@@ -158,6 +158,8 @@ class StoreController:
             f = self._board_engine().get(out["key"]).field_def(out["field"])
             if f.type in ("number", "choice"):
                 text += f" = {value}"
+        elif out["action"] in ("order", "call", "collect") and value:
+            text += f" {value}"  # an order number (#818), never a name
         return f"{text} ({origin})"
 
     @staticmethod

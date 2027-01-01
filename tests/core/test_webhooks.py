@@ -489,3 +489,26 @@ def test_librenms_example_file_builds():
     doc = yaml.safe_load((pathlib.Path(__file__).parents[2] / "examples" / "librenms-webhook.yaml").read_text())
     assert doc["webhooks"]["librenms"]["rules"] == W.PRESETS["librenms"]["rules"]
     build_config(doc)
+
+
+def test_counter_action_takes_a_number_and_nothing_else():
+    from ttywall.core import boards as B
+
+    doc = {"secret_sha256": W.secret_hash("s"), "rules": [
+        {"when": "order exists", "do": {"counter": {"board": "shop/counter", "number": "{order}"}}},
+        {"when": "next exists", "do": {"counter": {"board": "shop/counter", "action": "order"}}}]}
+    e = Env(doc)
+    eng = B.BoardEngine(e.clock)
+    eng.configure("shop", B.parse_defs("shop", {"boards": [{"id": "counter", "kind": "counter"}]}))
+    e.ctrl.boards = eng
+    ready = eng.get("shop/counter").field_def("ready")
+    e.post({"order": 47}, secret="s")
+    assert eng.value(eng.get("shop/counter"), ready) == [["47"]]
+    for bad in ("Alex", "", None):
+        e.post({"order": bad}, secret="s")
+    assert eng.value(eng.get("shop/counter"), ready) == [["47"]]       # never a name, and never "the next one"
+    e.post({"next": True}, secret="s")
+    assert eng.rows()[0]["fields"][0]["value"] == [["48"]]
+    for do in ({"counter": "shop/counter"}, {"counter": {"board": "shop"}}, {"counter": {"board": "a/b", "action": "reset"}}):
+        with pytest.raises(W.WebhookError):
+            W.parse_rule("r", {"when": "x exists", "do": do}, lambda v: 0)
