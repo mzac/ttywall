@@ -53,6 +53,7 @@ DOMAIN_OK_SUFFIX = (
     "eia.gov", "carbonintensity.org.uk", "donnees.hydroquebec.com",  # gridmix
     "environment.data.gov.uk", "pegelonline.wsv.de", "eccc-msc.github.io",  # rivers
     "nationalarchives.gov.uk", "govdata.de",  # rivers: the licences
+    "praytimes.org", "aladhan.com", "data.gov.sg",  # prayer: the published conventions and timetable
     "gatech.edu", "celestrak.org", "space-track.org",
     "usno.navy.mil",  # the reference almanac of tests/core/test_astro.py
     "ssd.jpl.nasa.gov",  # planet elements and reference positions of core/skycalc.py and its test

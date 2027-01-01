@@ -172,6 +172,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `clock` | [clock](plugins/clock.md) | Time and date as a clock box. |
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
 | `onthisday` | [On this day](plugins/onthisday.md) | What happened on today's date: events from Wikipedia. |
+| `prayer` | [Prayer times](plugins/prayer.md) | Prayer times of the day with a countdown, calculated or from your timetable. |
 | `rooms` | [Rooms (now and next)](plugins/rooms.md) | Now and next by room, from one calendar feed per room or a conference schedule. |
 | `timer` | [Timers and countdowns](plugins/timer.md) | Countdowns, timers and stopwatches. |
 
@@ -945,7 +946,7 @@ loaded and shown under "Generic and scripts" with its title only.
 the filter "With full-screen page" (the search finds "graphics" and "full screen") and shows an example picture of
 each page on hover, on keyboard focus or, on touch screens, with the "Preview" button; the form of a new source
 repeats it. The scenes are built into the server (`core/pagescenes.py` `SCENE_INFO`: `radar`, `cameras`, `weather`,
-`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`); any other name is ignored. An
+`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`); any other name is ignored. An
 external plugin should name a scene only when it publishes that scene's data. Graphics are an option per display;
 text displays show the page's text version.
 
