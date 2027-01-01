@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from ttywall.config import BUILTIN_SELF, ConfigError
+from ttywall.core.pagescenes import PAGE_SCENES
 from ttywall.core.wxkinds import WX_KINDS
 
 KINDS = ("plugins", "dashboards", "themes", "schedules")
@@ -40,11 +41,14 @@ REFERENCES: dict[str, frozenset[str]] = {
         "config.pages.*.boxes[].widget", "config.pages.*.graphics.source", "config.pages.*.graphics.forecast",
         "config.pages.*.graphics.fallback", "config.pages.*.graphics.conditions", "config.pages.*.graphics.transit",
         "config.pages.*.graphics.satellites", "config.pages.*.graphics.space", "config.pages.*.graphics.cameras", "config.pages.*.graphics.lamps",
+        "config.pages.*.graphics.machines", "config.pages.*.graphics.calendar", "config.pages.*.graphics.printer",
+        "config.pages.*.graphics.sky",
         "config.dashboards.*.kpi[].source", "config.rules[].match.source", "config.problems.sources",
         "config.webhooks.*.rules[].do.camera", "config.webhooks.*.rules[].do.counter.board",
         "widget:value.source", "widget:value.values[].source", "widget:strip.sources", "widget:strip.sources[].source",
         "widget:timeline.sources", "widget:timeline.sources[].source", "widget:sla.sources",
         "widget:sla.sources[].source", "widget:backups.sources", "widget:template.text", "widget:history.rows[].source",
+        "widget:machines.rows[].source",
         *(f"widget:{w}.source" for w in _WEATHER),
         "widget:timer.big.from", "widget:timer.list.from", "widget:timer.tile.from",
         "plugin:energy.source", "plugin:garden.sensors[].source", "plugin:nowplaying.source", "plugin:endoflife.products", "plugin:advisories.cpes",
@@ -127,7 +131,7 @@ def _box(b: dict, old: str, new: str, types: Mapping[str, str]) -> None:
     head, dot, tail = widget.partition(".")
     if dot and head == old:
         b["widget"] = f"{new}.{tail}"
-    if widget == "value" or widget in _WEATHER:
+    if widget in ("value", "machines") or widget in _WEATHER:
         if o.get("source") == old:
             o["source"] = new
         for key in ("values", "rows"):
@@ -144,7 +148,8 @@ def _box(b: dict, old: str, new: str, types: Mapping[str, str]) -> None:
 
 
 def _graphics(g: dict, old: str, new: str) -> None:
-    for key in ("source", "forecast", "conditions", "satellites", "space", "marine", "weather", "transit"):
+    companions = {k for scene in PAGE_SCENES.values() for k in scene.companions}
+    for key in {"source", "forecast", *companions}:
         if g.get(key) == old:
             g[key] = new
     if isinstance(g.get("fallback"), list):
@@ -153,8 +158,9 @@ def _graphics(g: dict, old: str, new: str) -> None:
         g["fallback"] = new
     if isinstance(g.get("cameras"), list):
         g["cameras"] = [_camera(c, old, new) for c in g["cameras"]]
-    if isinstance(g.get("lamps"), list):
-        g["lamps"] = [_source_entry(x, old, new) if isinstance(x, dict) else x for x in g["lamps"]]
+    for key in ("lamps", "machines"):
+        if isinstance(g.get(key), list):
+            g[key] = [_source_entry(x, old, new) if isinstance(x, dict) else x for x in g[key]]
 
 
 def _bindings(holder: Any, old: str, new: str) -> None:

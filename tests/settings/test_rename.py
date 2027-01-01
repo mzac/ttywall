@@ -18,7 +18,7 @@ from ttywall.core.wxkinds import WX_KINDS
 
 from tests.settings.test_store import open_store
 
-CORE_WIDGETS = ("value", "note", "template", "strip", "timeline", "sla", "backups", "qr", "problems", "messages",
+CORE_WIDGETS = ("value", "machines", "note", "template", "strip", "timeline", "sla", "backups", "qr", "problems", "messages",
                 "wind", "trend", "suntimes", "forecast", "history", *WX_KINDS)
 LOOKS_LIKE_A_REFERENCE = re.compile(
     r"source|dashboard|theme|schedule|camera|^from$|forecast|fallback|lamps|^kpi|^keys$|target|products")
@@ -98,16 +98,20 @@ def build(st):
         _box("tm.tile", 24, **{"from": [OLD]}),
         _box("timeline", 26, sources=[OLD]),
         _box("sla", 28, sources=[{"source": OLD}]),
-        *(_box(w, 30 + 2 * i, source=OLD) for i, w in enumerate(w for w in ("wind", "trend", "suntimes", "forecast",
+        _box("machines", 30, rows=[{"name": "Saw", "source": OLD, "fact": "a"}]),
+        *(_box(w, 32 + 2 * i, source=OLD) for i, w in enumerate(w for w in ("wind", "trend", "suntimes", "forecast",
                                                                                *WX_KINDS))),
     ]
-    rows = 30 + 2 * (4 + len(WX_KINDS))
+    rows = 32 + 2 * (4 + len(WX_KINDS))
     st.put_object("pages", "boxes", {"grid": {"cols": 12, "rows": rows}, "boxes": boxes})
     st.put_object("pages", "weather", {"graphics": {"scene": "weather", "source": OLD, "forecast": OLD,
                                                     "fallback": [OLD]}})
     st.put_object("pages", "night", {"graphics": {"scene": "tonight", "source": OLD, "conditions": OLD,
                                                   "satellites": OLD, "space": OLD}})
     st.put_object("pages", "home", {"graphics": {"scene": "household", "source": OLD, "transit": OLD}})
+    st.put_object("pages", "dome", {"graphics": {"scene": "observatory", "source": OLD, "sky": OLD}})
+    st.put_object("pages", "door", {"graphics": {"scene": "makerspace", "source": OLD, "calendar": OLD, "printer": OLD,
+                                                 "machines": [{"name": "Saw", "source": OLD, "fact": "a"}]}})
     st.put_object("pages", "clock", {"graphics": {"scene": "clock", "lamps": [
         {"label": "a", "source": OLD, "fact": "a"}]}})
     st.put_object("pages", "cams", {"graphics": {"scene": "cameras", "cameras": [

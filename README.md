@@ -140,6 +140,7 @@ text. All pictures are rendered by the code itself from made-up data. Click one 
 </tr>
 <tr>
 <td align="center" valign="top"><a href="docs/images/schoolday.webp"><img src="src/ttywall/web/static/preview-schoolday.webp" width="200" alt="School day of an invented school: Period 3, 12 minutes until the bell, and the day's bells"></a><br><sub><a href="docs/plugins/schoolday.md">School day</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/makerspace.webp"><img src="src/ttywall/web/static/preview-makerspace.webp" width="200" alt="Makerspace page of an invented workshop: the OPEN sign, eight machines, what is coming up and a print job"></a><br><sub><a href="docs/plugins/spaceapi.md">Makerspace</a></sub></td>
 </tr>
 </table>
 

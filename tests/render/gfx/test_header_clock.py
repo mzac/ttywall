@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("PIL")
 
-from tests.render.gfx import (nowplaying_data, bikeshare_data, birds_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, launches_data, onthisday_data,  # noqa: E402
+from tests.render.gfx import (makerspace_data, nowplaying_data, bikeshare_data, birds_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, launches_data, onthisday_data,  # noqa: E402
                               quakes_data, satellites_data, starlink_data, tides_data, tonight_data, transit_data,
                               prayer_data, rivers_data, weather_data)
 from ttywall.render.gfx import make_scene  # noqa: E402
@@ -16,7 +16,7 @@ PAGES = {"bikeshare": bikeshare_data, "transit": transit_data, "energy": energy_
          "hfprop": hfprop_data, "observatory": observatory_data, "tonight": tonight_data, "quakes": quakes_data,
          "icinga": icinga_data, "onthisday": onthisday_data, "tides": tides_data,
          "gridmix": gridmix_data, "rivers": rivers_data, "prayer": prayer_data, "garden": garden_data, "launches": launches_data, "birds": birds_data,
-         "nowplaying": nowplaying_data}
+         "nowplaying": nowplaying_data, "makerspace": makerspace_data}
 
 
 def draw(monkeypatch, page: str, hour_format: str, **options) -> str:

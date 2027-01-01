@@ -195,6 +195,8 @@ def _strip_holds(store: Any, options: Any, sources: set[str]) -> bool:
 def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
     """Pages (in order) that hold an unacknowledged crit: a ``problems`` box while any crit is open, or a box
     of a source that has one. Used for hold-on-problem."""
+    from ttywall.render.machinesmodel import row_sources
+
     crit = [p for p in store.problems() if p.severity is Severity.CRIT and not p.acked]
     if not crit:
         return []
@@ -211,6 +213,7 @@ def holding_pages(store: Any, config: Any, pages: list[str]) -> list[str]:
             if w == "problems" or w.partition(".")[0] in sources or _group_holds(store, w, sources) \
                     or (w in ("wind", "trend", "suntimes", "forecast", "history", *WX_KINDS) and _weather_sources(w, b.get("options")) & sources) \
                     or (w == "value" and _value_sources(b.get("options")) & sources) \
+                    or (w == "machines" and row_sources(b.get("options")) & sources) \
                     or (w == "template" and _template_sources(b.get("options")) & sources) \
                     or (w == "backups" and _backups_holds(store, b.get("options"), sources)) \
                     or (w == "strip" and _strip_holds(store, b.get("options"), sources)):

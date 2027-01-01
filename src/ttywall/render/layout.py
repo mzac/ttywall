@@ -175,7 +175,7 @@ def collapsed_label(store: Store, box: Box) -> str | None:
         return None
     if box.widget == "problems":
         return "all clear" if not store.problems() else None
-    if box.widget in ("value", "note", "template", "messages", "backups", "wind", "trend", "suntimes", "forecast", "history", *WX_KINDS):
+    if box.widget in ("value", "machines", "note", "template", "messages", "backups", "wind", "trend", "suntimes", "forecast", "history", *WX_KINDS):
         return None
     plugin_id, _, wname = box.widget.partition(".")
     if plugin_id not in store.source_ids():
@@ -353,6 +353,25 @@ def _draw_camera_tiles(area: Canvas, cams: Any, graphics: Mapping[str, Any], pag
         for j, line in enumerate(("[camera]", " ".join(bits))):
             if j < inner.h:
                 inner.text_ellipsis(max(0, (inner.w - len(line)) // 2), max(0, inner.h // 2 - 1) + j, line, inner.w, W.C_GREY)
+
+
+def _draw_machines_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
+                       scroll: Mapping[int, int], now: float) -> None:
+    """The core ``machines`` box (#823): the border follows the stale or failed state of the sources read."""
+    from ttywall.render import machinesmodel as MM
+    from ttywall.render.machineswidget import draw_machines
+
+    names = MM.row_sources(box.options)
+    probs = [p for p in store.problems() if p.synthetic and p.source_id in names]
+    title = box.title or "Machines"
+    inner = _frame(canvas, box, W.border_style(W.box_state(probs, store), phase), title, "")
+    _mark(marks, canvas, inner, box, index, title, "", scroll)
+    try:
+        draw_machines(inner, store, box.options, now)
+    except Exception:
+        log.exception("machines widget failed")
+        inner.fill()
+        _draw_notice(inner, ["machines: render error"], W.C_RED)
 
 
 def _draw_value_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int, marks: list[BoxMark],
@@ -629,6 +648,10 @@ def _draw_messages_box(store: Store, canvas: Canvas, box: Box, info: Any) -> Non
 def _box_sources(store: Store, box: Box) -> list[str]:
     """The sources a box shows data of (for their credits, #805). A source widget: its source, or every member of a
     comparing group. Status-only boxes (problems, strip, timeline, sla) show none."""
+    if box.widget == "machines":
+        from ttywall.render.machinesmodel import row_sources
+
+        return sorted(row_sources(box.options))
     if box.widget == "value":
         o = box.options
         specs = o.get("values") if isinstance(o.get("values"), list) else [o]
@@ -707,6 +730,10 @@ def _draw_widget_box(
 
     if box.widget == "value":
         _draw_value_box(store, canvas, box, phase, index, marks, scroll, now)
+        return
+
+    if box.widget == "machines":
+        _draw_machines_box(store, canvas, box, phase, index, marks, scroll, now)
         return
 
     if box.widget == "note":

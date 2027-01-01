@@ -637,6 +637,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=bikeshare] .pe-boxonly { display:none; }
 #page-form[data-kind=launches] .pe-boxonly { display:none; }
 #page-form[data-kind=birds] .pe-boxonly { display:none; }
+#page-form[data-kind=makerspace] .pe-boxonly { display:none; }
 #page-form[data-kind=nowplaying] .pe-boxonly { display:none; }
 #page-form[data-kind=photos] .pe-boxonly { display:none; }
 #page-form[data-kind=picture] .pe-boxonly { display:none; }

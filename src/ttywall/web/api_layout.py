@@ -477,6 +477,8 @@ def widget_docs(ctx) -> list[dict[str, Any]]:
                                   **PL.size_chars("problems")},
                                  {"widget": "value", "source": None, "title": "Big value (any source)",
                                   **PL.size_chars("value")},
+                                 {"widget": "machines", "source": None, "title": "Machines (free, in use, out of order)",
+                                  **PL.size_chars("machines")},
                                  {"widget": "messages", "source": None, "title": "Messages (the message board)",
                                   **PL.size_chars("messages")},
                                  {"widget": "note", "source": None, "title": "Note (static text)",

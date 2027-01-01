@@ -52,6 +52,10 @@ def box_sources(box: Any) -> set[str]:
         return set()
     if box.get("widget") == "value":
         return _value_sources(box.get("options"))
+    if box.get("widget") == "machines":
+        from ttywall.render.machinesmodel import row_sources
+
+        return row_sources(box.get("options"))
     if box.get("widget") in ("wind", "trend", "suntimes", "forecast", "history", *WX_KINDS):
         from ttywall.render.weatherwidgets import shown_sources
 

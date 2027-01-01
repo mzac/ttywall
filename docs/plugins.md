@@ -189,6 +189,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `nowplaying` | [Now playing](plugins/nowplaying.md) | What is playing: an MPD server or Home Assistant media players, title and artist large. |
 | `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
 | `rtl433` | [rtl_433 sensors](plugins/rtl433.md) | 433/868/915 MHz sensors (weather stations, thermometers, leak and door sensors) decoded by rtl_433. |
+| `spaceapi` | [SpaceAPI (makerspace open or closed)](plugins/spaceapi.md) | Whether a hackerspace or workshop is open, from its own SpaceAPI endpoint. |
 
 **Energy and power**
 
