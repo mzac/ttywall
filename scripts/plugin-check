@@ -53,6 +53,8 @@ ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 # built-ins may use these (yaml: a core dependency); one per line, sorted, so plugin PRs do not conflict
 BUILTIN_ONLY_IMPORTS = {
     "ttywall.core.astro",
+    "ttywall.core.boards",
+    "ttywall.core.schoolday",
     "ttywall.core.shore",
     "ttywall.core.skycalc",
     "ttywall.core.skycatalogue",
@@ -140,6 +142,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.render.prayermodel",
     "ttywall.render.resourcemodel",
     "ttywall.render.roomsmodel",
+    "ttywall.render.schooldaymodel",
     "yaml",
 }
 THIRD_PARTY_ALLOWED = {"aiohttp"}

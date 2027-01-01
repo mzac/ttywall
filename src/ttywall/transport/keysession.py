@@ -261,6 +261,9 @@ class Keyboard:
         if cfg.mode == K.OPERATE and self.score_target(v) is not None:  # a scoreboard page (#813)
             keep = list(dict.fromkeys((*K.SCORE_KEYS, *names)))[:K.MAX_SEND]
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
+        if cfg.mode == K.OPERATE and self.school_target(v) is not None:  # a school day page (#822)
+            keep = list(dict.fromkeys((*K.SCHOOL_KEYS, *names)))[:K.MAX_SEND]
+            names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         if cfg.mode == K.OPERATE and self.counter_target(v) is not None:  # a counter page (#818)
             keep = list(dict.fromkeys((*K.COUNTER_KEYS, *names)))[:K.MAX_SEND]
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
@@ -532,6 +535,9 @@ class Keyboard:
                 return
         if ctx == K.PAGE and mode == K.OPERATE and name in K.SCORE_KEYS and (sb := self.score_target(v)) is not None:
             self._do_score(v, ks, now, sb, name)
+            return
+        if ctx == K.PAGE and mode == K.OPERATE and name in K.SCHOOL_KEYS and (sd := self.school_target(v)) is not None:
+            self._do_school(v, ks, now, sd, name)
             return
         if ctx == K.PAGE and mode == K.OPERATE and (ct := self.counter_target(v)) is not None:
             if name in K.COUNTER_KEYS:
@@ -870,6 +876,37 @@ class Keyboard:
         self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
         if action == "undo":
             self._say(ks, "undone", now)
+
+    # -- school day (#822)
+    def school_target(self, v: "Viewer") -> Any:
+        """The ``BoardDef`` of today's override when the page on screen shows a school day, else None."""
+        from ttywall.core import boards as B
+        from ttywall.core import schoolday as S
+
+        source = S.page_target(self.reg.config, v.page)
+        return None if source is None else next(iter(B.engine().defs(source)), None)
+
+    def _do_school(self, v, ks, now, d, name: str) -> None:
+        from ttywall.core import boards as B
+
+        act = K.SCHOOL_KEYS[name]
+        action, fid, value = "undo", None, None
+        if act == "school_plan":  # "" = as timetabled, then every plan and "No school"
+            plan = d.field_def("plan")
+            seq = ["", *plan.choices]
+            current = B.engine().value(d, plan) or ""
+            action, fid, value = "set", "plan", seq[(seq.index(current) + 1) % len(seq)]
+        out: dict = {}
+        try:
+            self.reg.command_by_keyboard(lambda c: out.update(c.board_command(
+                d.key, action, fid, value, by=self.origin(v), origin="keyboard", audit=False)))
+        except B.BoardError as e:
+            self._say(ks, e.message, now)
+            return
+        if not out.get("changed"):
+            return
+        self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
+        self._say(ks, "undone" if action == "undo" else f"today: {value or 'as timetabled'}", now)
 
     # -- counters (#818)
     def counter_target(self, v: "Viewer") -> Any:
@@ -1813,8 +1850,11 @@ class Keyboard:
         npages, gk = len(self.reg.pages_for(v.display_id)), self.goto_key(v, ks.cfg)
         score = self.score_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
         counter = self.counter_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
+        school = self.school_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
         if score is not None:  # as text or as a picture: its keys are not the page's (#813)
             hints = tuple(K.score_hints(score.score))
+        elif school is not None:  # and for a school day (#822)
+            hints = tuple(K.school_hints())
         elif counter is not None:  # the same for a counter (#818)
             hints = tuple(K.counter_hints())
         elif show and graphics and pic == "clock":
@@ -1863,6 +1903,8 @@ class Keyboard:
                               goto_key=self.goto_key(v, ks.cfg), weather=self.is_weather(v))
         if ks.cfg.mode == K.OPERATE and (sd := self.score_target(v)) is not None:
             rows = K.score_help(sd.score) + [row for row in rows if row[0] not in ("Space", "1-9")]
+        if ks.cfg.mode == K.OPERATE and self.school_target(v) is not None:
+            rows = K.school_help() + rows
         if ks.cfg.mode == K.OPERATE and self.counter_target(v) is not None:
             rows = K.counter_help() + [row for row in rows if row[0] != "1-9"]
         return rows

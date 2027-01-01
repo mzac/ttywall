@@ -153,6 +153,19 @@ def counter_help() -> list[tuple[str, str]]:
             ("Esc", "forget the typed number"), ("U", "undo"), ("R R", "take all numbers off (press twice)")]
 
 
+# a school day page in operate mode (#822): today's plan. The client is asked for them only while such a page is on screen.
+SCHOOL_KEYS = {"v": "school_plan", "u": "school_undo"}
+
+
+def school_hints() -> list[Hint]:
+    """The footer keys on a school day page."""
+    return [("V", "today's plan", 1), ("U", "undo", 2), ("< >", "page", 10), ("?", "help", 0)]
+
+
+def school_help() -> list[tuple[str, str]]:
+    return [("School day", ""), ("V", "another plan for today, until midnight"), ("U", "undo")]
+
+
 def game_action(key: str, state: str, game: str = "snake") -> str | None:
     """The action of ``key`` on a game page whose game is ``state`` (ready | running | paused | over), or None: the
     key then does what it does on any page."""

@@ -215,8 +215,13 @@ def timer_minutes_default(d: Any) -> float:
 def board_defs(config: Config) -> list[Any]:
     """The boards of every ``board`` source: what gets entities (#812)."""
     from ttywall.core import boards as B
+    from ttywall.core import schoolday as S
 
-    return [d for p in config.plugins if p.type == "board" for d in B.parse_defs(p.id, p.raw)]
+    out = [d for p in config.plugins if p.type == "board" for d in B.parse_defs(p.id, p.raw)]
+    for p in config.plugins:  # today's override of a school day (#822): with the pasted plans once the source runs
+        if p.type == S.KIND:
+            out += B.engine().defs(p.id) or [S.board_def(p.id, S.build(p.raw), str(p.raw.get("timezone") or "UTC"))]
+    return out
 
 
 BOARD_NUMBER_LIMIT = 1_000_000_000  # Home Assistant's number needs bounds; a field's own min/max wins

@@ -238,7 +238,7 @@
       var undo = btn('Undo', function () { act(b, 'undo'); }, 'big', 'Undo the last change of ' + b.label);
       undo.dataset.act = 'undo'; undo.disabled = !b.undo;
       var reset = btn('Reset', function () {
-        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
+        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : b.kind === 'schoolday' ? 'Take today\'s plan and notice away? The pasted timetable stays. Undo brings them back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
       }, '', 'Reset ' + b.label);
       acts.push(undo, reset);
     }

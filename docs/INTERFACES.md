@@ -2399,3 +2399,15 @@ model `render/countermodel.py`, also used by the `numbers` and `specials` widget
 number on the ready list arrived, `BoardEngine.tick` removes the expired ones without an undo step, and `bell` emits the same
 `timers.Event` as a scoreboard's horn. Inbound webhooks have the action `counter: {board, action, number}`. `pagekit.header` has
 `strip_mono=False` for a plain sentence in the strip.
+
+**School day** (#822, `plugins/schoolday.py`, `core/schoolday.py`): source type `schoolday`, not a `board` source, but
+it defines one board `<source>/today` (`kind: schoolday`, `BoardDef.tz`) in the engine while it runs, so keys, MQTT,
+API, the Boards page, undo and audit are the boards' own. `FieldDef.today` marks a value for today: the board's `c`
+state holds `{day}`, the value reads empty on any other local date, and the first write of a day drops the others.
+`FieldDef.times` marks the pasted timetable (`Start, End, Label, Kind, Plan`, checked by `schoolday.check_row`; reset
+keeps it). `BoardEngine.bell(key)` emits the `timers.Event` of the school bell. Keys: `core.keyboard.SCHOOL_KEYS`, on a
+school day page in operate mode. Scene `schoolday` (`core/schooldayopts.py`, `render/gfx/schoolday.py`, model
+`render/schooldaymodel.py`, also used by the `now` and `day` widgets; options `source`, `title`, `hour_format`,
+`alerts`): facts `tz`, `today` and `next` (`date`, `week`, `plan`, `override`, `holiday`, `holiday_until`, `periods`
+`[start, end, label, kind]` epoch seconds), `empty`, `notice`, `notice_period`, `notice_detail`, `time_format`. Now and
+next are a resource row (`render/resourcemodel.py`).

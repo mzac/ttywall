@@ -477,6 +477,14 @@ notices stand at the right of the strip; rooms with old data have a grey edge, t
 and eight rooms get lower rows and more rooms turn in pages. The resource rows (`render/gfx/resourcerows.py`) are meant
 for #794, #822 and #823. Not run on real hardware.
 
+## School day (#822)
+
+Built to the approved mockup of #804 (idea 14), as described in `docs/plugins/schoolday.md`. Differences from the
+mockup: no "no alarms" word in the strip; the footer names the ways a day is changed; times have a leading zero as in
+the other pages' clocks; in the last five minutes the number shows minutes and seconds (the mockup's notes). The list
+is its own drawing (a column, not time bars); now and next come from the resource rows' model. Not run on real
+hardware.
+
 ## Grid now (#809, scene `gridmix`)
 
 Mockup approved with the curve ideas of #804. Built as drawn: `docs/plugins/gridmix.md`. Differences from the mockup:

@@ -25,6 +25,8 @@
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     rooms: { name: 'rooms page', widgets: ['rooms', 'now_next'], title: 'Rooms', number: ['turn', 'Seconds per page when the rooms do not fit on one (empty: 10)', 5, 120],
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
+    schoolday: { name: 'school day page', widgets: ['now', 'day'], title: 'School day', titleHint: 'the name of the school',
+      selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     scoreboard: { name: 'scoreboard page', widgets: ['score', 'line'], title: 'Scoreboard',
       texts: [['board', 'Board id (empty: the first scoreboard of the source)', 40]],
       checks: [['operator', 'operator strip: last entry and keys (off for a screen only the public sees)', true],
