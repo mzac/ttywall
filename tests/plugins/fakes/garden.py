@@ -42,7 +42,8 @@ def hour_values(t: int, night_low: float) -> dict[str, float]:
     h = (t - epoch(TODAY, 18)) / 3600
     dew = 3.0 * math.sin(math.pi * min(1.0, max(0.0, h / 14)))
     ahead = round((t - epoch(TODAY, 17)) / 3600)
-    rain = {28: 0.4, 29: 1.2, 30: 2.1, 31: 1.6, 32: 0.6, 33: 0.2}.get(ahead, 0.0)
+    # the sum of the hour before the time, as Open-Meteo states it
+    rain = {29: 0.4, 30: 1.2, 31: 2.1, 32: 1.6, 33: 0.6, 34: 0.2}.get(ahead, 0.0)
     hod = (t % 86400) / 3600
     wind = round(4 + 9 * max(0.0, math.sin((hod - 7) / 12 * math.pi)) + (4 if ahead > 26 else 0)
                  + 1.5 * math.sin(ahead * 1.7))

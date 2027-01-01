@@ -243,3 +243,22 @@ async def test_golden_frames(fake):
     frost = view(await poll(fake, frost_severity="warn"))
     check_golden("garden_problems", GardenPlugin.widgets["problems"](), frost, GOLDEN_SIZES)
     assert TODAY == date(2027, 5, 12)
+
+
+def test_the_season_runs_over_the_new_year_when_it_starts_late():
+    assert G.season_start(date(2027, 1, 15), "09-01") == date(2026, 9, 1)
+    assert G.season_start(date(2027, 9, 1), "09-01") == date(2027, 9, 1)
+    assert G.season_start(date(2027, 1, 15), "03-01") == date(2027, 3, 1)
+
+
+def test_the_rain_of_a_row_is_that_of_the_hour_it_starts(fake):
+    body = {"timezone": "UTC", "utc_offset_seconds": 0, "daily": {"time": [0]},
+            "hourly": {"time": [0, 3600, 7200], "precipitation": [1.0, 2.0, 3.0]}}
+    assert [r["precipitation"] for _, r in G.parse_forecast(body)["hours"]] == [2.0, 3.0, None]
+
+
+async def test_near_the_limit_the_low_has_a_decimal(fake):
+    fake.night_low = 0.4
+    snap = await poll(fake)
+    assert snap.facts["frost"] is False and "low 0.5°C" in snap.facts["strip"]
+    assert "low 0.5°C" in render(TodayWidget(), view(snap), 80, 24, LINUX_BLOCKS)

@@ -25,7 +25,7 @@ from ttywall.plugins._common import (C_BLUE, C_CYAN, C_DIM, C_GREY, C_WHITE, C_Y
 
 DEFAULT_URL = "https://api.open-meteo.com"
 ARCHIVE_URL = "https://archive-api.open-meteo.com"
-REPUBLISH = 60.0               # with own sensors: how often their values are read again
+REPUBLISH = 60.0               # how often the hour, the night and your own probes are looked at between requests
 SEVERITIES = ("off", "info", "warn")
 MAX_SENSORS = 8
 ARCHIVE_EVERY = 43200.0        # the past does not change; its last days arrive late
@@ -305,7 +305,7 @@ class GardenPlugin(Plugin):
             "air": None if air is None else round(air, 1), "layers": layers, "soil_layer": G.SOIL_LAYER,
             "probes": probes, "probes_silent": ", ".join(silent), "dry_below": cfg.get("dry_below"),
             "wet_above": cfg.get("wet_above"), "night": night, "frost": frost, "ground_frost": ground_frost,
-            "frost_below": below, "water": water,
+            "frost_below": below, "ground_frost_below": ground_below, "water": water,
             "deficit": deficit, "next_rain": G.next_rain(data["hours"], now), "hours": hours,
             "window": {"max_wind": float(option(cfg, "max_wind")), "max_rain": float(option(cfg, "max_rain")),
                        "dry_after": int(option(cfg, "dry_after"))},
@@ -317,7 +317,7 @@ class GardenPlugin(Plugin):
                 "et0_total": water["et0"], "gdd_total": facts["gdd"]["total"]}
         facts.update({k: v for k, v in flat.items() if v is not None})
         facts["strip"] = "  ".join(x for x in (
-            "" if frost is None else f"frost tonight {'likely' if frost or ground_frost else 'no'}, low {fmt(low)}°C",
+            "" if frost is None else f"frost tonight {'likely' if frost or ground_frost else 'no'}, low {fmt(low, near(low, below))}°C",
             "" if water["balance"] is None else f"water {water_words(water['balance'])}") if x)
         return Snapshot(items=tuple(self._items(cfg, facts)), facts=facts)
 
@@ -379,13 +379,11 @@ class GardenPlugin(Plugin):
         return self.build(ctx, await self.fetch(ctx))
 
     async def run(self, ctx: Context) -> None:
-        """The default loop; with probes of your own their values are read again every minute in between."""
-        if not ctx.config.get("sensors") or ctx.interval <= REPUBLISH:
-            await super().run(ctx)
-            return
+        """One request per interval; in between the same answer is read again every minute, as the hour, the night
+        and your own probes move on."""
         while True:
             data = await self.fetch(ctx)
-            steps = int(ctx.interval // REPUBLISH)
+            steps = max(1, int(ctx.interval // REPUBLISH))
             for _ in range(steps):
                 ctx.publish(self.build(ctx, data))
                 await asyncio.sleep(ctx.interval / steps)
@@ -404,6 +402,11 @@ class GardenPlugin(Plugin):
 
 
 # ---- widgets -------------------------------------------------------------------------------------------------------
+
+def near(v: float | None, limit: Any) -> int:
+    """Decimals of a temperature: one near its limit, where "0" would not say on which side it is."""
+    return 1 if v is not None and limit is not None and abs(v - limit) < 1 else 0
+
 
 def _stale(view: SourceView) -> bool:
     return view.status.state.value != "fresh"
@@ -428,11 +431,11 @@ def frost_line(f: Mapping[str, Any], now: float) -> tuple[str, int, bool]:
     night = f["night"]
     if now > night["to"] or f.get("frost") is None:
         return "Frost tonight: not known", C_GREY, False
-    low = f"low {fmt(night['low'])}°C at {_clock(night['low_at'], f['tz'])}"
+    low = f"low {fmt(night['low'], near(night['low'], f.get('frost_below')))}°C at {_clock(night['low_at'], f['tz'])}"
     if f["frost"]:
         return f"FROST LIKELY tonight: {low}", C_YELLOW, True
     if f.get("ground_frost"):
-        return f"GROUND FROST: {fmt(night['ground_low'])}°C, air {low}", C_YELLOW, True
+        return f"GROUND FROST: {fmt(night['ground_low'], near(night['ground_low'], f.get('ground_frost_below')))}°C, air {low}", C_YELLOW, True
     return f"No frost forecast: {low}", C_WHITE, True
 
 
@@ -467,7 +470,8 @@ class TodayWidget(_Widget):
             lines.append(frost_line(f, view.now))
             night = f["night"]
             if night["ground_low"] is not None and view.now <= night["to"]:
-                lines.append((f"At the ground about {fmt(night['ground_low'])}°C", C_DIM, False))
+                digits = near(night["ground_low"], f.get("ground_frost_below"))
+                lines.append((f"At the ground about {fmt(night['ground_low'], digits)}°C", C_DIM, False))
             soil = f["layers"][f["soil_layer"]]
             lines.append((f"Soil {fmt(soil['temp'], 1)}°C at 6 cm, water {fmt(soil['moisture'])}%"
                           f" ({soil['from']}-{soil['to']} cm)", C_WHITE, False))

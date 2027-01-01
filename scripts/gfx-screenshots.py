@@ -246,7 +246,7 @@ def pages(out: Path) -> None:
 def boxes(out: Path) -> None:
     """<name>-box.webp: the pixel box of a source's widget, as a graphics display draws it on a text page."""
     sys.path.insert(0, str(ROOT))
-    from tests.render.gfx import (energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, satellites_data, skycast_data, space_data,
+    from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, satellites_data, skycast_data, space_data,
                                   starlink_data, tides_data, tonight_data, transit_data)
     from ttywall.plugins.base import PixelEnv
     from ttywall.plugins.energy import EnergyPlugin

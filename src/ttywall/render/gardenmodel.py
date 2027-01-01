@@ -55,6 +55,11 @@ def degrees(v: float | None, digits: int = 0) -> str:
     return ("−" if v < 0 and float(s) else "") + s
 
 
+def near(v: float | None, limit: float) -> str:
+    """A temperature with a decimal near its limit, where "0" would not say on which side it is."""
+    return degrees(v, 1 if v is not None and abs(v - limit) < 1 else 0)
+
+
 @dataclass(frozen=True)
 class Layer:
     top: int
@@ -78,6 +83,7 @@ class Night:
     frost: bool = False
     ground_frost: bool = False
     below: float = 0.0
+    ground_below: float = 0.0
     window: str = ""                # "18:00 to 09:00"
 
     @property
@@ -195,7 +201,8 @@ def _night(f: Mapping[str, Any], now: float, tz: ZoneInfo, hf: str, fresh: bool)
 
     return Night(start, end, line("air"), line("ground"), low,
                  clock(datetime.fromtimestamp(at, tz), hf) if at else "", num(n.get("ground_low")),
-                 f.get("frost") is True, f.get("ground_frost") is True, num(f.get("frost_below")) or 0.0, window)
+                 f.get("frost") is True, f.get("ground_frost") is True, num(f.get("frost_below")) or 0.0,
+                 num(f.get("ground_frost_below")) or 0.0, window)
 
 
 def _water(f: Mapping[str, Any], now: float, tz: ZoneInfo, hf: str, fresh: bool) -> Water:
@@ -311,7 +318,7 @@ def build(view: Any, t: float, options: Mapping[str, Any]) -> Model:
         parts.append(f"SOIL 6 cm {degrees(layers[soil].temp)}°C" + ("" if moist is None else f" {moist:.0f}%"))
     if night.low is not None:
         parts.append(f"FROST TONIGHT {'YES' if night.frost or night.ground_frost else 'NO'}  LOW "
-                     f"{degrees(night.low)}°C")
+                     f"{near(night.low, night.below)}°C")
     calm = _spans(hours, "calm")
     if calm:
         parts.append(f"DRY AND CALM {calm}")

@@ -49,6 +49,9 @@ def parse_forecast(body: Any) -> dict[str, Any]:
     hourly, daily = body["hourly"], body["daily"]
     hours = [(int(t), {n: num((hourly.get(n) or [])[i]) if i < len(hourly.get(n) or []) else None for n in HOURLY})
              for i, t in enumerate(hourly["time"][:1000])]
+    # Open-Meteo states the rain of the hour BEFORE the time; here a row is the hour that starts at its time
+    for (_, row), (_, after) in zip(hours, [*hours[1:], (0, {})]):
+        row["precipitation"] = after.get("precipitation")
     days = []
     for i, t in enumerate(daily["time"][:100]):
         row = {n: num((daily.get(n) or [])[i]) if i < len(daily.get(n) or []) else None for n in DAILY}
@@ -183,8 +186,11 @@ def degree_day(hi: float, lo: float, base: float, cap: float) -> float:
 
 
 def season_start(today: date, mmdd: str) -> date:
+    """The start of the season ``today`` belongs to. One that starts in the second half of the year (the southern
+    hemisphere, winter crops) runs over the new year; an earlier one is still to come before its date."""
     m, d = (int(x) for x in mmdd.split("-"))
-    return date(today.year, m, d)
+    start = date(today.year, m, d)
+    return date(today.year - 1, m, d) if m >= 7 and today < start else start
 
 
 def cumulate(temps: Mapping[date, tuple[float, float]], start: date, days: int, base: float,

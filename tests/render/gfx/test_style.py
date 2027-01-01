@@ -47,10 +47,10 @@ OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encod
                  "scene", "status", "studioclock", "truecolour", "wx", "wxcanvas"}
 # module -> the colours written out in it that the kit does not have
 OWN_COLOURS = {
-    # the approved Prayer times mockup (#814): night, twilight and daylight of the ring of the day (none is a state)
     # the approved Field and garden mockup (#817): sky, grass and plants, the soil by its moisture, the temperature line
     "garden": ("#000000 #182234 #303e60 #424454 #4a7846 #588c50 #604e42 #70a462 #806244 #a48054 #d6c8b0 #deb276 "
                "#e2d6be #ff8a6c"),
+    # the approved Prayer times mockup (#814): night, twilight and daylight of the ring of the day (none is a state)
     "prayer": "#181f30 #384c78 #5476a4",
     # the approved River levels mockup (#810): the tide page's blues, the staff gauge board, its post and the bed
     "rivers": "#000204 #124068 #161a22 #185686 #1e2532 #2e2a28 #383e4c #68ccff #e4e2d6",

@@ -119,7 +119,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 - **Dry and calm** hours: daylight, wind up to `max_wind`, rain up to `max_rain`, and dry for `dry_after` hours after.
   **Dry** hours: daylight, and no rain in the hour and the two before.
 - **Growing degree days**: per day `(max + min) / 2 - gdd_base`, with both temperatures held between `gdd_base` and
-  `gdd_cap`, summed from `gdd_start` of this year. "9 days ahead" means last year reached today's sum 9 days later.
+  `gdd_cap`, summed from `gdd_start`. A start from July on (the southern hemisphere) runs over the new
+  year; an earlier one begins each year on its date. "9 days ahead" means last year reached today's sum 9 days later.
   Today counts with its forecast. Before the start date there is no sum.
 
 ## Your own soil probes
@@ -127,7 +128,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 `sensors` names a fact of another source (`homeassistant`, `mqtt_topic`, `rtl433` or any other) for one layer and one
 value. The fact's number replaces the model's while that source is fresh; otherwise the model value is shown and the
 page says which probe is silent. Temperatures are °C (a fact `.../value` whose `.../unit` is `°F` is converted),
-moisture is percent. With probes, their values are read again every minute.
+moisture is percent. Their values are read again every minute.
 
 For a Home Assistant sensor the fact is `entity/sensor.example_soil/value`.
 

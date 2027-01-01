@@ -100,7 +100,7 @@ def soil_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> No
     low, high = min(temps, default=0.0), max(temps, default=0.0)
     span = max(10.0, high - low + 4)
     low = (low + high) / 2 - span / 2
-    fx = lambda t: x + 570 + 230 * (t - low) / span  # noqa: E731
+    fx = lambda t: x + 545 + 205 * (t - low) / span  # noqa: E731
     points: list[tuple[float, float] | None] = [None if m.air is None else (fx(m.air), gy - 40)]
     points += [None if layer.temp is None else (fx(layer.temp), (edges[i] + edges[i + 1]) / 2)
                for i, layer in enumerate(m.layers)]
@@ -162,7 +162,10 @@ def water_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> N
     sub = water.sentence
     c.text(x + 30, y + 256, P.fit(c, sub, 22, 380), 22, wx.SOFT)
     if water.deficit is not None and water.balance is not None and -water.balance >= water.deficit > 0:
-        c.text(x + 44 + c.tw("SHORT", 40, True), y + 216, f"past your {water.deficit:g} mm mark", 19, wx.SOFT)
+        mark, left, size = f"past your {water.deficit:g} mm mark", x + 44 + c.tw("SHORT", 40, True), 19.0
+        while size > 13 and left + c.tw(mark, size) > x + 418:
+            size -= 1
+        c.text(left, y + 216, mark, size, wx.SOFT)
     notes = [water.next_rain, f"{water.missing} days missing" if water.missing else ""]
     c.text(x + 30, y + 290, P.fit(c, "  ·  ".join(n for n in notes if n), 19, 390), 19, wx.LABEL)
     if not water.days:
@@ -195,7 +198,7 @@ def frost_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, nigh
     P.card(c, x, y, w, h, "Frost tonight", f"forecast  ·  {n.window}",
            level="warn" if frost else "unknown" if n.low is None else "ok")
     size = 58.0
-    while size > 36 and c.tw(n.word, size, True) + (58 if frost else 0) > 316:
+    while size > 26 and c.tw(n.word, size, True) + (58 if frost else 0) > 316:
         size -= 2
     tx = x + 30
     if frost:
@@ -205,10 +208,10 @@ def frost_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, nigh
     if n.low is None:
         c.text(x + 30, y + 206, "–", 84, wx.DIM)
         return
-    used = c.text(x + 30, y + 206, M.degrees(n.low), 84, wx.TXT)
+    used = c.text(x + 30, y + 206, M.near(n.low, n.below), 84, wx.TXT)
     c.text(x + 38 + used, y + 206, P.fit(c, f"°C lowest, {n.low_when}", 20, 316 - used), 20, wx.LABEL)
     if n.ground_low is not None:
-        c.text(x + 30, y + 246, f"at the ground about {M.degrees(n.ground_low)} °C", 22, wx.SOFT)
+        c.text(x + 30, y + 246, f"at the ground about {M.near(n.ground_low, n.ground_below)} °C", 22, wx.SOFT)
     c.text(x + 30, y + 276, f"frost at or below {M.degrees(n.below)} °C", 19, wx.LABEL)
     if len(n.air) >= 2:
         span = n.end - n.start

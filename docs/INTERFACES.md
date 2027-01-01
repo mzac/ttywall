@@ -1924,7 +1924,7 @@ Scene `garden` (#817: `core/gardenopts.py`, `render/gfx/garden.py`, model `rende
 `title`, `hour_format`, `alerts`; the time zone is the source's. It reads the facts `tz`, `place`, `read`, `air`,
 `layers` (four of `{from, to, temp, moisture, temp_sensor, moisture_sensor}`), `soil_layer`, `probes`,
 `probes_silent`, `dry_below`, `wet_above`, `night` (`from`, `to`, `air` and `ground` as `[epoch, °C]`, `low`, `low_at`,
-`ground_low`), `frost`, `ground_frost`, `frost_below`, `water` (`days` of `{date, rain, et0}`, `count`, `rain`, `et0`,
+`ground_low`), `frost`, `ground_frost`, `frost_below`, `ground_frost_below`, `water` (`days` of `{date, rain, et0}`, `count`, `rain`, `et0`,
 `balance`, `missing`), `deficit`, `next_rain`, `hours` (`{t, rain, wind, calm, dry}`), `window` and `gdd` (`start`,
 `base`, `total`, `today`, `lead`, `this`, `last`, `marks`, `error`) of a `garden` source. A source that is not fresh
 keeps the water balance and the degree days and shows no current value. `Curve` gained `months` (by day: marks at the

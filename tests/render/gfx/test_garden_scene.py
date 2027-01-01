@@ -59,7 +59,7 @@ def test_frost_is_said_with_a_shape_and_a_word(monkeypatch):
     assert m.night.word == "FROST LIKELY" and m.pills == (("warn", "Frost tonight"),)
     seen = words(monkeypatch)
     draw(view)
-    assert "FROST LIKELY" in seen and "−2" not in seen and "−1" in seen or "−2" in seen
+    assert "FROST LIKELY" in seen and "−1" in seen
 
 
 def test_no_thresholds_no_words():
