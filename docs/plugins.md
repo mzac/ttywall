@@ -191,6 +191,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `energy` | [Energy (solar, battery, grid)](plugins/energy.md) | Solar, battery and grid power flow from the energy sensors of a Home Assistant source. |
 | `enphase` | [Enphase gateway](plugins/enphase.md) | Solar production, house load and grid power from an Enphase IQ Gateway (Envoy) local API. |
 | `fronius` | [Fronius inverter](plugins/fronius.md) | Solar, battery and grid power from a Fronius inverter's local Solar API. |
+| `gridmix` | [Grid mix](plugins/gridmix.md) | How a country's electricity is made right now: wind, solar and the rest, by source. |
 | `nut` | [UPS (NUT)](plugins/nut.md) | UPS status, battery and load from a NUT server. |
 | `p1` | [P1 smart meter (DSMR)](plugins/p1.md) | Grid import and export from a smart meter's P1 port, over a serial-to-network bridge. |
 | `shelly_em` | [Shelly energy meter](plugins/shelly_em.md) | Grid or solar power from a Shelly EM / 3EM / Pro EM over the local API. |

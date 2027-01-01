@@ -71,6 +71,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "github": "ttywall.plugins.github:GitHubPlugin",
     "gitlab": "ttywall.plugins.gitlab:GitLabPlugin",
     "glances": "ttywall.plugins.glances:GlancesPlugin",
+    "gridmix": "ttywall.plugins.gridmix:GridMixPlugin",
     "hazards": "ttywall.plugins.hazards:HazardsPlugin",
     "hdhomerun": "ttywall.plugins.hdhomerun:HdHomeRunPlugin",
     "healthchecks": "ttywall.plugins.healthchecks:HealthchecksPlugin",

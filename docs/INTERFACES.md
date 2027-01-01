@@ -2078,7 +2078,7 @@ The line is `credit, licence`, or `credit` alone when it already names the licen
   credited data returns None (`quakes`). Companion sources and the scenes that are not `PageScene`s (`weather`,
   `radar`, `cameras`, `clock`) do not print it from these facts.
 
-Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `onthisday`, `hazards` (with `gdacs`), `adsb`
+Sources that state one: `weather`, `metno`, `skycast`, `hfprop`, `pskreporter`, `onthisday`, `gridmix`, `hazards` (with `gdacs`), `adsb`
 (public feeds), `advisories` (with NVD products).
 
 ## 31. Sun and moon (`core/astro.py`, #783)
