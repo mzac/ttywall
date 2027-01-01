@@ -1,21 +1,30 @@
 # AIS plugin (`ais`)
 
 Ships heard by your own AIS receiver: a list, a few statistics and the latest arrivals and departures, on any text
-display from 40x8. The receiver is [AIS-catcher](https://github.com/jvde-github/AIS-catcher) (RTL-SDR, Airspy, HackRF
-or a serial receiver), a separate program; ttywall only reads its API.
+display from 40x8. The receiver is a separate program or box. ttywall takes what it heard in one of three ways
+(`input`):
+
+| `input` | What ttywall does | For |
+|---|---|---|
+| `aiscatcher` (default) | reads the API of [AIS-catcher](https://github.com/jvde-github/AIS-catcher) (RTL-SDR, Airspy, HackRF or a serial receiver) | AIS-catcher v0.71 or later |
+| `nmea_tcp` | **connects** to `host:port` and only reads `!AIVDM` sentences; no listening socket | rtl-ais `-T`, AIS-catcher `-S`, ser2net or kplex in front of a serial receiver, open NMEA streams |
+| `nmea_udp` | receives datagrams of `!AIVDM` sentences on one address and port | senders that can only push |
 
 **Not for navigation or for any safety decision.** The wall shows what a receiver happened to hear: positions are late,
 vessels without AIS (or with it switched off) are missing, what a ship says of itself is typed by its crew, and
 nothing here is checked.
 
-Read-only: only `GET /api/v1/vessels`, `/api/v1/events`, `/api/v1/statistics` and `/api/v1/health`, and the page
-cursors those answers give (refused when they point anywhere else). Redirects are not followed. Nothing is configured,
-fed or shared, and the plugin opens no listening socket.
+Read-only. AIS-catcher input: only `GET /api/v1/vessels`, `/api/v1/events`, `/api/v1/statistics` and `/api/v1/health`,
+and the page cursors those answers give (refused when they point anywhere else); redirects are not followed. NMEA
+inputs: nothing is ever written to the TCP connection or sent over UDP. Nothing is configured, fed or shared, and only
+`nmea_udp` opens a listening socket.
 
 Vessels are **facts, not items**: a harbour with 200 ships must not flood the problem list, the header's ok count or
 Home Assistant.
 
 ## The account to create
+
+For the `aiscatcher` input. The NMEA inputs have no account: see [Raw NMEA](#raw-nmea).
 
 AIS-catcher **v0.71 or later** with its API on. It has no accounts; it can ask for a bearer key, and its configuration
 holds only the key's SHA-256. Give ttywall a key with the scope `data` only (never `system`).
@@ -73,6 +82,106 @@ another host is refused.
 
 The API was built from AIS-catcher's source and tested against a fake; it has not been run against a live station.
 
+## Raw NMEA
+
+ttywall decodes the sentences itself (`!xxVDM`, any talker; after the
+[AIVDM description](https://gpsd.gitlab.io/gpsd/AIVDM.html)): message types 1, 2, 3, 4, 5, 9, 14, 18, 19, 21, 24 and
+27. Other types are counted and ignored. The list, widgets, ships page, facts, items and the `identity` rules are the
+same as with AIS-catcher. **Set the `location` secret**: without it there are no distances, bearings or chart
+positions, and `max_range` is not applied (the feed item says so).
+
+An NMEA stream has no login and no encryption, and anyone who can send to it can invent ships. Keep it on a network
+you trust, and set `allow_from` for UDP.
+
+Not run against a real receiver or stream: the decoder is tested with the published example sentences and invented
+ones, the inputs with fakes.
+
+### rtl-ais
+
+Start it as a TCP listener (`-T`, port 10110 unless `-P` says otherwise) on the machine with the RTL-SDR stick:
+
+```bash
+rtl_ais -T -P 10110
+```
+
+```yaml
+sources:
+  - id: harbour
+    type: ais
+    input: nmea_tcp
+    host: receiver.example.com
+    port: 10110
+    location_env: AIS_LOCATION   # or set the secret in the web interface
+```
+
+### AIS-catcher's NMEA server
+
+`AIS-catcher -S 5010` serves the sentences to up to 64 readers; use `input: nmea_tcp` with `port: 5010`. Prefer the
+`aiscatcher` input where the API is on: it also knows the flag, the station's places and its reception health.
+
+### A serial receiver (dAISy and others)
+
+Put [ser2net](https://github.com/cminyard/ser2net) in front of the serial port (38400 baud for most AIS receivers),
+read only. `/etc/ser2net.yaml` of ser2net 4:
+
+```yaml
+connection: &ais
+  accepter: tcp,10110
+  connector: serialdev,/dev/ttyACM0,38400n81,local
+  options:
+    max-connections: 4
+```
+
+Then `input: nmea_tcp` with that host and `port: 10110`. [kplex](https://github.com/stripydog/kplex) with a TCP server
+output works the same way, as does the NMEA forward of a chart plotter or of OpenCPN.
+
+### Without a radio: the Norwegian open stream
+
+The Norwegian Coastal Administration publishes the AIS reports of the Norwegian economic zone as an open NMEA stream
+(no registration, data under the NLOD licence; fishing vessels under 15 m and leisure craft under 45 m are left out).
+Take the current host and port from
+[its page](https://www.kystverket.no/en/sea-transport-and-ports/ais/access-to-ais-data/) and use `input: nmea_tcp`. It
+carries the whole coast: set the `location` secret to a place on it and `max_range` (e.g. 10), which is applied before
+a vessel enters the list (distress devices and safety messages, both off by default, are taken from the whole stream). ttywall skips the tag blocks before the sentences; this recipe has not been tried against
+the live stream.
+
+### Pushed over UDP
+
+For a sender that cannot be connected to (rtl-ais without `-T` sends to `-h host -P port`, AIS-catcher with
+`-u host port`):
+
+```yaml
+sources:
+  - id: harbour
+    type: ais
+    input: nmea_udp
+    bind: 192.0.2.20              # this machine's address; the default 127.0.0.1 hears only itself
+    listen_port: 10110
+    allow_from: ["192.0.2.10"]
+```
+
+`bind` has no all-interfaces default; enter `0.0.0.0` only if you mean every interface. ttywall never replies and joins
+no multicast or broadcast group. **In a container** set `bind: 0.0.0.0` (the container's own interfaces) and publish
+the port on one address of the host, e.g. `"192.0.2.20:10110:10110/udp"` in compose; the sender's address may then be
+the container network's, so check `senders_refused` if `allow_from` is set. A sender that can only reach another
+machine: forward its datagrams from there with `ttywall relay udp --listen 0.0.0.0:10110 --to <host>:<port>` (as in
+[weatherflow](weatherflow.md)) or any UDP forwarder; `allow_from` then names the relay. In the Home Assistant app and on
+Kubernetes use `nmea_tcp`: neither publishes a UDP port for this source.
+
+### Limits and silence
+
+A line is at most 512 bytes and needs a correct checksum; a message of several sentences is put together from at most 9
+parts within 5 seconds, 32 at a time; at most 5000 vessels are kept (the one heard longest ago goes first). A position
+that would mean more than 100 knots since the last one is dropped (three in a row are believed), and a long range
+report (type 27) does not replace a fresh exact position. The source is **failed** after `silence` seconds (120) without
+a good AIS sentence ("no AIS sentences for 120 s"); a TCP connection is then opened anew, after 1 s doubling to 30 s.
+The vessels heard so far stay until they expire; ones
+that expired during a silence are not reported as gone, and what is heard in the 6 minutes after it is not "first heard". **Test** reads for 6 seconds and counts the sentences (over UDP only while
+the source is not already running: the port can be opened once).
+
+Differences from the AIS-catcher input: no flag column, no places, no `health`; aircraft (SAR, type 9) are not listed
+unless you set `hide` without `aircraft`; vessels heard in the first 6 minutes are not reported as "first heard".
+
 ## Position and privacy
 
 `location` (secret, optional) is the observer as `lat,lon` or a grid square of 6 or 8 characters. Without it,
@@ -102,12 +211,19 @@ The text of a safety message is shown as broadcast (printable ASCII only); it ca
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `input` | `aiscatcher` | `"aiscatcher"` | **Input.** aiscatcher: the read API of AIS-catcher v0.71 or later |
-| `url` | string (uri) |  | **Station URL.** Required. The address of AIS-catcher's server, e.g. http://192.0.2.10:8100 (the plugin adds /api/v1) |
+| `input` | `aiscatcher` / `nmea_tcp` / `nmea_udp` | `"aiscatcher"` | **Input.** aiscatcher: the read API of AIS-catcher v0.71 or later. nmea_tcp: connect to a stream of AIVDM sentences and only read (rtl-ais -T, AIS-catcher -S, ser2net). nmea_udp: receive AIVDM datagrams that a sender pushes here |
+| `url` | string (uri) |  | **Station URL.** aiscatcher input only, required there. The address of AIS-catcher's server, e.g. http://192.0.2.10:8100 (the plugin adds /api/v1) |
+| `host` | string |  | **NMEA host.** nmea_tcp only, required there: host name or address to connect to, without a port |
+| `port` | integer | `10110` | **NMEA port.** nmea_tcp only: the TCP port (rtl-ais 10110, AIS-catcher -S 5010) |
+| `bind` | string | `"127.0.0.1"` | **Listen address.** nmea_udp only: the IP address to receive on. 127.0.0.1 hears this machine (or container) alone; enter its own network address, or 0.0.0.0 for every interface |
+| `listen_port` | integer | `10110` | **UDP port.** nmea_udp only: the port to receive on |
+| `allow_from` | list of text |  | **Only from.** nmea_udp only: one address or network per line (192.0.2.10, 192.0.2.0/24); datagrams from others are dropped. Empty: any sender |
+| `silence` | integer | `120` | **Failed after silence of.** NMEA inputs: no good AIS sentence for this long and the source is failed (a TCP connection is opened anew). A quiet bay is normal (s) *Advanced.* |
+| `own_ship` | boolean | `false` | **Show own ship.** NMEA inputs: also take VDO sentences (the receiver's own vessel) *Advanced.* |
 | `units` | `nautical` / `metric` | `"nautical"` | **Units.** nautical: knots and nautical miles; metric: km/h and km |
 | `max_range` | number | `0` | **Ignore vessels beyond.** nm or km; 0 keeps everything |
 | `expire` | integer | `600` | **Forget after.** A vessel not heard this long is dropped (the station's own limit wins when shorter) (s) |
-| `hide` | list of text | `["aton", "base_station"]` | **Do not list.** Any of: aton (navigation aids), base_station, moored, class_b, aircraft |
+| `hide` | list of text | `["aton", "base_station"]` | **Do not list.** Any of: aton (navigation aids), base_station, moored, class_b, aircraft. The NMEA inputs leave out aircraft too while this is not set |
 | `identity` | `all` / `commercial` / `none` | `"all"` | **Show names of.** all: every vessel; commercial: not Class B, sailing and pleasure craft or small fishing vessels; none: kind, speed and distance only |
 | `show_mmsi` | boolean | `true` | **Show MMSI.** An MMSI column for the vessels whose name is shown |
 | `watch` | list of text |  | **Watch list.** One per line: an MMSI, an IMO number, a name or call sign pattern with * and ?, or class:passenger. A match is an item, severity 'watch' (info by default) |
@@ -145,6 +261,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 |---|---|---|
 | The receiver answers | `receiver/feed` "N vessels, M msg/min" | ok |
 | With `min_message_rate` or `quiet_after` set: the rate is below it, nothing was heard that long, or the station calls its reception `degraded` or `down` | `receiver/feed` | warn (`severity.receiver`); off |
+| NMEA inputs: no good sentence for `silence` seconds, or no connection | source `failed` | unknown |
 | A `watch` vessel is heard (inside `arrive_within` if set); resolves when it leaves or is forgotten | `watch/<mmsi>` | info (`severity.watch`) |
 | `distress: true` and an AIS-SART (970...), man overboard (972...) or EPIRB (974...) device or navigation status "SART active" is heard | `distress/<mmsi>` | warn (`severity.distress`); **off** |
 | `safety_messages: true` and a safety broadcast arrives; kept `safety_ttl` | `safety/<id>` | info (`severity.safety`); off |
@@ -223,7 +340,7 @@ still for 2 minutes. When the station has places configured, its `place_enter` a
 
 For value widgets and rules: `count`, `with_position`, `under_way`, `nearest_nm`, `nearest_name` (per `identity`),
 `max_range_nm`, `farthest_today_nm`, `messages_per_min`, `health` (`ok`, `degraded`, `down`), `units`, `count_series`,
-`rate_series`. Distances in facts are nautical miles.
+`rate_series`; NMEA inputs also `bad_sentences`, `jumps_dropped` and, over UDP, `senders_refused`. Distances in facts are nautical miles.
 
 For the widgets and the chart: `tracks` (14 numbers per vessel, nearest first: east km, north km, speed kn,
 course, heading, length m, beam m, class code, status code, position age s, flags, draught m, antenna to bow m, antenna to port m; -1 or 0 = not known), `names` (one
@@ -233,6 +350,8 @@ tab-separated line per vessel in the same order, already reduced per `identity`)
 At most 1000 vessels are listed (the nearest).
 
 ## Request rate
+
+AIS-catcher input (the NMEA inputs request nothing; they publish every `interval`):
 
 Every `interval` (default 10 s): the vessels that changed since the last request, the new events, the health and the
 statistics, four small requests to your own station. After HTTP 429 the plugin waits as long as `Retry-After` says. A
