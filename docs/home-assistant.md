@@ -35,6 +35,9 @@ that port, for example `ttywall relay udp --listen 0.0.0.0:50222 --to <home assi
 Docker host on that network, docs/docker.md) or `socat -u UDP4-RECV:50222,reuseaddr UDP4-SENDTO:<home assistant host>:50222`. Without it the
 source reports "no packets received". See `docs/plugins/weatherflow.md`.
 
+A Raspberry Shake for the [`seismo`](plugins/seismo.md) source sends its datacast straight to the app: publish the
+optional port **8888/udp** the same way (no relay is needed).
+
 ## Physical buttons
 
 A display usually has no keyboard. Every display gets these MQTT entities (Home Assistant discovery), so any button

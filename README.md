@@ -60,10 +60,11 @@ text. All pictures are rendered by the code itself from made-up data. Click one 
 <tr>
 <td align="center" valign="top"><a href="docs/images/hfprop.webp"><img src="src/ttywall/web/static/preview-hfprop.webp" width="200" alt="HF propagation"></a><br><sub><a href="docs/plugins/hfprop.md">HF propagation</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/quakes.webp"><img src="src/ttywall/web/static/preview-quakes.webp" width="200" alt="Earthquake map"></a><br><sub><a href="docs/plugins/hazards.md">Earthquake map</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/seismo.webp"><img src="src/ttywall/web/static/preview-seismo.webp" width="200" alt="Seismograph: the ground as a paper drum of the last 12 hours"></a><br><sub><a href="docs/plugins/seismo.md">Seismograph</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/observatory.webp"><img src="src/ttywall/web/static/preview-observatory.webp" width="200" alt="Observatory"></a><br><sub><a href="docs/plugins/observatory.md">Observatory</a></sub></td>
-<td align="center" valign="top"><a href="docs/images/tides.webp"><img src="src/ttywall/web/static/preview-tides.webp" width="200" alt="Tide and surf"></a><br><sub><a href="docs/plugins/tides.md">Tide and surf</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="docs/images/tides.webp"><img src="src/ttywall/web/static/preview-tides.webp" width="200" alt="Tide and surf"></a><br><sub><a href="docs/plugins/tides.md">Tide and surf</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/picture.webp"><img src="src/ttywall/web/static/preview-picture.webp" width="200" alt="The Earth from space"></a><br><sub><a href="docs/plugins/picture.md">The Earth from space</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/launches.webp"><img src="src/ttywall/web/static/preview-launches.webp" width="200" alt="Rocket launches"></a><br><sub><a href="docs/plugins/launches.md">Rocket launches</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/nowplaying.webp"><img src="src/ttywall/web/static/preview-nowplaying.webp" width="200" alt="Now playing"></a><br><sub><a href="docs/plugins/nowplaying.md">Now playing</a></sub></td>

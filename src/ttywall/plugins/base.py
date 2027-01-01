@@ -137,6 +137,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "satellites": "ttywall.plugins.satellites:SatellitesPlugin",
     "schoolday": "ttywall.plugins.schoolday:SchoolDayPlugin",
     "scrutiny": "ttywall.plugins.scrutiny:ScrutinyPlugin",
+    "seismo": "ttywall.plugins.seismo:SeismoPlugin",
     "self": "ttywall.plugins.self_health:SelfPlugin",
     "selftest": "ttywall.plugins.selftest:SelfTestPlugin",
     "servarr": "ttywall.plugins.servarr:ServarrPlugin",
