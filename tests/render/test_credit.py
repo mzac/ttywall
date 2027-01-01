@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tests.conftest import FakeClock
 from tests.render.test_layout import T0, NodesWidget, check_golden, info
-from ttywall.core.credit import Credit, credit_of
+from ttywall.core.credit import Credit, credit_of, CREDIT_MAX
 from ttywall.core.severity import Severity
 from ttywall.core.state import Item, Snapshot, Store
 from ttywall.plugins._snapshot import parse_snapshot
@@ -52,7 +52,7 @@ def text(g) -> str:
 def test_credit_of_cleans_and_bounds():
     c = credit_of({"credit": "  A\x1b[31m\nB  " + "x" * 200, "licence": 5, "credit_required": 1})
     assert c is not None and c.required and not c.licence
-    assert c.text.startswith("A [31m B x") and len(c.text) == 80
+    assert c.text.startswith("A [31m B x") and len(c.text) == CREDIT_MAX
     assert credit_of({}) is None and credit_of({"credit": "  "}) is None and credit_of({"credit": 3}) is None
     assert Credit("X CC BY 4.0", "CC BY 4.0").line == "X CC BY 4.0"
     assert Credit("X", "ODbL 1.0").line == "X, ODbL 1.0"

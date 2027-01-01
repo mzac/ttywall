@@ -100,6 +100,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._problem_day",
     "ttywall.plugins._promtext",
     "ttywall.plugins._rates",
+    "ttywall.plugins._rivers",
     "ttywall.plugins._satellites_pixels",
     "ttywall.plugins._sbs",
     "ttywall.plugins._series",
