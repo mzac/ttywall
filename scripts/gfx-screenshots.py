@@ -171,12 +171,15 @@ def _page_image(scene: str, style: str = "dashboard"):
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
     from tests.render.gfx import (energy_data, hfprop_data, icinga_data, observatory_data, onthisday_data, rooms_data, satellites_data,
-                                  starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
+                                  ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
         sc = gfx.make_scene("weather", 1920, 1080, fmt="xrgb8888", style=style, title="Northfield", tz="UTC")
         sc.set_data(weather_data.full(), None)
         return sc.render(weather_data.T)
+    if scene == "ships":  # an invented harbour, its map from a file
+        with tempfile.TemporaryDirectory() as tmp:
+            return ships_data.picture("busy", Path(tmp))
     if scene == "rooms":
         sc = gfx.make_scene("rooms", 1920, 1080, fmt="xrgb8888", source="rooms", title="Riverside Centre")
         sc.set_data(rooms_data.view())
@@ -200,6 +203,25 @@ def _page_image(scene: str, style: str = "dashboard"):
     if companions:
         sc.set_companions(companions)
     return sc.render(data.NOW)
+
+
+def ships_box(out: Path) -> None:
+    """ships-box.webp: the ``ais.chart`` box on the invented harbour."""
+    sys.path.insert(0, str(ROOT))
+    from tests.render.gfx import ships_data as data
+    from ttywall.plugins import _adsb
+    from ttywall.plugins._ais_chart import ChartWidget
+    from ttywall.plugins.base import PixelEnv
+
+    with tempfile.TemporaryDirectory() as tmp:
+        w = ChartWidget({"map_file": data.write_map(Path(tmp)), "offset": data.CENTRE_OFFSET,
+                         "title": "Greyholm Harbour"})
+        env, view = PixelEnv(source="ais"), data.view()
+        _adsb.remember_home("ais", (0.0, 0.0))
+        w.render_pixels(view, env, 960, 540, data.NOW)     # starts the map extract
+        w._area.thread.join(30)
+        save(w.render_pixels(view, env, 960, 540, data.NOW), out / "ships-box.webp")
+        _adsb.remember_home("ais", None)
 
 
 def pages(out: Path) -> None:
@@ -498,6 +520,7 @@ def main() -> None:
     style_sample(out)
     pages(out)
     boxes(out)
+    ships_box(out)
     games(out)
     savers(out)
     saver_previews(Path(args.previews_out))

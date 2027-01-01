@@ -562,14 +562,14 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "rooms"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             "source": {"type": "string", "minLength": 1},
                             "period": {"type": "number", "minimum": 5, "maximum": 12},
                             "range": {"oneOf": [{"const": "auto"}, {"type": "number", "exclusiveMinimum": 0}]},
                             "phosphor": {"enum": ["p7", "green", "amber"]},
                             "clutter": {"type": "boolean"},
-                            "labels": {"type": "boolean"},
+                            "labels": {"anyOf": [{"type": "boolean"}, {"enum": ["all", "moving", "watch", "off"]}]},  # text: ships
                             "ground": {"type": "boolean"},
                             "data": {"enum": ["plain", "atc"]},  # none: the look's own data block
                             "look": {"enum": ["atc", "tracker", "phosphor"]},  # radar: atc (default), tracker, phosphor (sweep)
@@ -580,7 +580,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "scope": {"enum": ["round", "square"]},  # square (default): fills the area left of a narrow panel
                             # #153: a map under the scope. vector = bundled Natural Earth/OurAirports lines (no
                             # network); tiles = raster XYZ tiles (default OpenStreetMap; the tile server sees the area)
-                            "map": {"enum": ["none", "vector", "tiles", "detailed"]},
+                            "map": {"enum": ["none", "vector", "tiles", "detailed", "coarse"]},   # coarse: scene ships
                             # detailed = a local OpenStreetMap extract (Overpass download or map_file), cached
                             "map_detail": {"enum": ["low", "normal", "high"]},
                             "map_labels": {"type": "boolean"},
@@ -670,6 +670,15 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "hours": {"enum": [6, 12, 24, 36, 48]},
                             "turn": {"type": "integer", "minimum": 5, "maximum": 120},   # scene rooms: page turn
                             "show_position": {"type": "boolean"},  # satellites: mark the observer on the map (#775)
+                            # #789: scene ships (core/shipsopts.py; range, labels and map are shared with radar)
+                            "offset": {"type": "string", "maxLength": 32},
+                            "rings": {"type": "boolean"},
+                            "max_labels": {"type": "integer", "minimum": 0, "maximum": 100},
+                            "vector_minutes": {"anyOf": [{"const": "auto"}, {"type": "number", "minimum": 0, "maximum": 60}]},
+                            "trails": {"type": "boolean"},
+                            "panel": {"enum": ["right", "off", False]},   # YAML reads an unquoted off as false
+                            "legend": {"type": "boolean"},
+                            "show_observer": {"type": "boolean"},
                             # #832: scene icinga (core/icingaopts.py)
                             "group_checks": {"type": "integer", "minimum": 2, "maximum": 50},
                             "outage_hosts": {"type": "integer", "minimum": 1, "maximum": 10000},
@@ -1131,6 +1140,8 @@ def build_config(data: Mapping[str, Any], path: Path | None = None, *, data_dir:
 
     for name, page in pages.items():
         g = page.get("graphics")
+        if isinstance(g, Mapping) and g.get("scene") != "ships" and (isinstance(g.get("labels"), str) or g.get("map") == "coarse"):
+            raise ConfigError(f"pages.{name}.graphics: labels is true or false and map is not coarse on this scene")
         if isinstance(g, Mapping) and g.get("scene") in pagescenes.PAGE_SCENES:
             try:
                 pagescenes.normalise(g, str((data.get("general") or {}).get("timezone") or fallback_timezone(data)), f"pages.{name}.graphics")

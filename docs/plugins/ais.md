@@ -116,7 +116,7 @@ The text of a safety message is shown as broadcast (printable ASCII only); it ca
 | `safety_messages` | boolean | `false` | **Report safety messages.** *Advanced.* |
 | `safety_ttl` | integer | `600` | **Keep a safety message for.** (s) *Advanced.* |
 | `trail_points` | integer | `20` | **Trail length.** Points kept per vessel for a chart (0 = none) *Advanced.* |
-| `trail_step` | number | `60` | **Trail point every.** (s) *Advanced.* |
+| `trail_step` | number | `30` | **Trail point every.** (s) *Advanced.* |
 | `min_message_rate` | number | `0` | **Warn below messages per minute.** 0 = off. With this or the next one set, a station that calls itself degraded or down is a warning too *Advanced.* |
 | `quiet_after` | integer | `0` | **Warn when nothing heard for.** Seconds; 0 = off (an empty bay at night is normal) (s) *Advanced.* |
 | `severity` | group |  | **Severity mapping.** What each condition means here *Advanced.* |
@@ -153,6 +153,55 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 Distress devices are often tested on board, and nobody at a wall can act on one: ttywall alerts no one and is not a
 rescue tool.
 
+## Ships page
+
+`graphics: {scene: ships, source: <this source>}` is a full-screen harbour chart for displays in graphics mode; text
+displays, the mirror and `/view` show the `list`, `stats` and `movements` widgets instead. In the web interface: Pages,
+New page, **Ships page**. **Not for navigation**: the footer says so at every size. Not run on real hardware.
+
+![Ships page with an invented harbour](../images/ships.webp)
+
+- **Chart**, north up. Ships whose hull is at least 8 pixels long at the range are drawn to scale, turned to their
+  heading; others are an arrow (under way), a disc (moored) or a diamond (at anchor). A course line shows where a vessel
+  is in 1 minute (3 up to 5 nm, 6 beyond), dots where it was. Positions older than 3 minutes are outlines. Colour says the
+  class; the lists also give a three-letter code. Closest vessel under way: white ring. Watched: cyan ring. Distress
+  device (with `distress: true`): a ring with a cross in the item's severity colour, pulsing once a second.
+- **Side panel**: the watched vessel in range, else the closest under way; the vessels under way (and at rest when few
+  move); the last arrivals and departures. A distress device adds a card on top. Below 1024 pixels wide the arrivals are
+  left out, below 800 the panel.
+- A source that cannot be read shows the chart without ships and the reason.
+
+| Option | Default | |
+|---|---|---|
+| `source` | | the id of an `ais` source (required) |
+| `title` | | the name of the water, on the chart |
+| `range` | `1` | half the chart's height: `0.5`, `1`, `2`, `5`, `10`, `20` or `40` (nm, or km with `units: metric`), or `auto` (90 % of the vessels, changed after 2 minutes) |
+| `offset` | | chart centre from you, `"<bearing> <distance>"`, e.g. `"135 2.5"` |
+| `map` | `detailed` | `detailed`, `coarse` (bundled coast, no download) or `none` |
+| `overpass_url`, `map_file`, `map_refresh_days` | | as for the radar ([adsb](adsb.md)) |
+| `rings` | `true` | range rings round the chart centre |
+| `labels` | `all` | `all`, `moving`, `watch` or `off` |
+| `max_labels` | `25` | |
+| `vector_minutes` | `auto` | length of the course line, 0 = none |
+| `trails` | `true` | dots of the last 5 minutes (15 above 1 nm, 20 above 5 nm), at most what the source keeps: `trail_points` x `trail_step`, 10 minutes by default |
+| `panel` | `right` | `off`: the chart takes the page |
+| `legend` | `true` | |
+| `show_observer` | `false` | mark your position |
+| `tz`, `hour_format`, `alerts` | | as on the other full-screen pages |
+
+Names that find no free place are left out; small craft at rest are named up to 2 nm only.
+
+**The map** comes from OpenStreetMap: one download of the area's coast, water, piers, breakwaters, docks, marinas, ferry
+routes and names from an Overpass server (the request holds the chart centre rounded to 0.05 degrees), kept under
+`<data dir>/cache/osm`; (c) OpenStreetMap contributors, ODbL, named on the picture. It needs the `location` secret:
+without it there is no map. Until it is there, and with `coarse`, the bundled Natural Earth coast is drawn, which knows
+no piers.
+
+**Your position.** No latitude or longitude is in the page's options, and you are not marked unless you ask. But a chart
+with a coast shows where the display is to anyone who looks at it or its mirror (without `offset` its centre is you), and distance and bearing "from you" to a
+named ship, together with that ship's public AIS position, give your position away too, also with `map: none`. Use
+`identity: none` where that matters.
+
 ## Widgets
 
 All render from 40x8.
@@ -161,6 +210,7 @@ All render from 40x8.
 |---|---|
 | `list` | Vessels, nearest first: name, type (`CGO` `TNK` `PAX` `HSC` `FSH` `TUG` `SAR` `PLS` `SAIL` ...), speed, course, distance, bearing, and as room allows status, destination, ETA (UTC, as broadcast), length, flag, age, MMSI. Positions older than 3 minutes are dim, watched vessels in the accent colour, distress devices red. Options: `sort` (distance, name, speed, age), `only` (under_way, watch or a class), `max`, `max_range` |
 | `stats` | Vessels, under way, nearest, fastest, farthest now and today, messages per minute, receiver health |
+| `chart` | On graphics displays the chart of the ships page with one line for the closest vessel (from about 320x200 pixels); text displays and smaller boxes show `list`. Options: `title`, `range`, `offset`, `map`, `overpass_url`, `map_file`, `rings`, `labels`, `pixels: off` |
 | `movements` | Arrivals and departures, newest first. Options: `max`, `range` (also `IN` and `OUT`: first and last heard), `timezone` |
 
 A **departure** is a vessel that lay still for 10 minutes and then reports a status other than moored or anchored, or
@@ -175,9 +225,9 @@ For value widgets and rules: `count`, `with_position`, `under_way`, `nearest_nm`
 `max_range_nm`, `farthest_today_nm`, `messages_per_min`, `health` (`ok`, `degraded`, `down`), `units`, `count_series`,
 `rate_series`. Distances in facts are nautical miles.
 
-For the widgets and a later chart page: `tracks` (11 numbers per vessel, nearest first: east km, north km, speed kn,
-course, heading, length m, beam m, class code, status code, position age s, flags; -1 or 0 = not known), `names` (one
-tab-separated line per vessel in the same order, already reduced per `identity`), `trails` (index, east, north) and
+For the widgets and the chart: `tracks` (14 numbers per vessel, nearest first: east km, north km, speed kn,
+course, heading, length m, beam m, class code, status code, position age s, flags, draught m, antenna to bow m, antenna to port m; -1 or 0 = not known), `names` (one
+tab-separated line per vessel in the same order, already reduced per `identity`), `trails` (index, east, north), `trail_points`, `trail_step` and `interval` (seconds) and
 `movements` (time, `ARR`/`DEP`/`IN`/`OUT`, name, place).
 
 At most 1000 vessels are listed (the nearest).

@@ -27,6 +27,7 @@ Full-screen graphics pages.
 <tr>
 <td align="center" valign="top"><a href="images/onthisday.webp"><img src="../src/ttywall/web/static/preview-onthisday.webp" width="300" alt="On this day"></a><br><sub><a href="plugins/onthisday.md">On this day</a></sub></td>
 <td align="center" valign="top"><a href="images/tides.webp"><img src="../src/ttywall/web/static/preview-tides.webp" width="300" alt="Tide and surf"></a><br><sub><a href="plugins/tides.md">Tide and surf</a></sub></td>
+<td align="center" valign="top"><a href="images/ships.webp"><img src="../src/ttywall/web/static/preview-ships.webp" width="300" alt="Ships"></a><br><sub><a href="plugins/ais.md">Ships</a></sub></td>
 </tr>
 </table>
 
@@ -129,6 +130,7 @@ A graphics display draws these widgets as pictures inside an ordinary page; a te
 </tr>
 <tr>
 <td align="center" valign="top"><a href="images/skycast-now-box.webp"><img src="images/skycast-now-box.webp" width="300" alt="Sky forecast, now"></a><br><sub><a href="plugins/skycast.md">Sky forecast, now</a></sub></td>
+<td align="center" valign="top"><a href="images/ships-box.webp"><img src="images/ships-box.webp" width="300" alt="Ships chart"></a><br><sub><a href="plugins/ais.md">Ships chart</a></sub></td>
 </tr>
 </table>
 

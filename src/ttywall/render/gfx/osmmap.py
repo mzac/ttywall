@@ -66,6 +66,8 @@ LAYERS: dict[str, tuple[float, int, int]] = {
     "water": (60.0, 22, 1), "river": (150.0, 105, 1), "canal": (15.0, 84, 1), "primary": (80.0, 112, 1),
     "trunk": (250.0, 140, 1), "motorway": (400.0, 175, 2), "coast": (150.0, 195, 1), "taxi": (15.0, 110, 1),
     "runway": (60.0, 225, 2),
+    # the marine profile of the ships chart (#789, ``marine_plan``); the radar neither asks for nor draws these
+    "pier": (20.0, 0, 1), "breakwater": (20.0, 0, 1), "ferry": (40.0, 0, 1), "dock": (20.0, 0, 1), "marina": (20.0, 0, 1),
     # derived areas (no Overpass statement of their own): ``sea`` and ``isle`` are rings assembled from the coastline
     # (water on its right: ``sea`` clockwise, ``isle`` counter-clockwise), ``hole`` the inner rings of lakes
     "sea": (150.0, 22, 1), "isle": (150.0, 0, 1), "hole": (60.0, 0, 1),
@@ -76,7 +78,7 @@ SUPERSAMPLE = 2                   # the static map is drawn at this many times t
 MAX_SS_PIXELS = 16_000_000        # ... unless that picture would be larger than this (then 1x, as before)
 DRAW_ORDER = ("sea", "isle", "built", "water", "hole", "street", "secondary", "rail", "canal", "river", "primary", "trunk", "motorway",
               "coast", "taxi", "runway")
-AREA_LAYERS = ("built", "water", "hole", "sea", "isle")   # drawn as fills of closed rings only
+AREA_LAYERS = ("built", "water", "hole", "sea", "isle", "dock", "marina")   # drawn as fills of closed rings only
 SEA_FRAC = 0.98                   # the sea is closed along a box this much of the downloaded coastline's box
 MAX_SEA_POINTS = 3_000_000        # more coastline than this (points) is not assembled into sea: lines only
 # size cuts, in pixels at the zoom drawn (see ``_keep``)
@@ -145,6 +147,35 @@ def classify(tags: dict[str, str]) -> str | None:
     return None
 
 
+def classify_marine(tags: dict[str, str]) -> str | None:
+    """The layers of the ships chart: coast, water, harbour structures and ferry routes. No roads, rail or towns."""
+    made = tags.get("man_made")
+    if made in ("pier", "quay", "groyne"):
+        return "pier"
+    if made == "breakwater":
+        return "breakwater"
+    water = tags.get("waterway")
+    if water == "dock":
+        return "dock"
+    if tags.get("leisure") == "marina":
+        return "marina"
+    if tags.get("route") == "ferry":
+        return "ferry"
+    if water == "riverbank":
+        return "water"
+    layer = classify(tags)
+    return layer if layer in ("coast", "water", "river", "canal") else None
+
+
+def place_of(tags: dict[str, str], marine: bool) -> str:
+    """The kind of a named node: a place, and on the ships chart also a harbour or a marina."""
+    if marine and (tags.get("seamark:type") == "harbour" or tags.get("harbour") == "yes" or
+                   tags.get("leisure") == "marina"):
+        return "harbour"
+    kind = tags.get("place", "")
+    return kind if kind in PLACE_RANK else ""
+
+
 def place_name(tags: dict[str, str]) -> str:
     """The label: English or international name when there is one, folded to ASCII (the bundled font has no more)."""
     raw = tags.get("name:en") or tags.get("int_name") or tags.get("name") or ""
@@ -156,15 +187,15 @@ Feature = tuple[str, list[list[tuple[float, float]]]]        # (layer, polylines
 Place = tuple[str, str, float, float]                         # (kind, name, lat, lon)
 
 
-def parse_osm(data: bytes, seen: set | None = None) -> tuple[list[Feature], list[Place]]:
+def parse_osm(data: bytes, seen: set | None = None, marine: bool = False) -> tuple[list[Feature], list[Place]]:
     """Overpass JSON (``out geom``) or plain ``.osm`` XML. Raises ValueError for anything else (a ``.osm.pbf`` needs
     converting first, see docs/plugins/adsb.md). ``seen`` (JSON only): ids of elements already taken (a way that
     crosses two tiles comes twice)."""
     head = data[:64].lstrip()
     if head[:1] == b"{":
-        return _parse_json(data, seen)
+        return _parse_json(data, seen, marine)
     if head[:1] == b"<":
-        return _parse_xml(data)
+        return _parse_xml(data, marine)
     raise ValueError("not Overpass JSON or .osm XML (convert a .osm.pbf with osmium first)")
 
 
@@ -175,7 +206,8 @@ def _pt(d: dict) -> Any:
     return d
 
 
-def _parse_json(data: bytes, seen: set | None = None) -> tuple[list[Feature], list[Place]]:
+def _parse_json(data: bytes, seen: set | None = None, marine: bool = False) -> tuple[list[Feature], list[Place]]:
+    sort = classify_marine if marine else classify
     doc = json.loads(data, object_hook=_pt)
     feats: list[Feature] = []
     places: list[Place] = []
@@ -190,12 +222,12 @@ def _parse_json(data: bytes, seen: set | None = None) -> tuple[list[Feature], li
                 continue
             seen.add(oid)
         if typ == "node":
-            kind = tags.get("place")
+            kind = place_of(tags, marine)
             name = place_name(tags)
-            if kind in PLACE_RANK and name and "lat" in el and "lon" in el:
+            if kind and name and "lat" in el and "lon" in el:
                 places.append((kind, name, float(el["lat"]), float(el["lon"])))
             continue
-        layer = classify(tags)
+        layer = sort(tags)
         if layer is None:
             continue
         if typ == "way":
@@ -232,7 +264,8 @@ def _parse_json(data: bytes, seen: set | None = None) -> tuple[list[Feature], li
     return feats, places
 
 
-def _parse_xml(data: bytes) -> tuple[list[Feature], list[Place]]:
+def _parse_xml(data: bytes, marine: bool = False) -> tuple[list[Feature], list[Place]]:
+    sort = classify_marine if marine else classify
     import io
     import xml.etree.ElementTree as ET
     nodes: dict[str, tuple[float, float]] = {}
@@ -246,9 +279,9 @@ def _parse_xml(data: bytes) -> tuple[list[Feature], list[Place]]:
             if lat is not None and lon is not None:
                 nodes[el.get("id", "")] = (float(lat), float(lon))
                 tags = {t.get("k", ""): t.get("v", "") for t in el.findall("tag")}
-                kind = tags.get("place")
+                kind = place_of(tags, marine)
                 name = place_name(tags)
-                if kind in PLACE_RANK and name:
+                if kind and name:
                     places.append((kind, name, float(lat), float(lon)))
             el.clear()
         elif tag == "way":
@@ -265,13 +298,13 @@ def _parse_xml(data: bytes) -> tuple[list[Feature], list[Place]]:
 
     feats: list[Feature] = []
     for refs, tags in ways.values():
-        layer = classify(tags)
+        layer = sort(tags)
         if layer and len(refs) >= 2:
             g = geom(refs)
             if len(g) >= 2:
                 feats.append((layer, [g]))
     for members, tags in rels:
-        layer = classify(tags)
+        layer = sort(tags)
         if layer:
             lines = [g for w, role in members if w in ways and not (role == "inner" and layer == "water")
                      for g in [geom(ways[w][0])] if len(g) >= 2]
@@ -606,10 +639,10 @@ def _tobytes(arr: array.array) -> bytes:
     return arr.tobytes()
 
 
-def coast_half(frame: Proj, f: float) -> int:
+def coast_half(frame: Proj, f: float, radius_km: float = 0.0) -> int:
     """Half width (m) of the square inside the box the coastline was downloaded for (``bbox`` is a latitude/longitude
     box, a little narrower in the north), SEA_FRAC of it."""
-    s, w, n, e = bbox(frame.inv(0.0, 0.0), reach("coast") * f)
+    s, w, n, e = bbox(frame.inv(0.0, 0.0), radius_km or reach("coast") * f)
     la, lo = frame.inv(0.0, 0.0)
     xs = [abs(frame.fwd(y, lon)[0]) for y in (s, la, n) for lon in (w, e)]
     ys = [abs(frame.fwd(y, lon)[1]) for lon in (w, lo, e) for y in (s, n)]
@@ -677,7 +710,7 @@ class Builder:
         b = cls(frame, int(head["frame"][0]))
         pos = 0
         for layer in LAYERS:
-            for cnt in head["counts"][layer]:
+            for cnt in head["counts"].get(layer, ()):
                 a = array.array("i")
                 a.frombytes(body[pos:pos + cnt * 4])
                 if sys.byteorder == "big":
@@ -922,6 +955,25 @@ def plan(centre: tuple[float, float], detail: str) -> list[tuple[str, list[tuple
     return out
 
 
+def marine_plan(centre: tuple[float, float], radius_km: float) -> list[tuple[str, list[tuple[str, Box]], Box]]:
+    """The download of the ships chart: coast and water to ``radius_km``, harbour structures and names near it."""
+    near, mid = bbox(centre, min(radius_km, 20.0)), bbox(centre, min(radius_km, 40.0))
+    all_ = bbox(centre, radius_km)
+    water = [('way["natural"="coastline"]', all_), ('way["natural"="water"]', mid), ('way["waterway"="riverbank"]', mid),
+             ('way["landuse"="reservoir"]', mid), ('way["waterway"~"^(river|canal)$"]', mid),
+             ('rel["natural"="water"]', mid)]
+    harbour = [('way["man_made"~"^(pier|breakwater|groyne|quay)$"]', near), ('way["waterway"="dock"]', near),
+               ('way["leisure"="marina"]', near), ('way["route"="ferry"]', mid),
+               ('node["place"~"^(city|town|village|suburb)$"]', all_), ('node["seamark:type"="harbour"]', near),
+               ('node["harbour"="yes"]', near), ('node["leisure"="marina"]["name"]', near)]
+    out = []
+    for name, grid, sts in (("sea", 1 if radius_km <= 40 else 2, water), ("port", 1, harbour)):
+        whole = (min(b[0] for _, b in sts), min(b[1] for _, b in sts), max(b[2] for _, b in sts),
+                 max(b[3] for _, b in sts))
+        out += [(f"{name}.{i}", sts, tile) for i, tile in enumerate(_split(whole, grid)) if _query(sts, tile)]
+    return out
+
+
 def queries(centre: tuple[float, float], detail: str) -> list[tuple[str, str]]:
     """The bounded Overpass queries of a download (tile id, query text)."""
     return [(tid, q) for tid, sts, tile in plan(centre, detail) if (q := _query(sts, tile))]
@@ -929,7 +981,8 @@ def queries(centre: tuple[float, float], detail: str) -> list[tuple[str, str]]:
 
 class OsmArea:
     def __init__(self, centre: tuple[float, float], *, url: str | None, detail: str, file: str | None,
-                 cache_dir: str | None, refresh_days: float) -> None:
+                 cache_dir: str | None, refresh_days: float, marine: float = 0.0) -> None:
+        self.marine = float(marine)       # > 0: the ships chart's layers to this radius (``marine_plan``)
         self.centre, self.url, self.detail, self.file = centre, url or DEFAULT_OVERPASS, detail, file
         self.urls: tuple[str, ...] = (url,) if url else OVERPASS_MIRRORS
         self._ui = 0                      # the instance that answered last: asked first next time
@@ -956,6 +1009,8 @@ class OsmArea:
             except OSError:
                 pass
         raw = f"v{FORMAT}|{self.centre[0]:.2f},{self.centre[1]:.2f}|{src}|{self.detail}|{st}"
+        if self.marine:
+            raw += f"|marine{self.marine:g}"
         return hashlib.sha256(raw.encode()).hexdigest()[:20]
 
     @property
@@ -1068,14 +1123,14 @@ class OsmArea:
             return None
 
     def build(self) -> bytes:
-        half = coast_half(self.frame, DETAIL.get(self.detail, 1.0))
+        half = coast_half(self.frame, DETAIL.get(self.detail, 1.0), self.marine)
         if self.file:
             b = Builder(self.frame, half)
-            feats, places = parse_osm(Path(self.file).read_bytes())
+            feats, places = parse_osm(Path(self.file).read_bytes(), marine=bool(self.marine))
             b.add_features(feats)
             b.add_places(places)
             return b.finish()
-        tiles = plan(self.centre, self.detail)
+        tiles = marine_plan(self.centre, self.marine) if self.marine else plan(self.centre, self.detail)
         if self._partial is None:
             self._partial = self._resume() or (Builder(self.frame, half), set())
             if self._partial[1]:
@@ -1110,7 +1165,7 @@ class OsmArea:
             done.add(tid)
             self._checkpoint(b, done)
             return False
-        feats, places = parse_osm(data, b.ids)
+        feats, places = parse_osm(data, b.ids, bool(self.marine))
         del data
         b.add_features(feats)
         b.add_places(places)
@@ -1176,17 +1231,17 @@ _LOCK = threading.Lock()
 
 
 def area_for(home: tuple[float, float], *, url: str | None = None, detail: str = "normal", file: str | None = None,
-             cache_dir: str | None = None, refresh_days: float = 30) -> OsmArea:
+             cache_dir: str | None = None, refresh_days: float = 30, marine: float = 0.0) -> OsmArea:
     """The (shared) area object for a receiver position; starts or refreshes its build in the background."""
     centre = _round_centre(home)
-    k = (centre, url, detail, file, cache_dir)
+    k = (centre, url, detail, file, cache_dir) + ((marine,) if marine else ())
     with _LOCK:
         a = _AREAS.get(k)
         if a is None:
             if len(_AREAS) > 8:
                 _AREAS.pop(next(iter(_AREAS)))
             a = _AREAS[k] = OsmArea(centre, url=url, detail=detail, file=file, cache_dir=cache_dir,
-                                    refresh_days=refresh_days)
+                                    refresh_days=refresh_days, marine=marine)
     a.poll()
     return a
 

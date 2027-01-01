@@ -2010,6 +2010,18 @@ The `skycast.now`, `hours` and `outlook` pixel boxes (#896: `plugins/_skycast_bo
 `render/gfx/skycast.py`) read the same `skycast` facts plus `ok`, `nights` and `credit`, and take their cells from
 `tonightmodel.conditions(..., full=True)` (the jet stream also beside a seeing provider; every value past a limit marked).
 
+Scene `ships` (#789: `core/shipsopts.py`, `render/gfx/ships.py` and `shipsmap.py`, model `render/shipsmodel.py`, also
+used by the `ais.chart` pixel box in `plugins/_ais_chart.py`): options `source`, `title`, `range` (0.5|1|2|5|10|20|40 in
+the source's units, or `auto`), `offset` (`"<bearing> <distance>"`), `map` (`detailed`|`coarse`|`none`), `overpass_url`,
+`map_file`, `map_refresh_days`, `rings`, `labels` (`all`|`moving`|`watch`|`off`), `max_labels`, `vector_minutes`,
+`trails`, `panel` (`right`|`off`), `legend`, `show_observer`, `tz`, `hour_format`, `alerts`. It reads the facts `tracks`,
+`names`, `trails`, `trail_step`, `trail_points`, `movements`, `count`, `units`, `messages_per_min`, `interval` and the items
+`receiver/feed`, `watch/*`, `safety/*`, `distress/*` (labels `row`: the vessel's row in `tracks`; `heard`: epoch first
+heard). The observer's position reaches the scene as `set_home` from process memory (`plugins/_adsb.remember_home`),
+never as a fact. The map is `osmmap` with its marine profile (`marine_plan`, `area_for(..., marine=<radius km>)`: coast,
+water, piers, breakwaters, docks, marinas, ferry routes, names), asked for round the chart centre; the radar's download
+is unchanged. A distress mark's 1 Hz pulse is a part of its own, 64 units square.
+
 Scene `tides` (#786: `core/tidesopts.py`, `render/gfx/tides.py`, model `render/tidesmodel.py`, also used by the
 `tides.board` pixel box): options `source` (a `tides` source), `marine` and `weather` (optional companions; `weather`
 is any source with the facts `wind`, `wind_unit`, `wind_dir`, `wind_gust`, `temperature`, `temp_unit`), `title`,

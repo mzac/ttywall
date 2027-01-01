@@ -33,6 +33,15 @@
         ['wind_unit', 'Wind speed', [['kn', 'knots'], ['kmh', 'km/h'], ['mph', 'mph'], ['ms', 'm/s']]],
         ['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]],
       number: ['beach_facing', 'Beach looks out to, degrees (empty: as the marine source says)', 0, 359], compass: true },
+    ships: { name: 'ships page', widgets: ['chart', 'list', 'movements'], title: 'North up (the name of the water on the chart)',
+      texts: [['offset', 'Chart centre from you: bearing and distance, e.g. 135 2.5 (empty: you)', 32]],
+      selects: [['range', 'Range (nm or km, by the source\'s units)', [['1', '1'], ['0.5', '0.5'], ['2', '2'], ['5', '5'], ['10', '10'], ['20', '20'], ['40', '40'], ['auto', 'auto: 90 % of the vessels']], true],
+        ['map', 'Map', [['detailed', 'detailed (OpenStreetMap, downloaded once)'], ['coarse', 'coarse (bundled coast, no download)'], ['none', 'none']]],
+        ['labels', 'Names on the chart', [['all', 'all'], ['moving', 'moving vessels'], ['watch', 'watch list only'], ['off', 'none']]],
+        ['panel', 'Side panel', [['right', 'on the right'], ['off', 'off: the chart takes the page']]],
+        ['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]],
+      check: ['rings', 'range rings', true],
+      checks: [['legend', 'legend under the chart', true], ['show_observer', 'mark your position on the chart (anybody who sees the display then sees where you are)', false]] },
     energy: { name: 'energy', widgets: ['flow', 'today', 'power'], title: 'Energy', number: ['px_per_kw', 'Ribbon width in pixels per kW (empty: fitted to the installation)', 1, 200] },
   };
 
@@ -73,6 +82,11 @@
         dom.compass.addEventListener('change', function () { dom.number.value = dom.compass.value; o.onChange(); });
         dom.number.addEventListener('input', function () { compassOf(); });
       }
+      dom.checks = (spec.checks || []).map(function (d) {
+        var i = el('input', { type: 'checkbox', 'aria-label': d[0], 'data-nodirty': true });
+        i.addEventListener('change', o.onChange);
+        return { key: d[0], label: d[1], def: d[2], node: i };
+      });
       dom.select = spec.select ? el('select', { 'aria-label': spec.select[1], 'data-nodirty': true }) : null;
       if (dom.select) spec.select[2].forEach(function (v) { dom.select.appendChild(el('option', { value: v[0], text: v[1] })); });
       dom.selects = (spec.selects || []).map(function (d) {
@@ -105,6 +119,7 @@
       if (dom.list) root.appendChild(el('p', {}, [field(spec.list[1], dom.list)]));
       if (dom.number) root.appendChild(el('p', { class: 'actions' }, [field(spec.number[1], dom.number), dom.compass]));
       if (dom.check) root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [dom.check, ' ' + spec.check[1]])]));
+      dom.checks.forEach(function (d) { root.appendChild(el('p', {}, [el('label', { class: 'inline' }, [d.node, ' ' + d.label])])); });
       if (dom.select) root.appendChild(el('p', {}, [field(spec.select[1], dom.select)]));
       dom.selects.forEach(function (d) { root.appendChild(el('p', {}, [field(d.label, d.node)])); });
       if (dom.times.length) root.appendChild(el('p', { class: 'actions' }, dom.times.map(function (d) { return field(d.label, d.node); })));
@@ -195,7 +210,8 @@
         if (dom.compass) dom.compass.disabled = locked;
         if (dom.check) dom.check.checked = typeof g[spec.check[0]] === 'boolean' ? g[spec.check[0]] : !!spec.check[2];
         if (dom.select) dom.select.value = g[spec.select[0]] || spec.select[2][0][0];
-        dom.selects.forEach(function (d) { d.node.value = g[d.key] || d.options[0][0]; d.node.disabled = locked; });
+        dom.selects.forEach(function (d) { d.node.value = (g[d.key] === false ? 'off' : g[d.key]) || d.options[0][0]; if (d.node.selectedIndex < 0) d.node.value = d.options[0][0]; d.node.disabled = locked; });
+        dom.checks.forEach(function (d) { d.node.checked = typeof g[d.key] === 'boolean' ? g[d.key] : d.def; d.node.disabled = locked; });
         dom.times.forEach(function (d) { d.node.value = g[d.key] || ''; d.node.disabled = locked; });
         dom.alerts.checked = g.alerts !== false;
         dom.note.textContent = (ids.length ? '' : 'There is no source for this page yet: add one under Sources first. ') +
@@ -226,7 +242,8 @@
           if (dom.check.checked !== !!spec.check[2]) out[spec.check[0]] = dom.check.checked; else delete out[spec.check[0]];
         }
         if (dom.select) { if (dom.select.value !== spec.select[2][0][0]) out[spec.select[0]] = dom.select.value; else delete out[spec.select[0]]; }
-        dom.selects.forEach(function (d) { if (d.node.value !== d.options[0][0]) out[d.key] = d.numeric ? Number(d.node.value) : d.node.value; else delete out[d.key]; });
+        dom.selects.forEach(function (d) { if (d.node.value !== d.options[0][0]) out[d.key] = d.numeric && !isNaN(Number(d.node.value)) ? Number(d.node.value) : d.node.value; else delete out[d.key]; });
+        dom.checks.forEach(function (d) { if (d.node.checked !== d.def) out[d.key] = d.node.checked; else delete out[d.key]; });
         dom.times.forEach(function (d) { if (d.node.value) out[d.key] = d.node.value; else delete out[d.key]; });
         if (dom.alerts.checked && !('alerts' in g)) delete out.alerts; else out.alerts = dom.alerts.checked;
         return out;

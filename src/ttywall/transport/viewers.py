@@ -2438,6 +2438,8 @@ class ViewerRegistry:
         opts = {**opts, "tc": self.base_theme_for(v.display_id).scene_colours()}
         if scene_name in ("energy", "observatory"):      # named in the header even when there is no such source
             opts["source"] = src
+        if scene_name == "ships":
+            opts["osm_cache"] = self._osm_cache_dir()
         companions = pagescenes.PAGE_SCENES[scene_name].companions
         if v.gfx_pump is not None and not v.gfx_pump.running:
             self._gfx_export(v)
@@ -2501,7 +2503,7 @@ class ViewerRegistry:
             if companions:
                 scene.set_companions({k: self.store.view(opts[k]) if opts[k] in self.store.source_ids() else None
                                       for k in companions if opts[k]})
-            if opts.get("show_position"):
+            if opts.get("show_position") or getattr(scene, "wants_home", False):
                 scene.set_home(home_of(src))     # memory only, as for the radar's map (#775)
 
         self._feed_scene(v, apply)
@@ -2624,8 +2626,10 @@ class ViewerRegistry:
         name = truecolour_format(g["fmt"])
         if name is None or name not in g.get("enc", ()):
             return None
+        from ttywall.plugins import _ais_chart
         from ttywall.plugins.base import PixelEnv
 
+        _ais_chart.CACHE["dir"] = self._osm_cache_dir()  # where the ships chart keeps its map extract
         kw: dict[str, Any] = {}
         if theme is not None:  # colours that fit the display's text (#157): bright white, background, cyan accent,
             remap = theme.remap()  # through the theme's roles like the text cells (a ``title`` role moves slot 15)

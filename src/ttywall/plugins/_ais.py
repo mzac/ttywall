@@ -6,7 +6,7 @@ east/north kilometres relative to the observer and drops the rest.
 
 Facts (the contract of the widgets and of the graphics page to come): ``tracks``, ``STRIDE`` numbers per vessel,
 nearest first (east km, north km, speed kn or -1, course or -1, heading or -1, length m or 0, beam m or 0, class code,
-status code or -1, position age s, flags); ``names``, one tab-separated line per vessel in the same order, already
+status code or -1, position age s, flags, draught m or 0, antenna to bow m or 0, antenna to port m or 0); ``names``, one tab-separated line per vessel in the same order, already
 reduced per ``identity`` (label, call sign, type, destination, ETA, flag, MMSI); ``trails`` (index, east, north);
 ``movements``, newest first, one tab-separated line each (time, ARR/DEP/IN/OUT, label, place).
 """
@@ -25,7 +25,7 @@ from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YE
                                      draw_tile_grid, fmt_age, notice, zone)
 
 C_ACCENT = 13  # theme role accent: vessels on the watch list
-STRIDE = 11
+STRIDE = 14
 F_NOPOS, F_STALE, F_WATCH, F_DISTRESS, F_HIDDEN, F_UNDERWAY = 1, 2, 4, 8, 16, 32
 STALE_S = 180.0
 CLASSES = ("other", "unknown", "cargo", "class_b", "passenger", "special", "tanker", "high_speed", "fishing", "plane",
@@ -114,7 +114,8 @@ def normalise(raw: Any, home: tuple[float, float] | None, now: float) -> dict[st
             "status": NAV_STATUSES.index(status) if status in NAV_STATUSES else -1,
             "flag": country if len(country) == 2 and country.isalpha() else "", "pos": pos,
             "speed": num(raw.get("speed_kn"), 0, 102.2), "course": num(raw.get("course_deg"), 0, 360),
-            "heading": heading, "length": length, "beam": beam,
+            "heading": heading, "length": length, "beam": beam, "draught": num(raw.get("draught_m"), 0.1, 30) or 0,
+            "to_bow": whole(raw.get("to_bow_m"), 0, 511) or 0, "to_port": whole(raw.get("to_port_m"), 0, 63) or 0,
             "seen": now - (num(raw.get("age_s"), 0, 1e7) or 0.0)}
 
 
@@ -283,6 +284,9 @@ class Vessel:
     eta: str
     flag: str
     mmsi: str
+    draught: float = 0.0
+    to_bow: int = 0
+    to_port: int = 0
 
     @property
     def km(self) -> float | None:
@@ -298,11 +302,11 @@ def vessels_of(facts: Mapping[str, Any]) -> list[Vessel]:
     names = str(facts.get("names") or "").split("\n")
     out = []
     for i in range(len(tracks) // STRIDE):
-        e, n, spd, cog, hdg, length, beam, cls, status, age, flags = tracks[i * STRIDE:(i + 1) * STRIDE]
+        e, n, spd, cog, hdg, length, beam, cls, status, age, flags, draught, bow, port = tracks[i * STRIDE:(i + 1) * STRIDE]
         parts = (names[i] if i < len(names) else "").split("\t")
         parts += [""] * (7 - len(parts))
         out.append(Vessel(e, n, spd, cog, hdg, int(length), int(beam), CLASSES[int(cls)], int(status), age, int(flags),
-                          *parts[:7]))
+                          *parts[:7], draught, int(bow), int(port)))
     return out
 
 
