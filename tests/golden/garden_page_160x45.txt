@@ -1,0 +1,45 @@
+ TTYWALL  page 1/2 PLOT                                            Fri 2027-01-15   08:03:20                       CRIT 0   WARN 0   UNKNOWN 0   ACKED 0   OK 0
+┌─ plot today ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ok ─┐
+│No frost forecast: low 4°C at 05:00                                                                                                                           │
+│At the ground about 2°C                                                                                                                                       │
+│Soil 15.8°C at 6 cm, water 16% (3-9 cm)                                                                                                                       │
+│7 days: 17 mm short                                                                                                                                           │
+│rain 4 mm, evaporated 21 mm                                                                                                                                   │
+│Degree days 412 since 1 Mar (base 5°C)                                                                                                                        │
+│9 days ahead of last year                                                                                                                                     │
+│                                                                                                                                                              │
+│Depth      Temp    Water                                                                                                                                      │
+│0-3 cm    14.2°C    13%                                                                                                                                       │
+│3-9 cm    15.8°C    16%  probe                                                                                                                                │
+│9-27 cm   13.1°C    24%                                                                                                                                       │
+│27-81 cm  11.4°C    32%                                                                                                                                       │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Weather data by Open-Meteo.com, CC BY 4.0 ─┘
+┌─ plot week ───────────────────────────────────────────────────────────── ok ─┐┌─ plot windows ────────────────────────────────────────────────────────── ok ─┐
+│7 days: 17 mm short                                                           ││Dry and calm                                                                  │
+│Thu rain  0.0                            evap  2.6 ██████████████████         ││  Today    17:00-21:00                                                        │
+│Fri rain  3.2 ███████████████████████    evap  1.9 ██████████████             ││  Tomorrow 05:00-11:00, 17:00-18:00                                           │
+│Sat rain  0.8 ██████                     evap  2.4 █████████████████          ││Dry                                                                           │
+│Sun rain  0.0                            evap  3.3 ███████████████████████    ││  Today    17:00-21:00                                                        │
+│Mon rain  0.0                            evap  3.6 ██████████████████████████ ││  Tomorrow 05:00-21:00                                                        │
+│Tue rain  0.0                            evap  3.8 ███████████████████████████││daylight, wind to 10 km/h, 3 h dry after                                      │
+│Wed rain  0.0                            evap  3.4 ████████████████████████   ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+│                                                                              ││                                                                              │
+└────────────────────────────────── Weather data by Open-Meteo.com, CC BY 4.0 ─┘└────────────────────────────────── Weather data by Open-Meteo.com, CC BY 4.0 ─┘
+ display desk-1 (160x45)   connected 1d 01:03   screen on   flash on   sources 1/1 fresh

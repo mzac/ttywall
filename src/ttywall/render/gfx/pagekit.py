@@ -294,7 +294,9 @@ class Curve:
     ``days``: ``(start, name)`` of the days in the window, named at the top, a line at each that begins inside it.
     ``foot``: room left free at the bottom of the card, for what a page adds under the time axis. ``hours_only``:
     the time axis of the 24 h clock says ``06``, not ``06:00``. ``minor``: faint grid lines every so many hours.
-    ``marks``: thin dashed lines at a value, each with its word (a mark of your own on a river level)."""
+    ``marks``: thin dashed lines at a value, each with its word (a mark of your own on a river level). ``months``: a
+    window of days is marked at the first of each month only (a season of growing degree days). ``bare``: no card of
+    its own, for a plot inside a page's card."""
 
     series: tuple[Series, ...]
     t0: float
@@ -322,6 +324,8 @@ class Curve:
     minor: int = 0
     marks: tuple[tuple[float, str], ...] = ()      # thin level lines with a word: ``(value, label)`` (#810)
     decimals: int | None = None                    # of the peak and low words (default: by the step of the axis)
+    months: bool = False                           # by day: a line and a name at each month's start only (#817)
+    bare: bool = False                             # no card drawn behind: a plot inside another card (#817)
 
 
 def _curve_number(v: float, decimals: int) -> str:
@@ -365,6 +369,11 @@ def _time_ticks(curve: Curve, tz: ZoneInfo) -> list[tuple[float, str, float]]:
             if start > t1:
                 return out
             a, b = max(start, t0), min(end, t1)
+            if curve.months:
+                if day.day == 1:
+                    out.append((start, f"{day.day} {day:%b}", start))
+                day += timedelta(days=1)
+                continue
             label = "" if n % every or b - a < 6 * 3600 else "Today" if day == today else f"{day:%a} {day.day}"
             out.append((start, label, (a + b) / 2))
             day += timedelta(days=1)
@@ -492,7 +501,7 @@ def _text_width(s: str, size: float, bold: bool = False) -> float:
 def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve: Curve, note: str | None, level: str,
                night: bool) -> list[tuple]:
     """The card as a list of drawing steps (plain tuples), so that a part of it can tell whether it changed."""
-    ops: list[tuple] = [("card", x, y, w, h, label, note, level)]
+    ops: list[tuple] = [] if curve.bare else [("card", x, y, w, h, label, note, level)]
     size = CURVE_TEXT
 
     def text(tx: float, ty: float, s: str, col: RGB, anchor: str = "ls", bold: bool = False, sz: float = size) -> None:

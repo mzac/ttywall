@@ -56,6 +56,7 @@ Full-screen graphics pages.
 <td align="center" valign="top"><a href="images/rooms.webp"><img src="../src/ttywall/web/static/preview-rooms.webp" width="300" alt="Rooms, now and next"></a><br><sub><a href="plugins/rooms.md">Rooms, now and next</a></sub></td>
 <td align="center" valign="top"><a href="images/gridmix.webp"><img src="../src/ttywall/web/static/preview-gridmix.webp" width="300" alt="Grid now"></a><br><sub><a href="plugins/gridmix.md">Grid now</a></sub></td>
 <td align="center" valign="top"><a href="images/rivers.webp"><img src="../src/ttywall/web/static/preview-rivers.webp" width="300" alt="River levels"></a><br><sub><a href="plugins/rivers.md">River levels</a></sub></td>
+<td align="center" valign="top"><a href="images/garden.webp"><img src="../src/ttywall/web/static/preview-garden.webp" width="300" alt="Field and garden"></a><br><sub><a href="plugins/garden.md">Field and garden</a></sub></td>
 </tr>
 </table>
 

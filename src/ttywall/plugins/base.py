@@ -67,6 +67,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "freshservice": "ttywall.plugins.freshservice:FreshservicePlugin",
     "frigate": "ttywall.plugins.frigate:FrigatePlugin",
     "fronius": "ttywall.plugins.fronius:FroniusPlugin",
+    "garden": "ttywall.plugins.garden:GardenPlugin",
     "gatus": "ttywall.plugins.gatus:GatusPlugin",
     "gitea": "ttywall.plugins.gitea:GiteaPlugin",
     "github": "ttywall.plugins.github:GitHubPlugin",
