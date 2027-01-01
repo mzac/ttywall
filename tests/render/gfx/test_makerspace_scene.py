@@ -34,6 +34,13 @@ def test_closed_tells_the_next_entry_and_12h():
                                                    "Next: today at 6:30 PM", "Soldering for beginners")
 
 
+def test_an_entry_that_is_on_now_is_listed_but_is_not_next():
+    now = D.at(19, 19, 0)
+    m = model(D.space(False, message="", now=now), D.companions(now), now)
+    assert m.events[0].title == "Soldering for beginners" and m.events[0].day == "Today"
+    assert (m.line2, m.line3) == ("Next: Sat 21 at 10:00", "Repair café") and "next: Repair" in m.strip
+
+
 @pytest.mark.parametrize("view", [D.space(None), D.space(state=SourceState.STALE), D.space(False, state=SourceState.FAILED)])
 def test_unknown_is_never_shown_as_closed(view):
     m = model(view)

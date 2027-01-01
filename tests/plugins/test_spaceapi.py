@@ -127,6 +127,9 @@ def test_machine_states_and_what_cannot_be_told_is_unknown():
     assert states([row(fact=k) for k in ("v", "n", "b", "x", "gone")], shed=shed) == \
         ["busy", "free", "free", "unknown", "unknown"]
     assert states([row(fact="x", busy="warming up")], shed=shed) == ["busy"]
+    # a switch that is on while the machine is free: the row's own words come before the usual ones
+    assert states([row(fact="v", free="on"), row(fact="b", busy="false"), row(fact="n", out="0")], shed=shed) == \
+        ["free", "busy", "out"]
     assert states([row(fact="v")]) == ["unknown"]                                   # no such source
     assert states([row(fact="v")], shed=D.shed({"v": "off"}, SourceState.STALE)) == ["unknown"]
 

@@ -22,8 +22,8 @@ class Machine:
     note: str = ""
 
 
-def _values(text: str, default: str) -> set[str]:
-    return {v.strip().casefold() for v in (text or default).split(",") if v.strip()}
+def _values(text: str) -> set[str]:
+    return {v.strip().casefold() for v in text.split(",") if v.strip()}
 
 
 def _text(v: Any) -> str:
@@ -34,6 +34,17 @@ def _text(v: Any) -> str:
     if isinstance(v, float):
         v = f"{v:g}"
     return sanitize(" ".join(str(v).split()))[:60]
+
+
+def _state(row: O.Row, value: str) -> str:
+    """What ``value`` means: the lists the row gives come before the usual words, so that ``free: "on"`` works."""
+    kinds = ((OUT, row.out, O.OUT_VALUES), (BUSY, row.busy, O.BUSY_VALUES), (FREE, row.free, O.FREE_VALUES))
+    if value:
+        for lists in ([(s, own) for s, own, _d in kinds if own], [(s, usual) for s, own, usual in kinds if not own]):
+            for s, words in lists:
+                if value in _values(words):
+                    return s
+    return UNKNOWN
 
 
 def _booking(row: O.Row, view: Any, now: float, hf: str) -> tuple[str, str]:
@@ -52,9 +63,9 @@ def _booking(row: O.Row, view: Any, now: float, hf: str) -> tuple[str, str]:
 def machine(row: O.Row, view: Any, now: float, hf: str = "24h") -> Machine:
     name = sanitize(row.name)
     if view is None:
-        return Machine(name, UNKNOWN, "source not found")
+        return Machine(name, UNKNOWN, "no source")
     if view.status.state.value != "fresh":
-        return Machine(name, UNKNOWN, "no current data")
+        return Machine(name, UNKNOWN, "no data")
     note = ""
     if row.room:
         state, note = _booking(row, view, now, hf)
@@ -64,13 +75,7 @@ def machine(row: O.Row, view: Any, now: float, hf: str = "24h") -> Machine:
         else:
             it = view.item(row.item)
             value = "" if it is None or it.severity.label == "unknown" else _text(it.detail).split(" (")[0]
-        low = value.casefold()
-        state = UNKNOWN
-        for s, values in ((OUT, _values(row.out, O.OUT_VALUES)), (BUSY, _values(row.busy, O.BUSY_VALUES)),
-                          (FREE, _values(row.free, O.FREE_VALUES))):
-            if low and low in values:
-                state = s
-                break
+        state = _state(row, value.casefold())
     extra = ""
     if row.note_fact:
         extra = _text(view.facts.get(row.note_fact))

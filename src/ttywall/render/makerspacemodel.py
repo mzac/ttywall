@@ -69,6 +69,7 @@ class Event:
     day: str
     time: str
     title: str
+    running: bool = False
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,8 @@ def upcoming(view: Any, now: float, z: ZoneInfo, hf: str) -> tuple[Event, ...]:
         if end > now:
             rows.append((start, bool(lab.get("allday")), sanitize(it.title)))
     rows.sort()
-    return tuple(Event(_day(max(s, now) if allday else s, now, z), "all day" if allday else clock(s, z, hf), title)
+    return tuple(Event(_day(max(s, now) if allday else s, now, z), "all day" if allday else clock(s, z, hf), title,
+                       s <= now)
                  for s, allday, title in rows[:MAX_EVENTS])
 
 
@@ -189,7 +191,8 @@ def build(view: Any, t: float, o: Mapping[str, Any], companions: Mapping[str, An
                        )[:MAX_EVENTS]
         note = "No recent events"
     message = sanitize(str(facts.get("message") or "")) if fresh else ""
-    nxt = events[0] if events and o.get("calendar") and label == "Coming up" else None
+    # "next" is what has not begun: an entry that is on now is listed, and is not next
+    nxt = next((e for e in events if not e.running), None) if label == "Coming up" else None
     upcoming_text = ""
     if nxt:
         day = "today" if nxt.day == "Today" else nxt.day
@@ -198,7 +201,7 @@ def build(view: Any, t: float, o: Mapping[str, Any], companions: Mapping[str, An
     if not facts:
         line2 = "waiting for data" if view is not None else "source not found"
     elif not fresh:
-        line2, line3 = "The space cannot be asked", "The sign may be out of date"
+        line2, line3 = "The space cannot be asked", "Whether it is open is not known"
     elif sign == "unknown":
         line2 = message or "The space does not say whether it is open"
     elif sign == "closed" and nxt:

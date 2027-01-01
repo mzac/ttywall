@@ -226,10 +226,11 @@ class StateWidget(_Widget):
         fresh = view.status.state.value == "fresh"
         word = state_of(view)
         since = since_text(view, str(f.get("time_format") or "24h"))
-        used = block_word(canvas, word.upper(), 1, _STATE_FG[word])
+        top = 1 if canvas.h > 8 else 0      # in the smallest box the message needs the row
+        used = block_word(canvas, word.upper(), top, _STATE_FG[word])
         if not used:
             _centre(canvas, 0, word.upper(), _STATE_FG[word], True)
-        y = used + 2 if used else 1
+        y = top + used + 1 if used else 1
         _centre(canvas, y, since, C_WHITE, True)
         y += 1
         if fresh:

@@ -71,7 +71,8 @@ Each row reads one thing from a source you already have and says **free**, **in 
 | `note` | Shown while the machine is out of order |
 | `note_fact`, `note_item` | Text of the same source shown under the name, such as "until 19:45" |
 
-Give exactly one of `fact`, `item` and `room`. A value that is in none of the lists, and a source that is stale or
+Give exactly one of `fact`, `item` and `room`. A list you give counts before the usual words of the others, so `free: "on"` works for a
+switch that is on while the machine is free. A value that is in none of the lists, and a source that is stale or
 failed, is "unknown", never "free". In YAML put `"on"`, `"off"`, `"0"` and `"1"` in quotes. The page draws up to 12
 machines beside the other cards and counts the rest as "+N more"; 24 rows at most.
 
