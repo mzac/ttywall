@@ -22,7 +22,7 @@ def test_help_entries_are_short_and_relative():
 
 
 def test_links_follow_the_users_navigation():
-    viewer = {"./", "problems", "messages", "timers"}
+    viewer = {"./", "problems", "messages", "timers", "boards"}
     assert help_for("overview", viewer)["links"] == [("Problems", "problems")]
     assert ("Sources", "sources") in help_for("overview")["links"]
 

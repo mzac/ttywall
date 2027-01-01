@@ -140,6 +140,10 @@ _SCHEDULE = obj("enabled time keep", enabled=BOOL, time=STR, keep=INT)
 _TIMER = obj("key source id label kind state", key=STR, source=STR, id=STR, label=STR, kind=STR, quick=BOOL, state=STR,
              value=NUM, text=STR, progress=nullable(NUM), end=nullable(NUM), duration=nullable(NUM), repeat=STR,
              target=STR, role=STR, by=STR, at=nullable(NUM), actions=arr(STR))
+_BOARD_FIELD = obj("id label type value", id=STR, label=STR, type=STR, value={"description": "number or null, text, choice or null, or the rows of a list"},
+                   step=nullable(NUM), min=nullable(NUM), max=nullable(NUM), max_length=INT, choices=arr(STR), columns=arr(STR))
+_BOARD = obj("key source id label kind fields undo", key=STR, source=STR, id=STR, label=STR, kind=STR,
+             fields=arr(_BOARD_FIELD), undo=INT, by=STR, at=nullable(NUM))
 _PAIRING = obj("window requests server now", window=obj("open seconds", open=BOOL, until=nullable(NUM), seconds=NUM),
                requests=arr(ref("PairRequest")),
                server=obj("plaintext_allowed", https_url=nullable(STR), pin=nullable(STR), fingerprint=nullable(STR),
@@ -158,6 +162,7 @@ COMPONENTS.update({
     "PairRequest": _PAIR_REQUEST,
     "Backup": _BACKUP,
     "BackupSchedule": _SCHEDULE,
+    "Board": _BOARD,
     "Timer": _TIMER,
     "Pairing": _PAIRING,
     "TestResult": obj("ok message", ok=BOOL, message=STR, supported=BOOL, field=STR, retrying=BOOL),
@@ -345,6 +350,11 @@ RESPONSES: dict[str, tuple[int, Schema]] = {
     "DELETE /pictures/{name}": (200, obj("deleted", deleted=STR)),
     "GET /facts": (200, obj("sources", sources=arr(obj("source type facts", source=STR, type=STR, facts=arr(
         obj("key value", key=STR, value=STR)))))),
+    "GET /boards": (200, obj("boards sources limits", boards=arr(ref("Board")), sources=arr(STR), limits=_Y)),
+    "POST /boards/{source}/{id}/{action}": (200, obj("ok changed board", ok=BOOL, changed=BOOL, board=ref("Board"))),
+    "POST /boards/{source}/{id}/import": (200, obj("key field columns rows read before after notes dry_run changed",
+        key=STR, field=STR, columns=arr(STR), rows=arr(arr(STR)), read=INT, before=INT, after=INT, notes=arr(STR),
+        dry_run=BOOL, changed=BOOL)),
     "GET /timers": (200, obj("timers now time sources events", timers=arr(ref("Timer")), now=NUM, time=NUM,
                              sources=arr(STR), events=arr(_Y))),
     "GET /syslog/{id}/lines": (200, obj("lines seq buffered senders now", lines=arr(_LOG_LINE), seq=INT, buffered=INT,
@@ -488,6 +498,8 @@ REQUESTS: dict[str, Schema] = {
     "POST /walls/preview": obj(id=STR, wall=_Y, theme=STR, theme_doc=_Y),
     "POST /walls/{id}/command": obj("command", command=STR, on=BOOL, page=STR),
     "POST /syslog/{id}/regex": obj("pattern", pattern=STR),
+    "POST /boards/{source}/{id}/{action}": obj(field=STR, value=_Y),
+    "POST /boards/{source}/{id}/import": obj("field text", field=STR, text=STR, mode=STR, dry_run=BOOL),
     "POST /timers/quick": obj(label=STR, minutes=NUM, seconds=NUM, source=STR),
     "POST /timers/{source}/{id}/{action}": obj(seconds=NUM, minutes=NUM, label=STR),
     "POST /system/backups": obj(passphrase=STR),

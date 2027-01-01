@@ -56,6 +56,11 @@ PAGE_HELP: dict[str, dict[str, Any]] = {
         "about": "Colours for the displays: built-in looks and your own palettes.",
         "steps": ["Pick a look and check the preview.", "Copy a theme to make your own.", "Assign a theme to a display or a dashboard."],
         "links": [("Pages", "pages"), ("Displays", "displays")], "doc": "architecture.md"},
+    "boards": {
+        "about": "Values somebody in the room sets: a score, a number, a short text, a list.",
+        "steps": ["Add a board and its fields.", "Change the values here, on the display's keyboard or from Home Assistant; Undo takes the last change back.",
+                  "Put a fields or list box on a page to see it on a display."],
+        "links": [("Pages", "pages"), ("Displays", "displays")], "doc": "plugins/board.md"},
     "timers": {
         "about": "Countdowns, timers and stopwatches that can be shown on a page.",
         "steps": ["Start a quick timer, or add a countdown, timer or stopwatch under its heading in the menu.",

@@ -1,4 +1,4 @@
-"""The top bar of issue #755 in a real browser at 1280x800 and 390x844: nine entries in two groups, the problem count,
+"""The top bar of issue #755 in a real browser at 1280x800 and 390x844: ten entries in two groups, the problem count,
 the warning chip, the account menu, the phone menu, the viewer role, the forced password change, keyboard use, and that
 every page is still reachable. ``TTYWALL_E2E_SCREENS=<dir>`` keeps screenshots. Skipped without chromium."""
 
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(not os.path.exists(CHROMIUM), reason="needs /usr
 sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
 PW = "e2e-top-bar-password-31"
-USE = ["Overview", "Problems", "Messages", "Timers"]
+USE = ["Overview", "Problems", "Messages", "Timers", "Boards"]
 SETUP = ["Displays", "Pages", "Sources", "Alerts", "Settings"]
 
 

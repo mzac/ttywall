@@ -286,8 +286,13 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
                                           default_tz=store.timezone)
     timer_core.install(timer_engine)
     timer_plugin.set_store(store)
+    from ttywall.core import boards as board_core
+
+    board_engine = board_core.BoardEngine(store.clock, state=store.boards_state, save=store.save_boards)
+    board_core.install(board_engine)
     controller = StoreController(store, registry)
     controller.timers = timer_engine
+    controller.boards = board_engine
     timer_engine.add_listener(registry.on_timer_event)  # a finished timer with bell: true rings (#256)
     from ttywall.plugins import homeassistant as ha_plugin
 

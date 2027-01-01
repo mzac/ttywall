@@ -38,9 +38,9 @@ from ttywall.web.oidc import MESSAGES as OIDC_MESSAGES
 TEMPLATES = Path(__file__).parent / "templates"
 STATIC = Path(__file__).parent / "static"
 
-# The top bar (#755): nine entries in two groups, "use it" then "set it up": (href, label, level needed to see it)
+# The top bar (#755): ten entries in two groups, "use it" then "set it up": (href, label, level needed to see it)
 NAV_GROUPS = (("Use", (("./", "Overview", "read"), ("problems", "Problems", "read"), ("messages", "Messages", "read"),
-                       ("timers", "Timers", "read"))),
+                       ("timers", "Timers", "read"), ("boards", "Boards", "read"))),
               ("Set up", (("displays", "Displays", "admin"), ("pages", "Pages", "admin"),
                           ("sources", "Sources", "admin"), ("alerts", "Alerts", "admin"),
                           ("settings", "Settings", "admin"))))
@@ -590,6 +590,17 @@ async def webhooks_page(request: web.Request) -> web.Response:
 
 
 @require("read")
+async def boards_page(request: web.Request) -> web.Response:
+    """Boards (#812): operate them (``api_boards.may_operate``: not a viewer); administrators also add and edit them."""
+    from ttywall.web.api_boards import may_operate
+
+    ctx = request.app[CTX]
+    p = request[PRINCIPAL]
+    data = {"can_control": may_operate(p), "can_admin": p.allows("admin"), "readonly": ctx.readonly}
+    return render(request, "boards.html", title="Boards", page="boards", data=data)
+
+
+@require("read")
 async def timers_page(request: web.Request) -> web.Response:
     ctx = request.app[CTX]
     p = request[PRINCIPAL]
@@ -844,6 +855,7 @@ def add_routes(app: web.Application) -> None:
     g("/themes", themes_page)
     g("/schedules", schedules_page)
     g("/timers", timers_page)
+    g("/boards", boards_page)
     g("/walls", walls_page)
     g("/webhooks", webhooks_page)
     g("/alerts", alerts_page)

@@ -27,6 +27,7 @@ MAX_KEY_BYTES = 64  # a K payload is at most this long
 # ---- contexts -------------------------------------------------------------------------------------------------
 
 PAGE, HELP, PROBLEM, BOX, CHOOSER, CONFIRM = "page", "help", "problem", "box", "chooser", "confirm"
+BOARD = "board"  # the opened box of a board (#812): Up/Down pick a field or row, + - change it, u undoes
 GFX = "gfx"  # the page is a graphics radar picture, in radar control (Enter): select, pan, follow; see GFX_OUT
 GOTO = "goto"  # the go-to page list (#232): Up/Down/PgUp/PgDn/Home/End move, Enter jumps, digits jump by number, Esc closes
 CAM = "cam"  # a camera page: Up/Down pick a tile, Enter shows it full screen, Esc goes back; see resolve()
@@ -75,6 +76,8 @@ _TABLE: dict[str, dict[str, str]] = {
     # a timer box (#105): the actions of the timer shown first in the box; elsewhere these keys do nothing
     BOX: {**_CLOSE, **SCROLL_KEYS, **_REPAINT, "?": "help", "f1": "help",
           "s": "timer_start", "p": "timer_pause", "c": "timer_cancel", "+": "timer_add"},
+    BOARD: {**_CLOSE, **_REPAINT, "?": "help", "f1": "help", "up": "board_up", "down": "board_down",
+            "+": "board_inc", "=": "board_inc", "-": "board_dec", "u": "board_undo"},
     CHOOSER: {**_CLOSE, "up": "choose_up", "down": "choose_down", "enter": "choose", **_REPAINT},
     GOTO: {**_CLOSE, "up": "goto_up", "down": "goto_down", "pgup": "goto_pgup", "pgdn": "goto_pgdn",
            "home": "goto_home", "end": "goto_end", "enter": "goto_go", "?": "help", "f1": "help", **_REPAINT,
@@ -128,7 +131,8 @@ _ALWAYS = frozenset({**_CLOSE, **_HELP, **_REPAINT})
 
 # the least mode an action needs; actions not listed need ``navigate``
 _NEEDS = {"ack": OPERATE, "ack_all": OPERATE, "mute": OPERATE, "yes": OPERATE, "timer_start": OPERATE,
-          "timer_pause": OPERATE, "timer_cancel": OPERATE, "timer_add": OPERATE}  # b (screen off): navigate, any key wakes
+          "timer_pause": OPERATE, "timer_cancel": OPERATE, "timer_add": OPERATE,
+          "board_inc": OPERATE, "board_dec": OPERATE, "board_undo": OPERATE}  # b (screen off): navigate, any key wakes
 
 
 # default F-key actions (#282). They are not in _TABLE: a custom key on the same F-key wins (display > dashboard
@@ -234,6 +238,8 @@ ACTION_LABELS = {
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
     "msg_dismiss": "dismiss message", "night": "night look", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, **{f"radar_pick_{i}": "radar follow" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
+    "board_up": "previous field", "board_down": "next field", "board_inc": "board: more / next",
+    "board_dec": "board: less / previous / remove", "board_undo": "board: undo",
     **{a: "game" for a in ("game_up", "game_down", "game_left", "game_right", "game_p1_up", "game_p1_down", "game_p2_up", "game_p2_down", "game_none", "game_start", "game_pause", "game_stop", "game_leave")},
 }
 BINDABLE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0") | frozenset(
@@ -491,6 +497,9 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
         return [("Enter", "yes", 0), ("other", "no", 1)]
     if context == CHOOSER:
         return [("Enter", "show", 1), ("^v", "choose", 2), ("Esc", "close", 0)]
+    if context == BOARD:
+        out = [("Esc", "close", 0), ("^v", "field", 1)]
+        return out + ([("+/-", "change", 2), ("u", "undo", 3)] if op else [])
     out = [("Esc", "close", 0), ("^v", "scroll", 1)]
     if context == PROBLEM:
         out.append(("</>", "step", 2))

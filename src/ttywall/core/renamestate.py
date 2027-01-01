@@ -12,10 +12,11 @@ def move_runtime(kind: str, old: str, new: str, *, store: Any, webhooks: Any = N
     """``kind``: ``plugins``, ``dashboards``, ``themes``, ``schedules`` or ``pages`` (as a
     screensaver, #905); other kinds have no runtime state."""
     if kind == "plugins":
-        from ttywall.core import timers
+        from ttywall.core import boards, timers
 
         store.rename_source(old, new)
         timers.engine().rename_source(old, new)
+        boards.engine().rename_source(old, new)
     elif kind == "dashboards":
         store.rename_display_value("dashboard", old, new)
         store.messages.retarget(f"dashboard:{old}", f"dashboard:{new}")

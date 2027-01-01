@@ -234,6 +234,37 @@ def box_lines(store: Store, mark: BoxMark, config: Any, *, now: float) -> list[A
     return lines
 
 
+def board_lines(f: Any, row: str | None, operate: bool, fields: Sequence[Any]) -> tuple[list[Any], int | None]:
+    """The opened box of a board (#812): its fields (or the rows of its list) with the one the keys change marked
+    ``>`` (never colour alone). Returns the lines and the index of the marked one."""
+    from ttywall.plugins.board import value_text
+
+    lines: list[Any] = []
+    selected = None
+    if f["type"] == "list":
+        rows = f.get("value") or []
+        lines.append((f["label"], W.C_DIM, True))
+        for i, r in enumerate(rows):
+            if str(i) == row:
+                selected = len(lines)
+            lines.append(f"{'>' if str(i) == row else ' '} " + "  ".join(sanitize(c) for c in r))
+        if not rows:
+            lines.append("  empty")
+        keys = ["Up/Down pick a row    - remove it (no pick: the last)    u undo"]
+    else:
+        wide = max((len(x["label"]) for x in fields), default=0)
+        for x in fields:
+            if x["id"] == f["id"]:
+                selected = len(lines)
+            lines.append((f"{'>' if x['id'] == f['id'] else ' '} {x['label']:<{wide}}  {sanitize(value_text(x))}",
+                          W.C_TEXT, x["id"] == f["id"]))
+        keys = ["Up/Down pick a field    + - change it    u undo"]
+    lines.append("")
+    lines += [(k, W.C_DIM, False) for k in keys] if operate \
+        else [("This display cannot change boards (keyboard mode navigate).", W.C_DIM, False)]
+    return lines, selected
+
+
 def help_lines(mode: str, *, chooser: bool, display: str, dashboard: str, page: int, pages: int, client: str,
                rows_key: Sequence[tuple[str, str]], page_rows: Sequence[tuple[str, str, bool, bool]] = (),
                page_note: str = "", goto_key: str = "G", web: str = "") -> list[Any]:

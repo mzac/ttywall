@@ -856,3 +856,25 @@ svg.histbar .ok { fill:var(--green); opacity:.5; }
 svg.histbar .warn { fill:var(--amber); }
 svg.histbar .crit { fill:var(--red); }
 svg.histbar .unknown { fill:var(--dim); }
+
+/* Boards (#812): large buttons, usable with a thumb */
+.board { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:.2rem 1rem 1rem; margin:0 0 1rem; }
+.board > .sec-head { margin-top:.8rem; }
+.board > .sec-head h2 { overflow-wrap:anywhere; }
+.board .head-acts { display:flex; flex-wrap:wrap; gap:.5rem; margin-block:0; }
+.board-fields { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(20rem,100%),1fr)); gap:1rem; }
+.board-field { min-width:0; border-top:1px solid var(--line); }
+.board-field h3 { margin:.5rem 0; overflow-wrap:anywhere; }
+.board button.big { font-size:1.3rem; min-height:3rem; min-width:3.5rem; }
+.board-number { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+.board-number button.big { min-width:5rem; min-height:4rem; font-size:1.6rem; }
+.board-value { font-size:3rem; font-weight:bold; text-align:center; flex:1; min-width:0; overflow-wrap:anywhere; }
+.board-choices { display:flex; flex-wrap:wrap; gap:.5rem; }
+.board-choices button[aria-pressed=true] { background:var(--green); color:var(--on-accent); }
+.board-text { font-size:1.4rem; overflow-wrap:anywhere; }
+.board-set { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-top:.6rem; }
+.board-set input { flex:1 1 8rem; width:auto; margin:0; min-height:2.6rem; }
+.board-set button { min-height:2.6rem; }
+.board-rows { max-height:22rem; overflow:auto; }
+fieldset.board-def label { display:block; }
+fieldset.board-def [hidden] { display:none; }

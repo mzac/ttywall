@@ -272,6 +272,7 @@ class Store:
         self.display_missing: dict[str, float] = {}  # display id -> when it was first missing from the config (prune grace)
         self.webhook_state: dict[str, Any] = {}  # core/webhooks.py: pending `for:` returns, message/problem keys (#525)
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
+        self.boards_state: dict[str, Any] = {}  # core/boards.py: values and undo steps, kept in the runtime state
         self._version = 0
         self._other_version = 0   # bumps that are not one source's data (#543)
         self._problems_version = 0   # bumps that can change the header counts (problems, OK items, freshness)
@@ -1181,6 +1182,11 @@ class Store:
         self.timers_state = state
         self._dirty_save()
 
+    def save_boards(self, state: dict[str, Any]) -> None:
+        """Persist the board engine's values and undo steps with the rest of the runtime state."""
+        self.boards_state = state
+        self._dirty_save()
+
     def save_webhooks(self, state: dict[str, Any]) -> None:
         """Persist what the webhook hub must not lose in a restart (pending ``for:`` returns, keyed messages and
         problems) with the rest of the runtime state."""
@@ -1319,6 +1325,7 @@ class Store:
             "object_timeline": self.object_timeline.to_doc(self.clock()),
             "annotations": self.annotations.to_doc(),
             "timers": self.timers_state,
+            "boards": self.boards_state,
             "webhooks": self.webhook_state,
             "display_missing": self.display_missing,
             "plugins": self.plugin_state,
@@ -1387,6 +1394,8 @@ class Store:
                         self.display_missing[str(k)] = float(v)
             if isinstance(data.get("timers"), dict):
                 self.timers_state = data["timers"]
+            if isinstance(data.get("boards"), dict):
+                self.boards_state = data["boards"]
             if isinstance(data.get("webhooks"), dict):
                 self.webhook_state = data["webhooks"]
             if isinstance(data.get("plugins"), dict):

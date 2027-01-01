@@ -2293,3 +2293,33 @@ One pattern for every page with something to change. Shared parts: `web/template
   for" and the button for the first step, which presses the heading's button (so it follows its permission; disabled =
   no button, the button's title is shown instead). The column headers are hidden while the list is empty. Lists that
   only report (problems, incidents, sessions) have the sentence and no button.
+
+## 38. Boards (issue #812; docs/plugins/board.md)
+
+A small local state somebody operates; used by later pages (#813, #818, #822, #825, #828).
+
+- **`core/boards.py`**: `BoardDef(source, id, label, kind, fields)` and `FieldDef` (`number`, `text`, `choice`,
+  `list`) from the flat options `boards` and `fields` of a `board` source (`parse_defs`, `check_options`).
+  `BoardEngine(clock, state=, save=)`: `configure(source, defs)`, `forget_source`, `rows(source=None)` (the facts and
+  the API document: `key`, `label`, `kind`, `fields` with `value`, `undo` steps, `by`, `at`), `value(d, f)`,
+  `command(key, action, field, value, by=, origin=)` -> `{key, action, field, changed, value}`,
+  `import_rows(key, field, text, mode=, dry_run=, by=, origin=)`, `add_waker`. Refusals are `BoardError(code, message,
+  status)`. `boards.engine()` is the installed one. A page feature reads values from the `boards` fact of the source
+  (or the engine) and changes them only through the controller; `kind` says which feature a board belongs to.
+- **Values**: number or None, text (`""` = none), choice or None, list of rows (lists of `len(columns)` strings).
+  Nothing is invented: unset is empty; a value that no longer fits its definition reads as empty.
+- **Undo**: per board, newest 20 steps (never fewer than 10; long replaced lists are trimmed past 128 KiB). `add` and
+  `remove` keep only the inverse, not the list. A change that changes nothing records nothing.
+- **State**: `Store.boards_state` (key `boards` of the runtime state, `Store.save_boards`). Renaming a source moves it;
+  a board removed from its source's options loses its values.
+- **Limits**: 120 changes a minute per origin and actor; the size limits are the constants of `core/boards.py`.
+- **Controller**: `board_command(key, action, field=None, value=None, by=, origin=, audit=True)` and `board_import` are
+  the only way in (keys, MQTT, web, API). Audit: `board_<action>` with `<source>/<id> <field> [= value] (origin)`; the
+  value only for numbers and choices, never free text.
+- **API**: `GET /boards` (read), `POST /boards/{source}/{id}/{action}` and `.../import` (control, and
+  `api_boards.may_operate`: never a viewer account, although the viewer role holds `control`).
+- **Keys**: in the overlay of a `board.*` box the key context is `board` (`up`/`down` pick, `+`/`-` change, `u` undo;
+  changing needs operate mode). No new key on the page itself, so custom keys are unaffected.
+- **MQTT**: a device per board, state on `<instance>/board/<source>/<id>/state`, commands on
+  `<instance>/board/<source>/<id>/<field>[.up|.down|.add|.remove]/set` and `.../undo|reset/set`; retained commands are
+  ignored.

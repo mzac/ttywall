@@ -40,6 +40,24 @@ Authentication: a session cookie (unsafe methods also need the `X-CSRF-Token` he
 
 `POST /auth/password` returns 200: `ok`, `csrf_token`
 
+## boards
+
+| Method | Path | Role | Summary |
+|---|---|---|---|
+| GET | `/boards` | read | Boards with their fields and values |
+| POST | `/boards/{source}/{id}/import` | control | Fill a list of a board from CSV or lines (a dry run unless dry_run is false) |
+| POST | `/boards/{source}/{id}/{action}` | control | Change a board (set, inc, dec, next, prev, clear, add, remove, reset, undo) |
+
+`GET /boards` returns 200: `boards`, `sources`, `limits`
+
+`POST /boards/{source}/{id}/import` body: `field` (required), `text` (required), `mode`, `dry_run`
+
+`POST /boards/{source}/{id}/import` returns 200: `key`, `field`, `columns`, `rows`, `read`, `before`, `after`, `notes`, `dry_run`, `changed`
+
+`POST /boards/{source}/{id}/{action}` body: `field`, `value`
+
+`POST /boards/{source}/{id}/{action}` returns 200: `ok`, `changed`, `board`
+
 ## cameras
 
 | Method | Path | Role | Summary |

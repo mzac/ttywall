@@ -1,0 +1,351 @@
+// Boards page (#812): operate every board (large buttons), import a list with a preview, and for administrators edit
+// the boards (the `boards` and `fields` options of board sources). Text goes through textContent only.
+(function () {
+  'use strict';
+  if (document.body.dataset.page !== 'boards') return;
+  var $ = function (id) { return document.getElementById(id); };
+  var data = JSON.parse($('boards-data').textContent);
+  var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+  var csrf = csrfMeta ? csrfMeta.content : '';
+  var M = window.TTYModal;
+  function visible(s) {
+    return String(s).replace(/[\u0000-\u0008\u000a-\u001f\u007f]/g, function (c) {
+      return c === '\u007f' ? '\u2421' : String.fromCharCode(0x2400 + c.charCodeAt(0));
+    }).replace(/[\u0080-\u009f]/g, '\ufffd').replace(/[\u202a-\u202e\u2066-\u2069\u200e\u200f]/g, '\u00b7');
+  }
+  function api(method, path, body) {
+    var h = { 'Accept': 'application/json' }, o = { method: method, headers: h, credentials: 'same-origin' };
+    if (body !== undefined) { h['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+    if (method !== 'GET') h['X-CSRF-Token'] = csrf;
+    return fetch('api/v1/' + path, o).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) throw new Error((d.error && d.error.message) || ('HTTP ' + r.status));
+        return d;
+      });
+    });
+  }
+  function err(e) { $('form-error').textContent = visible(e.message || e); }
+  function clearErr() { $('form-error').textContent = ''; $('save-result').textContent = ''; }
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) { if (k === 'text') n.textContent = visible(attrs[k]); else if (attrs[k] != null) n.setAttribute(k, attrs[k]); });
+    (kids || []).forEach(function (c) { if (c) n.appendChild(typeof c === 'string' ? document.createTextNode(visible(c)) : c); });
+    return n;
+  }
+  function btn(label, fn, cls, name) { var b = el('button', { type: 'button', 'class': cls, text: label, 'aria-label': name }); b.addEventListener('click', fn); return b; }
+
+  // ---- operating ------------------------------------------------------------------------------------------------
+  var boards = [], sig = null, typed = {};  // typed: what stands in an input, kept across a redraw
+  function path(b, action) { return 'boards/' + encodeURIComponent(b.source) + '/' + encodeURIComponent(b.id) + '/' + action; }
+  function act(b, action, body) {
+    clearErr();
+    return api('POST', path(b, action), body || {}).then(function () { return refresh(true); }, function (e) { err(e); return refresh(true); });
+  }
+  function input(key, attrs) {
+    var i = el('input', attrs);
+    i.value = typed[key] || '';
+    i.dataset.key = key;
+    i.addEventListener('input', function () { typed[key] = i.value; });
+    return i;
+  }
+  function fieldBlock(b, f) {
+    var id = b.key + '/' + f.id, label = f.label;
+    var box = el('div', { 'class': 'board-field', 'data-field': f.id }, [el('h3', { text: label })]);
+    var can = data.can_control;
+    function op(action, text, cls, body, name, n) {  // n: what tells the button from its neighbours (focus after a redraw)
+      var x = btn(text, function () { act(b, action, body); }, cls, name);
+      x.dataset.act = f.id + ':' + action + (n !== undefined ? ':' + n : '');
+      return x;
+    }
+    if (f.type === 'number') {
+      var val = el('output', { 'class': 'board-value', text: f.value == null ? '-' : String(f.value), 'aria-label': label + ' value' });
+      box.appendChild(el('div', { 'class': 'board-number' }, [
+        can ? op('dec', '\u2212' + f.step, 'big', { field: f.id }, label + ': subtract ' + f.step) : null, val,
+        can ? op('inc', '+' + f.step, 'big', { field: f.id }, label + ': add ' + f.step) : null]));
+    } else if (f.type === 'choice') {
+      box.appendChild(el('div', { 'class': 'board-choices', role: 'group', 'aria-label': label }, f.choices.map(function (c, n) {
+        var x = op('set', c, 'big', { field: f.id, value: c }, label + ': ' + c, n);
+        x.setAttribute('aria-pressed', f.value === c ? 'true' : 'false');
+        x.disabled = !can;
+        return x;
+      })));
+    } else if (f.type === 'text') {
+      box.appendChild(el('p', { 'class': 'board-text', text: f.value || '-' }));
+    } else {
+      var rows = f.value || [];
+      var tb = el('tbody', {}, rows.map(function (r, i) {
+        var tds = r.map(function (c, n) { return el('td', { 'data-label': f.columns[n], text: c }); });
+        if (can) tds.push(el('td', { 'class': 'acts-cell' }, [op('remove', 'Remove', '', { field: f.id, value: r }, 'Remove row ' + (i + 1) + ' of ' + label, i)]));
+        return el('tr', {}, tds);
+      }));
+      if (!rows.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { 'class': 'empty', colspan: f.columns.length + 1, text: 'empty' })]));
+      box.appendChild(el('div', { 'class': 'board-rows' }, [el('table', { 'class': 'cards' }, [
+        el('thead', {}, [el('tr', {}, f.columns.map(function (c) { return el('th', { text: c }); }).concat(can ? [el('th', {}, [el('span', { 'class': 'sr', text: 'Actions' })])] : []))]), tb])]));
+    }
+    if (!can) return box;
+    if (f.type === 'text' || f.type === 'number') {
+      var inp = input(id, { type: f.type === 'number' ? 'number' : 'text', step: 'any', maxlength: f.max_length, 'aria-label': 'New value of ' + label });
+      var form = el('form', { 'class': 'board-set' }, [inp, el('button', { type: 'submit', text: 'Set' }),
+        btn('Clear', function () { act(b, 'clear', { field: f.id }); }, '', 'Clear ' + label)]);
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        if (inp.value === '') return;
+        var v = f.type === 'number' ? Number(inp.value) : inp.value;
+        delete typed[id];
+        act(b, 'set', { field: f.id, value: v });
+      });
+      box.appendChild(form);
+    } else if (f.type === 'choice') {
+      box.appendChild(el('p', {}, [btn('Clear', function () { act(b, 'clear', { field: f.id }); }, '', 'Clear ' + label)]));
+    } else {
+      var cells = f.columns.map(function (c, n) { return input(id + '/' + n, { type: 'text', maxlength: data.max_cell, placeholder: c, 'aria-label': 'New row of ' + label + ': ' + c }); });
+      var add = el('form', { 'class': 'board-set' }, cells.concat([el('button', { type: 'submit', text: 'Add row' }),
+        btn('Import...', function () { openImport(b, f); }, '', 'Import rows into ' + label)]));
+      add.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var row = cells.map(function (c) { return c.value; });
+        if (!row.join('').trim()) return;
+        f.columns.forEach(function (c, n) { delete typed[id + '/' + n]; });
+        act(b, 'add', { field: f.id, value: row });
+      });
+      box.appendChild(add);
+    }
+    return box;
+  }
+  function card(b) {
+    var head = [el('h2', { text: b.label })];
+    var acts = [];
+    if (data.can_control) {
+      var undo = btn('Undo', function () { act(b, 'undo'); }, 'big', 'Undo the last change of ' + b.label);
+      undo.dataset.act = 'undo'; undo.disabled = !b.undo;
+      var reset = btn('Reset', function () {
+        M.confirm({ title: 'Reset board', message: 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
+      }, '', 'Reset ' + b.label);
+      acts.push(undo, reset);
+    }
+    if (data.can_admin && writable(b.source)) {
+      acts.push(btn('Edit', function () { edit(b); }, 'cfg', 'Edit ' + b.label), btn('Delete', function () { remove(b); }, 'cfg danger', 'Delete ' + b.label));
+    }
+    head.push(el('span', { 'class': 'head-acts' }, acts));
+    return el('article', { 'class': 'board', 'data-key': b.key }, [el('div', { 'class': 'sec-head' }, head),
+      el('p', { 'class': 'dim', text: 'source ' + b.source + (b.kind !== 'generic' ? ', ' + b.kind : '') + (b.by ? ', last change: ' + b.by : '') }),
+      el('div', { 'class': 'board-fields' }, b.fields.map(function (f) { return fieldBlock(b, f); }))]);
+  }
+  function render() {
+    var now = JSON.stringify([boards, Object.keys(sources).map(function (s) { return [s, writable(s)]; })]);
+    if (now === sig) return;  // a button must not be replaced under the pointer
+    sig = now;
+    var host = $('boards'), a = document.activeElement, was = null;
+    if (a && host.contains(a)) was = { key: a.closest('[data-key]:not(input)').dataset.key, act: a.dataset.act, input: a.tagName === 'INPUT' ? a.dataset.key : null };
+    host.textContent = '';
+    boards.forEach(function (b) { host.appendChild(card(b)); });
+    if (was) {
+      var c = host.querySelector('article[data-key="' + was.key + '"]');
+      var f = was.input ? host.querySelector('input[data-key="' + was.input + '"]') : c && was.act && c.querySelector('[data-act="' + was.act + '"]');
+      if (f && !f.disabled) f.focus();
+    }
+    $('board-empty').hidden = !!boards.length;
+  }
+  var busy = null, wanted = false;
+  function refresh() {
+    if (busy) { wanted = true; return busy; }
+    busy = api('GET', 'boards').then(function (d) {
+      busy = null; boards = d.boards; data.max_cell = d.limits.max_cell; render();
+      if (wanted) { wanted = false; return refresh(); }
+    }, function (e) { busy = null; err(e); });
+    return busy;
+  }
+  setInterval(function () { if (!document.hidden && !M.isOpen()) refresh(); }, 2000);
+
+  // ---- import ---------------------------------------------------------------------------------------------------
+  var importing = null;
+  function openImport(b, f) {
+    clearErr();
+    importing = { board: b, field: f };
+    $('rows-title').textContent = visible('Import rows: ' + b.label + ', ' + f.label);
+    $('rows-help').textContent = visible(f.columns.length > 1
+      ? 'One row per line: ' + f.columns.join(', ') + '. Separate the cells with commas, semicolons or tabs; a first line with these names is skipped.'
+      : 'One row per line.');
+    $('rows-file').value = ''; $('rows-text').value = ''; $('rows-mode').value = 'replace';
+    stale();
+    M.openBox($('rows-box'), { focus: $('rows-text') });
+  }
+  var previews = 0;  // an answer for lines that were edited meanwhile is dropped
+  function stale() { previews++; $('rows-preview').textContent = ''; $('rows-go').disabled = true; }
+  function importBody(dry) { return { field: importing.field.id, text: $('rows-text').value, mode: $('rows-mode').value, dry_run: dry }; }
+  function preview() {
+    stale();
+    var mine = previews;
+    api('POST', path(importing.board, 'import'), importBody(true)).then(function (d) {
+      if (mine !== previews) return;
+      var out = $('rows-preview');
+      out.textContent = '';
+      out.appendChild(el('p', { text: d.read + ' row(s) read; the list goes from ' + d.before + ' to ' + d.after + '. Nothing is changed yet.' }));
+      d.notes.forEach(function (n) { out.appendChild(el('p', { 'class': 'warn', text: n })); });
+      out.appendChild(el('div', { 'class': 'board-rows' }, [el('table', {}, [
+        el('thead', {}, [el('tr', {}, d.columns.map(function (c) { return el('th', { text: c }); }))]),
+        el('tbody', {}, d.rows.slice(0, 10).map(function (r) { return el('tr', {}, r.map(function (c) { return el('td', { text: c }); })); }))])]));
+      if (d.rows.length > 10) out.appendChild(el('p', { 'class': 'dim', text: 'the first 10 are shown' }));
+      $('rows-go').disabled = false;
+    }, function (e) { if (mine === previews) $('rows-preview').appendChild(el('p', { 'class': 'error', text: e.message })); });
+  }
+  if (data.can_control) {
+    $('rows-check').addEventListener('click', preview);
+    $('rows-text').addEventListener('input', stale);
+    $('rows-mode').addEventListener('change', stale);
+    $('rows-file').addEventListener('change', function () {
+      var file = $('rows-file').files[0];
+      if (!file) return;
+      var r = new FileReader();
+      r.onload = function () { $('rows-text').value = r.result; preview(); };
+      r.readAsText(file);
+    });
+    $('rows-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if ($('rows-go').disabled) return;
+      $('rows-go').disabled = true;
+      api('POST', path(importing.board, 'import'), importBody(false)).then(function () {
+        M.close($('rows-box'), true); refresh();
+      }, function (e) { $('rows-preview').textContent = visible(e.message); });
+    });
+    $('rows-cancel').addEventListener('click', function () { M.close($('rows-box')); });
+  }
+
+  // ---- definitions (administrators): the options of board sources -------------------------------------------------
+  var sources = {}, editing = null;
+  function writable(sid) { var s = sources[sid]; return !!s && !s.locked && !data.readonly; }
+  function writableIds() { return Object.keys(sources).filter(writable).sort(); }
+  function loadSources() {
+    return api('GET', 'plugins').then(function (d) {
+      sources = {};
+      d.plugins.filter(function (p) { return p.type === 'board'; }).forEach(function (p) { sources[p.id] = p; });
+      $('board-add').disabled = data.readonly || (!!Object.keys(sources).length && !writableIds().length);
+      $('board-add').title = data.readonly ? 'the configuration is read only' : $('board-add').disabled ? 'set in the configuration file' : '';
+      window.TTYForms.syncEmpty();
+      render();
+    }, err);
+  }
+  function save(sid, boardList, fields) {
+    var src = sources[sid];
+    var cfg = JSON.parse(JSON.stringify(src.config || {})); delete cfg.id; delete cfg.type;
+    cfg.boards = boardList; cfg.fields = fields;
+    return api('PUT', 'plugins/' + encodeURIComponent(sid), { config: cfg, enabled: src.enabled }).then(function () {
+      $('save-result').textContent = 'Saved';
+      return loadSources().then(function () { setTimeout(refresh, 300); refresh(); });  // the source restarts
+    });
+  }
+  function listOf(sid, key) { return (((sources[sid] || {}).config || {})[key] || []).slice(); }
+  function remove(b) {
+    M.confirm({ title: 'Delete board', message: 'Delete "' + visible(b.label) + '" and its values? Home Assistant loses its entities too.', confirmText: 'Delete', danger: true }).then(function (yes) {
+      if (!yes) return;
+      clearErr();
+      save(b.source, listOf(b.source, 'boards').filter(function (x) { return x.id !== b.id; }),
+        listOf(b.source, 'fields').filter(function (x) { return x.board !== b.id; })).catch(err);
+    });
+  }
+
+  var TYPES = [['number', 'Number'], ['text', 'Text'], ['choice', 'Choice'], ['list', 'List']];
+  var rowsOfForm = [];  // {orig, type, label, id, node, get()}
+  function fieldRow(orig) {
+    var t = orig || { type: 'number' };
+    function inp(text, type, value, attrs) {
+      var i = el('input', Object.assign({ type: type }, attrs || {}));
+      i.value = value == null ? '' : value;
+      return { input: i, label: el('label', {}, [text + ' ', i]) };
+    }
+    var name = inp('Name', 'text', t.label, { maxlength: 60 }), id = inp('Id', 'text', t.id, { maxlength: 40, placeholder: 'made from the name' });
+    id.input.disabled = !!orig;
+    var type = el('select', {}, TYPES.map(function (x) { return el('option', { value: x[0], text: x[1] }); }));
+    type.value = t.type || 'number';
+    var min = inp('Smallest', 'number', t.min, { step: 'any' }), max = inp('Largest', 'number', t.max, { step: 'any' }), step = inp('Step', 'number', t.step, { step: 'any', min: 0, placeholder: '1' });
+    var len = inp('Most characters', 'number', t.max_length, { min: 1, max: 200 });
+    var choices = inp('Choices, separated by commas', 'text', t.choices);
+    var cols = inp('Columns, separated by commas', 'text', t.columns, { placeholder: 'one column' });
+    var num = el('div', { 'class': 'now-row' }, [min.label, max.label, step.label]);
+    function shown() {
+      num.hidden = type.value !== 'number'; len.label.hidden = type.value !== 'text';
+      choices.label.hidden = type.value !== 'choice'; cols.label.hidden = type.value !== 'list';
+    }
+    type.addEventListener('change', shown); shown();
+    var row = {};
+    var node = el('fieldset', { 'class': 'board-def' }, [el('legend', { text: 'Field' }), name.label, el('label', {}, ['Type ', type]),
+      num, len.label, choices.label, cols.label, id.label,
+      el('p', {}, [btn('Up', function () { move(row, -1); }, '', 'Move field up'), ' ', btn('Down', function () { move(row, 1); }, '', 'Move field down'), ' ',
+        btn('Remove field', function () { rowsOfForm.splice(rowsOfForm.indexOf(row), 1); drawRows(); }, 'danger')])]);
+    row.node = node;
+    row.focus = function () { name.input.focus(); };
+    row.get = function (board, taken) {
+      var label = name.input.value.trim(), fid = id.input.value.trim();
+      if (!label && !fid) throw new Error('every field needs a name');
+      var f = { board: board, id: fid || slug(label, taken, 'field'), type: type.value };
+      if (label) f.label = label;
+      if (type.value === 'number') [['min', min], ['max', max], ['step', step]].forEach(function (p) { if (p[1].input.value !== '') f[p[0]] = Number(p[1].input.value); });
+      if (type.value === 'text' && len.input.value !== '') f.max_length = Number(len.input.value);
+      if (type.value === 'choice') f.choices = choices.input.value;
+      if (type.value === 'list' && cols.input.value.trim()) f.columns = cols.input.value;
+      return f;
+    };
+    return row;
+  }
+  function move(row, d) {
+    var i = rowsOfForm.indexOf(row), j = i + d;
+    if (j < 0 || j >= rowsOfForm.length) return;
+    rowsOfForm.splice(i, 1); rowsOfForm.splice(j, 0, row); drawRows();
+  }
+  function drawRows() { var h = $('b-fields'); h.textContent = ''; rowsOfForm.forEach(function (r) { h.appendChild(r.node); }); }
+  function slug(name, taken, fallback) {
+    var base = name.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || fallback;
+    var id = base, n = 1;
+    while (taken.indexOf(id) >= 0 || id === 'undo' || id === 'reset') id = base + '-' + (++n);
+    return id;
+  }
+  function edit(b) {
+    clearErr();
+    editing = b;
+    var open = writableIds();
+    $('board-title').textContent = visible(b ? 'Edit board: ' + b.label : 'Add a board');
+    var sel = $('b-source'); sel.textContent = '';
+    open.forEach(function (s) { sel.appendChild(el('option', { value: s, text: s })); });
+    if (b) sel.value = b.source;
+    $('b-source-wrap').hidden = !!b || open.length < 2;
+    var def = b ? listOf(b.source, 'boards').filter(function (x) { return x.id === b.id; })[0] || {} : {};
+    $('b-label').value = def.label || ''; $('b-id').value = def.id || ''; $('b-id').disabled = !!b;
+    var fields = b ? listOf(b.source, 'fields').filter(function (f) { return f.board === b.id; }) : [];
+    rowsOfForm = (fields.length ? fields : [null]).map(fieldRow);
+    drawRows();
+    M.openBox($('board-box'), { focus: $('b-label') });
+  }
+  if (data.can_admin) {
+    $('board-add').addEventListener('click', function () { edit(null); });
+    $('board-cancel').addEventListener('click', function () { M.close($('board-box')); });
+    $('b-add-field').addEventListener('click', function () { var r = fieldRow(null); rowsOfForm.push(r); drawRows(); r.focus(); });
+    $('board-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); clearErr();
+      var sid = editing ? editing.source : $('b-source').value || writableIds()[0];
+      var boardList = listOf(sid, 'boards'), all = listOf(sid, 'fields'), label = $('b-label').value.trim(), id = $('b-id').value.trim();
+      var def, fields = [];
+      try {
+        if (editing) { def = Object.assign({}, boardList.filter(function (x) { return x.id === editing.id; })[0]); id = editing.id; }
+        else {
+          if (!label && !id) throw new Error('give the board a name');
+          id = id || slug(label, boardList.map(function (x) { return x.id; }), 'board');
+          if (boardList.some(function (x) { return x.id === id; })) throw new Error('there is a board with this id already');
+          def = { id: id };
+        }
+        if (label) def.label = label; else delete def.label;
+        if (!rowsOfForm.length) throw new Error('a board needs at least one field');
+        var taken = [];
+        rowsOfForm.forEach(function (r) { var f = r.get(id, taken); taken.push(f.id); fields.push(f); });
+      } catch (e) { return err(e); }
+      $('board-save').disabled = true;
+      var target = sid || 'boards';
+      (sid ? Promise.resolve() : api('POST', 'plugins', { id: target, type: 'board', config: {} }).then(loadSources)).then(function () {
+        var list = listOf(target, 'boards'), at = list.map(function (x) { return x.id; }).indexOf(id);
+        if (at < 0) list.push(def); else list[at] = def;
+        return save(target, list, listOf(target, 'fields').filter(function (f) { return f.board !== id; }).concat(fields));
+      }).then(function () { M.close($('board-box'), true); }).catch(err).then(function () { $('board-save').disabled = false; });
+    });
+    loadSources();
+  }
+  refresh();
+})();

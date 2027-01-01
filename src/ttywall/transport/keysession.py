@@ -13,6 +13,7 @@ import dataclasses
 import logging
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from ttywall.config import KeyboardConfig
@@ -511,6 +512,8 @@ class Keyboard:
             ks.overlay = None  # a picture draws only the help: never act on an overlay the viewer cannot see
         ov = ks.overlay
         ctx = ov.kind if ov else K.PAGE
+        if ctx == K.BOX and self._board_box(v, ov.box) is not None:
+            ctx = K.BOARD  # the same overlay, other keys
         if ctx == K.PAGE and not gfx and (gst := self.game_state(v)) is not None:
             act = K.game_action(name, gst, self.game_opts(v)["name"])
             if act is not None and not (name == "esc" and v.msg_banner):  # Esc first puts a message banner away
@@ -1390,6 +1393,110 @@ class Keyboard:
     def _do_timer_add(self, v, ks, now, a) -> None:
         self._timer_do(v, ks, now, "add", 60)
 
+    # -- boards (#812): in the details of a board box; the selected row is the field (or list row) the keys change
+    def _board_box(self, v, index) -> BoxMark | None:
+        """The mark of box ``index`` when it shows a board: its own two widgets only (a ``value`` box of a board source
+        says nothing about which field is shown, so the keys must not change one)."""
+        m = self._mark(v, index)
+        if m is None or not m.source or not m.widget.endswith((".fields", ".list")) or not any(p.id == m.source and p.type == "board" for p in self.reg.config.plugins):
+            return None
+        return m
+
+    def _board_target(self, v, ks) -> tuple[str, dict, str | None] | None:
+        """(board key, the field, the selected list row or None) the keys act on."""
+        from ttywall.core import boards as B
+        from ttywall.plugins import board as BP
+        from ttywall.render.layout import parse_page
+
+        m = self._board_box(v, ks.overlay.box) if ks.overlay is not None else None
+        if m is None:
+            return None
+        try:
+            options = parse_page(v.page, self.reg.config.pages[v.page]).boxes[m.index].options
+            rows = B.engine().rows(m.source)  # the engine, not the published rows: it knows what a key just did
+            board = BP.board_of(SimpleNamespace(facts={"boards": rows}), options)
+            key = ks.sel.get(m.index)
+            if board is None:
+                return None
+            if m.widget.endswith(".list"):
+                f = BP.list_field(board, options)
+                return None if f is None else (board["key"], f, key if key in m.keys else None)
+            fields = BP.shown_fields(board, options)
+        except Exception:  # noqa: BLE001 a broken page must not break a key press
+            return None
+        f = next((x for x in fields if x["id"] == key), fields[0] if fields else None)
+        return None if f is None else (board["key"], f, None)
+
+    def _board_rows(self, v, ks) -> list[dict]:
+        """The fields a ``board.fields`` box shows, as they are now."""
+        from ttywall.core import boards as B
+        from ttywall.plugins import board as BP
+        from ttywall.render.layout import parse_page
+
+        m = self._board_box(v, ks.overlay.box)
+        if m is None or m.widget.endswith(".list"):
+            return []
+        try:
+            options = parse_page(v.page, self.reg.config.pages[v.page]).boxes[m.index].options
+            board = BP.board_of(SimpleNamespace(facts={"boards": B.engine().rows(m.source)}), options)
+            return BP.shown_fields(board, options) if board else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _board_do(self, v, ks, now, action: str) -> None:
+        from ttywall.core.boards import BoardError
+
+        t = self._board_target(v, ks)
+        if t is None:
+            return
+        key, f, row = t
+        fid, value = f["id"], None
+        if action != "undo":
+            if f["type"] == "list":
+                if action == "inc":
+                    self._say(ks, "rows are added on the Boards page", now)
+                    return
+                action, value = "remove", None if row is None else int(row)
+            elif f["type"] == "text":
+                self._say(ks, "text is typed on the Boards page", now)
+                return
+        out: dict = {}
+        try:
+            self.reg.command_by_keyboard(lambda c: out.update(c.board_command(
+                key, action, None if action == "undo" else fid, value, by=self.origin(v), origin="keyboard",
+                audit=False)))
+        except BoardError as e:
+            self._say(ks, e.message, now)
+            return
+        if not out.get("changed"):
+            return
+        self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
+        shown = self._board_target(v, ks)
+        value = shown[1].get("value") if shown else None
+        self._say(ks, "undone" if action == "undo" else "row removed" if action == "remove"
+                  else f"{f['label']}: {'-' if value in (None, '') else value}", now)
+
+    def _board_move(self, v, ks, now, how: str) -> None:
+        m = self._focused(v, ks)
+        if m is not None and m.keys and not m.widget.endswith(".list") and self._cur(ks, m) < 0:
+            self._select(ks, m, 0)  # the first field is marked before anything is picked: move from there
+        self._move(v, ks, now, how)
+
+    def _do_board_up(self, v, ks, now, a) -> None:
+        self._board_move(v, ks, now, "up")
+
+    def _do_board_down(self, v, ks, now, a) -> None:
+        self._board_move(v, ks, now, "down")
+
+    def _do_board_inc(self, v, ks, now, a) -> None:
+        self._board_do(v, ks, now, "inc")
+
+    def _do_board_dec(self, v, ks, now, a) -> None:
+        self._board_do(v, ks, now, "dec")
+
+    def _do_board_undo(self, v, ks, now, a) -> None:
+        self._board_do(v, ks, now, "undo")
+
     def _do_help(self, v, ks, now, a) -> None:
         if ks.overlay is not None and ks.overlay.kind == K.HELP:
             ks.overlay = None
@@ -1571,6 +1678,8 @@ class Keyboard:
             hints = tuple(K.game_hints(gst, go["name"], go.get("players", 1)))  # a game page (#604): the game's keys
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
+            if ctx == K.BOX and self._board_box(v, ks.overlay.box) is not None:
+                ctx = K.BOARD
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                       pages=npages, goto_key=gk,
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
@@ -1683,6 +1792,14 @@ class Keyboard:
             m = by_idx.get(ov.box)
             title = "BOX " + (m.title.upper() if m else "")
             lines = O.box_lines(store, m, self.reg.config, now=now) if m else ["(gone)"]
+            if m is not None and self._board_box(v, ov.box) is not None:
+                t = self._board_target(v, ks)
+                if t is not None:
+                    title = "BOARD " + t[0].partition("/")[2].upper()
+                    lines, selected = O.board_lines(t[1], t[2], ks.cfg.mode == K.OPERATE,
+                                                    self._board_rows(v, ks))
+                    room = max(1, O.overlay_rect(out.cols, out.rows)[3] - 2)
+                    ov.scroll = max(0, (selected or 0) - room + 2)
         elif ov.kind == K.CHOOSER:
             title = "DASHBOARD"
             lines = [(("> " if i == ov.index else "  ") + c) for i, c in enumerate(ov.choices)]  # never colour alone
