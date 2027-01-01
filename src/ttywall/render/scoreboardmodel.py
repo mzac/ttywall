@@ -72,10 +72,23 @@ def timeouts_left(m: Match, side: Side) -> int:
     return max(0, m.rules.timeouts - side.taken)
 
 
-def line_text(m: Match) -> str:
-    """One line: period, clock, names and score."""
+def short_name(name: str, width: int) -> str:
+    """The name, cut after a whole word when it does not fit."""
+    if len(name) <= width:
+        return name
+    cut = name[:width + 1].rsplit(" ", 1)[0].rstrip()
+    return cut if 0 < len(cut) <= width else name[:max(0, width - 1)] + "~"
+
+
+def line_text(m: Match, width: int = 0) -> str:
+    """One line: period, clock, names and score. With a ``width`` the names give way, so the score is never cut off."""
     head = f"{S.period_short(m.rules, m.period)}" + (f" {m.clock.text}" if m.clock else "")
     if m.clock is not None and m.clock.state == "stopped":
         head += " stopped"
     sets = f"  ({m.home.sets}-{m.away.sets})" if m.rules.sets else ""
-    return f"{head}  {m.home.name} {m.home.score} : {m.away.score} {m.away.name}{sets}"
+    home, away = m.home.name, m.away.name
+    room = width - len(f"{head}   {m.home.score} : {m.away.score} {sets}")
+    if width and len(home) + len(away) > room:
+        half = max(3, room // 2)
+        home, away = short_name(home, max(half, room - len(away))), short_name(away, max(half, room - len(home)))
+    return f"{head}  {home} {m.home.score} : {m.away.score} {away}{sets}"

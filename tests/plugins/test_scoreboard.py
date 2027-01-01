@@ -55,6 +55,7 @@ def test_presets_and_options():
             {f.id for f in d.fields}
     assert engine("basketball", period_minutes=12).get(KEY).score.length == 720
     assert engine("volleyball", set_points=15).get(KEY).score.decider == 15
+    assert engine("table_tennis", set_points=21).get(KEY).score.decider == 21
     assert engine("generic", clock="down", period_minutes=2).get(KEY).score.clock == "down"
     for bad in ({"sport": "chess"}, {"sport": "volleyball", "clock": "up"}, {"period_minutes": 0}):
         assert B.check_options({"boards": [{"id": "a", "kind": "scoreboard", **bad}]}) is not None, bad
@@ -105,6 +106,11 @@ def test_count_down_stops_at_zero_and_sounds_the_horn_once():
     up.tick("hall")
     assert face(up).state == "running" and face(up).text == "46:00" and len(rung) == 2  # stoppage time goes on
     assert up.next_end("hall") is None
+    do(up, "clock", value="stop")
+    do(up, "clock", value="start")  # an injury in stoppage time: no second horn
+    assert up.next_end("hall") is None
+    up.tick("hall")
+    assert len(rung) == 2
 
 
 def test_scoring_undo_and_the_last_entry():
@@ -205,3 +211,14 @@ def test_widgets():
 
     small = render(P.BoardPlugin.widgets["score"](), view, 40, 8, XTERM)
     assert "Riverside" in small and "North End" in small and "Quarter 3   10:00  ready" in small, small
+
+
+def test_a_long_line_cuts_the_names_and_never_the_score():
+    e = engine()
+    for k, v in (("home", "Meadow Rovers Athletic"), ("away", "Old Mill Wanderers"), ("home_score", 101),
+                 ("away_score", 99), ("period", 3)):
+        do(e, "set", k, v)
+    do(e, "clock", value="start")
+    do(e, "clock", value="stop")
+    line = render(P.BoardPlugin.widgets["line"](), view_of(P.build_snapshot("hall", e), now=T0), 40, 1, XTERM)
+    assert "101 : 99" in line and "Meadow" in line and "Old" in line, line

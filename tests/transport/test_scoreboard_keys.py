@@ -102,3 +102,13 @@ def test_a_score_box_holds_too(clock):
 
 def test_key_table():
     assert set(K.SCORE_KEYS.values()) <= set(K._NEEDS)
+
+
+def test_the_footer_names_the_keys_of_the_match(clock, monkeypatch):
+    r = rig(clock)
+    monkeypatch.setattr(r.reg.keyboard, "picture", lambda v: "clock")  # a source page as pixels
+    r.key("1")
+    for graphics in (False, True):
+        hints = r.reg.keyboard.footer(r.v, clock(), graphics=graphics)[0]
+        said = {h[0]: h[1] for h in hints}
+        assert said.get("Space") == "clock" and said.get("U") == "undo", said

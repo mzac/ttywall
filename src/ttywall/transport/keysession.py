@@ -784,7 +784,6 @@ class Keyboard:
     def _do_wx_longer(self, v, ks, now, a) -> None:
         self._wx_step(v, ks, now, 1)
 
-    # -- games (#604)
     # -- scoreboards (#813)
     def score_target(self, v: "Viewer") -> Any:
         """The ``BoardDef`` of the scoreboard on the page on screen, else None."""
@@ -857,6 +856,7 @@ class Keyboard:
         if action == "undo":
             self._say(ks, "undone", now)
 
+    # -- games (#604)
     def game_opts(self, v: "Viewer") -> dict | None:
         """The checked ``game`` option of the page on screen, or None (not a game page, or games are off here)."""
         if not self.reg.games_allowed(v.display_id):
@@ -1748,12 +1748,13 @@ class Keyboard:
         pic = self.picture(v) if graphics else None
         radar = graphics and pic not in ("cameras", "clock")
         npages, gk = len(self.reg.pages_for(v.display_id)), self.goto_key(v, ks.cfg)
-        if show and graphics and pic == "clock":
+        score = self.score_target(v) if show and ks.cfg.mode == K.OPERATE and ks.overlay is None else None
+        if score is not None:  # as text or as a picture: its keys are not the page's (#813)
+            hints = tuple(K.score_hints(score.score))
+        elif show and graphics and pic == "clock":
             hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk, span=self.wx_shown(v, now) if self.is_weather(v) else None), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and graphics and not radar:
             hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
-        elif show and ks.overlay is None and ks.cfg.mode == K.OPERATE and (sd := self.score_target(v)) is not None:
-            hints = tuple(K.score_hints(sd.score))
         elif show and not graphics and ks.overlay is None and (gst := self.game_state(v)) is not None:
             go = self.game_opts(v)
             hints = tuple(K.game_hints(gst, go["name"], go.get("players", 1)))  # a game page (#604): the game's keys

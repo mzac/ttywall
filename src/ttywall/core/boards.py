@@ -647,12 +647,19 @@ class BoardEngine:
             stored = self.clock_state(d)
             if d.score and d.score.clock != "none" and stored.get("state") == "running":
                 left = d.score.length - S.elapsed(stored, self.clock())
-                if left > 0 or self._horned.get(d.key) != stored.get("since"):
+                if left > 0 or (d.score.clock == "down" or self._crosses(d.score, stored)) \
+                        and self._horned.get(d.key) != stored.get("since"):
                     out.append(max(0.0, left))
         return min(out) if out else None
 
     def running(self, source: str) -> bool:
-        return any(self.clock_state(d).get("state") == "running" for d in self._defs.get(source, {}).values())
+        return any(d.score is not None and d.score.clock != "none" and self.clock_state(d).get("state") == "running"
+                   for d in self._defs.get(source, {}).values())
+
+    @staticmethod
+    def _crosses(r: S.Rules, stored: Mapping[str, Any]) -> bool:
+        """The clock was started before its period's end: a start in stoppage time does not sound the horn again."""
+        return float(stored.get("accum") or 0.0) < r.length
 
     def tick(self, source: str) -> None:
         """A clock that reached its end: a count-down stops there, and the horn sounds once."""
@@ -669,7 +676,7 @@ class BoardEngine:
                 self._state[d.key]["c"] = {"state": "paused", "since": None, "accum": r.length}
                 self._persist()
                 self._wake()
-            if r.horn and left > -T.LATE_EVENT:
+            if r.horn and left > -T.LATE_EVENT and self._crosses(r, stored):
                 ev = T.Event(d.key, d.source, d.id, d.label, "timer", now, bell=True)
                 for fn in list(self._listeners):
                     fn(ev)
@@ -740,7 +747,10 @@ class BoardEngine:
         changed = new != cur
         if not dry_run and changed:
             self._rate(f"{origin}:{by}")
-            self._write(d, {f.id: new}, by, {"op": "set", "f": f.id, "old": cur})
+            entry = {"op": "set", "f": f.id, "old": cur}
+            if d.score is not None:
+                entry["t"] = f"{f.label} changed"
+            self._write(d, {f.id: new}, by, entry)
         return {"key": d.key, "field": f.id, "columns": list(f.columns), "rows": rows[:50], "read": len(rows),
                 "before": len(cur), "after": len(new), "notes": notes, "dry_run": dry_run,
                 "changed": changed and not dry_run}

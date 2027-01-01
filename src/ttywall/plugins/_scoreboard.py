@@ -37,14 +37,6 @@ def _centre(canvas: Canvas, x: int, y: int, w: int, text: str, fg: int, bold: bo
     canvas.text_ellipsis(x + max(0, (w - len(text)) // 2), y, text, min(w, len(text)), fg, bold=bold)
 
 
-def _name(name: str, width: int) -> str:
-    """The name, cut after a whole word when it does not fit."""
-    if len(name) <= width:
-        return name
-    cut = name[:width + 1].rsplit(" ", 1)[0].rstrip()
-    return cut if 0 < len(cut) <= width else name[:max(0, width - 1)] + "~"
-
-
 class ScoreWidget(_Widget):
     size_hints = SizeHints((40, 8), (80, 20), None, "both")
 
@@ -57,7 +49,7 @@ class ScoreWidget(_Widget):
         scale, style = fit_best(max(texts, key=len), half, digits_h, canvas.glyphs)
         for x, side, text in ((0, m.home, texts[0]), (w - half, m.away, texts[1])):
             fg = TEXT_COLOURS.get(side.colour, C_WHITE)
-            name = _name(side.name, half - (2 if side.serving else 0))
+            name = M.short_name(side.name, half - (2 if side.serving else 0))
             _centre(canvas, x, 0, half, ("* " if side.serving else "") + name, fg, True)
             if scale:
                 bw, bh = big_size(text, canvas.glyphs, scale, style)
@@ -94,5 +86,5 @@ class LineWidget(_Widget):
     size_hints = SizeHints((40, 3), (80, 3), None, "width")
 
     def draw(self, m: M.Match, canvas: Canvas) -> None:
-        canvas.text_ellipsis(0, 0, M.line_text(m), canvas.w, C_CYAN if m.on else C_DIM if m.winner else C_WHITE,
+        canvas.text_ellipsis(0, 0, M.line_text(m, canvas.w), canvas.w, C_CYAN if m.on else C_DIM if m.winner else C_WHITE,
                              bold=m.on)

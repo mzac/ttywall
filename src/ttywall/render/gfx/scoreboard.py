@@ -205,15 +205,17 @@ class ScoreboardScene(P.PartsScene):
     def _centre(self, c: wx.C, m: M.Match, stale: bool, bottom: int) -> None:
         x, w, cx = 688, 544, 960
         P.card(c, x, 124, w, bottom - 124, level="unknown" if stale else "ok")
-        c.caps(cx, 190, m.period_word, 22, wx.LABEL, anchor="m")
-        c.text(cx, 330, "–" if stale else str(m.period), 150, wx.TXT, anchor="ms", bold=True)
         r = m.rules
+        drop = 0 if r.sets or m.clock is not None else 200      # nothing below it: the period takes the middle
+        c.caps(cx, 190 + drop, m.period_word, 22, wx.LABEL, anchor="m")
+        c.text(cx, 330 + drop, "–" if stale else str(m.period), 150, wx.TXT, anchor="ms", bold=True)
         if r.sets:
             c.caps(cx, 376, f"best of {BEST_OF.get(r.best_of, r.best_of)}  ·  to {self._target(m)}", 17, wx.LABEL,
                    anchor="m", bold=False)
         elif 1 < r.periods <= 8 and not stale:
-            pips(c, cx, 376, min(m.period, r.periods), r.periods, wx.SOFT, r=10, gap=24, anchor="m")
-        c.rect(718, 420, 484, 1, wx.CARD_EDGE)
+            pips(c, cx, 376 + drop, min(m.period, r.periods), r.periods, wx.SOFT, r=10, gap=24, anchor="m")
+        if not drop:
+            c.rect(718, 420, 484, 1, wx.CARD_EDGE)
         home, away = (wx.UNKNOWN if stale else COLOURS.get(s.colour, wx.TXT) for s in (m.home, m.away))
         if r.sets:
             c.caps(cx, 470, f"{m.period_word}s", 22, wx.LABEL, anchor="m")
@@ -231,11 +233,11 @@ class ScoreboardScene(P.PartsScene):
             c.mono(cx, 610, face, size, wx.TXT, anchor="ms", bold=True)
             if not stale:
                 self._clock_word(c, cx, m.clock)
-        c.rect(718, 700, 484, 1, wx.CARD_EDGE)
         # the running period alone would only repeat the two big numbers
         shown = [] if stale or (len(m.results) < 2 and not r.sets) else list(m.results)[-4:]
         if not shown:
             return
+        c.rect(718, 700, 484, 1, wx.CARD_EDGE)
         step = 160 if len(shown) <= 3 else 484 / len(shown)
         size = 38 if len(shown) <= 3 else 30
         x0 = cx - step * (len(shown) - 1) / 2
@@ -270,11 +272,11 @@ class ScoreboardScene(P.PartsScene):
         P.card(c, 32, 876, 1856, 164)
         c.caps(54, 908, "last entry", 15)
         last = m.last or "Nothing entered yet"
-        size = max(24.0, c.fit(last, 44, 620, True))
+        size = max(18.0, c.fit(last, 44, 600, True))
         c.text(54, 968, P.fit(c, last, size, 620, True), size, wx.TXT if m.last else wx.LABEL, bold=True)
         rules = m.rules
         if rules.sets:
-            then = f"a {m.period_word.lower()} goes to {self._target(m)}, two points clear"
+            then = f"a {m.period_word.lower()} goes to {self._target(m)}, two points clear" + (f", {rules.cap} at most" if rules.cap else "")
         elif rules.periods and m.period < rules.periods:
             then = f"then  {ordinal(m.period + 1)} {m.period_word.lower()}"
             if rules.clock == "down":

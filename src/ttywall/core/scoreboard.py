@@ -84,8 +84,9 @@ def rules(raw: Mapping[str, Any]) -> Rules:
     if r.sets:
         if clock in ("up", "down"):
             raise ValueError("clock: a sport played in sets has no clock")
-        if "set_points" in changes:   # a shorter set: the deciding one and the cap are no longer the preset's
-            changes["decider"], changes["cap"] = min(r.decider, changes["set_points"]), 0
+        if "set_points" in changes:   # another length: the deciding set and the cap are no longer the preset's
+            n = changes["set_points"]
+            changes["decider"], changes["cap"] = n if r.decider == r.set_points else min(r.decider, n), 0
     else:
         changes.pop("set_points", None)
         changes.pop("best_of", None)
