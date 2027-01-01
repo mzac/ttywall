@@ -36,6 +36,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "adguard": "ttywall.plugins.adguard:AdGuardPlugin",
     "adsb": "ttywall.plugins.adsb:AdsbPlugin",
     "advisories": "ttywall.plugins.advisories:AdvisoriesPlugin",
+    "ais": "ttywall.plugins.ais:AisPlugin",
     "alerts": "ttywall.plugins.alerts:AlertsPlugin",
     "apt_ui": "ttywall.plugins.apt_ui:AptUiPlugin",
     "argocd": "ttywall.plugins.argocd:ArgocdPlugin",

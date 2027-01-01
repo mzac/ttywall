@@ -1,0 +1,497 @@
+"""ais plugin: vessels heard by a local AIS decoder (AIS-catcher's read API; docs/plugins/ais.md). Not for navigation.
+
+Read-only: ``GET`` of a closed list of paths (``_aiscatcher``). Vessels are facts, not items; items are the feed and,
+opt-in, watched vessels, distress devices and safety messages. No latitude or longitude is published or logged, and
+nothing is stored: the vessel table, trails and movements live in memory only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import time
+from collections import deque
+from datetime import datetime
+from typing import Any, Callable, Mapping
+
+from ttywall.plugin_api import Context, Item, Plugin, Severity, SizeHints, Snapshot
+from ttywall.plugins._adsb import NM_KM
+from ttywall.plugins._ais import (CLASSES, DISTRESS_PREFIXES, F_DISTRESS, F_HIDDEN, F_NOPOS, F_STALE, F_UNDERWAY, F_WATCH,
+                                  STALE_S, STATUS_WORDS, ListWidget, Motion, MovementsWidget, StatsWidget, anonymous, clean,
+                                  fmt_dist, hidden_by, is_distress, kind_of, normalise, type_code, under_way, watch_hit,
+                                  watch_rules, whole)
+from ttywall.plugins._aiscatcher import (MAX_PAGES, PAGE_LIMIT, Gone, Limited, NotOffered, base_url, cursor_of, get,
+                                         key_may_go, listing)
+from ttywall.plugins._common import parse_location
+
+SEV_CHOICES = ["ok", "info", "warn", "crit"]
+SEVERITY_DEFAULTS = {"receiver": "warn", "watch": "info", "distress": "warn", "safety": "info"}
+HIDE = ("aton", "base_station", "moored", "class_b", "aircraft")
+MIN_INTERVAL = 5.0
+MAX_TABLE = 5000
+MAX_LISTED = 1000  # nearest first
+MAX_MOVEMENTS = 50  # of arrivals and departures, and as many of first and last heard
+EVENT_HISTORY_S = 24 * 3600.0
+MERGE_S = 600.0  # a place event and a derived movement this close are the same one
+
+
+def _epoch(text: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError):
+        return None
+
+
+class AisPlugin(Plugin):
+    api = 1
+    name = "ais"
+    title = "AIS ships"
+    category = "transport"
+    summary = "Ships heard by your own AIS receiver (AIS-catcher). Not for navigation."
+    keywords = ("ships", "vessels", "boats", "marine", "harbour", "sdr", "aiscatcher")
+    default_interval = 10.0
+    min_interval = MIN_INTERVAL
+    secrets = {"location": "Observer position as 'lat,lon' or a grid square (locator) of 6 or 8 characters. Optional: "
+                           "without it the station's own distances and bearings are used. It is converted to km on "
+                           "arrival and never sent anywhere",
+               "api_key": "AIS-catcher bearer key, if the station has keys. Sent only over https or to an address "
+                          "on the local network"}
+    config_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "input": {"enum": ["aiscatcher"], "default": "aiscatcher", "title": "Input",
+                      "description": "aiscatcher: the read API of AIS-catcher v0.71 or later",
+                      "x-ttywall": {"order": 0.5}},
+            "url": {"type": "string", "format": "uri", "title": "Station URL",
+                    "description": "Required. The address of AIS-catcher's server, e.g. http://192.0.2.10:8100 (the "
+                                   "plugin adds /api/v1)", "x-ttywall": {"order": 1}},
+            "units": {"enum": ["nautical", "metric"], "default": "nautical", "title": "Units",
+                      "description": "nautical: knots and nautical miles; metric: km/h and km",
+                      "x-ttywall": {"order": 2}},
+            "max_range": {"type": "number", "minimum": 0, "default": 0, "title": "Ignore vessels beyond",
+                          "description": "nm or km; 0 keeps everything", "x-ttywall": {"order": 3}},
+            "expire": {"type": "integer", "minimum": 60, "default": 600, "title": "Forget after",
+                       "description": "A vessel not heard this long is dropped (the station's own limit wins when "
+                                      "shorter)", "x-ttywall": {"order": 4, "unit": "s"}},
+            "hide": {"type": "array", "items": {"type": "string", "enum": list(HIDE)}, "default": ["aton", "base_station"],
+                     "title": "Do not list",
+                     "description": "Any of: aton (navigation aids), base_station, moored, class_b, aircraft",
+                     "x-ttywall": {"order": 5}},
+            "identity": {"enum": ["all", "commercial", "none"], "default": "all", "title": "Show names of",
+                         "description": "all: every vessel; commercial: not Class B, sailing and pleasure craft or "
+                                        "small fishing vessels; none: kind, speed and distance only",
+                         "x-ttywall": {"order": 6}},
+            "show_mmsi": {"type": "boolean", "default": True, "title": "Show MMSI",
+                          "description": "An MMSI column for the vessels whose name is shown",
+                          "x-ttywall": {"order": 7}},
+            "watch": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 50,
+                      "title": "Watch list",
+                      "description": "One per line: an MMSI, an IMO number, a name or call sign pattern with * and ?, "
+                                     "or class:passenger. A match is an item, severity 'watch' (info by default)",
+                      "x-ttywall": {"order": 8}},
+            "arrive_within": {"type": "number", "minimum": 0, "default": 0, "title": "Watched vessels count within",
+                              "description": "nm or km; 0 = anywhere heard", "x-ttywall": {"order": 9, "advanced": True}},
+            "distress": {"type": "boolean", "default": False, "title": "Report distress devices",
+                         "description": "AIS-SART, man overboard and EPIRB devices. They are often tests, and ttywall "
+                                        "alerts no one: it is not a rescue tool", "x-ttywall": {"order": 10, "advanced": True}},
+            "safety_messages": {"type": "boolean", "default": False, "title": "Report safety messages",
+                                "x-ttywall": {"order": 11, "advanced": True}},
+            "safety_ttl": {"type": "integer", "minimum": 60, "default": 600, "title": "Keep a safety message for",
+                           "x-ttywall": {"order": 12, "advanced": True, "unit": "s"}},
+            "trail_points": {"type": "integer", "minimum": 0, "maximum": 60, "default": 20, "title": "Trail length",
+                             "description": "Points kept per vessel for a chart (0 = none)",
+                             "x-ttywall": {"order": 13, "advanced": True}},
+            "trail_step": {"type": "number", "minimum": 5, "default": 60, "title": "Trail point every",
+                           "x-ttywall": {"order": 14, "advanced": True, "unit": "s"}},
+            "min_message_rate": {"type": "number", "minimum": 0, "default": 0, "title": "Warn below messages per minute",
+                                 "description": "0 = off. With this or the next one set, a station that calls itself "
+                                                "degraded or down is a warning too",
+                                 "x-ttywall": {"order": 15, "advanced": True}},
+            "quiet_after": {"type": "integer", "minimum": 0, "default": 0, "title": "Warn when nothing heard for",
+                            "description": "Seconds; 0 = off (an empty bay at night is normal)",
+                            "x-ttywall": {"order": 16, "advanced": True, "unit": "s"}},
+            "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
+                         "description": "What each condition means here",
+                         "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k} for k, d in SEVERITY_DEFAULTS.items()},
+                         "x-ttywall": {"order": 17, "advanced": True}},
+        },
+    }
+
+    @classmethod
+    def check_config(cls, options: Mapping[str, Any], *, interval: float | None = None) -> tuple[list[str | int], str] | None:
+        if interval is not None and interval < MIN_INTERVAL:
+            return ["interval"], "interval-below-5s"
+        return None
+
+    def __init__(self, now: Callable[[], float] = time.time) -> None:
+        self._now = now
+        self._table: dict[int, dict[str, Any]] = {}
+        self._poll_cursor: str | None = None
+        self._event_cursor: str | None = None
+        self._events_off = False
+        self._expire_s: float | None = None
+        self._truncated = False
+        self._numbers: dict[int, int] = {}  # per run: the "#12" of a vessel shown without a name
+        self._motion: dict[int, Motion] = {}
+        self._motion_labels: dict[int, str] = {}
+        self._movements: list[dict[str, Any]] = []
+        self._safety: dict[str, tuple[float, int, str]] = {}  # event id -> (time, mmsi, text)
+        self._trails: dict[int, deque[tuple[float, float, float]]] = {}
+        self._count_series: deque[int] = deque(maxlen=90)
+        self._rate_series: deque[int] = deque(maxlen=90)
+        self._day = -1
+        self._far_today = 0.0
+        self._started: float | None = None
+        self._last_heard = 0.0
+        self._loaded = False
+
+    # ---- requests -------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _home(ctx: Context) -> tuple[float, float] | None:
+        loc = ctx.secret("location")
+        return parse_location(loc, min_chars=6) if loc else None
+
+    async def _pull_vessels(self, ctx: Context, home: tuple[float, float] | None) -> None:
+        """The whole list the first time, then what changed (``meta.poll``); ``full: true`` replaces the table."""
+        url = base_url(str(ctx.config.get("url") or ""))
+        cursor = self._poll_cursor
+        for attempt in (0, 1):
+            try:
+                rows: list[Any] = []
+                full = poll = expire = None
+                page = cursor
+                for n in range(MAX_PAGES):
+                    params = {"limit": str(PAGE_LIMIT)}
+                    if page:
+                        params["cursor"] = page
+                    data, meta = listing(await get(ctx, "vessels", params), "vessels")
+                    rows += data
+                    if n == 0:
+                        full = meta.get("full") is True or cursor is None
+                        poll = cursor_of(url, meta.get("poll"), "vessels")
+                        expire = whole(meta.get("expire_s"), 1, 10_000_000)
+                    page = cursor_of(url, meta.get("next"), "vessels")
+                    if page is None or len(rows) >= MAX_TABLE:
+                        break
+                break
+            except Gone:
+                if attempt or cursor is None:
+                    raise
+                cursor = None  # start again without the cursor
+        now = self._now()
+        if full:
+            self._table = {}
+            self._truncated = page is not None
+        for raw in rows[:MAX_TABLE]:
+            r = normalise(raw, home, now)
+            if r is not None and (r["mmsi"] in self._table or len(self._table) < MAX_TABLE):
+                self._table[r["mmsi"]] = r
+        self._poll_cursor, self._expire_s = poll, expire
+
+    async def _pull_events(self, ctx: Context) -> list[Mapping[str, Any]]:
+        """New entries of the station's journal (safety messages, places). Not offered: asked no more."""
+        if self._events_off:
+            return []
+        url = base_url(str(ctx.config.get("url") or ""))
+        out: list[Mapping[str, Any]] = []
+        cursor = self._event_cursor
+        try:
+            for _ in range(5):
+                params = {"limit": "100"}
+                if cursor:
+                    params["cursor"] = cursor
+                data, meta = listing(await get(ctx, "events", params), "events")
+                out += [e for e in data if isinstance(e, Mapping)]
+                cursor = cursor_of(url, meta.get("poll"), "events")
+                if meta.get("next") is None:
+                    break
+            self._event_cursor = cursor  # only now: a page that failed must not lose the ones before it
+        except NotOffered:
+            self._events_off = True
+        except Gone:
+            self._event_cursor = None  # the journal started again: the newest page next time
+        return out
+
+    @staticmethod
+    async def _optional(ctx: Context, what: str, params: dict[str, str]) -> dict[str, Any]:
+        try:
+            return await get(ctx, what, params)
+        except NotOffered:
+            return {}
+
+    # ---- the model ------------------------------------------------------------------------------------------
+
+    def _number(self, mmsi: int) -> int:
+        return self._numbers.setdefault(mmsi, len(self._numbers) + 1)
+
+    def _label(self, r: Mapping[str, Any], identity: str) -> str:
+        if not anonymous(r, identity) and (r["name"] or r["callsign"]):
+            return r["name"] or r["callsign"]
+        return f"{kind_of(r)} #{self._number(r['mmsi'])}"
+
+    def _move(self, t: float, kind: str, mmsi: int, label: str, place: str = "") -> None:
+        for m in self._movements:
+            if m["mmsi"] == mmsi and m["kind"] == kind and abs(m["t"] - t) <= MERGE_S:
+                m["place"] = place or m["place"]
+                return
+        self._movements.append({"t": t, "kind": kind, "mmsi": mmsi, "label": label, "place": place})
+        self._movements.sort(key=lambda m: -m["t"])
+        same = [m for m in self._movements if (m["kind"] in ("IN", "OUT")) == (kind in ("IN", "OUT"))]
+        if len(same) > MAX_MOVEMENTS:  # counted apart: ships passing by must not push out the arrivals
+            self._movements.remove(same[-1])
+
+    def _age_out(self, cfg: Mapping[str, Any], now: float) -> None:
+        expire = float(cfg.get("expire", 600))
+        if self._expire_s:
+            expire = min(expire, self._expire_s)
+        for mmsi, r in list(self._table.items()):
+            if now - r["seen"] > expire:
+                del self._table[mmsi]
+        for mmsi in [m for m in self._trails if m not in self._table]:
+            del self._trails[mmsi]
+
+    def _track_motion(self, identity: str, now: float, followed: list[dict[str, Any]]) -> None:
+        present = {r["mmsi"] for r in followed}
+        for m in [m for m in self._motion if m not in present]:
+            self._move(now, "OUT", m, self._motion_labels.pop(m, "vessel"))
+            del self._motion[m]
+        for r in followed:
+            mmsi = r["mmsi"]
+            dest = f"to {r['destination']}" if r["destination"] and not anonymous(r, identity) else ""
+            label = self._label(r, identity)
+            self._motion_labels[mmsi] = label
+            state = self._motion.get(mmsi)
+            if state is None:
+                self._motion[mmsi] = Motion(under_way(r), r["seen"], r["status"])
+                if self._loaded:
+                    self._move(now, "IN", mmsi, label)
+                continue
+            what = state.step(r, r["seen"])
+            if what:
+                self._move(now, what, mmsi, label, dest)
+        for m in self._movements:  # a name (or the ship type that withholds it) is often heard minutes later
+            m["label"] = self._motion_labels.get(m["mmsi"], m["label"])
+
+    def _take_events(self, cfg: Mapping[str, Any], identity: str, events: list[Mapping[str, Any]], now: float) -> None:
+        ttl = float(cfg.get("safety_ttl", 600))
+        hide = set(cfg.get("hide", ["aton", "base_station"]))
+        for e in events:
+            kind, t, mmsi = e.get("kind"), _epoch(e.get("time")), whole(e.get("mmsi"), 1, 999_999_999)
+            if t is None or mmsi is None or now - t > EVENT_HISTORY_S:
+                continue
+            t = min(t, now)
+            if kind == "safety" and cfg.get("safety_messages"):
+                ident, text = clean(e.get("id"), 60).replace("/", "_"), clean(e.get("text"), 160)
+                if ident and text and now - t <= ttl:
+                    self._safety[ident] = (t, mmsi, text)
+            elif kind in ("place_enter", "place_exit"):
+                r = self._table.get(mmsi)
+                if r is not None and hidden_by(r, hide):
+                    continue
+                if r is None and identity != "all":
+                    label = f"vessel #{self._number(mmsi)}"
+                elif r is None:
+                    label = clean(e.get("name"), 20) or f"vessel #{self._number(mmsi)}"
+                else:
+                    label = self._label(r, identity)
+                place = clean(e.get("text"), 20)
+                way = "to" if kind == "place_enter" else "from"
+                self._move(t, "ARR" if kind == "place_enter" else "DEP", mmsi, label, f"{way} {place}" if place else "")
+        self._safety = {k: v for k, v in sorted(self._safety.items(), key=lambda kv: -kv[1][0])[:20] if now - v[0] <= ttl}
+
+    def _snapshot(self, cfg: Mapping[str, Any], health: Mapping[str, Any], stats: Mapping[str, Any], now: float) -> Snapshot:
+        sev = {**SEVERITY_DEFAULTS, **(cfg.get("severity") or {})}
+        units = str(cfg.get("units") or "nautical")
+        unit_km = 1.0 if units == "metric" else NM_KM
+        identity = str(cfg.get("identity") or "all")
+        show_mmsi = cfg.get("show_mmsi", True) is not False
+        hide = set(cfg.get("hide", ["aton", "base_station"]))
+        max_km = float(cfg.get("max_range") or 0) * unit_km
+        within = float(cfg.get("arrive_within") or 0) * unit_km
+        rules = watch_rules(cfg.get("watch"))
+        distress_on = bool(cfg.get("distress"))
+        trail_n, step = int(cfg.get("trail_points", 20)), float(cfg.get("trail_step", 60))
+
+        def km(r: Mapping[str, Any]) -> float:
+            return math.hypot(*r["pos"]) if r["pos"] else math.inf
+
+        shown, followed = [], []
+        for r in self._table.values():
+            if not (distress_on and is_distress(r)):  # a distress device is never filtered away
+                if hidden_by(r, hide - {"moored"}) or (max_km and km(r) > max_km):
+                    continue
+                followed.append(r)  # moored vessels too, listed or not: mooring is an arrival, not going out of range
+                if hidden_by(r, hide):
+                    continue
+            else:
+                followed.append(r)
+            shown.append(r)
+        shown.sort(key=lambda r: (not (distress_on and is_distress(r)), km(r), r["mmsi"]))
+        total = len(shown)
+        listed = shown[:MAX_LISTED]
+
+        tracks: list[float] = []
+        names: list[str] = []
+        trails: list[float] = []
+        items: list[Item] = []
+        for i, r in enumerate(listed):
+            hidden = anonymous(r, identity)
+            label = self._label(r, identity)
+            flags = (0 if r["pos"] else F_NOPOS) | (F_STALE if now - r["seen"] > STALE_S else 0) \
+                | (F_HIDDEN if hidden else 0) | (F_UNDERWAY if under_way(r) else 0)
+            hit = watch_hit(rules, r)
+            if hit and within and km(r) > within:
+                hit = ""
+            if hit:
+                flags |= F_WATCH
+                # an MMSI is in a key only where the user named the vessel or the MMSI is shown anyway; else a number
+                named = hit == "vessel" or (show_mmsi and not hidden)
+                key = f"watch/{r['mmsi']}" if named else f"watch/n{self._number(r['mmsi'])}"
+                items.append(Item(key, f"watch {label}", Severity.parse(sev["watch"]),
+                                  self._where(r, units, "on the watch list"), labels={"kind": "ais"}))
+            if distress_on and is_distress(r):
+                flags |= F_DISTRESS
+                # 970, 972 and 974 number a device; a ship that sends "SART active" keeps its MMSI as elsewhere
+                device = f"{r['mmsi']:09d}".startswith(DISTRESS_PREFIXES) or (show_mmsi and not hidden)
+                key = f"distress/{r['mmsi']}" if device else f"distress/n{self._number(r['mmsi'])}"
+                items.append(Item(key, f"distress {label}", Severity.parse(sev["distress"]),
+                                  self._where(r, units, "distress device heard (may be a test)"), labels={"kind": "ais"}))
+            e, n = r["pos"] or (0.0, 0.0)
+            tracks += [round(e, 2), round(n, 2), -1 if r["speed"] is None else round(r["speed"], 1),
+                       -1 if r["course"] is None else round(r["course"]), -1 if r["heading"] is None else r["heading"],
+                       r["length"], r["beam"], CLASSES.index(r["cls"]), r["status"], max(0, round(now - r["seen"])), flags]
+            anon_fields = ("", "") if hidden else (r["destination"], r["eta"])
+            names.append("\t".join((label, "" if hidden else r["callsign"], type_code(r), *anon_fields,
+                                    "" if hidden else r["flag"], str(r["mmsi"]) if show_mmsi and not hidden else "")))
+            if trail_n and r["pos"]:
+                dq = self._trails.get(r["mmsi"])
+                if dq is None or dq.maxlen != trail_n:
+                    dq = self._trails[r["mmsi"]] = deque(maxlen=trail_n)
+                if not dq or now - dq[-1][0] >= step:
+                    dq.append((now, e, n))
+                for _, te, tn in dq:
+                    trails += [i, round(te, 2), round(tn, 2)]
+
+        self._track_motion(identity, now, followed)
+
+        for ident, (_, mmsi, text) in self._safety.items():
+            r = self._table.get(mmsi)
+            who = self._label(r, identity) if r else f"vessel #{self._number(mmsi)}"
+            items.append(Item(f"safety/{ident}", "safety message", Severity.parse(sev["safety"]), f"{who}: {text}",
+                              labels={"kind": "ais"}))
+
+        placed = [r for r in listed if r["pos"]]
+        day = int(now // 86400)
+        if day != self._day:
+            self._day, self._far_today = day, 0.0
+        far = max((km(r) for r in placed), default=None)
+        if far is not None:
+            self._far_today = max(self._far_today, far)
+
+        rate = None
+        last_minute = stats.get("last_minute")
+        if isinstance(last_minute, Mapping):
+            rate = whole(last_minute.get("messages"), 0, 10_000_000)
+        if rate is None and isinstance(stats.get("messages_per_second"), (int, float)):
+            per_s = float(stats["messages_per_second"])
+            rate = round(per_s * 60) if 0 <= per_s < 1e6 else None
+        state = health.get("ais") if health.get("ais") in ("ok", "degraded", "down") else None
+        self._count_series.append(total)
+        if rate is not None:
+            self._rate_series.append(rate)
+
+        facts: dict[str, Any] = {
+            "kind": "ais", "units": units, "count": total, "with_position": len(placed),
+            "under_way": sum(1 for r in listed if under_way(r)), "farthest_today_nm": round(self._far_today / NM_KM, 1),
+            "count_series": list(self._count_series), "rate_series": list(self._rate_series),
+            "tracks": tracks, "names": "\n".join(names), "trails": trails,
+            "movements": "\n".join(f"{m['t']:.0f}\t{m['kind']}\t{m['label']}\t{m['place']}" for m in self._movements)}
+        if placed:
+            nearest = min(placed, key=km)
+            facts.update(nearest_nm=round(km(nearest) / NM_KM, 2), nearest_name=self._label(nearest, identity),
+                         max_range_nm=round(far / NM_KM, 2))  # type: ignore[operator]
+        if rate is not None:
+            facts["messages_per_min"] = rate
+        if state:
+            facts["health"] = state
+        if self._truncated:
+            facts["truncated"] = True
+        items.insert(0, self._feed_item(cfg, sev, now, total, rate, state))
+        return Snapshot(items=tuple(items), facts=facts)
+
+    @staticmethod
+    def _where(r: Mapping[str, Any], units: str, what: str) -> str:
+        out = [what, kind_of(r)]
+        if 0 <= r["status"] < len(STATUS_WORDS) and STATUS_WORDS[r["status"]]:
+            out.append(STATUS_WORDS[r["status"]])
+        if r["pos"]:
+            metric = units == "metric"
+            out.append(f"{fmt_dist(math.hypot(*r['pos']), metric)} {'km' if metric else 'nm'} away")
+        return ", ".join(out)
+
+    def _feed_item(self, cfg: Mapping[str, Any], sev: Mapping[str, str], now: float, count: int, rate: int | None,
+                   state: str | None) -> Item:
+        low, quiet = float(cfg.get("min_message_rate") or 0), float(cfg.get("quiet_after") or 0)
+        why = ""
+        if (low or quiet) and state in ("degraded", "down"):
+            why = f"the station calls its reception {state}"
+        elif low and rate is not None and rate < low:
+            why = f"{rate} messages per minute, below {low:g}"
+        elif quiet and now - self._last_heard > quiet:
+            why = f"nothing heard for {int(now - self._last_heard)} s"
+        if why:
+            return Item("receiver/feed", "AIS receiver", Severity.parse(sev["receiver"]), why, labels={"kind": "ais"})
+        detail = f"{count} vessels" + (f", {rate} msg/min" if rate is not None else "")
+        return Item("receiver/feed", "AIS receiver", Severity.OK, detail, labels={"kind": "ais"})
+
+    # ---- plugin ---------------------------------------------------------------------------------------------
+
+    async def poll(self, ctx: Context) -> Snapshot:
+        cfg = ctx.config
+        home = self._home(ctx)
+        identity = str(cfg.get("identity") or "all")
+        await self._pull_vessels(ctx, home)
+        now = self._now()
+        self._age_out(cfg, now)
+        self._take_events(cfg, identity, await self._pull_events(ctx), now)  # kept even if a request below fails
+        health = await self._optional(ctx, "health", {"view": "brief"})
+        stats = await self._optional(ctx, "statistics", {"view": "brief"})
+        if self._started is None:
+            self._started = self._last_heard = now
+        self._last_heard = max([self._last_heard] + [r["seen"] for r in self._table.values()])
+        snap = self._snapshot(cfg, health, stats, now)
+        self._loaded = True
+        return snap
+
+    async def run(self, ctx: Context) -> None:
+        while True:
+            try:
+                ctx.publish(await self.poll(ctx))
+                delay = max(ctx.interval, self.min_interval)
+            except Limited as e:  # the server says how long: the scheduler's own back-off would be sooner
+                ctx.set_status("failed", str(e))
+                delay = max(e.after, self.min_interval)
+            await asyncio.sleep(delay)
+
+    async def test(self, ctx: Context) -> str:
+        base = base_url(str(ctx.config.get("url") or ""))
+        self._home(ctx)
+        doc = await get(ctx, "health")
+        stations = doc.get("stations")
+        n = len(stations) if isinstance(stations, Mapping) else 0
+        data, meta = listing(await get(ctx, "vessels", {"limit": "1"}), "vessels")
+        total = len(data) + (whole(meta.get("more"), 0, 10_000_000) or 0)
+        state = clean(doc.get("ais"), 10) or "unknown"
+        out = f"AIS-catcher API v1: {n} station{'' if n == 1 else 's'}, reception {state}, {total} vessels"
+        if ctx.secret("api_key") and not key_may_go(base):
+            out += "; warning: the key is not sent over plain http to an address outside the local network, use https"
+        return out
+
+
+AisPlugin.widgets = {"list": ListWidget, "stats": StatsWidget, "movements": MovementsWidget}
+
+ListWidget.size_hints = SizeHints((40, 8), (100, 24), None, "both")
+StatsWidget.size_hints = SizeHints((40, 8), (60, 12), (120, 20), "both")
+MovementsWidget.size_hints = SizeHints((40, 8), (60, 14), None, "both")
