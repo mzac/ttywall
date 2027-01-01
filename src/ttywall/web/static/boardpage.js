@@ -35,6 +35,8 @@
       selects: [['hour_format', 'Time of day', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     icinga: { name: 'Icinga page', widgets: ['status', 'summary'], title: 'Icinga', check: ['comments', 'show the comments of acknowledgements and downtimes', true],
       selects: [['hours', 'Chart', [['12', 'last 12 hours'], ['6', 'last 6 hours'], ['24', 'last 24 hours']], true]] },
+    garden: { name: 'Field and garden page', widgets: ['today', 'week', 'windows'], title: 'Field and garden',
+      selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     rivers: { name: 'River levels page', widgets: ['levels', 'gauge'], title: 'River levels',
       texts: [['gauge', 'Large gauge: its name or station (empty: the first)', 64]],
       selects: [['days', 'Curve', [['5', 'last 5 days'], ['3', 'last 3 days'], ['7', 'last 7 days']], true],

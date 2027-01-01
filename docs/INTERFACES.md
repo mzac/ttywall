@@ -1920,6 +1920,16 @@ source's, else the server's), `hour_format`, `alerts`. It reads the facts `unit`
 `level.<key>` of a `rivers` source. A reading older than `old_after` seconds, or a source that is not fresh, is drawn
 grey with its time and without a trend.
 
+Scene `garden` (#817: `core/gardenopts.py`, `render/gfx/garden.py`, model `render/gardenmodel.py`): options `source`,
+`title`, `hour_format`, `alerts`; the time zone is the source's. It reads the facts `tz`, `place`, `read`, `air`,
+`layers` (four of `{from, to, temp, moisture, temp_sensor, moisture_sensor}`), `soil_layer`, `probes`,
+`probes_silent`, `dry_below`, `wet_above`, `night` (`from`, `to`, `air` and `ground` as `[epoch, °C]`, `low`, `low_at`,
+`ground_low`), `frost`, `ground_frost`, `frost_below`, `ground_frost_below`, `water` (`days` of `{date, rain, et0}`, `count`, `rain`, `et0`,
+`balance`, `missing`), `deficit`, `next_rain`, `hours` (`{t, rain, wind, calm, dry}`), `window` and `gdd` (`start`,
+`base`, `total`, `today`, `lead`, `this`, `last`, `marks`, `error`) of a `garden` source. A source that is not fresh
+keeps the water balance and the degree days and shows no current value. `Curve` gained `months` (by day: marks at the
+month starts only) and `bare` (no card behind the plot), both off by default.
+
 Scene `gridmix` (#809: `core/gridmixopts.py`, `render/gfx/gridmix.py`, model `render/gridmixmodel.py`, also used by the
 `gridmix.mix` pixel box in `plugins/_grid_box.py`): options `source`, `title`, `tz` (default: the region's),
 `hour_format`, `hero` (`renewable`|`wind_solar`|`carbon`), `stack` (source keys from the bottom up), `alerts`. It reads

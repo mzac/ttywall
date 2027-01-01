@@ -627,6 +627,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=scoreboard] .pe-boxonly { display:none; }
 #page-form[data-kind=counter] .pe-boxonly { display:none; }
 #page-form[data-kind=rivers] .pe-boxonly { display:none; }
+#page-form[data-kind=garden] .pe-boxonly { display:none; }
 #page-form[data-kind=energy] .pe-boxonly { display:none; }
 #page-form[data-kind=quakes] .pe-boxonly { display:none; }
 #page-form[data-kind=onthisday] .pe-boxonly { display:none; }

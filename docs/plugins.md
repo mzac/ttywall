@@ -223,6 +223,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `ecowitt` | [Weather station (Ecowitt, local)](plugins/ecowitt.md) | Ecowitt gateway or console read on your network: outdoor, wind, pressure, rain, sun, lightning. |
+| `garden` | [Field and garden](plugins/garden.md) | Frost tonight, soil temperature and moisture, water balance, dry hours and growing degree days. |
 | `hazards` | [Hazards (earthquakes, space weather, disasters)](plugins/hazards.md) | Earthquakes near you, space weather and, optionally, floods, cyclones and volcanoes. |
 | `marine` | [Marine (waves and swell)](plugins/marine.md) | Waves, swell and water temperature (Open-Meteo, NDBC buoys), optional US coastal alerts. |
 | `metno` | [Weather (MET Norway)](plugins/metno.md) | Current conditions, hourly and daily forecast from MET Norway (api.met.no), no key. |

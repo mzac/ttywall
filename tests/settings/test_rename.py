@@ -74,6 +74,8 @@ def build(st):
     st.put_object("plugins", OLD, HA)
     st.put_object("plugins", "tm", {"id": "tm", "type": "timer"})
     st.put_object("plugins", "sun", {"id": "sun", "type": "energy", "source": OLD, "pv": "sensor.example_pv"})
+    st.put_object("plugins", "plot", {"id": "plot", "type": "garden", "sensors": [
+        {"layer": "3-9", "value": "moisture", "source": OLD, "fact": "a"}]})
     st.put_object("plugins", "eol", {"id": "eol", "type": "endoflife", "products": [f"debian:fact:{OLD}.version"]})
     st.put_object("plugins", "adv", {"id": "adv", "type": "advisories",
                                      "cpes": [f"example:server:fact:{OLD}.version"]})
@@ -159,7 +161,7 @@ def test_source_rename_rewrites_every_reference_in_one_revision(tmp_path):
     res = R.rename(st, "plugins", OLD, "newsrc")
     assert res.updated == dry.updated and not res.warnings
     assert {"pages/boxes", "pages/weather", "pages/clock", "pages/cams", "dashboards/main", "webhooks/hook",
-            "plugins/sun", "plugins/eol", "section rules", "section problems"} <= set(res.updated)
+            "plugins/sun", "plugins/plot", "plugins/eol", "section rules", "section problems"} <= set(res.updated)
     assert st.revision == rev + 1
     assert OLD not in json.dumps(st.export(placeholders=False))
     assert st.get_secret("plugins", "newsrc", "token") == "a-token-value"
