@@ -2013,14 +2013,19 @@ plugin state (at most once a minute and on a new bucket; a source's own saved va
 midnight, the time zone and clock changes are applied when the picture is drawn.
 
 Scene `observatory` (#802: `core/obsopts.py`, `render/gfx/observatory.py`, model `render/obsmodel.py`, sky
-`render/obssky.py`): options `source`, `title`, `east` (`left`|`right`), `stars`, `tz`, `hour_format`, `alerts`. It
+`render/obssky.py`): options `source`, `sky` (optional `sky` source, a companion), `title`, `east` (`left`|`right`),
+`stars`, `tz`, `hour_format`, `alerts`. From the `sky` source (only while it is fresh) it reads `sky` (the Moon and
+planets for the chart; with `ra`/`dec` also the targets, to name what a tracking mount points at: the nearest object
+within 1 degree, the Moon 1.5, unless `target.name` is set) and `targets` (`name`, `type`, `const` of that object). The
+text version adds `<sky>.altitude` beside the equipment. Pixel boxes `observatory.guiding` and `observatory.pointing`
+(`plugins/_observatory_box.py`) see their own source only. It
 reads the facts of `docs/plugins/observatory.md` (`adapters.*` tells which cards exist) and the items `adapter/*`,
 `safety/monitor`, `guiding/*`, `mount/tracking`, `<device>/cooler|temperature|roof` for the levels. Read when a source
 publishes them (the Alpaca and PHD2 adapters do not): `target.name`, `target.note`; `sequence.name`, `.exposure`,
 `.total`, `.filter`, `.elapsed_s`, `.exposure_s`, `.ends_at` (epoch) and the parallel lists `.filters`, `.done`,
 `.planned`, `.seconds`; `frame.hfr`, `.stars`, `.background`, `.filter`, `.exposure_s`, `.at` (epoch), `.hfr_history`.
-The sky chart has no position to go by: `obssky.tilt` derives the tilt of the sky from hour angle, declination,
-altitude and azimuth of the tracking mount; the scene keeps it and the sidereal time in memory only.
+The stars of the chart need no position: `obssky.tilt` derives the tilt of the sky from hour angle, declination,
+altitude and azimuth of the tracking mount; `SkyTracker` keeps it and the sidereal time in memory only.
 
 Scene `satellites` (`core/satopts.py`, `render/gfx/satellites.py`, model `render/satmodel.py`, also used by the
 `satellites.sky` pixel box in `plugins/_satellites_pixels.py`): options `source`, `title`, `hours` (6|12|24|48, the
@@ -2210,7 +2215,7 @@ degrees, no coordinate of the observer (all are for the position rounded to 0.1 
   (lists of `[start, end]`), `dark_start`, `dark_end`, `dark_hours`, `moonfree_hours`, `moonrise`, `moonset`,
   `moon_curve`;
 - now: `moon_lit`, `moon_waxing`, `moon_name`, `moon_age`, `moon_alt`, `moon_az`, `sky` (`{name, kind: moon|planet|
-  target, alt, az}` above the horizon), `jupiter_moons` (`{name, x, hidden}`);
+  target, alt, az, ra, dec}` above the horizon; `ra`/`dec` in degrees, of date, independent of the place), `jupiter_moons` (`{name, x, hidden}`);
 - `targets`: `{id, name, type, const, mag, suggested, curve: {t0, step, alt}, transit?, best, best_alt, hours, start?,
   end?, moon_sep}`; `planets`: the same without `type`/`const`/`mag`, plus `rise?`, `set?`;
 - `name`, `tz` (empty: the server's), `hour_format`, `min_altitude`, `bortle?`, `sqm?`.

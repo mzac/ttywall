@@ -120,3 +120,17 @@ STATES = {
     "alpaca-only": lambda: view(phd2=None),
     "phd2-only": lambda: view(alpaca=None),
 }
+
+
+def sky_view(now: float = NOW, status: SourceState = SourceState.FRESH) -> SourceView:
+    """A ``sky`` source for the same night and place: the Moon, two planets and the target the mount points at."""
+    dots = []
+    for name, kind, ra, dec in (("Moon", "moon", 5.9, 24.0), ("Jupiter", "planet", 10.2, 12.6),
+                                ("Mars", "planet", 8.4, 22.1), ("M 66", "target", 11.337, 12.99)):
+        alt, az = S.altaz((lst(now) - ra + 12) % 24 - 12, dec, LAT)
+        if alt > 0:
+            dots.append({"name": name, "kind": kind, "alt": round(alt), "az": round(az) % 360, "ra": round(ra * 15, 1),
+                         "dec": dec})
+    facts = {"night_start": int(now - 40000), "sky": dots,
+             "targets": [{"id": "M 66", "name": "Leo Triplet", "type": "galaxy", "const": "Leo"}]}
+    return SourceView("sky1", (), facts, SourceStatus(status, now - 20), now)

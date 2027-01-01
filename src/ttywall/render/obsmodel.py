@@ -6,13 +6,17 @@ Severity is the source's: a card or tile is tinted only by an item the source pu
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ttywall.core.skycalc import separation
+
 ORDER = ("crit", "unknown", "warn", "info", "ok")       # worst first
 GRAPH_MAX_S = 600
+# degrees within which an object of the sky source names the telescope's target; the Moon is wide and near
+NEAR_DEG, NEAR_MOON_DEG = 1.0, 1.5
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 
@@ -102,6 +106,8 @@ class Model:
     frame: Frame | None = None
     alarms: tuple[tuple[str, str], ...] = ()
     word: str = ""                          # ``reason`` in a few words, for the header
+    sky: tuple[tuple[str, str, int, int], ...] = ()        # (name, moon | planet, alt, az) of the sky source
+    sky_note: str = ""                      # why a named sky source shows nothing
 
 
 def num(v: Any) -> float | None:
@@ -147,7 +153,43 @@ def _level(levels: dict[str, str], *keys: str) -> str:
     return min((levels.get(k, "ok") for k in keys), key=ORDER.index, default="ok")
 
 
-def build(view: Any, t: float, *, tz: str = "UTC", hour_format: str = "24h", source: str = "") -> Model:
+def _dots(view: Any) -> list[dict[str, Any]] | None:
+    """What the sky source says is above the horizon; None when it has nothing current to say."""
+    if view is None or view.status.state.value != "fresh":
+        return None
+    raw = view.facts.get("sky")
+    if not isinstance(raw, (list, tuple)):
+        return None
+    return [d for d in raw[:80] if isinstance(d, dict) and d.get("kind") in ("moon", "planet", "target")]
+
+
+def nearest(view: Any, ra_hours: float, dec: float) -> tuple[str, str]:
+    """``(name, note)`` of the sky source's object closest to where the telescope points, ("", "") when none is
+    close."""
+    best: tuple[float, dict[str, Any]] | None = None
+    for d in _dots(view) or ():
+        ra, de = num(d.get("ra")), num(d.get("dec"))
+        if ra is None or de is None:
+            continue
+        sep = separation(ra_hours * 15, dec, ra, de)
+        if sep <= (NEAR_MOON_DEG if d["kind"] == "moon" else NEAR_DEG) and (best is None or sep < best[0]):
+            best = sep, d
+    if best is None:
+        return "", ""
+    d = best[1]
+    name = text(d.get("name"))
+    if d["kind"] != "target":
+        return ("Moon", "") if d["kind"] == "moon" else (name, "planet")
+    rows = view.facts.get("targets")
+    for row in rows if isinstance(rows, (list, tuple)) else ():
+        if isinstance(row, dict) and row.get("id") == d.get("name"):
+            kind = " in ".join(b for b in (text(row.get("type")), text(row.get("const"))) if b)
+            return name, "  ·  ".join(b for b in (text(row.get("name")), kind) if b)
+    return name, ""
+
+
+def build(view: Any, t: float, *, tz: str = "UTC", hour_format: str = "24h", source: str = "", sky_source: str = "",
+          sky_view: Any = None) -> Model:
     zone, twelve = _zone(tz), hour_format == "12h"
     now = datetime.fromtimestamp(t, zone)
     base = dict(source=text(view.source_id if view is not None else source), clock=hm(now, twelve),
@@ -193,6 +235,18 @@ def build(view: Any, t: float, *, tz: str = "UTC", hour_format: str = "24h", sou
                       target=text(f.get("target.name")), target_note=text(f.get("target.note"), 60),
                       level=_level(levels, "mount/tracking"))
 
+    if mount is not None and mount.state == "tracking" and not mount.target and mount.ra is not None \
+            and mount.dec is not None:
+        name, note = nearest(sky_view, mount.ra, mount.dec)
+        if name:
+            mount = replace(mount, target=name, target_note=note)
+    dots = _dots(sky_view)
+    above = []
+    for d in dots or ():
+        alt, az = whole(d.get("alt")), whole(d.get("az"))
+        if d["kind"] != "target" and alt is not None and az is not None and alt > 0:
+            above.append((text(d.get("name"), 12), str(d["kind"]), min(90, alt), az % 360))
+
     guide = Guide("adapters.phd2" in f, level=_level(levels, "guiding/rms", "guiding/star", "adapter/phd2"))
     if f.get("adapters.phd2") == "down":
         guide = Guide(True, down=True, level=_level(levels, "adapter/phd2"))
@@ -221,7 +275,8 @@ def build(view: Any, t: float, *, tz: str = "UTC", hour_format: str = "24h", sou
         alarms.append(("ok", "Safe to observe"))
     return Model("", age=age, mount=mount, guide=guide, tiles=tuple(_tiles(f, levels)), alpaca_down=alpaca_down,
                  sequence=_sequence(f, elapsed, at, last, t, left), frame=_frame(f, at),
-                 alarms=tuple(alarms[:8]), **base)
+                 alarms=tuple(alarms[:8]), sky=tuple(above[:12]),
+                 sky_note="the sky source has no data" if sky_source and dots is None else "", **base)
 
 
 def _sequence(f: Any, elapsed: float, at: Any, last: float, t: float, meridian: float | None) -> Sequence_ | None:

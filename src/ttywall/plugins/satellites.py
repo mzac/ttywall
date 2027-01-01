@@ -16,17 +16,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import time
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
-from ttywall.plugin_api import Canvas, Context, Item, PixelCanvas, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
+from ttywall.plugin_api import Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 import ttywall.plugins._orbit as orb
 from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, Column, LocationError,
                                      ProblemsWidget, Tile, draw_table, draw_tiles, fmt_age, notice, parse_position,
                                      read_capped, zone)
+from ttywall.plugins._polar import Polar
 from ttywall.plugins._satellites_pixels import PixelPasses, PixelSky, pass_time
 
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
@@ -549,29 +549,15 @@ class SkyWidget(PixelSky):
         if f.get("no_location"):
             notice(canvas, view, "set the location secret for a sky plot")
             return
-        g = caps.glyphs
-        half = g.half_blocks
-        vpc, ys = (2, 1.0) if half else (1, 0.5)
-        R = min((canvas.w - 1) // 2 - 3, int((canvas.h // 2 - 1.5) * vpc / ys))
-        if R < 6:
+        plot = Polar(canvas, caps)
+        half, vpc, at = plot.half, plot.vpc, plot.at
+        if plot.radius < 6:
             above = [s for s in f.get("sats") or [] if isinstance(s, dict) and s.get("above")]
             canvas.text_ellipsis(0, 0, f"{len(above)} above the horizon", canvas.w, C_GREEN if above else C_GREY)
             for i, s in enumerate(above[: max(0, canvas.h - 1)]):
                 canvas.text_ellipsis(0, i + 1, f"{s['name']} {_compass(s['az'])} {s['el']}", canvas.w, C_WHITE)
             return
-        cx, cy = canvas.w // 2, (canvas.h // 2) * vpc
-
-        def at(az: float, el: float) -> tuple[int, int]:
-            rr = R * (90.0 - max(0.0, el)) / 90.0
-            a = math.radians(az)
-            return round(cx + rr * math.sin(a)), round(cy - rr * math.cos(a) * ys)
-
-        px = PixelCanvas(canvas.w, canvas.h, g)
-        for el in (0, 30, 60):
-            px.circle(cx, cy, round(R * (90 - el) / 90), C_GREEN, P_RING)
-        ry = round(R * ys)
-        px.line(cx, cy - ry, cx, cy + ry, C_GREEN, P_RING, every=2)
-        px.line(cx - R, cy, cx + R, cy, C_GREEN, P_RING, every=2)
+        px = plot.frame(P_RING)
         # the pass arc: one in progress, else the next one
         passes = _passes_of(view)
         arc_pass = next((p for p in passes if p["rise"] <= view.now < p["set"]), passes[0] if passes else None)
@@ -587,10 +573,7 @@ class SkyWidget(PixelSky):
                 if half:
                     px.disc_cell(x, y // 2, C_WHITE if s.get("sunlit") else C_GREY, P_SAT)
         px.flush(canvas)
-        crow = cy // vpc
-        for ch, x, y in (("N", cx, 0), ("S", cx, canvas.h - 1), ("E", cx + R + 2, crow), ("W", cx - R - 2, crow)):
-            if 0 <= x < canvas.w and 0 <= y < canvas.h:
-                canvas.text(x, y, ch, C_GREEN, bold=True)
+        plot.letters()
         canvas.text(0, 0, f"{len(marks)} up", C_GREEN)
         for s, x, y in marks:
             cell_y = y // vpc if half else y

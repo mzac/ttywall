@@ -1,16 +1,20 @@
 """The observatory page (#802): its model, its cards and its pictures. Synthetic data only."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("PIL")
 
-from PIL import ImageChops  # noqa: E402
+from PIL import Image, ImageChops  # noqa: E402
 
 from tests.render.gfx import observatory_data as D  # noqa: E402
 from ttywall.core import obsopts  # noqa: E402
 from ttywall.core.severity import Severity  # noqa: E402
 from ttywall.core.state import Item, SourceState  # noqa: E402
+from ttywall.render import night  # noqa: E402
 from ttywall.render import obsmodel as M  # noqa: E402
 from ttywall.render import obssky as S  # noqa: E402
 from ttywall.render.gfx.observatory import ObservatoryScene, layout  # noqa: E402
@@ -169,6 +173,67 @@ def test_options():
     o = obsopts.normalise({"scene": "observatory", "source": "obs"}, "UTC")
     assert o["east"] == "left" and o["stars"] is True and o["alerts"] is True
     for bad in ({}, {"source": "obs", "east": "up"}, {"source": "obs", "stars": "yes"},
-                {"source": "obs", "title": "x" * 41}):
+                {"source": "obs", "title": "x" * 41}, {"source": "obs", "sky": 5}):
         with pytest.raises(ValueError):
             obsopts.normalise(bad)
+
+
+# ---- the sky source: planets, the Moon, the nearest object -----------------------------------------------------
+def with_sky(view, sky, **kw):
+    sc = scene(sky="sky1", **kw)
+    sc.set_companions({"sky": sky})
+    return sc, draw(sc, view)
+
+
+def test_the_sky_source_names_the_target_and_adds_moon_and_planets():
+    m = model(D.view(), sky_source="sky1", sky_view=D.sky_view())
+    assert (m.mount.target, m.mount.target_note) == ("M 66", "Leo Triplet  ·  galaxy in Leo")
+    assert [(b[0], b[1]) for b in m.sky] == [("Moon", "moon"), ("Jupiter", "planet"), ("Mars", "planet")]
+    assert m.sky_note == ""
+    plain = model(D.view())
+    assert plain.mount.target == "" and plain.sky == () and plain.sky_note == ""
+    # the sequence's own name wins; a mount that does not track points at nothing worth naming
+    own = model(D.view(extra={"target.name": "Comet"}), sky_source="sky1", sky_view=D.sky_view())
+    assert own.mount.target == "Comet"
+    assert model(D.view("parked"), sky_source="sky1", sky_view=D.sky_view()).mount.target == ""
+
+
+def test_the_nearest_object_has_to_be_within_a_degree():
+    sky = D.sky_view()
+    assert M.nearest(sky, D.RA, D.DEC + 0.9)[0] == "M 66"
+    assert M.nearest(sky, D.RA, D.DEC + 1.2) == ("", "")
+    assert M.nearest(sky, 10.2, 12.6) == ("Jupiter", "planet")
+    assert M.nearest(sky, 5.9, 25.3) == ("Moon", "")          # the Moon is wide: a degree and a half
+    assert M.nearest(None, D.RA, D.DEC) == ("", "")
+
+
+@pytest.mark.parametrize("sky", [None, D.sky_view(status=SourceState.STALE)])
+def test_a_named_sky_source_without_data_says_so_and_adds_nothing(sky):
+    m = model(D.view(), sky_source="sky1", sky_view=sky)
+    assert m.sky == () and m.mount.target == "" and "no data" in m.sky_note
+
+
+def test_the_sky_source_draws_on_the_chart_only(caplog):
+    plain = draw(scene(), D.view())
+    sc, img = with_sky(D.view(), D.sky_view())
+    box = ImageChops.difference(plain, img).getbbox()
+    assert box and box[2] <= 700 and box[1] >= 124 and "failed" not in caplog.text
+    sc.set_companions({"sky": None})
+    draw(sc, D.view())
+    assert "failed" not in caplog.text
+
+
+# ---- the red night look ----------------------------------------------------------------------------------------
+GOLDEN = Path(__file__).with_name("golden")
+
+
+def test_golden_under_the_night_look():
+    _, img = with_sky(D.view(full=True), D.sky_view())
+    red = night.image(img, night.Look("red", 100)).resize((1280, 720), Image.Resampling.BOX)
+    assert red.getchannel("G").getextrema() == (0, 0) and red.getchannel("B").getextrema() == (0, 0)
+    path = GOLDEN / "observatory-night-1280x720.webp"
+    if os.environ.get("UPDATE_GOLDEN"):
+        red.save(path, "WEBP", lossless=True, quality=100, method=6)
+    with Image.open(path) as want:
+        diff = ImageChops.difference(red, want.convert("RGB")).getchannel("R")
+    assert sum(diff.histogram()[25:]) / (1280 * 720) < 0.002

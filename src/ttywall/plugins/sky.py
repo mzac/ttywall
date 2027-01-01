@@ -195,19 +195,27 @@ def build_night(lat: float, lon: float, t0: float, t1: float, *, dark: str, min_
     return night
 
 
+def _dot(name: str, kind: str, alt: float, az: float, ra: float, dec: float) -> dict[str, Any]:
+    """An object above the horizon now. ``ra``/``dec`` (degrees, of date) do not depend on the observer's place; the
+    observatory page names what a telescope points at with them."""
+    return {"name": name, "kind": kind, "alt": round(alt), "az": round(az) % 360, "ra": round(ra % 360, 1),
+            "dec": round(dec, 1)}
+
+
 def now_facts(lat: float, lon: float, now: float, night: Mapping[str, Any]) -> dict[str, Any]:
     """Where things are at this minute."""
     lit, waxing, name = astro.moon_phase(now)
     malt, maz = sky.moon_altaz(lat, lon, now)
     out: dict[str, Any] = {"moon_lit": round(lit * 100), "moon_waxing": waxing, "moon_name": name,
                            "moon_age": round(astro.moon_age(now), 1), "moon_alt": round(malt), "moon_az": round(maz) % 360}
-    dots = [{"name": "Moon", "kind": "moon", "alt": round(malt), "az": round(maz) % 360}]
+    mra, mdec, _ = astro.moon_equatorial(now)
+    dots = [_dot("Moon", "moon", malt, maz, mra, mdec)]
     for p in night["planets"]:
-        alt, az = sky.altaz(*sky.planet_position(p["id"], now), lat, lon, now)
-        dots.append({"name": p["name"], "kind": "planet", "alt": round(alt), "az": round(az) % 360})
+        ra, dec = sky.planet_position(p["id"], now)
+        dots.append(_dot(p["name"], "planet", *sky.altaz(ra, dec, lat, lon, now), ra, dec))
     for t in night["targets"]:
-        alt, az = sky.altaz(*sky.precess(t["ra"], t["dec"], now), lat, lon, now)
-        dots.append({"name": t["id"], "kind": "target", "alt": round(alt), "az": round(az) % 360})
+        ra, dec = sky.precess(t["ra"], t["dec"], now)
+        dots.append(_dot(t["id"], "target", *sky.altaz(ra, dec, lat, lon, now), ra, dec))
     out["sky"] = [d for d in dots if d["alt"] > 0]
     out["jupiter_moons"] = [{"name": n, "x": round(x, 1), "hidden": z < 0 and abs(x) < 1}
                             for n, x, z in sky.jupiter_moons(now)]

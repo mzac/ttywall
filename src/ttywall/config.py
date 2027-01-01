@@ -701,6 +701,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             # #802: scene observatory (core/obsopts.py)
                             "east": {"enum": ["left", "right"]},
                             "stars": {"type": "boolean"},
+                            "sky": {"type": "string", "maxLength": 64},
                             # #800: scene tonight (core/tonightopts.py): optional companion sources and pinned targets
                             "conditions": {"type": "string", "maxLength": 64},
                             "satellites": {"type": "string", "maxLength": 64},

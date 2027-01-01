@@ -108,7 +108,8 @@ the `status` box on a display that visitors see.
 | Widget | Shows |
 |---|---|
 | `status` | mount state in large letters, target RA and Dec, altitude and azimuth, pier side, time to the meridian |
-| `guiding` | total RMS in big digits, RA and Dec, a graph of the window (RA and Dec are different marks), "star lost" |
+| `pointing` | a polar sky plot (horizon, rings at 30 and 60 degrees) with a mark where the telescope points; on graphics displays a [picture](#boxes-as-pictures) |
+| `guiding` | total RMS in big digits, RA and Dec, a graph of the window (RA and Dec are different marks), "star lost"; on graphics displays a [picture](#boxes-as-pictures) |
 | `equipment` | safety, camera, focuser, filter, rotator, roof or dome, cover, switches |
 | `conditions` | the values of the observing-conditions device |
 | `problems` | the items above that are warnings or critical |
@@ -117,6 +118,20 @@ Facts for `value` and `template` boxes are flat keys such as `mount.state`, `mou
 `guide.rms_total`, `camera.ccd_temperature`, `focuser.position`, `filter.name`, `dome.shutter`, `safe`,
 `conditions.cloudcover`, `switches.values`. Sequence progress and frame statistics are not available from these two
 adapters and are absent.
+
+## Boxes as pictures
+
+On a graphics display `guiding` is the page's guiding card and `pointing` the sky chart with the time to the meridian.
+`pixels: off` keeps the text, as do text displays, the mirror, `/view` and boxes smaller than 36x10 (`guiding`) or
+30x10 (`pointing`) characters inside their border.
+
+![Guiding box](../images/guiding-box.webp)
+
+![Pointing box](../images/pointing-box.webp)
+
+`pointing` takes `east` (`left`, the default: the sky as you look up; `right`: as a map), `stars` (bright stars on the
+picture, drawn while the mount tracks), `hour_format` and `pixels`; `guiding` takes `pixels`. A box reads its own source
+only: the planets, the Moon and the name of the nearest object are on the [page](#graphics-page), with `sky`.
 
 ## Guiding numbers
 
@@ -133,7 +148,8 @@ guiding).
 ## Graphics page
 
 A page with `graphics: {scene: observatory}` is a full-screen picture for graphics displays; text displays, the mirror
-and `/view` show the `status`, `guiding` and `equipment` boxes instead (when the page has no `boxes` of its own). It is
+and `/view` show the `status`, `guiding` and `equipment` boxes instead (when the page has no `boxes` of its own), with
+`sky` also that source's `altitude` curves. It is
 **read only**: nothing on it, and no key, acts on any equipment.
 
 In the web interface: **Pages > New page > Observatory page**. In YAML:
@@ -145,6 +161,7 @@ pages:
     graphics:
       scene: observatory
       source: obs        # the id of an observatory source
+      sky: sky1          # optional: a sky source (planets, Moon, the name of what the telescope points at)
       title: "Dome"      # optional
       east: left         # left: the sky as you look up; right: as the satellites page
       stars: true        # bright stars on the sky chart
@@ -155,6 +172,11 @@ pages:
 - **Telescope**: altitude (or the target's name when a source publishes one), azimuth, RA and Dec, the time to the
   meridian, and a sky chart with the spot the telescope points at. While the mount tracks, the chart also gets bright
   stars, the path behind (dim) and the path ahead (dashed) with a mark on the meridian.
+- **With a [`sky`](sky.md) source** (`sky`, optional): the chart also shows the Moon (a disc in a ring) and the
+  planets (diamonds), each with its name. While the mount tracks and no source publishes a target name, the object of
+  the sky source's list (its targets, the planets, the Moon) within 1 degree (the Moon 1.5) of where the telescope
+  points gives the card its name. It needs the mount's right ascension and declination; without data from the sky source
+  the card says so and shows none of this. The planets and the Moon are placed for the sky source's `location`.
 - **Guiding**: total, RA and Dec RMS and the graph of the last minutes at a fixed scale of plus or minus 2. RA is a
   thick line, Dec a thin one. Without PHD2 the card says that no guider is connected.
 - **Equipment**: a tile for each thing the source has, nothing for what it does not have.

@@ -6,12 +6,14 @@ import pytest
 pytest.importorskip("PIL")
 
 from tests.conftest import FakeClock  # noqa: E402
-from tests.render.gfx.observatory_data import NOW, view  # noqa: E402
+from tests.render.gfx.observatory_data import NOW, sky_view, view  # noqa: E402
 from tests.render.test_layout import info  # noqa: E402
 from tests.transport.test_camera_pages import CamRig  # noqa: E402
 from ttywall.config import ConfigError, build_config  # noqa: E402
+from ttywall.core import pagescenes  # noqa: E402
 from ttywall.core.state import Snapshot, Store  # noqa: E402
 from ttywall.plugins.observatory import ObservatoryPlugin  # noqa: E402
+from ttywall.plugins.sky import SkyPlugin  # noqa: E402
 from ttywall.render.gfx.observatory import ObservatoryScene  # noqa: E402
 from ttywall.render.layout import render_page  # noqa: E402
 from ttywall.render.term import LINUX_BLOCKS  # noqa: E402
@@ -64,3 +66,20 @@ def test_text_version_is_the_sources_own_widgets():
     assert "RA 11h 20m" in out and "RMS" in out and "safety" in out
     for cols, rows in ((40, 8), (240, 67)):
         render_page(store, "scope", cols, rows, LINUX_BLOCKS, 0, info(page_name="scope"))
+
+
+def test_the_sky_companion_reaches_the_scene_and_the_text_version():
+    clock = FakeClock(NOW)
+    r = CamRig(clock, cfg({"sky": "sky1"}))
+    publish(r.store)
+    sky = sky_view(now=clock())
+    r.store.register_source("sky1", 60.0, SkyPlugin.widgets)
+    r.store.publish("sky1", Snapshot(items=(), facts=sky.facts))
+    r.reg.add(r.v)
+    r.go("scope")
+    sc = r.pumps[0].scene
+    assert sc.sky_source == "sky1" and sc.model(sc._view, clock())[0].mount.target == "M 66"
+    boxes = pagescenes.text_boxes({"scene": "observatory", "source": "obs", "sky": "sky1"})
+    assert [b["widget"] for b in boxes] == ["obs.status", "obs.guiding", "obs.equipment", "sky1.altitude"]
+    assert pagescenes.sources_of({"scene": "observatory", "source": "obs", "sky": "sky1"}) == {"obs", "sky1"}
+    assert len(pagescenes.text_boxes({"scene": "observatory", "source": "obs"})) == 3

@@ -83,7 +83,7 @@ async def test_a_winter_night():
     m42 = f["targets"][0]
     assert f["dark_start"] <= m42["best"] == m42["transit"] <= f["dark_end"] and m42["best_alt"] == 40
     assert [p["id"] for p in f["planets"]] == ["Mercury", "Venus", "Mars", "Jupiter", "Saturn"]
-    assert all(d["alt"] > 0 and 0 <= d["az"] < 360 for d in f["sky"]) and len(f["jupiter_moons"]) == 4
+    assert all(d["alt"] > 0 and 0 <= d["az"] < 360 and 0 <= d["ra"] < 360 and -90 <= d["dec"] <= 90 for d in f["sky"]) and len(f["jupiter_moons"]) == 4
     assert snap.items == ()
 
 
