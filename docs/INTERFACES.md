@@ -2319,6 +2319,24 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   `render/phototext.py` (`[photos] 12 of 348`). The page editor preview uses a drawn placeholder hub
   (`web/gfxpreview.py`).
 
+- **Still pictures** (#815, `PhotoHub.picture_set(source, fetch=True)` -> hashable-by-identity
+  `PictureState(listed, current, shown, image, error, earlier, history)`): for a page that shows one picture, not a
+  slideshow. By convention `photos()[0]` is the source's current picture. The last good image is kept (`shown`) while
+  a new one cannot be had; failures back off as for slideshows. With several photos, up to 8 of them are fetched as
+  small copies (330 px; a plugin with `small_pictures = True` is asked for `<id>#small`); with one, small copies of the
+  pictures shown before are kept (3 hours apart, 24 hours, only while shown). Same decode, memory bound, 30 s linger and
+  logging rules as above. A source for the museum frame (#816) needs nothing but `photos()` and `picture()`.
+- **Source `picture`** (`plugins/picture.py`, `_picture.py`; docs/plugins/picture.md): `photos()`, `picture()`,
+  `frames()` (camera `picture`, so the widget `picture` is a camera box) and the facts `preset`, `caption`,
+  `satellite`, `taken`, `stamp` (`taken|published`), `every`, `old_after`, `frames`, `view_lat`, `view_lon`, `credit`, `credit_required`.
+  `_picture.fetch` is the guarded GET/HEAD (redirect, size and private-address rules) for any source that reads a
+  picture from an address the user gave.
+- **Scene `picture`** (`core/pictureopts.py`, `render/gfx/picture.py`): `source`, `title`, `layout`
+  (`auto|earth|full`), `fit` (`fit|fill`), `crop` (`[x, y, w, h]` percent), `background` (`black|blur`), `tz`,
+  `hour_format`, `alerts`. The viewer calls `picture_set` (fetching only while the screen is on) and passes it with
+  `set_pictures`. A `PartsScene` whose pictures are scaled once per size and pasted at the display's pixels after the
+  parts. The text version is the widget `info`.
+
 ## 37. Web forms: Save, unsaved changes, Add, empty states (#760)
 
 One pattern for every page with something to change. Shared parts: `web/templates/_forms.html` (macros `head`,

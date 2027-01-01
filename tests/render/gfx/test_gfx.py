@@ -216,6 +216,8 @@ def test_no_coordinates_anywhere():
             continue                                     # model has no observer at all (test_satellites_scene)
         if f.name == "quakes.py":   # #540: the public epicentres; the facts it draws never depend on the location
             continue                # (test_hazards.test_map_points_do_not_depend_on_the_location)
+        if f.name == "picture.py":  # #815: the point below a weather satellite and the Sun's, never a user's place
+            continue
         assert not re.search(r"\b(lat|lon|lng|latitude|longitude)\b", f.read_text(), re.I), f
     sc = scene()
     assert not [a for a in vars(sc) if re.search(r"lat|lon", a)]
