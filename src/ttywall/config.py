@@ -676,7 +676,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "max_labels": {"type": "integer", "minimum": 0, "maximum": 100},
                             "vector_minutes": {"anyOf": [{"const": "auto"}, {"type": "number", "minimum": 0, "maximum": 60}]},
                             "trails": {"type": "boolean"},
-                            "panel": {"enum": ["right", "off"]},
+                            "panel": {"enum": ["right", "off", False]},   # YAML reads an unquoted off as false
                             "legend": {"type": "boolean"},
                             "show_observer": {"type": "boolean"},
                             # #832: scene icinga (core/icingaopts.py)

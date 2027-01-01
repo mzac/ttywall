@@ -2015,7 +2015,7 @@ used by the `ais.chart` pixel box in `plugins/_ais_chart.py`): options `source`,
 the source's units, or `auto`), `offset` (`"<bearing> <distance>"`), `map` (`detailed`|`coarse`|`none`), `overpass_url`,
 `map_file`, `map_refresh_days`, `rings`, `labels` (`all`|`moving`|`watch`|`off`), `max_labels`, `vector_minutes`,
 `trails`, `panel` (`right`|`off`), `legend`, `show_observer`, `tz`, `hour_format`, `alerts`. It reads the facts `tracks`,
-`names`, `trails`, `trail_step`, `movements`, `count`, `units`, `messages_per_min`, `interval` and the items
+`names`, `trails`, `trail_step`, `trail_points`, `movements`, `count`, `units`, `messages_per_min`, `interval` and the items
 `receiver/feed`, `watch/*`, `safety/*`, `distress/*` (labels `row`: the vessel's row in `tracks`; `heard`: epoch first
 heard). The observer's position reaches the scene as `set_home` from process memory (`plugins/_adsb.remember_home`),
 never as a fact. The map is `osmmap` with its marine profile (`marine_plan`, `area_for(..., marine=<radius km>)`: coast,

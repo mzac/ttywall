@@ -553,10 +553,7 @@ class ShipsScene(P.PartsScene):
         """``auto``: the smallest range for 90 % of the vessels, changed only after wanting to for 2 minutes."""
         if view is None or "tracks" not in view.facts:
             return self._auto or 1.0
-        unit_km = 1.0 if view.facts.get("units") == "metric" else 1.852
-        brg, dist = self.options.get("offset") or (0.0, 0.0)
-        offset = (dist * unit_km * math.sin(math.radians(brg)), dist * unit_km * math.cos(math.radians(brg)))
-        want = M.auto_range(M.vessels_of(view), unit_km, offset)
+        want = M.wanted_range(view, self.options)
         if self._auto is None or want == self._auto:
             self._auto, self._want = want, None
         elif self._want is None or self._want[0] != want:
@@ -700,9 +697,9 @@ def _with_eta(m: M.Model, t: float, o: dict) -> M.Model:
 
 
 # ---------------------------------------------------------------- the box
-def box_picture(m: M.Model, o: dict, area: Any, home: Any, w: int, h: int) -> Image.Image:
+def box_picture(m: M.Model, o: dict, area: Any, home: Any, w: int, h: int, chart: Chart | None = None) -> Image.Image:
     """The picture of an ``ais.chart`` box: the chart, names of moving and large vessels, one line for the closest.
-    Designed at 960 x 540 and scaled into the box."""
+    Designed at 960 x 540 and scaled into the box. ``chart`` keeps the ground and the label places between pictures."""
     w, h = max(1, w), max(1, h)
     s = min(w / 960, h / 540)
     pw, ph = max(1, round(960 * s)), max(1, round(540 * s))
@@ -714,7 +711,7 @@ def box_picture(m: M.Model, o: dict, area: Any, home: Any, w: int, h: int) -> Im
         c.caps(936, 38, f"{len(m.under) + len(m.rest)} vessels  ·  {len(m.under)} under way", 13, wx.DIM, anchor="r",
                bold=False)
     rect = (15, 56, 930, 422)
-    c.img.paste(Chart().image(m, {**o, "title": ""}, rect, c.K, area, home, box=True), c.pt(rect[0], rect[1]))
+    c.img.paste((chart or Chart()).image(m, {**o, "title": ""}, rect, c.K, area, home, box=True), c.pt(rect[0], rect[1]))
     if m.focus is not None:
         v = m.vessels[m.focus.index]
         _chip(c, 36, 505, v, 20)

@@ -415,7 +415,7 @@ class AisPlugin(Plugin):
             "under_way": sum(1 for r in listed if under_way(r)), "farthest_today_nm": round(self._far_today / NM_KM, 1),
             "count_series": list(self._count_series), "rate_series": list(self._rate_series),
             "tracks": tracks, "names": "\n".join(names), "trails": trails,
-            "trail_step": float(cfg.get("trail_step", 30)),
+            "trail_step": step, "trail_points": trail_n,
             "movements": "\n".join(f"{m['t']:.0f}\t{m['kind']}\t{m['label']}\t{m['place']}" for m in self._movements)}
         if placed:
             nearest = min(placed, key=km)

@@ -183,7 +183,7 @@ New page, **Ships page**. **Not for navigation**: the footer says so at every si
 | `labels` | `all` | `all`, `moving`, `watch` or `off` |
 | `max_labels` | `25` | |
 | `vector_minutes` | `auto` | length of the course line, 0 = none |
-| `trails` | `true` | |
+| `trails` | `true` | dots of the last 5 minutes (15 above 1 nm, 20 above 5 nm), at most what the source keeps: `trail_points` x `trail_step`, 10 minutes by default |
 | `panel` | `right` | `off`: the chart takes the page |
 | `legend` | `true` | |
 | `show_observer` | `false` | mark your position |
@@ -198,7 +198,7 @@ without it there is no map. Until it is there, and with `coarse`, the bundled Na
 no piers.
 
 **Your position.** No latitude or longitude is in the page's options, and you are not marked unless you ask. But a chart
-with a coast shows where the display is to anyone who looks at it or its mirror, and distance and bearing "from you" to a
+with a coast shows where the display is to anyone who looks at it or its mirror (without `offset` its centre is you), and distance and bearing "from you" to a
 named ship, together with that ship's public AIS position, give your position away too, also with `map: none`. Use
 `identity: none` where that matters.
 
@@ -227,7 +227,7 @@ For value widgets and rules: `count`, `with_position`, `under_way`, `nearest_nm`
 
 For the widgets and the chart: `tracks` (14 numbers per vessel, nearest first: east km, north km, speed kn,
 course, heading, length m, beam m, class code, status code, position age s, flags, draught m, antenna to bow m, antenna to port m; -1 or 0 = not known), `names` (one
-tab-separated line per vessel in the same order, already reduced per `identity`), `trails` (index, east, north), `trail_step` and `interval` (seconds) and
+tab-separated line per vessel in the same order, already reduced per `identity`), `trails` (index, east, north), `trail_points`, `trail_step` and `interval` (seconds) and
 `movements` (time, `ARR`/`DEP`/`IN`/`OUT`, name, place).
 
 At most 1000 vessels are listed (the nearest).

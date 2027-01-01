@@ -174,6 +174,13 @@ def auto_range(vessels: tuple[Vessel, ...], unit_km: float, offset: tuple[float,
     return next((r for r in (0.5, 1.0, 2.0, 5.0, 10.0, 20.0) if far <= r), 40.0)
 
 
+def wanted_range(view: Any, o: Mapping[str, Any]) -> float:
+    """The range an ``auto`` chart with the options ``o`` wants now, round its centre."""
+    unit_km = 1.0 if view.facts.get("units") == "metric" else NM_KM
+    brg, dist = o.get("offset") or (0.0, 0.0)
+    return auto_range(vessels_of(view), unit_km, polar_km(dist * unit_km, brg) if dist else (0.0, 0.0))
+
+
 def vessels_of(view: Any) -> tuple[Vessel, ...]:
     facts = view.facts
     raw = A.vessels_of(facts)
@@ -227,6 +234,9 @@ def build(view: Any, t: float, o: Mapping[str, Any], range_now: float | None = N
     if vmin == "auto":
         vmin = 1.0 if rng <= 1 else 3.0 if rng <= 5 else 6.0
     trail_min = 0 if not o.get("trails", True) else 5 if rng <= 1 else 15 if rng <= 5 else 20
+    kept, step = (view.facts.get(k) if view is not None else None for k in ("trail_points", "trail_step"))
+    if isinstance(kept, (int, float)) and isinstance(step, (int, float)) and step > 0:
+        trail_min = min(trail_min, math.ceil(kept * step / 60))      # the legend promises no more than the source keeps
     base = dict(unit=unit, unit_km=unit_km, range=float(rng), vector_min=float(vmin), trail_min=trail_min,
                 offset=offset, hour_format=hf, clock=clock_label(now, hf), weekday=f"{now:%A}",
                 date=f"{now.day} {now:%B %Y}")
@@ -239,7 +249,6 @@ def build(view: Any, t: float, o: Mapping[str, Any], range_now: float | None = N
         if state == "fresh" and view.status.last_ok is not None:
             return Model(False, "not an ais source", "Check the page's source.", info="not an ais source",
                          pills=(("unknown", "alarms unknown"),), **base)
-        why = failure(view)
         if state == "fresh" or (view.status.last_error is None and view.status.last_ok is None):
             return Model(False, "waiting for data", "", info="own receiver  ·  waiting for data",
                          pills=(("unknown", "alarms unknown"),), **base)
@@ -261,7 +270,6 @@ def build(view: Any, t: float, o: Mapping[str, Any], range_now: float | None = N
     vs = vessels_of(view)
     trail_n = 0
     if trail_min:
-        step = view.facts.get("trail_step")
         trail_n = max(2, round(trail_min * 60 / step)) if isinstance(step, (int, float)) and step > 0 else 10
     vs = tuple(v if not v.trail else _cut(v, trail_n) for v in vs)
     shown = [i for i, v in enumerate(vs) if not v.base and not v.aton and not v.distress]

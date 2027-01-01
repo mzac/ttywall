@@ -210,7 +210,7 @@
         if (dom.compass) dom.compass.disabled = locked;
         if (dom.check) dom.check.checked = typeof g[spec.check[0]] === 'boolean' ? g[spec.check[0]] : !!spec.check[2];
         if (dom.select) dom.select.value = g[spec.select[0]] || spec.select[2][0][0];
-        dom.selects.forEach(function (d) { d.node.value = g[d.key] || d.options[0][0]; d.node.disabled = locked; });
+        dom.selects.forEach(function (d) { d.node.value = (g[d.key] === false ? 'off' : g[d.key]) || d.options[0][0]; if (d.node.selectedIndex < 0) d.node.value = d.options[0][0]; d.node.disabled = locked; });
         dom.checks.forEach(function (d) { d.node.checked = typeof g[d.key] === 'boolean' ? g[d.key] : d.def; d.node.disabled = locked; });
         dom.times.forEach(function (d) { d.node.value = g[d.key] || ''; d.node.disabled = locked; });
         dom.alerts.checked = g.alerts !== false;

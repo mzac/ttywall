@@ -2,6 +2,7 @@
 (``render/gfx/ships.py``). Not for navigation."""
 from __future__ import annotations
 
+import threading
 from typing import Any, Mapping
 
 from ttywall.plugins._adsb import home_of
@@ -36,6 +37,8 @@ class ChartWidget(ListWidget):
         self.chart_options = o
         self._model: Any = None
         self._area: Any = None
+        self._chart: Any = None                       # the ground and the label places of the last picture
+        self._lock = threading.Lock()                 # displays draw in threads of their own
 
     def _options(self, env: Any) -> dict[str, Any]:
         from ttywall.core import shipsopts
@@ -54,8 +57,7 @@ class ChartWidget(ListWidget):
         o = self._options(env)
         rng = None
         if o["range"] == "auto" and "tracks" in view.facts:
-            unit_km = 1.0 if view.facts.get("units") == "metric" else 1.852
-            rng = shipsmodel.auto_range(shipsmodel.vessels_of(view), unit_km, (0.0, 0.0))
+            rng = shipsmodel.wanted_range(view, o)
         m = shipsmodel.build(view, now, o, rng)
         # the box shows no clock, header, ages or pulse: what it does not show must not redraw it
         focus = None if m.focus is None else replace(m.focus, age_s=0)
@@ -68,13 +70,13 @@ class ChartWidget(ListWidget):
         self._model, o = self._read(view, env, now)
         a = self._area
         return (self._model, tuple(sorted(o.items())), home_of(env.source),
-                None if a is None or a.store is None else a.store.built)
+                None if a is None else (a.state == "failed", None if a.store is None else a.store.built))
 
     def render_pixels(self, view: Any, env: Any, w: int, h: int, now: float) -> Any:
         from ttywall.render.gfx import shipsmap
         from ttywall.render.gfx.geo import Proj
         from ttywall.render.gfx.osmmap import area_for
-        from ttywall.render.gfx.ships import box_picture
+        from ttywall.render.gfx.ships import Chart, box_picture
 
         m, o = self._read(view, env, now)
         m = self._model or m
@@ -84,4 +86,7 @@ class ChartWidget(ListWidget):
             area = self._area = area_for(Proj(*home).inv(*m.offset), url=o["overpass_url"] or None,
                                          file=o["map_file"] or None, cache_dir=CACHE["dir"],
                                          marine=shipsmap.reach_for(m.range * m.unit_km, 930 / 422))
-        return box_picture(m, o, area, home, w, h)
+        with self._lock:
+            if self._chart is None:
+                self._chart = Chart()
+            return box_picture(m, o, area, home, w, h, self._chart)

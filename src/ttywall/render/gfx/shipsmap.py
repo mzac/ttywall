@@ -20,7 +20,7 @@ Box = tuple[float, float, float, float]
 def reach_for(range_km: float, aspect: float) -> float:
     """The radius (km) of the extract that covers a chart of this half height, with room for the rounded centre."""
     need = range_km * max(1.0, aspect) * 1.15 + 3.5
-    return next((r for r in (8.0, 20.0, 50.0) if need <= r), 130.0)
+    return next((r for r in (8.0, 20.0, 50.0) if need <= r), 130.0 if need <= 135 else 195.0)
 
 
 def _hit(a: Box, boxes: list[Box]) -> bool:

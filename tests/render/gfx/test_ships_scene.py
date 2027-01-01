@@ -187,6 +187,36 @@ def test_auto_range_changes_only_after_two_minutes():
         assert sc._range(D.view("quiet"), 100) == wide and sc._range(D.view("quiet"), 131) == narrow
 
 
+def test_auto_range_is_round_the_chart_centre_also_in_the_box():
+    view = D.view()
+    far = {"range": "auto", "offset": "90 30", "map": "none"}
+    want = M.wanted_range(view, {"offset": (90.0, 30.0)})
+    assert want > M.wanted_range(view, {})
+    w = ChartWidget(far)
+    w.pixel_state(view, PixelEnv(source="ais"), D.NOW)
+    assert w._model.range == want
+
+
+def test_the_legend_promises_no_more_trail_than_the_source_keeps():
+    from dataclasses import replace
+
+    view = D.view()
+    view = replace(view, facts={**view.facts, "trail_step": 30.0, "trail_points": 20})
+    assert M.build(view, D.NOW, {"range": 1.0}).trail_min == 5
+    assert M.build(view, D.NOW, {"range": 20.0}).trail_min == 10
+    view = replace(view, facts={**view.facts, "trail_points": 0})
+    assert M.build(view, D.NOW, {"range": 1.0}).trail_min == 0
+
+
+def test_the_extract_covers_the_widest_chart():
+    from ttywall.render.gfx import shipsmap
+
+    for rng in (0.5, 1, 2, 5, 10, 20, 40):
+        for aspect in (1298 / 842, 1854 / 842):
+            half = rng * 1.852 * aspect * 1.05 + 2.8          # the centre is rounded to 0.05 degrees
+            assert shipsmap.reach_for(rng * 1.852, aspect) * 0.98 >= half
+
+
 @pytest.mark.parametrize("w,h,cards", [(1920, 1080, 3), (1280, 720, 3), (800, 480, 2), (640, 360, 0)])
 def test_sizes_keep_the_footer(w, h, cards, monkeypatch):
     seen = words(monkeypatch)
@@ -224,6 +254,13 @@ def test_the_download_is_a_marine_one_round_the_rounded_centre():
 def test_bad_options(key, value):
     with pytest.raises(ValueError, match=f"graphics.{key}"):
         shipsopts.normalise({"source": "ais", key: value})
+
+
+def test_an_unquoted_off_is_off():
+    o = shipsopts.normalise({"source": "ais", "panel": False, "labels": False})
+    assert o["panel"] == o["labels"] == "off"
+    build_config({"plugins": [{"id": "ais", "type": "ais", "url": "http://192.0.2.10:8100"}],
+                  "pages": {"s": {"boxes": [], "graphics": {"scene": "ships", "source": "ais", "panel": False}}}})
 
 
 def test_options_and_the_page_configuration():
