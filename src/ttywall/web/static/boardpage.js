@@ -31,6 +31,8 @@
     onthisday: { name: 'on this day page', widgets: ['today', 'one'], title: 'On this day' },
     bikeshare: { name: 'bike share page', widgets: ['stations'], title: 'Bikes nearby',
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
+    birds: { name: 'birds page', widgets: ['latest', 'today', 'chorus'], title: 'Birds heard today',
+      selects: [['hour_format', 'Clock', [['inherit', 'as the source says'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     launches: { name: 'rocket launches page', widgets: ['next', 'list'], title: 'Rocket launches',
       selects: [['hour_format', 'Clock', [['inherit', 'as the source says'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     prayer: { name: 'prayer times page', widgets: ['today', 'next'], title: 'Prayer times',

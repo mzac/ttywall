@@ -2123,6 +2123,11 @@ by the `launches` text widgets): options `source`, `title`, `tz` (empty: the sou
 `tz`, `hour_format`, `filtered`. The countdown is computed from `net` and the clock when the picture or box is drawn; a
 source that is not fresh shows none. The number is a part of its own, so a tick redraws only it.
 
+Scene `birds` (#819: `core/birdsopts.py`, `render/gfx/birds.py`, model `render/birdsmodel.py`, also used by the
+`birds` text widgets): options `source`, `title`, `hour_format`, `alerts`; the time zone is the source's. It reads the
+facts of `docs/plugins/birds.md`: counts per species and 10 minutes of the local day, never single detections and never
+a position (the sun's times only). Facts of another day than today are not drawn as today's.
+
 `plugins/_common.PoliteFetch` (#807, internal to the built-ins; for keyless public services with a usage policy, #820
 and #821 next): one instance per plugin instance; `await get(ctx.http(), url, headers=..., what=...) -> bytes`. It
 sends `PROJECT_USER_AGENT`, honours `Cache-Control: max-age`, revalidates with `ETag`/`Last-Modified`, caps the answer
