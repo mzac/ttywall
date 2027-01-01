@@ -1983,6 +1983,12 @@ page when more than 8 rooms), `alerts`. It reads the facts `rooms` (`[{id, name,
 shown), `tz`, `free_text`, `soon_minutes`, `hide_empty`, `allday` (`notice`|`booking`), `busy_only`, `fetched` and
 `time_format`, and the items with the labels `kind` = `event`, `room` (the id), `start`, `end`, `allday`, `speakers`.
 
+Scene `museum` (#816: `core/museumopts.py`, `render/gfx/museum.py`): options `source`, `fit` (`fit|fill`),
+`tz`, `hour_format`, `alerts`. The picture comes from `PhotoHub.picture_set` (section 36). It reads the facts `work`
+(the photo id the words belong to), `title`, `artist`, `date`, `medium`, `museum`, `next_at` (epoch) and `credit` of a
+`museum` source; the caption is kept per photo id, so the one on the screen never gets the next one's words. A picture
+wider than 1.2:1 has its label below, any other beside it; it is never cropped with `fit`.
+
 **Resource rows** (for #794, #822, #823 too). `render/resourcemodel.py`: `Resource(name, slots, stale_since, known)`
 with `Slot(start, end, title, detail)` in epoch seconds; `row(resource, now, day_end=..., soon_s=0)` gives
 `Row(name, state, now, until, next, slots, stale_since)`, `state` = `free`|`busy`|`soon`|`unknown`.

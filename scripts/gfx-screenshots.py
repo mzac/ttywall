@@ -203,6 +203,12 @@ def _page_image(scene: str, style: str = "dashboard"):
         sc.set_data(view)
         sc.set_companions(companions)
         return sc.render(now)
+    if scene == "museum":  # an invented painting, painted by the test data, of an invented museum
+        from tests.render.gfx import museum_data
+        sc = gfx.make_scene("museum", 1920, 1080, fmt="xrgb8888", source="museum", tz="UTC")
+        sc.set_data(museum_data.view())
+        sc.set_pictures(museum_data.pictures())
+        return sc.render(museum_data.NOW)
     if scene == "picture":  # a globe drawn from the bundled coast lines, no real picture
         sc = gfx.make_scene("picture", 1920, 1080, fmt="xrgb8888", source="picture", tz="UTC")
         sc.set_data(picture_data.view())

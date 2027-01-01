@@ -2421,7 +2421,7 @@ class ViewerRegistry:
         name = truecolour_format(v.gfx["fmt"])
         if name is None or name not in v.gfx.get("enc", ()):
             return None
-        if g["scene"] in ("photos", "picture") and self.photos is None:
+        if g["scene"] in ("photos", "picture", "museum") and self.photos is None:
             return None
         try:
             o = pagescenes.normalise(g, self.config.timezone)
@@ -2501,7 +2501,7 @@ class ViewerRegistry:
             photos = ask(src, opts["order"], opts["duration"], pair, wall)
 
         pictures = None
-        if scene_name == "picture" and view is not None:   # as for photos: only a lit screen is a demand
+        if scene_name in ("picture", "museum") and view is not None:   # as for photos: only a lit screen is a demand
             pictures = self.photos.picture_set(src, fetch=v.screen_on)
 
         def apply(scene: Any) -> None:
@@ -2510,7 +2510,7 @@ class ViewerRegistry:
             scene.set_hints(hints[0], hints[2], hints[1])
             scene.set_help(help_rows)
             scene.set_data(view)
-            if scene_name == "picture":
+            if scene_name in ("picture", "museum"):
                 scene.set_pictures(pictures)
             if scene_name == "scoreboard":
                 scene.set_operable(v.keys is not None and v.keys.cfg.mode == "operate")

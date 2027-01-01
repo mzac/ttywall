@@ -97,6 +97,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._launches",
     "ttywall.plugins._modbus",
     "ttywall.plugins._mqtt",
+    "ttywall.plugins._museum",
     "ttywall.plugins._ndbc",
     "ttywall.plugins._nvd",
     "ttywall.plugins._onthisday",
