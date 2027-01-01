@@ -159,6 +159,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.render.resourcemodel",
     "ttywall.render.roomsmodel",
     "ttywall.render.schooldaymodel",
+    "ttywall.render.wordwallmodel",
     "yaml",
 }
 THIRD_PARTY_ALLOWED = {"aiohttp"}
