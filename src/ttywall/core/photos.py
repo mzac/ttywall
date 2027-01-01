@@ -54,6 +54,7 @@ MAX_MEMORY = 192 * 1024 * 1024       # decoded pictures; current + next of MAX_S
 HELD = 3                             # earlier pictures kept per show, shown again while the source cannot deliver
 ACTIVE = 5.0                         # a show nobody asked for this long stands still (nothing is fetched)
 FETCH_TIMEOUT = 30.0
+STILL_TIMEOUT = 75.0                 # a picture page has one picture and nothing to show meanwhile: wait for a slow service
 ATTEMPTS = 3                         # pictures tried one after the other before a pause
 BACKOFF_START, BACKOFF_MAX, AUTH_WAIT = 5.0, 60.0, 900.0
 MAX_STILLS = 48                      # still pictures held by id at once (small ones wait beyond it)
@@ -497,7 +498,7 @@ class PhotoHub:
                 if src is None:
                     raise ConnectionError("the source is not running")
                 ask = photo_id + THUMB if side and getattr(src.plugin, "small_pictures", False) else photo_id
-                data = await asyncio.wait_for(src.plugin.picture(src.ctx, ask), FETCH_TIMEOUT)
+                data = await asyncio.wait_for(src.plugin.picture(src.ctx, ask), STILL_TIMEOUT)
                 image = await asyncio.get_running_loop().run_in_executor(_decoder_pool(), decode, data,
                                                                         *((side,) if side else ()))
             self._make_room(_nbytes(image))

@@ -260,7 +260,8 @@ class LaunchesScene(P.PartsScene):
                 P.strike(c, 1856 - w, y, w, size, wx.SOFT)
                 c.text(1856 - w - 14, y, "was", 18, wx.DIM, anchor="rs")
             else:
-                c.text(1856, y, P.fit(c, text, 24, 228), 24, wx.SOFT, anchor="rs")
+                size = c.fit(text, 24, 226)             # smaller before it is cut
+                c.text(1856, y, P.fit(c, text, size, 228), size, wx.SOFT, anchor="rs")
 
     def _rail(self, c: wx.C, hero: Any, x: M.Launch, rail: int | None) -> None:
         hero(c)

@@ -3,6 +3,7 @@ are drawn here. GET and HEAD only."""
 
 from __future__ import annotations
 
+import asyncio
 import io
 from typing import Any
 
@@ -30,6 +31,7 @@ class FakePicture(FakeBase):
         self.body = jpeg()
         self.modified = "Tue, 22 Dec 2026 21:20:00 GMT"
         self.head_status = 200
+        self.slow = 0.0                         # seconds before an answer
         self.redirect = ""                      # /own redirects here
         self.asked: list[tuple[str, str]] = []
         self.headers: list[dict[str, str]] = []
@@ -41,6 +43,8 @@ class FakePicture(FakeBase):
         path = request.path
         self.asked.append((request.method, path))
         self.headers.append(dict(request.headers))
+        if self.slow:
+            await asyncio.sleep(self.slow)
         if self.status != 200:
             return web.Response(status=self.status)
         if request.method == "HEAD" and self.head_status != 200:

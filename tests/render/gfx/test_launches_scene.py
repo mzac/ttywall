@@ -120,3 +120,8 @@ def test_a_long_rocket_name_shrinks_before_it_is_cut(monkeypatch):
     rows[1]["rocket"], rows[1]["site"] = "Long March 6A", "A launch site with a name far too long for its line"
     text = shown(monkeypatch, D.view(launches=rows, hour_format="12h"))
     assert "Long March 6A" in text and "far too long for its line" not in text        # not under the status pill
+
+
+def test_the_end_of_the_window_is_not_cut_with_the_12_hour_clock(monkeypatch):
+    text = shown(monkeypatch, D.view(net=D.at(23, 18, 59), window_end=D.at(23, 23, 10), hour_format="12h"))
+    assert "window to 11:10 PM" in text

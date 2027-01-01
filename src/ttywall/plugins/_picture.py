@@ -61,8 +61,9 @@ async def _check_host(host: str, local_ok: bool) -> None:
 
 
 async def fetch(session: Any, url: str, *, headers: Mapping[str, str], limit: int, method: str = "GET",
-                what: str = "the picture", body: bool = True) -> tuple[bytes, Mapping[str, str]]:
-    """``(body, response headers)``; the body of a HEAD is empty, and with ``body`` False that of a GET is not read. Raises ``AuthError`` or ``ConnectionError``."""
+                what: str = "the picture", body: bool = True,
+                timeout: float | None = None) -> tuple[bytes, Mapping[str, str]]:
+    """``timeout``: seconds for one request, instead of the session's. ``(body, response headers)``; the body of a HEAD is empty, and with ``body`` False that of a GET is not read. Raises ``AuthError`` or ``ConnectionError``."""
     first = urlsplit(url)
     if first.scheme.lower() not in ("http", "https") or not first.hostname:
         raise ConnectionError(f"{what}: the address is not an http or https URL")
@@ -70,6 +71,7 @@ async def fetch(session: Any, url: str, *, headers: Mapping[str, str], limit: in
         raise ConnectionError(f"{what}: no user name or password in the address (use the secret headers)")
     local_ok = is_local_name(first.hostname)
     origin = (first.scheme.lower(), first.netloc.lower())
+    more = {} if timeout is None else {"timeout": aiohttp.ClientTimeout(total=timeout)}
     for _hop in range(MAX_REDIRECTS + 1):
         u = urlsplit(url)
         if u.scheme.lower() not in ("http", "https") or not u.hostname or u.username or u.password:
@@ -80,7 +82,7 @@ async def fetch(session: Any, url: str, *, headers: Mapping[str, str], limit: in
             send.update(headers)
         with private_url(what):
             try:
-                async with session.request(method, url, headers=send, allow_redirects=False) as r:
+                async with session.request(method, url, headers=send, allow_redirects=False, **more) as r:
                     peer = r.connection.transport.get_extra_info("peername") if r.connection \
                         and r.connection.transport else None
                     if not local_ok and peer and not _public(str(peer[0])):
