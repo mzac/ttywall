@@ -4,7 +4,8 @@ it by publishing the same labels and facts (docs/INTERFACES.md 30). Used by the 
 text of the ``status`` widget. Hashable, so a picture is drawn again only when it changes. Pure: no Pillow, no I/O.
 
 Item labels read: ``host``, ``service``, ``state`` (the source's word), ``soft``, ``parent`` (key of the problem it is
-behind), ``handled`` (``ack``, ``downtime``, ``maintenance``), ``handled_since``, ``until``, ``comment``."""
+behind), ``handled`` (``ack``, ``downtime``, ``maintenance``), ``handled_since``, ``until``, ``comment``, ``agent`` (the kind of
+agent or connection failure, set only when the check could not reach what it asks; ``plugins/_agentfail.py``)."""
 from __future__ import annotations
 
 import re
@@ -41,6 +42,7 @@ class Problem:
     until: float
     comment: str
     parent: str
+    agent: str = ""
 
 
 @dataclass(frozen=True)
@@ -179,7 +181,8 @@ def problems(items: Sequence[Any]) -> list[Problem]:
         out.append(Problem(i.key, host, _text(lb.get("service"), 60), level, word or LEVEL_WORD[level].upper(),
                            _text(i.title, 100), _text(i.detail, 90), _float(i.since),
                            handled if handled in HOW else "ack" if handled else "", _float(lb.get("handled_since")),
-                           _float(lb.get("until")), _text(lb.get("comment")), str(lb.get("parent") or "")))
+                           _float(lb.get("until")), _text(lb.get("comment")), str(lb.get("parent") or ""),
+                           _text(lb.get("agent"), 60)))
     return out
 
 
@@ -194,12 +197,14 @@ def _cause(level: str, word: str, title: str, tag: str, detail: str, since: floa
                  sum(1 for p in members if p.level == "crit"))
 
 
-def causes(probs: Sequence[Problem], now: float, group_checks: int = 3, big: int = 50) -> list[Cause]:
+def causes(probs: Sequence[Problem], now: float, group_checks: int = 3, big: int = 50,
+           agent_checks: int = 3) -> list[Cause]:
     """The unhandled problems folded into causes, most severe first, then the big ones, then the newest.
 
     1. a down host with its services, and the hosts (with theirs) behind it (``parent``);
-    2. the same check in the same state on ``group_checks`` or more hosts;
-    3. everything else on its own."""
+    2. ``agent_checks`` or more services of one host with the same kind of agent failure (any state);
+    3. the same check in the same state on ``group_checks`` or more hosts;
+    4. everything else on its own."""
     by_key = {p.key: p for p in probs}
     down = {p.host: p for p in probs if not p.service}
     groups: dict[str, list[Problem]] = {}
@@ -232,8 +237,24 @@ def causes(probs: Sequence[Problem], now: float, group_checks: int = 3, big: int
             if behind:
                 tag += f" · {behind} behind it"
         out.append(_cause(_worst(members), word, title, tag, root.detail, root.since, members, now))
+    silent: dict[tuple[str, str], list[Problem]] = {}
+    for p in rest:
+        if p.agent:
+            silent.setdefault((p.host, p.agent), []).append(p)
+    folded: set[str] = set()
+    for (host, _), members in silent.items():
+        if len(members) < max(2, agent_checks):
+            continue
+        folded.update(p.key for p in members)
+        members.sort(key=lambda p: (ORDER[p.level], p.since or now, p.service))
+        since = min((p.since for p in members if p.since), default=0.0)
+        out.append(_cause(members[0].level, members[0].word, host,
+                          f"agent not answering, {plural(len(members), 'service')}", members[0].detail, since,
+                          members, now))
     same: dict[tuple[str, str], list[Problem]] = {}
     for p in rest:
+        if p.key in folded:
+            continue
         same.setdefault((p.service, p.level), []).append(p)
     for (service, level), members in same.items():
         members.sort(key=lambda p: -p.since)
@@ -386,7 +407,7 @@ def history(rows: Any, now: float, hours: int) -> tuple[tuple[int, ...] | None, 
 
 # ---------------------------------------------------------------- the model
 def model(view: Any, now: float, *, tz: str = "UTC", hour_format: str = "24h", hours: int = 12, group_checks: int = 3,
-          outage_hosts: int = 10, outage_problems: int = 50, comments: bool = True) -> Model:
+          outage_hosts: int = 10, outage_problems: int = 50, comments: bool = True, agent_checks: int = 3) -> Model:
     reason = state_reason(view)
     if reason:
         return Model(reason=reason, hours=hours)
@@ -394,7 +415,7 @@ def model(view: Any, now: float, *, tz: str = "UTC", hour_format: str = "24h", h
     now = int(now // 60) * 60.0 + 59                    # ages move once a minute
     probs = problems(view.items)
     open_ = [p for p in probs if not p.handled]
-    found = causes(probs, now, group_checks, outage_problems)
+    found = causes(probs, now, group_checks, outage_problems, agent_checks)
     handled = [p for p in probs if p.handled]
     hosts_down = int(_float(f.get("hosts_down")))
     outage = hosts_down >= outage_hosts or any(c.n >= outage_problems for c in found)

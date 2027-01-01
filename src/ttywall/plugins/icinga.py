@@ -21,6 +21,7 @@ import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
+from ttywall.plugins._agentfail import agent_failure
 from ttywall.plugins._icinga_box import StatusWidget
 from ttywall.plugins._problem_day import ProblemDay
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
@@ -62,6 +63,7 @@ class Obj:
     ack_until: float = 0.0      # when the acknowledgement expires (0: never, or not known)
     ack_note: str = ""
     ack_author: str = ""
+    agent: str = ""             # the agent or connection failure the whole output reports ("": none)
     down_until: float = 0.0     # end of the downtime (0: not known)
     down_note: str = ""
     down_author: str = ""
@@ -340,7 +342,8 @@ class IcingaPlugin(Plugin):
                         host = str(a.get("host_name") or str(row["name"]).partition("!")[0])
                         o = Obj(host, str(row["name"]).partition("!")[2], int(a["state"]), int(a["state_type"]) == 1,
                                 float(a.get("last_state_change") or 0))
-                    o.output = _oneline((a.get("last_check_result") or {}).get("output"))
+                    raw = (a.get("last_check_result") or {}).get("output")
+                    o.output, o.agent = _oneline(raw), agent_failure(raw)
                     o.ack = bool(a.get("acknowledgement"))
                     o.downtimes = 1 if int(a.get("downtime_depth") or 0) > 0 else 0
                     o.flapping = bool(a.get("flapping"))
@@ -423,15 +426,18 @@ class IcingaPlugin(Plugin):
                 self.objs.pop(key, None)
                 return
             hard = int(ev.get("state_type", 1)) == 1
-            output = _oneline((ev.get("check_result") or {}).get("output"))
+            raw = (ev.get("check_result") or {}).get("output")
+            output = _oneline(raw)
             if o is None:
                 self.objs[key] = Obj(str(host), svc, state, hard, float(ev.get("timestamp") or self._now()), output,
-                                     bool(ev.get("acknowledgement")), 1 if int(ev.get("downtime_depth") or 0) > 0 else 0)
+                                     bool(ev.get("acknowledgement")), 1 if int(ev.get("downtime_depth") or 0) > 0 else 0,
+                                     agent=agent_failure(raw))
             else:
                 if o.state != state:
                     o.since = float(ev.get("timestamp") or self._now())
                 o.state, o.hard = state, hard
-                o.output = output or o.output
+                if output:
+                    o.output, o.agent = output, agent_failure(raw)
         elif o is None:
             return
         elif t == "AcknowledgementSet":
@@ -456,6 +462,8 @@ class IcingaPlugin(Plugin):
         labels = {"host": o.host, "kind": "host" if o.service is None else "service", "state": word}
         if o.service:
             labels["service"] = o.service
+            if o.agent:
+                labels["agent"] = o.agent
         if not o.hard:
             labels["soft"] = "1"
         if o.flapping:

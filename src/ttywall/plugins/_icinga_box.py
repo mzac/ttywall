@@ -14,11 +14,13 @@ _WORD = {"crit": "CRIT", "warn": "WARN", "unknown": "UNKN"}
 
 class StatusWidget:
     """What needs attention, folded into causes. Options: ``group_checks`` (hosts before the same check is one
-    cause), ``hours`` (6, 12 or 24 in the picture), ``pixels``."""
+    cause), ``agent_checks`` (services of one host with the same agent failure before they are one cause), ``hours`` (6, 12 or 24 in the picture), ``pixels``."""
 
     options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
         "group_checks": {"type": "integer", "minimum": 2, "maximum": 50, "default": 3,
                          "title": "Same check on this many hosts is one cause"},
+        "agent_checks": {"type": "integer", "minimum": 2, "maximum": 50, "default": 3,
+                         "title": "Unanswered checks of one host that make one cause"},
         "hours": {"enum": [6, 12, 24], "default": 12, "title": "Hours in the picture's chart"},
         "pixels": {"enum": ["auto", "off"], "default": "auto", "title": "Picture on graphics displays"}}}
     size_hints = SizeHints((40, 8), (80, 16), None, "both")
@@ -27,13 +29,15 @@ class StatusWidget:
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         o = options or {}
         self.group_checks = int(o.get("group_checks", 3))
+        self.agent_checks = int(o.get("agent_checks", 3))
         self.hours = int(o.get("hours", 12))
         px = o.get("pixels", "auto")
         self.pixels = "off" if px is False or px == "off" else "auto"  # YAML reads an unquoted ``off`` as false
         self._model: Any = None
 
     def _read(self, view: Any, now: float, tz: str = "UTC") -> MM.Model:
-        return MM.model(view, now, tz=tz, hours=self.hours, group_checks=self.group_checks)
+        return MM.model(view, now, tz=tz, hours=self.hours, group_checks=self.group_checks,
+                        agent_checks=self.agent_checks)
 
     def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
         m = self._read(view, view.now)

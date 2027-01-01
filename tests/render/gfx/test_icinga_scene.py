@@ -191,3 +191,37 @@ def test_only_what_changed_is_drawn_again():
     assert s.render(NOW + 0.5) is a
     s.render(NOW + 60)                                  # the next minute: the ages
     assert s.drawn["attention"] == 1 and s.drawn["handled"] == 1 and s.drawn["causes"] == 2
+
+
+NRPE = "CHECK_NRPE STATE CRITICAL: Socket timeout after 10 seconds."
+
+
+def silent(host, n, word="CRITICAL", kind="nrpe timeout", first=10, **labels):
+    return [item(host, f"check{i}", word, first + i, NRPE, agent=kind, **labels) for i in range(n)]
+
+
+def test_a_host_whose_agent_does_not_answer_is_one_cause():
+    (c,) = causes(*silent("node1", 10), item("node1", "late", "UNKNOWN", 90, NRPE, agent="nrpe timeout"))
+    assert (c.title, c.tag, c.n, c.crit) == ("node1", "agent not answering, 11 services", 11, 10)
+    assert (c.level, c.word, c.since, c.age) == ("crit", "CRITICAL", NOW - 90 * 60, "1 h 30")
+    assert c.detail == NRPE and not c.new
+
+
+def test_other_outputs_kinds_hosts_and_the_minimum_stay_apart():
+    found = causes(*silent("node1", 3), item("node1", "disk", "CRITICAL", 1, "DISK CRITICAL"),
+                   item("node1", "ssh", "CRITICAL", 2, "x", agent="ssh login"), *silent("node2", 2))
+    assert sorted((c.title, c.n) for c in found) == [("node1", 3), ("node1 / disk", 1), ("node1 / ssh", 1),
+                                                     ("node2 / check0", 1), ("node2 / check1", 1)]
+    assert len(causes(*silent("node1", 3), agent_checks=4)) == 3
+    # the folded ones no longer count for "same check on several hosts"
+    found = causes(*silent("node1", 3), *silent("node2", 1), *silent("node3", 1))
+    assert sorted((c.title, c.n) for c in found) == [("node1", 3), ("node2 / check0", 1), ("node3 / check0", 1)]
+
+
+def test_acknowledged_ones_stay_under_handled_and_a_down_host_wins():
+    v = view()
+    items = [*silent("node1", 3), item("node1", "raid", "CRITICAL", 5, NRPE, agent="nrpe timeout", handled="ack")]
+    m = MM.model(replace(v, items=tuple(items)), NOW)
+    assert [(c.title, c.n) for c in m.causes] == [("node1", 3)] and m.n_handled == 1
+    down = causes(item("node1", None, "DOWN", 12, "PING CRITICAL"), *silent("node1", 3))
+    assert [(c.word, c.n) for c in down] == [("DOWN", 4)]

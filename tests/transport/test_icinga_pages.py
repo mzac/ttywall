@@ -37,19 +37,19 @@ def publish(store):
 
 def test_page_options_reach_the_scene():
     clock = FakeClock(NOW)
-    r = CamRig(clock, cfg({"title": "Ops", "hours": 6, "comments": False, "group_checks": 4}))
+    r = CamRig(clock, cfg({"title": "Ops", "hours": 6, "comments": False, "group_checks": 4, "agent_checks": 5}))
     publish(r.store)
     r.reg.add(r.v)
     r.go("mon")
     sc = r.pumps[0].scene
-    assert isinstance(sc, IcingaScene) and sc.title == "Ops"
+    assert isinstance(sc, IcingaScene) and sc.title == "Ops" and sc.options["agent_checks"] == 5
     m = sc.model(sc._view, clock())[0]
     assert (m.total, m.hours, len(m.history)) == (16, 6, 72) and sc.options["comments"] is False
     assert r.v.gfx_key[:3] == ("page", "icinga", "ic")
 
 
 @pytest.mark.parametrize("bad,word", [({"source": ""}, "source"), ({"hours": 48}, "hours"),
-                                      ({"group_checks": 1}, "group_checks"), ({"comments": "x"}, "comments")])
+                                      ({"group_checks": 1}, "group_checks"), ({"agent_checks": 1}, "agent_checks"), ({"comments": "x"}, "comments")])
 def test_bad_options_are_refused(bad, word):
     with pytest.raises(ConfigError, match=word):
         cfg(bad)

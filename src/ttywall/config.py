@@ -692,6 +692,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "show_observer": {"type": "boolean"},
                             # #832: scene icinga (core/icingaopts.py)
                             "group_checks": {"type": "integer", "minimum": 2, "maximum": 50},
+                            "agent_checks": {"type": "integer", "minimum": 2, "maximum": 50},
                             "outage_hosts": {"type": "integer", "minimum": 1, "maximum": 10000},
                             "outage_problems": {"type": "integer", "minimum": 2, "maximum": 100000},
                             "comments": {"type": "boolean"},
