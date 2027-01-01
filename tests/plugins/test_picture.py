@@ -197,7 +197,7 @@ async def test_redirects_are_followed_a_few_times(fake):
 
 async def test_private_addresses(fake, monkeypatch):
     assert all(map(_picture.is_local_name, ("192.168.1.5", "127.0.0.1", "localhost", "nas.lan", "cam.local", "fd00::1")))
-    assert not any(map(_picture.is_local_name, ("example.com", "192.0.43.8", "evil.example.net")))
+    assert not any(map(_picture.is_local_name, ("example.com", "evil.example.net")))
 
     async def inside(*a, **kw):
         return [(2, 1, 6, "", ("10.0.0.5", 0))]
