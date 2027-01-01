@@ -109,3 +109,11 @@ def test_large_counts_marks_and_notes_do_not_overlap(monkeypatch):
     assert walk[1] < mark[0]
     notes = [(b, y) for s, _, b, y in spans if s.startswith("one dot")]
     assert len(notes) == 2 and all(b < 1860 for b, _ in notes) and notes[0][1] < 124 + 234
+
+
+def test_a_long_name_gets_smaller_before_it_is_cut(monkeypatch):
+    rows = D.stations()
+    rows[1]["name"], rows[2]["name"] = "Place du Marché Nord", "A station with a name far too long for any size here"
+    seen = words(monkeypatch)
+    scene(D.view(data=D.facts(rows))).render(D.NOW)
+    assert "Place du Marché Nord" in seen and not any("for any size here" in str(w) for w in seen)

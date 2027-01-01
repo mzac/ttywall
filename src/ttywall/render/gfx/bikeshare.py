@@ -194,7 +194,8 @@ class BikeshareScene(P.PartsScene):
         w = P.badge(c, x, y, self._level(m, r), r.word, 15)
         note = ""
         if r.mark == "silent" and r.reported is not None:
-            note = f"since {M.clock(r.reported, self.tz, self.hour_format)}"
+            day = datetime.fromtimestamp(r.reported, self.tz)        # a day old or more: the hour alone says nothing
+            note = f"since {day.day} {day:%b}"
         elif r.mark in ("empty", "full") and r.since is not None:
             note = f"{r.mark} since {M.clock(r.since, self.tz, self.hour_format)}"
         if note:
@@ -233,8 +234,8 @@ class BikeshareScene(P.PartsScene):
         P.card(c, x, y, 1856, h, level=self._level(m, r))
         tall = h >= 130
         size = 76 if tall else max(44, h * 0.55)
-        c.text(x + 26, y + (64 if tall else h * 0.48), P.fit(c, r.name, 42 if tall else 30, 390, True),
-               42 if tall else 30, wx.TXT, bold=True)
+        ns = max(26, c.fit(r.name, 42 if tall else 30, 374, True))        # smaller before it is cut
+        c.text(x + 26, y + (64 if tall else h * 0.48), P.fit(c, r.name, ns, 376, True), ns, wx.TXT, bold=True)
         walk = walk_text(r)
         if tall:
             if walk:

@@ -108,3 +108,11 @@ def test_only_what_changed_is_drawn_again():
     before = dict(s.drawn)
     s.render(D.NOW + 1)
     assert s.drawn == before
+
+
+@pytest.mark.parametrize("low", [4.0, -13.0, -31.0])
+def test_the_hour_of_the_lowest_temperature_is_never_cut(monkeypatch, low):
+    seen = words(monkeypatch)
+    draw(D.view(night_low=low), hour_format="12h")
+    when = build(D.view(night_low=low), hour_format="12h").night.low_when
+    assert when and any(s.startswith("°C") and s.endswith(when) for s in seen), [s for s in seen if "°C" in s]
