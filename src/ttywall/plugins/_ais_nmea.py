@@ -149,9 +149,9 @@ class NmeaTable:
             if rec.get("pos") and rec["transponder"] != "sar_aircraft":
                 reach = JUMP_SLACK_KM + MAX_KN * NM_KM * max(0.0, now - rec["pos_t"]) / 3600
                 if math.dist(pos, rec["pos"]) > reach:
-                    self.jumps += 1
                     rec["rejected"] = rec.get("rejected", 0) + 1
                     if rec["rejected"] < JUMP_GIVE_UP:
+                        self.jumps += 1
                         return
             rec.update(pos=pos, pos_t=now, approx=kind == 27, rejected=0)
         if "status" in d:
@@ -229,7 +229,7 @@ async def tcp_read(host: str, port: int, table: NmeaTable, silence: float, state
                 if table.decoder.sentences != before:
                     state["error"], delay = None, delays[0]
                 await asyncio.sleep(0)  # a busy feed must not hold the loop
-        except (OSError, asyncio.TimeoutError):
+        except (OSError, asyncio.TimeoutError, UnicodeError):  # UnicodeError: a name that cannot be looked up
             state["error"] = f"cannot connect to the NMEA source (port {port})"
         finally:
             if writer is not None:

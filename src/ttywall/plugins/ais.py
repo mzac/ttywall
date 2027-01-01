@@ -183,8 +183,8 @@ class AisPlugin(Plugin):
         kind = options.get("input")
         if kind == "nmea_tcp":
             host = str(options.get("host") or "").strip()
-            if not host or any(c in host for c in "/ @"):
-                return ["host"], "host-required-without-scheme-or-path"
+            if not host or any(c in host for c in "/ @[]") or host.count(":") == 1:  # more colons: an IPv6 address
+                return ["host"], "host-required-without-scheme-port-or-path"
         if kind == "nmea_udp":
             try:
                 ipaddress.ip_address(str(options.get("bind", "127.0.0.1")))
@@ -599,6 +599,14 @@ class AisPlugin(Plugin):
         self._loaded = listened >= SETTLE_S  # until then a vessel heard for the first time was simply there
         return replace(snap, items=items, facts=facts)
 
+    def _resume(self, table: NmeaTable, expire: float) -> None:
+        """The feed is back after a silence. What was not heard meanwhile did not sail away: forget it without an OUT
+        (the caller lets the table settle again, so what comes back is not an IN)."""
+        table.expire(self._now(), expire)
+        self._motion = {m: s for m, s in self._motion.items() if m in table.vessels}
+        self._motion_labels = {m: s for m, s in self._motion_labels.items() if m in self._motion}
+        self._loaded = False
+
     def _nmea_table(self, ctx: Context) -> NmeaTable:
         home = self._home(ctx)
         remember_home(ctx.id, home)
@@ -627,6 +635,7 @@ class AisPlugin(Plugin):
         every = self.publish_every or max(ctx.interval, self.min_interval)
         start = loop.time()
         due = start
+        silent = False
         try:
             while True:
                 await asyncio.sleep(min(0.5, every))
@@ -637,8 +646,12 @@ class AisPlugin(Plugin):
                     continue
                 heard = table.last_valid
                 if heard is not None and mono - heard <= silence:  # freshness follows sentences, not the connection
+                    if silent:
+                        silent, start = False, mono
+                        self._resume(table, float(cfg.get("expire", 600)))
                     ctx.publish(self.nmea_snapshot(ctx, table, mono, mono - start, udp.refused if udp else 0))
                 elif mono - (start if heard is None else heard) > silence:
+                    silent = silent or heard is not None
                     ctx.set_status("failed", state["error"] or f"no AIS sentences for {silence:g} s")
                 elif heard is None and state["error"]:
                     ctx.set_status("failed", state["error"])
@@ -666,7 +679,7 @@ class AisPlugin(Plugin):
             try:
                 reader, writer = await asyncio.wait_for(
                     asyncio.open_connection(str(cfg.get("host") or "").strip(), port), TEST_READ_S)
-            except (OSError, asyncio.TimeoutError):
+            except (OSError, asyncio.TimeoutError, UnicodeError):
                 raise ConnectionError(f"cannot connect to the NMEA source (port {port})") from None
         try:
             if writer is None:

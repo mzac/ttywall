@@ -71,7 +71,8 @@ def test_options():
                                      allow_from=["192.0.2.10", "198.51.100.0/24", "2001:db8::1"]))
     for c in ok:
         validate_options(AisPlugin, c)
-    for bad in (cfg(input="nmea_tcp"), cfg(input="nmea_tcp", host="http://192.0.2.10"), cfg(input="nmea_serial"),
+    for bad in (cfg(input="nmea_tcp"), cfg(input="nmea_tcp", host="http://192.0.2.10"),
+                cfg(input="nmea_tcp", host="192.0.2.10:5010"), cfg(input="nmea_serial"),
                 cfg(input="nmea_udp", bind=""), cfg(input="nmea_udp", bind="receiver.example.com"),
                 cfg(input="nmea_udp", allow_from=["everyone"]), cfg(input="nmea_udp", listen_port=0)):
         with pytest.raises(jsonschema.ValidationError):
@@ -162,6 +163,7 @@ def test_a_jumping_position_is_dropped():
     for _ in range(3):
         snap = m.feed(F.class_a(199000001, 20, 1, 30), 10)
     assert M.vessels_of(snap.facts)[0].east == pytest.approx(37.04, abs=0.1)
+    assert snap.facts["jumps_dropped"] == 3  # the one believed in the end was not dropped
 
 
 def test_long_range_never_overrides_a_fresh_exact_position():
@@ -198,6 +200,20 @@ def test_what_was_there_is_not_first_heard_and_departures_work():
     m.feed(F.class_a(199000001, 1, 1, 0, status=5), 200)
     m.feed(F.class_a(199000001, 1.1, 1, 6, status=0), 10)
     assert moves(m.snap())[0] == ["DEP", "vessel #1"]
+
+
+def test_a_silent_feed_makes_no_departures_or_arrivals():
+    m = Model(expire=600)
+    m.feed(F.class_a(199000001, 1, 1, 5))
+    for _ in range(3):
+        m.feed(F.class_a(199000001, 1, 1, 5), 200)
+    assert m.plugin._loaded
+    m.t += 900  # the receiver was off, as _run_nmea sees it
+    m.table.line(F.class_a(199000002, 1, 1, 5)[0], m.t, m.t)
+    m.plugin._resume(m.table, 600)
+    m.start = m.t
+    assert moves(m.snap()) == []
+    assert moves(m.feed(F.class_a(199000001, 1, 1, 5), 60)) == []
 
 
 def test_expiry_and_bounds(monkeypatch):
@@ -282,6 +298,34 @@ async def test_tcp_refused_and_closed(server):
     h.start()
     await h.until(lambda: failed(h, f"cannot connect to the NMEA source (port {port})"))
     assert "127.0.0.1" not in str(h.statuses)
+    await h.stop()
+
+
+async def test_a_name_that_cannot_be_looked_up_is_a_failed_connection():
+    h = live(input="nmea_tcp", host="a..example.com", port=10110)
+    h.start()
+    await h.until(lambda: failed(h, "cannot connect to the NMEA source (port 10110)"))
+    await h.stop()
+    with pytest.raises(ConnectionError, match="cannot connect"):
+        await h.plugin.test(h.ctx)
+
+
+async def test_movements_settle_again_after_a_silence(server):
+    server.greeting = F.fleet()
+    h = live(input="nmea_tcp", host="127.0.0.1", port=server.port, silence=0.3)
+    calls = []
+    real = h.plugin._resume
+    h.plugin._resume = lambda *a: (calls.append(a), real(*a))
+    h.start()
+    await h.until(lambda: count(h) == 6)
+    server.greeting = []
+    await h.until(lambda: failed(h, "no AIS sentences"))
+    assert not calls
+    await h.until(lambda: server.connections >= 2)
+    n = len(h.snaps)
+    server.send(F.class_a(199000001, 1.2, 0.4, 12.4))
+    await h.until(lambda: len(h.snaps) > n)
+    assert len(calls) == 1
     await h.stop()
 
 

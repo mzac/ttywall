@@ -142,7 +142,7 @@ The Norwegian Coastal Administration publishes the AIS reports of the Norwegian 
 Take the current host and port from
 [its page](https://www.kystverket.no/en/sea-transport-and-ports/ais/access-to-ais-data/) and use `input: nmea_tcp`. It
 carries the whole coast: set the `location` secret to a place on it and `max_range` (e.g. 10), which is applied before
-a vessel enters the list. ttywall skips the tag blocks before the sentences; this recipe has not been tried against
+a vessel enters the list (distress devices and safety messages, both off by default, are taken from the whole stream). ttywall skips the tag blocks before the sentences; this recipe has not been tried against
 the live stream.
 
 ### Pushed over UDP
@@ -175,7 +175,8 @@ parts within 5 seconds, 32 at a time; at most 5000 vessels are kept (the one hea
 that would mean more than 100 knots since the last one is dropped (three in a row are believed), and a long range
 report (type 27) does not replace a fresh exact position. The source is **failed** after `silence` seconds (120) without
 a good AIS sentence ("no AIS sentences for 120 s"); a TCP connection is then opened anew, after 1 s doubling to 30 s.
-The vessels heard so far stay until they expire. **Test** reads for 6 seconds and counts the sentences (over UDP only while
+The vessels heard so far stay until they expire; ones
+that expired during a silence are not reported as gone, and what is heard in the 6 minutes after it is not "first heard". **Test** reads for 6 seconds and counts the sentences (over UDP only while
 the source is not already running: the port can be opened once).
 
 Differences from the AIS-catcher input: no flag column, no places, no `health`; aircraft (SAR, type 9) are not listed
