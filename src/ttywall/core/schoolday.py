@@ -17,7 +17,6 @@ from ttywall.core.messages import clean
 KIND = "schoolday"
 BOARD_ID = "today"
 NO_SCHOOL = "No school"
-TODAY_FIELDS = ("plan", "notice", "notice_period", "notice_detail")
 KEPT_ON_RESET = ("timetable",)
 COLUMNS = ("Start", "End", "Label", "Kind", "Plan")
 KINDS = ("lesson", "break")
@@ -265,6 +264,21 @@ def board_def(source: str, tt: Timetable, tz: str, title: str = "School day") ->
         B.FieldDef("timetable", "Pasted timetable", "list", columns=COLUMNS, times=True),
     )
     return B.BoardDef(source, BOARD_ID, clean(title, 60) or "School day", KIND, fields, tz=tz)
+
+
+def current_def(source: str, options: Mapping[str, Any], engine: B.BoardEngine) -> B.BoardDef | None:
+    """The board with the plans of the pasted rows too, whether the source runs yet or not; None when the options are
+    not usable (the source then says so, and whoever lists the boards goes on)."""
+    running = next(iter(engine.defs(source)), None)
+    if running is not None:
+        return running
+    try:
+        tz = str(options.get("timezone") or "UTC")
+        ZoneInfo(tz)
+        d = board_def(source, build(options), tz)
+        return board_def(source, build(options, engine.value(d, d.field_def("timetable"))), tz)
+    except Exception:  # noqa: BLE001  options of a bootstrap file that did not pass the source's own check
+        return None
 
 
 def epoch(d: date, minutes: int, tz: ZoneInfo) -> float:

@@ -64,6 +64,12 @@ class Day:
         m = (left + 59) // 60
         return str(m), "minute" if m == 1 else "minutes"
 
+    @property
+    def count_short(self) -> str:
+        """The time left for a list row: "12 min", or "4:12" in the last five minutes."""
+        number, _unit = self.count_text
+        return number if ":" in number or not number else f"{number} min"
+
 
 def _slots(raw: Any) -> tuple[R.Slot, ...]:
     out = []

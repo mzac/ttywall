@@ -4,6 +4,7 @@ none that appears or clears."""
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -240,3 +241,22 @@ def test_widgets_say_why_there_is_nothing():
 @pytest.mark.parametrize("widget,name", [(NowWidget, "schoolday_now"), (DayWidget, "schoolday_day")])
 def test_golden(widget, name):
     check_golden(name, widget(), D.view())
+
+
+def test_a_narrow_box_keeps_the_name_and_drops_the_week():
+    view = D.view(now=D.at(11, 10, 11, 42))
+    view = replace(view, facts={**view.facts, "time_format": "12h"})
+    top = render(NowWidget(), view, 40, 8, LINUX_BLOCKS).splitlines()[0]
+    assert top.startswith("Period 3 ") and "10:55 AM" in top and "Week B" in top
+    today = view.facts["today"]
+    rows = [[*p[:2], "Independent study", p[3]] for p in today["periods"]]
+    view = replace(view, facts={**view.facts, "today": {**today, "periods": rows}})
+    top = render(NowWidget(), view, 40, 8, LINUX_BLOCKS).splitlines()[0]
+    assert top.startswith("Independent study") and "Week" not in top
+    assert day("lastfive").count_short == "4:12" and day().count_short == "12 min"
+
+
+async def test_test_names_a_plan_without_periods():
+    h = Harness(SchoolDayPlugin(now=lambda: D.NOW), {**D.OPTIONS, "weekdays": [{"days": "mon", "plan": "shrot"}]})
+    assert "no periods in the source for shrot" in await h.plugin.test(h.ctx)
+    await h.sessions.close()

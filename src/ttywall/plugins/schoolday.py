@@ -216,6 +216,9 @@ class SchoolDayPlugin(Plugin):
         tt = S.build(ctx.config)
         tz = zone(str(ctx.config.get("timezone") or "UTC"))
         said = [f"{len(tt.names)} plan(s), {sum(map(len, tt.plans.values()))} periods in the source"]
+        bare = [tt.names[p] for p in dict.fromkeys(r.plan for r in tt.rules) if not tt.plans.get(p)]
+        if bare:
+            said.append("no periods in the source for " + ", ".join(bare))
         url = ctx.secret("holidays_url")
         if url:
             found = await self._feed(ctx, url, datetime.fromtimestamp(self._now(), tz).date(), tz)
@@ -258,8 +261,9 @@ class NowWidget(_Widget):
         cur = day.row.now
         span = f"{M.clock(cur.start, z, hf)} – {M.clock(cur.end, z, hf)}" if cur else ""
         head = M.headline(day)
-        if day.week:
-            span = f"{span}  Week {day.week}".strip()
+        week = f"{span}  Week {day.week}".strip() if day.week else span
+        if len(head) + 1 + len(week) <= w:      # the period's name comes before the week
+            span = week
         canvas.text_ellipsis(0, 0, head, max(0, w - len(span) - 1), C_WHITE, bold=True)
         canvas.text_ellipsis(max(0, w - len(span)), 0, span, len(span), C_GREY)
         y = 1
@@ -332,8 +336,7 @@ class DayWidget(_Widget):
             colour = C_DIM if done else C_BREAK if s.detail == "break" else C_WHITE
             mark = ""
             if on:
-                number, unit = day.count_text
-                mark = f"{number} min"
+                mark = day.count_short
             elif live and M.marked(day, s):
                 mark = M.tag(day)
             canvas.text(0, y, ">" if on else " ", C_NOW, bold=True)

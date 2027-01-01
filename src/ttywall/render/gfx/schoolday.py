@@ -19,6 +19,13 @@ BELLS_X, BELLS_W = 1288, 600
 ROW_MIN = 54                        # below this the list shows the rows round the current one
 
 
+def _size(c: wx.C, s: str, size: float, least: float, room: float, bold: bool = False) -> float:
+    """The size at which ``s`` fits, never below ``least``. A little under the computed one: letters have whole
+    pixels, and a text that is a pixel too wide would be cut."""
+    got = c.fit(s, size, room, bold)
+    return size if got >= size else max(least, got * 0.97)
+
+
 class SchoolDayScene(P.PartsScene):
     def __init__(self, w: int, h: int, *, source: str = "", title: str = "", hour_format: str = "24h",
                  **kw: Any) -> None:
@@ -118,7 +125,7 @@ class SchoolDayScene(P.PartsScene):
             span = f"next bell {self._t(nxt.start, day)}"
         used = c.tw(span, 36) + 40 if span else 0
         name = M.headline(day)
-        size = max(64.0, c.fit(name, 92, w - 80 - used, True))
+        size = _size(c, name, 92, 64, w - 80 - used, True)
         c.text(x + 40, y + 150, P.fit(c, name, size, w - 80 - used, True), size, wx.TXT, bold=True)
         if span:
             c.text(x + w - 40, y + 86, span, 36, wx.LABEL, anchor="rs")
@@ -138,11 +145,12 @@ class SchoolDayScene(P.PartsScene):
 
     def _away(self, c: wx.C, day: M.Day, x: int, y: int, w: int, ink: tuple, soft: tuple) -> None:
         """Outside school hours: when the next bell is."""
-        first, words = None, ""
+        first, words, short = None, "", ""
         if day.phase == M.BEFORE and day.row.next:
             first, words = day.row.next.start, "today"
         elif day.next_day and day.next_day.slots:
             first, words = day.next_day.slots[0].start, M.when(day.next_day.date, day.date, long=True)
+            short = M.when(day.next_day.date, day.date)
         if first is None:
             c.text(x + 40, y + 360, "No further school day is in the timetable", 44, soft)
             return
@@ -151,7 +159,9 @@ class SchoolDayScene(P.PartsScene):
         used = c.text(x + 40, y + 400, number, size, ink, bold=True)
         room = w - 110 - used
         c.text(x + 70 + used, y + 318, "first bell", c.fit("first bell", 76, room), ink)
-        size = max(36.0, c.fit(words, 56, room))
+        if short and c.fit(words, 56, room) < 44:       # "Mon 4 Jan" before a date that is cut
+            words = short
+        size = _size(c, words, 56, 36, room)
         c.text(x + 70 + used, y + 394, P.fit(c, words, size, room), size, soft)
         if day.holiday:
             c.text(x + 40, y + 500, P.fit(c, M.holiday_line(day), 44, w - 80), 44, wx.LABEL)
@@ -199,7 +209,7 @@ class SchoolDayScene(P.PartsScene):
         else:
             label, big, middle, last = "Next", "–", "", ""
         c.caps(x + 40, y + 52, label, 20)
-        size = max(48.0, c.fit(big, 76, w - 80, True))
+        size = _size(c, big, 76, 48, w - 80, True)
         c.text(x + 40, y + 140, P.fit(c, big, size, w - 80, True), size, wx.TXT, bold=True)
         c.text(x + 40, y + 200, P.fit(c, middle, 44, w - 80), 44, wx.SOFT)
         c.text(x + 40, y + 256, P.fit(c, last, 30, w - 80), 30, wx.LABEL)
@@ -214,7 +224,7 @@ class SchoolDayScene(P.PartsScene):
             big = f"Week {day.week}"
         else:
             big = day.plan if day.slots else "–" if day.phase == M.EMPTY else day.holiday or "No school"
-        size = max(48.0, c.fit(big, 76, w - 80, True))
+        size = _size(c, big, 76, 48, w - 80, True)
         c.text(x + 40, y + 140, P.fit(c, big, size, w - 80, True), size, BAR, bold=True)
         if day.notice:
             line = day.notice
@@ -225,7 +235,7 @@ class SchoolDayScene(P.PartsScene):
             line, more = M.holiday_line(day), ""
         else:
             line, more = (day.plan if day.week and day.slots else ""), ""
-        size = max(30.0, c.fit(line, 40, w - 80))
+        size = _size(c, line, 40, 30, w - 80)
         c.text(x + 40, y + 200, P.fit(c, line, size, w - 80), size, wx.TXT)
         c.text(x + 40, y + 252, P.fit(c, more, 30, w - 80), 30, wx.SOFT)
 
@@ -269,8 +279,7 @@ class SchoolDayScene(P.PartsScene):
                    bold=on)
             right, colour, bold = "", wx.SOFT, False
             if on:
-                number, _unit = day.count_text
-                right, colour, bold = (f"{number} min", BAR, True) if number else ("", BAR, True)
+                right, colour, bold = day.count_short, BAR, True
             elif live and not done and M.marked(day, s):
                 right, colour = P.fit(c, M.tag(day), 28 * max(0.8, k), 150), BAR
             rsize = (34 if on else 28) * max(0.8, k)

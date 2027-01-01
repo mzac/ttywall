@@ -516,7 +516,9 @@ class BoardEngine:
             if d.counter:  # the specials and hours stay
                 old = {k: v for k, v in old.items() if k not in C.KEPT_ON_RESET}
             if d.kind == "schoolday":  # the pasted timetable stays: reset is "today as timetabled"
-                old = {k: v for k, v in old.items() if k != "timetable"}
+                from ttywall.core.schoolday import KEPT_ON_RESET
+
+                old = {k: v for k, v in old.items() if k not in KEPT_ON_RESET}
             updates, entry = {k: None for k in old}, {"op": "reset", "old": old}
         else:
             f = d.field_def(field_id)
