@@ -99,17 +99,17 @@ class WordWallScene(P.PartsScene):
                   tuple(sorted((f.get("show") or {}).items())), bool(f.get("revealed")),
                   str(f.get("recent_title") or ""),
                   tuple((r["word"], r["reading"], r["meaning"]) for r in f.get("recent") or ()),
-                  f.get("new_today"), f.get("back_count"), str(f.get("tz") or self.tz))
+                  f.get("new_today"), f.get("back_count"))
         return freeze, left, used, int(t // 60) * 60, self.alert
 
     # ---- parts
     def parts(self, model: Any) -> list:
         data, left, used, minute, alert = model
-        (reason, state, total, language, items, show, revealed, recent_title, recent, new_today, back, tz) = data
+        (reason, state, total, language, items, show, revealed, recent_title, recent, new_today, back) = data
         card, shown = dict(items or ()), dict(show)
-        head = (reason, state, total, language, card.get("index"), new_today, back, left, minute, alert, tz)
+        head = (reason, state, total, language, card.get("index"), new_today, back, left, minute, alert, recent_title)
         out = [("head", (0, 0, 1920, 116), head,
-                lambda c: self._head(c, reason, state, total, language, card, new_today, back, left, minute, tz)),
+                lambda c: self._head(c, reason, state, total, language, card, new_today, back, left, minute, recent_title)),
                ("foot", (0, 1048, 1920, 32), 0, self._foot)]
         if not card:
             out.append(("empty", (32, 124, 1856, 916), (reason, total), lambda c: self._empty(c, reason)))
@@ -129,9 +129,9 @@ class WordWallScene(P.PartsScene):
         return out
 
     def _head(self, c: wx.C, reason: str, state: str, total: int, language: str, card: dict, new_today: int | None,
-              back: int | None, left: int, now: float, tz: str) -> None:
+              back: int | None, left: int, now: float, recent_title: str) -> None:
         try:
-            when = datetime.fromtimestamp(now, ZoneInfo(tz))
+            when = datetime.fromtimestamp(now, ZoneInfo(self.tz))
         except (KeyError, ValueError):
             when = datetime.fromtimestamp(now, ZoneInfo("UTC"))
         old = reason or state
@@ -141,7 +141,7 @@ class WordWallScene(P.PartsScene):
             if new_today is not None:
                 strip.append(f"NEW TODAY {new_today}")
             if back:
-                strip.append(f"BACK FROM YESTERDAY {back}")
+                strip.append(f"{recent_title.upper()} {back}")
             if not state:
                 strip.append(f"NEXT CARD IN {max(1, left)} MIN")
         crit = self.alert[0] if self.alerts else 0

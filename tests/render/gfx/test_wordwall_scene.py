@@ -66,6 +66,15 @@ def test_the_meaning_is_held_back(monkeypatch):
     assert "sea" not in said and "The sea is calm today." not in said
 
 
+def test_the_clock_is_in_the_time_zone_of_the_page(monkeypatch):
+    said: list[str] = []
+    monkeypatch.setattr(S.P, "header", lambda c, title, clock, *a, **kw: said.append(clock))
+    sc = scene(source="words", tz="Asia/Tokyo")
+    sc.set_data(D.view())                                   # the source's own zone, for its days, is UTC
+    sc.render(D.NOW)
+    assert said and said[0].startswith("18:12")
+
+
 def test_only_what_changed_is_drawn_again():
     sc = scene(source="words")
     sc.set_data(D.view())

@@ -55,7 +55,8 @@ the [boards API](board.md) (`<source>/words`, field `cards`), with undo.
 | `random` | A new shuffle every day |
 
 Days start at midnight in `timezone`. Which cards were shown is ttywall's own state (keys of cards, nothing about a
-person). `meaning_after` keeps the meaning and the translation back for some seconds, so that the room can guess.
+person). `meaning_after` keeps the meaning and the translation back for some seconds, so that the room can guess; keep it
+shorter than `change_seconds`.
 
 ## Scripts and fonts
 
@@ -99,7 +100,8 @@ Renders from 40x8.
 
 ## The page
 
-`graphics: {scene: wordwall, source: <id>}` (options `title`, `hour_format`, `alerts`), or "Word wall page" under New
+`graphics: {scene: wordwall, source: <id>}` (options `title`, `tz`, `hour_format`, `alerts`; the
+clock is in `tz`, else the time zone of the server settings), or "Word wall page" under New
 page. The word fills the upper part in the largest type that fits; a long one gets smaller, a long phrase goes on two
 lines, and only then is anything cut. Below it the reading and the meaning, at the bottom the sentence with the word
 marked and the cards back from yesterday (in the other orders: the cards before this one). The bar shows the time on

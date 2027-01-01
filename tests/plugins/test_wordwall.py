@@ -97,7 +97,7 @@ def test_spaced_after_a_pause_and_a_changed_list():
     later = M.roll(m, cards, TODAY + timedelta(days=9), 3)
     assert later["back"] == m["new"] and later["last"] == TODAY.isoformat()
     head, _ = M.recent({c.key: c for c in cards}, "spaced", [], 0, later, TODAY + timedelta(days=9))
-    assert head == "Back from last time"
+    assert head == "Back from last time" and M.tag_of(m["new"][0], later, TODAY + timedelta(days=9)) == "last"
     shorter = M.roll(later, cards[5:], TODAY + timedelta(days=9), 3)
     assert set(shorter["new"] + shorter["back"] + shorter["seen"]) <= {c.key for c in cards[5:]}
     assert len(shorter["new"]) == 3                                       # topped up the same day
@@ -135,6 +135,21 @@ def test_the_widget_keeps_the_meaning_back():
     view, _, _ = D.case("guess")
     shown = text(view)
     assert "thálassa" in shown and "· · ·" in shown and "The sea is calm" not in shown and " sea" not in shown
+
+
+def test_the_panel_does_not_give_the_meaning_away():
+    """A card that is back is in the panel of the cards that are back: its meaning waits there as well."""
+    for after, meaning in ((3600, "· · ·"), (0, "bread")):
+        f = D.view(card="ψωμί", config={"meaning_after": after}).facts
+        assert f["card"]["word"] == "ψωμί" and f["card"]["tag"] == "back"
+        assert {r["word"]: r["meaning"] for r in f["recent"]}["ψωμί"] == meaning
+        assert {r["word"]: r["meaning"] for r in f["recent"]}["νερό"] == "water"
+
+
+def test_a_reading_no_text_display_can_show():
+    for reading in ("", "うみ"):
+        shown = text(D.view(rows=[["海", reading, "sea"]], card="海"), 60, 8)
+        assert "(no reading to show)" in shown and "?" not in shown and "sea" in shown
 
 
 def test_show_options_and_credit():

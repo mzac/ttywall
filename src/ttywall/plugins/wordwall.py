@@ -107,13 +107,15 @@ class WordWallPlugin(Plugin):
         if not shown["reading"]:
             public["sound"] = ""
         head, recent = M.recent(by_key, order, keys, slot, memory, today)
+        revealed = now >= since + after
         facts.update(
             card={**public, "index": next(i for i, c in enumerate(cards, 1) if c.key == key),
-                  "tag": M.tag_of(key, memory) if order == "spaced" else ""},
-            show=shown, since=since, until=min(since + change, end), revealed=now >= since + after,
+                  "tag": M.tag_of(key, memory, today) if order == "spaced" else ""},
+            show=shown, since=since, until=min(since + change, end), revealed=revealed,
             reveal_at=since + after, recent_title=head,
             recent=[{"word": by_key[k].word, "reading": M.split_reading(by_key[k].reading)[0],
-                     "meaning": by_key[k].meaning} for k in recent])
+                     # the card that is on may be among them: its meaning waits there too
+                     "meaning": by_key[k].meaning if revealed or k != key else "· · ·"} for k in recent])
         if order == "spaced":
             facts.update(new_today=len(memory["new"]), back_count=len(memory["back"]))
         return Snapshot(items=(), facts=facts)
@@ -188,7 +190,7 @@ class CardWidget:
         word, reading, marked = card["word"], card["reading"] if show.get("reading") else "", ""
         if not M.console_shows(word, caps.name):     # the reading stands in, and says so
             marked = "shown in its reading: the console font cannot show the word"
-            word, reading = card["reading"] or "(a word without a reading)", ""
+            word, reading = card["reading"] if M.in_cells(card["reading"]) else "(no reading to show)", ""
         elif reading and not M.console_shows(reading, caps.name):
             reading = ""
         below: list[tuple[str, int, bool]] = []

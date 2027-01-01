@@ -9,14 +9,14 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Mapping, Sequence
 
-from ttywall.render.cells import cell_char
+from ttywall.render.cells import PLACEHOLDER, cell_char
 from ttywall.render.fontpreview import load_psf
 
 COLUMNS = ("Word", "Reading", "Meaning", "Example", "Translation", "Note")
 ORDERS = ("spaced", "sequence", "random")
 CONSOLE_FONT = "Uni2-Terminus16"        # the installer's default character set; every size of it holds the same
 RECENT = 6                              # cards in the panel beside the sentence
-TAGS = {"new": "new today", "back": "back from yesterday", "again": "seen before", "": ""}
+TAGS = {"new": "new today", "back": "back from yesterday", "last": "back from last time", "again": "seen before", "": ""}
 
 
 @dataclass(frozen=True)
@@ -117,10 +117,16 @@ def slots_per_day(change_seconds: float) -> int:
     return max(1, math.ceil(86400 / change_seconds))
 
 
-def tag_of(key: str, memory: Mapping[str, Any]) -> str:
+def _ran_yesterday(memory: Mapping[str, Any], today: date) -> bool:
+    return memory.get("last") == date.fromordinal(today.toordinal() - 1).isoformat()
+
+
+def tag_of(key: str, memory: Mapping[str, Any], today: date) -> str:
     if key in (memory.get("new") or []):
         return "new"
-    return "back" if key in (memory.get("back") or []) else "again"
+    if key in (memory.get("back") or []):
+        return "back" if _ran_yesterday(memory, today) else "last"
+    return "again"
 
 
 def recent(cards: Mapping[str, Card], order: str, keys: Sequence[str], slot: int, memory: Mapping[str, Any],
@@ -129,8 +135,7 @@ def recent(cards: Mapping[str, Card], order: str, keys: Sequence[str], slot: int
     if order == "spaced":
         back = list(memory.get("back") or [])
         if back:
-            yesterday = date.fromordinal(today.toordinal() - 1).isoformat()
-            head = "Back from yesterday" if memory.get("last") == yesterday else "Back from last time"
+            head = "Back from yesterday" if _ran_yesterday(memory, today) else "Back from last time"
             return head, _turn(back, slot)
         return "New today", _turn(list(memory.get("new") or []), slot)
     n = len(keys)
@@ -157,6 +162,11 @@ def block_letters() -> Mapping[str, str]:
 def needs_layout(text: str) -> bool:
     """Right-to-left scripts: nothing here orders or joins their letters."""
     return any(unicodedata.bidirectional(ch) in ("R", "AL", "AN") for ch in text)
+
+
+def in_cells(text: str) -> bool:
+    """Is ``text`` something to read on a text display, maybe with an accent lost? Not empty, wide or right-to-left."""
+    return bool(text) and not needs_layout(text) and not any(cell_char(ch) == PLACEHOLDER != ch for ch in text)
 
 
 def console_shows(text: str, profile: str) -> bool:
