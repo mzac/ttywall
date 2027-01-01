@@ -98,6 +98,8 @@ def test_lists_and_undo():
     assert value(e, "ready") == [["48"]]
     e.command(KEY, "remove", "ready")
     assert value(e, "ready") == [] and e.command(KEY, "remove", "ready")["changed"] is False
+    refused("gone", e.command, KEY, "remove", "menu", ["Tea", "2.00"])  # the whole row: somebody else removed it
+    assert e.command(KEY, "remove", "menu", ["Soup", "4.50"])["changed"] and e.command(KEY, "undo")["changed"]
     refused("invalid", e.command, KEY, "add", "menu", ["a", "b", "c"])
     refused("invalid", e.command, KEY, "add", "ready", "")
     e.command(KEY, "reset")

@@ -52,9 +52,9 @@
     var id = b.key + '/' + f.id, label = f.label;
     var box = el('div', { 'class': 'board-field', 'data-field': f.id }, [el('h3', { text: label })]);
     var can = data.can_control;
-    function op(action, text, cls, body, name) {
+    function op(action, text, cls, body, name, n) {  // n: what tells the button from its neighbours (focus after a redraw)
       var x = btn(text, function () { act(b, action, body); }, cls, name);
-      x.dataset.act = f.id + ':' + action + (body && body.value !== undefined ? ':' + body.value : '');
+      x.dataset.act = f.id + ':' + action + (n !== undefined ? ':' + n : '');
       return x;
     }
     if (f.type === 'number') {
@@ -63,8 +63,8 @@
         can ? op('dec', '\u2212' + f.step, 'big', { field: f.id }, label + ': subtract ' + f.step) : null, val,
         can ? op('inc', '+' + f.step, 'big', { field: f.id }, label + ': add ' + f.step) : null]));
     } else if (f.type === 'choice') {
-      box.appendChild(el('div', { 'class': 'board-choices', role: 'group', 'aria-label': label }, f.choices.map(function (c) {
-        var x = op('set', c, 'big', { field: f.id, value: c }, label + ': ' + c);
+      box.appendChild(el('div', { 'class': 'board-choices', role: 'group', 'aria-label': label }, f.choices.map(function (c, n) {
+        var x = op('set', c, 'big', { field: f.id, value: c }, label + ': ' + c, n);
         x.setAttribute('aria-pressed', f.value === c ? 'true' : 'false');
         x.disabled = !can;
         return x;
@@ -75,7 +75,7 @@
       var rows = f.value || [];
       var tb = el('tbody', {}, rows.map(function (r, i) {
         var tds = r.map(function (c, n) { return el('td', { 'data-label': f.columns[n], text: c }); });
-        if (can) tds.push(el('td', { 'class': 'acts-cell' }, [op('remove', 'Remove', '', { field: f.id, value: i }, 'Remove row ' + (i + 1) + ' of ' + label)]));
+        if (can) tds.push(el('td', { 'class': 'acts-cell' }, [op('remove', 'Remove', '', { field: f.id, value: r }, 'Remove row ' + (i + 1) + ' of ' + label, i)]));
         return el('tr', {}, tds);
       }));
       if (!rows.length) tb.appendChild(el('tr', { 'class': 'none' }, [el('td', { 'class': 'empty', colspan: f.columns.length + 1, text: 'empty' })]));
@@ -170,11 +170,14 @@
     stale();
     M.openBox($('rows-box'), { focus: $('rows-text') });
   }
-  function stale() { $('rows-preview').textContent = ''; $('rows-go').disabled = true; }
+  var previews = 0;  // an answer for lines that were edited meanwhile is dropped
+  function stale() { previews++; $('rows-preview').textContent = ''; $('rows-go').disabled = true; }
   function importBody(dry) { return { field: importing.field.id, text: $('rows-text').value, mode: $('rows-mode').value, dry_run: dry }; }
   function preview() {
     stale();
+    var mine = previews;
     api('POST', path(importing.board, 'import'), importBody(true)).then(function (d) {
+      if (mine !== previews) return;
       var out = $('rows-preview');
       out.textContent = '';
       out.appendChild(el('p', { text: d.read + ' row(s) read; the list goes from ' + d.before + ' to ' + d.after + '. Nothing is changed yet.' }));
@@ -184,7 +187,7 @@
         el('tbody', {}, d.rows.slice(0, 10).map(function (r) { return el('tr', {}, r.map(function (c) { return el('td', { text: c }); })); }))])]));
       if (d.rows.length > 10) out.appendChild(el('p', { 'class': 'dim', text: 'the first 10 are shown' }));
       $('rows-go').disabled = false;
-    }, function (e) { $('rows-preview').appendChild(el('p', { 'class': 'error', text: e.message })); });
+    }, function (e) { if (mine === previews) $('rows-preview').appendChild(el('p', { 'class': 'error', text: e.message })); });
   }
   if (data.can_control) {
     $('rows-check').addEventListener('click', preview);

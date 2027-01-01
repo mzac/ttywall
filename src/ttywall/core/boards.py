@@ -451,7 +451,8 @@ class BoardEngine:
 
     @staticmethod
     def _index(f: FieldDef, rows: list[list[str]], value: Any) -> int | None:
-        """``value``: None = the last row, an int = its position (from 0), a string = the first row that starts so."""
+        """``value``: None = the last row, an int = its position (from 0), a string = the first row that starts so, a
+        list of cells = the first row that is exactly this (safe when somebody else may have changed the list)."""
         if value is None:
             return len(rows) - 1 if rows else None
         if isinstance(value, int) and not isinstance(value, bool):
@@ -463,7 +464,11 @@ class BoardEngine:
             if hit is None:
                 raise BoardError("invalid", f"{f.id}: no such row")
             return hit
-        raise BoardError("invalid", f"{f.id}: a row number or the first cell of a row")
+        if isinstance(value, list):
+            if value not in rows:
+                raise BoardError("gone", f"{f.id}: that row is no longer in the list", 409)
+            return rows.index(value)
+        raise BoardError("invalid", f"{f.id}: a row number, the first cell of a row or the whole row")
 
     @staticmethod
     def _step(f: FieldDef, cur: Any, action: str, value: Any) -> Any:
@@ -525,6 +530,7 @@ class BoardEngine:
                     updates[f.id] = rows
         except (BoardError, KeyError, IndexError, TypeError, ValueError, AttributeError):
             self._persist()  # the definition changed under this step: it is dropped
+            self._wake()
             raise BoardError("nothing_to_undo", "that change no longer fits the board; it was dropped", 409) from None
         self._write(d, updates, by, None)
         return {"key": d.key, "action": "undo", "field": entry.get("f"), "changed": True, "value": None}

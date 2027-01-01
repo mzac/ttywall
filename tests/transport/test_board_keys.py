@@ -70,3 +70,12 @@ def test_navigate_mode_changes_nothing(clock):
     for k in ("+", "-", "u"):
         r.reg.keyboard.on_key(r.v, k)
     assert value(r, "home") is None and "cannot change boards" in r.screen_text()
+
+
+def test_other_widgets_of_a_board_source_have_no_board_keys(clock):
+    """A ``value`` box names no field the keys could mean: + must not change the first one."""
+    r = rig(clock, "operate")
+    assert r.reg.keyboard._board_box(r.v, 0) is not None
+    for m in r.v.marks:
+        m.widget = "value"
+    assert r.reg.keyboard._board_box(r.v, 0) is None

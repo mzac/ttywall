@@ -3,7 +3,7 @@
 ``GET`` (read): every board with its fields and values. Changing needs ``control`` and is never open to a viewer account
 (``may_operate``). ``POST /boards/<source>/<id>/<action>``: ``set``
 (``field``, ``value``), ``inc`` / ``dec`` (``field``, optional ``value`` = how much), ``next`` / ``prev``, ``clear``,
-``add`` (``field``, ``value`` = a row), ``remove`` (``field``, optional ``value`` = row number from 0 or first cell),
+``add`` (``field``, ``value`` = a row), ``remove`` (``field``, optional ``value`` = row number from 0, first cell or the whole row),
 ``reset``, ``undo``. ``POST /boards/<source>/<id>/import`` (control): ``{"field", "text", "mode", "dry_run"}`` (a dry
 run unless ``dry_run`` is false). Every change goes through the controller (the same one MQTT and the keys use) and is
 audited without free text. Values are runtime state, not configuration: they change with

@@ -76,7 +76,9 @@ acknowledge and operate timers, but not change boards).
   list), `+` and `-` change a number or a choice, `-` removes a list row (with none picked: the last), `u` undoes.
   Text and new rows are typed on the Boards page.
 - **API**: `GET /api/v1/boards`; `POST /api/v1/boards/<source>/<id>/<action>` with `{"field": ..., "value": ...}`
-  (`set`, `inc`, `dec`, `next`, `prev`, `clear`, `add`, `remove`, `reset`, `undo`).
+  (`set`, `inc`, `dec`, `next`, `prev`, `clear`, `add`, `remove`, `reset`, `undo`). `remove` takes a row number from 0,
+  the first cell, or the whole row as a list of cells (409 `gone` when it is no longer there); without a value the last
+  row goes.
 - **MQTT**: see below.
 
 ### Filling a list

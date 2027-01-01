@@ -94,7 +94,7 @@ def test_boards(base, name):
         pg.click("#board-empty [data-empty-add]")
         pg.fill("#b-label", "Match")
         add_field(pg, 0, "Home", "number", {"Smallest": "0"})
-        add_field(pg, 1, "Period", "choice", {"Choices": "1st, 2nd"})
+        add_field(pg, 1, "Period", "choice", {"Choices": "1st, 2nd, 3\" \\"})
         add_field(pg, 2, "Team", "text")
         add_field(pg, 3, "Menu", "list", {"Columns": "Dish, Price"})
         menu = pg.locator("#b-fields fieldset").nth(3)
@@ -116,6 +116,10 @@ def test_boards(base, name):
         value(pg, "home", "1")
         field(pg, "period").get_by_role("button", name="Period: 2nd").click()
         pg.wait_for_selector('.board-field[data-field="period"] button[aria-pressed="true"]:has-text("2nd")')
+        quoted = field(pg, "period").get_by_role("button", name='Period: 3" \\')  # focus is kept after the redraw
+        quoted.click()
+        pg.wait_for_function("() => document.activeElement.getAttribute('aria-pressed') === 'true'"
+                             " && document.activeElement.textContent.startsWith('3')")
         pg.get_by_label("New value of Team").fill("Red <b>foxes</b>")
         field(pg, "team").get_by_role("button", name="Set").click()
         pg.wait_for_selector('.board-text:has-text("Red <b>foxes</b>")')

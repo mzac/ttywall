@@ -303,7 +303,7 @@ def _parse_board(config: Config, src: str, bid: str, entity: str, p: str) -> Com
         if p.startswith("["):
             try:
                 row = json.loads(p)
-            except ValueError:
+            except (ValueError, RecursionError):
                 return None
         elif len(f.columns) > 1:
             from ttywall.core import boards as B

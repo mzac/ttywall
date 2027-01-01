@@ -1395,9 +1395,10 @@ class Keyboard:
 
     # -- boards (#812): in the details of a board box; the selected row is the field (or list row) the keys change
     def _board_box(self, v, index) -> BoxMark | None:
-        """The mark of box ``index`` when it shows a board."""
+        """The mark of box ``index`` when it shows a board: its own two widgets only (a ``value`` box of a board source
+        says nothing about which field is shown, so the keys must not change one)."""
         m = self._mark(v, index)
-        if m is None or not m.source or not any(p.id == m.source and p.type == "board" for p in self.reg.config.plugins):
+        if m is None or not m.source or not m.widget.endswith((".fields", ".list")) or not any(p.id == m.source and p.type == "board" for p in self.reg.config.plugins):
             return None
         return m
 
