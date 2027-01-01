@@ -2133,6 +2133,12 @@ Scene `birds` (#819: `core/birdsopts.py`, `render/gfx/birds.py`, model `render/b
 facts of `docs/plugins/birds.md`: counts per species and 10 minutes of the local day, never single detections and never
 a position (the sun's times only). Facts of another day than today are not drawn as today's.
 
+Scene `nowplaying` (#824: `core/nowplayingopts.py`, `render/gfx/nowplaying.py`, model `render/nowplayingmodel.py`, also
+used by the `nowplaying` text widgets): options `source`, `title`, `tz`, `hour_format`, `alerts`. It reads the facts of
+`docs/plugins/nowplaying.md`; the song's progress is counted on the display's clock from `started`. A source that is not
+fresh shows no song and no queue; the earlier songs and the last hour stay with the time they are from. It draws the
+slim header of its approved design (no status strip).
+
 `plugins/_common.PoliteFetch` (#807, internal to the built-ins; for keyless public services with a usage policy, #820
 and #821 next): one instance per plugin instance; `await get(ctx.http(), url, headers=..., what=...) -> bytes`. It
 sends `PROJECT_USER_AGENT`, honours `Cache-Control: max-age`, revalidates with `ETag`/`Last-Modified`, caps the answer

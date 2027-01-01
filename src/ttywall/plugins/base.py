@@ -108,6 +108,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "museum": "ttywall.plugins.museum:MuseumPlugin",
     "netdata": "ttywall.plugins.netdata:NetdataPlugin",
     "nextcloud": "ttywall.plugins.nextcloud:NextcloudPlugin",
+    "nowplaying": "ttywall.plugins.nowplaying:NowPlayingPlugin",
     "npm": "ttywall.plugins.npm:NpmPlugin",
     "ntp": "ttywall.plugins.ntp:NtpPlugin",
     "nut": "ttywall.plugins.nut:NutPlugin",

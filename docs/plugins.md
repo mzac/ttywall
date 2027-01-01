@@ -186,6 +186,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 |---|---|---|
 | `birds` | [Birds heard today (BirdNET-Go)](plugins/birds.md) | The birds your own BirdNET-Go heard today, read from its MQTT messages. |
 | `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
+| `nowplaying` | [Now playing](plugins/nowplaying.md) | What is playing: an MPD server or Home Assistant media players, title and artist large. |
 | `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
 | `rtl433` | [rtl_433 sensors](plugins/rtl433.md) | 433/868/915 MHz sensors (weather stations, thermometers, leak and door sensors) decoded by rtl_433. |
 
@@ -954,7 +955,7 @@ loaded and shown under "Generic and scripts" with its title only.
 the filter "With full-screen page" (the search finds "graphics" and "full screen") and shows an example picture of
 each page on hover, on keyboard focus or, on touch screens, with the "Preview" button; the form of a new source
 repeats it. The scenes are built into the server (`core/pagescenes.py` `SCENE_INFO`: `radar`, `cameras`, `weather`,
-`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `picture`, `schoolday`, `bikeshare`); any other name is ignored. An
+`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `picture`, `schoolday`, `bikeshare`, `nowplaying`); any other name is ignored. An
 external plugin should name a scene only when it publishes that scene's data. Graphics are an option per display;
 text displays show the page's text version.
 

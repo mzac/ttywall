@@ -74,6 +74,8 @@ def build(st):
     st.put_object("plugins", OLD, HA)
     st.put_object("plugins", "tm", {"id": "tm", "type": "timer"})
     st.put_object("plugins", "sun", {"id": "sun", "type": "energy", "source": OLD, "pv": "sensor.example_pv"})
+    st.put_object("plugins", "np", {"id": "np", "type": "nowplaying", "mode": "homeassistant", "source": OLD,
+                                   "entities": ["media_player.example"]})
     st.put_object("plugins", "plot", {"id": "plot", "type": "garden", "sensors": [
         {"layer": "3-9", "value": "moisture", "source": OLD, "fact": "a"}]})
     st.put_object("plugins", "eol", {"id": "eol", "type": "endoflife", "products": [f"debian:fact:{OLD}.version"]})
