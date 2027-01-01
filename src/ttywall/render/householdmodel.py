@@ -141,7 +141,9 @@ def home_of(view: Any, now: float, privacy: str = "names") -> Home | None:
         if e["end"] <= now:
             continue
         day = datetime.fromtimestamp(max(e["start"], now), zi).date()
-        events.append(Event("Today" if day == today else day.strftime("%a"), e["start"], e["allday"], e["title"],
+        # from a week ahead the weekday alone would read as this week's
+        word = "Today" if day == today else day.strftime("%a") + (f" {day.day}" if (day - today).days >= 7 else "")
+        events.append(Event(word, e["start"], e["allday"], e["title"],
                             tuple((p["who"], int(p["i"])) for p in e["people"])))
     mark = None
     m = facts.get("mark")

@@ -42,6 +42,11 @@ def test_hidden_draws_no_name_and_no_initial(monkeypatch):
         assert "Busy" in out and not discs
 
 
+def test_a_third_bin_of_one_day_is_named(monkeypatch):
+    out = words(monkeypatch, view_kw={"feeds": {"bins": D.events((12, "", "Paper, garden, rubbish"))}})
+    assert "Also Grey bin" in out
+
+
 def test_abnormal_states(monkeypatch):
     out = words(monkeypatch, view_kw={"state": SourceState.STALE}).upper()
     assert "DATA IS STALE" in out

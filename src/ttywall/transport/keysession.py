@@ -267,7 +267,7 @@ class Keyboard:
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         if cfg.mode == K.OPERATE and self.household_target(v) is not None:  # a household page (#825)
             keep = list(dict.fromkeys((*K.HOUSEHOLD_KEYS, *names)))[:K.MAX_SEND]
-            return keep
+            names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
         if cfg.mode == K.OPERATE and self.counter_target(v) is not None:  # a counter page (#818)
             keep = list(dict.fromkeys((*K.COUNTER_KEYS, *names)))[:K.MAX_SEND]
             names = sorted(keep, key=lambda k: (k not in K.SPECIAL, k))
@@ -954,10 +954,10 @@ class Keyboard:
         if not out.get("changed"):
             return
         self._audit(v, "board_" + action, self.reg.controller.board_audit_text(out, "keyboard"))
-        if action == "done":
-            turns = B.engine().turns(d)
-            if name.isdigit() and int(name) <= len(turns) and not turns[int(name) - 1]["done"]:
-                said = f"turn {name}: not done"
+        if action in ("done", "swap"):  # a toggle: say what it is now
+            turn = B.engine().turns(d)[int(name) - 1]
+            if not turn["done" if action == "done" else "swapped"]:
+                said = f"turn {name}: {'not done' if action == 'done' else 'swapped back'}"
         self._say(ks, said, now)
 
     # -- counters (#818)
@@ -1961,7 +1961,7 @@ class Keyboard:
         if ks.cfg.mode == K.OPERATE and self.school_target(v) is not None:
             rows = K.school_help() + rows
         if ks.cfg.mode == K.OPERATE and self.household_target(v) is not None:
-            rows = K.household_help() + rows
+            rows = K.household_help() + [row for row in rows if row[0] != "1-9"]
         if ks.cfg.mode == K.OPERATE and self.counter_target(v) is not None:
             rows = K.counter_help() + [row for row in rows if row[0] != "1-9"]
         return rows

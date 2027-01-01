@@ -217,7 +217,9 @@ class HouseholdScene(P.PartsScene):
                 _wheelie(c, bx + 66, y + 130, 240, tint, b["icon"])
                 c.text(bx + 140, y + 420, P.fit(c, b["name"], 44, 280, True), 44, wx.TXT, anchor="ms", bold=True)
                 c.text(bx + 140, y + 454, P.fit(c, b["contents"], 24, 280), 24, wx.SOFT, anchor="ms")
-            c.text(x + 30, y + 486, collected, 22, wx.LABEL)
+            if len(col.bins) > 2:  # no room for a third drawing: it is named
+                collected = f"Also {', '.join(b['name'] for b in col.bins[2:])}  ·  {collected}"
+            c.text(x + 30, y + 486, P.fit(c, collected, 22, w - 60), 22, wx.LABEL)
         if home.bins_error:
             self._warn(c, x + 30, y + h - 16, w - 60, home.bins_error)
         elif home.later and len(shown) == 1:

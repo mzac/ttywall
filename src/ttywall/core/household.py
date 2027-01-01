@@ -25,6 +25,7 @@ SOMEONE = "someone"
 BUSY = "Busy"
 MARKED = "Marked date"
 MAX_BINS, MAX_TURNS, MAX_PEOPLE, MAX_DATES = 8, 12, 12, 40
+MAX_SWAPS = 60  # successive periods swapped
 KEPT_ON_RESET = ("privacy", "dinner")  # reset clears done and swapped; it never shows a hidden name again
 
 
@@ -71,6 +72,8 @@ def initials(name: str, people: Sequence[str]) -> str:
     others = [p.casefold() for p in people if p.casefold() != n.casefold()]
     most = max(1, min(3, len(n) - 1))
     size = next((k for k in range(1, most + 1) if not any(o.startswith(n[:k].casefold()) for o in others)), most)
+    if any(o == n[:size].casefold() for o in others):  # "Leonard" beside "Leo" is not "Leo"
+        size = max(1, size - 1)
     return n[:1].upper() + n[1:size].lower()
 
 
@@ -154,13 +157,30 @@ def period_of(t: Turn, d: date) -> int:
     return (d - t.start).days // (7 if t.every == "week" else 1)
 
 
-def person_at(t: Turn, period: int, swapped: int | None) -> str:
-    """Who has the turn; ``swapped`` is a period that changed places with the one after it."""
-    if swapped is not None and period == swapped:
-        period += 1
-    elif swapped is not None and period == swapped + 1:
-        period -= 1
+def person_at(t: Turn, period: int, swaps: Sequence[int] = ()) -> str:
+    """Who has the turn; each of ``swaps`` (oldest first) is a period that changed places with the one after it. Swaps
+    of successive periods add up: who was let off twice is on the third day."""
+    for s in reversed(swaps):
+        if period == s:
+            period += 1
+        elif period == s + 1:
+            period -= 1
     return t.people[period % len(t.people)]
+
+
+def swaps_of(meta: Mapping[str, Any], t: Turn) -> list[int]:
+    v = (meta.get("swap") or {}).get(t.task)
+    return [x for x in v if isinstance(x, int)] if isinstance(v, list) else []
+
+
+def toggle_swap(swaps: Sequence[int], period: int) -> list[int]:
+    """``period`` swapped, or swapped back. Only the unbroken run of swaps up to now still has an effect."""
+    if period in swaps:
+        return [s for s in swaps if s < period]
+    run: list[int] = []
+    while len(run) < MAX_SWAPS and period - 1 - len(run) in swaps:
+        run.insert(0, period - 1 - len(run))
+    return [*run, period]
 
 
 def find_turn(turns: Sequence[Turn], value: Any) -> Turn | None:
@@ -172,13 +192,14 @@ def find_turn(turns: Sequence[Turn], value: Any) -> Turn | None:
 
 
 def turns_on(turns: Sequence[Turn], d: date, meta: Mapping[str, Any]) -> list[tuple[Turn, str, bool, bool]]:
-    """``(turn, person, done, swapped)`` of every task on ``d``."""
-    done, swaps = meta.get("done") or {}, meta.get("swap") or {}
+    """``(turn, person, done, swapped)`` of every task on ``d``; ``swapped``: with the next period, so that it can be
+    swapped back."""
+    done = meta.get("done") or {}
     out = []
     for t in turns:
         p = period_of(t, d)
-        sw = swaps.get(t.task) if isinstance(swaps.get(t.task), int) else None
-        out.append((t, person_at(t, p, sw), done.get(t.task) == p, sw is not None and sw in (p, p - 1)))
+        swaps = swaps_of(meta, t)
+        out.append((t, person_at(t, p, swaps), done.get(t.task) == p, p in swaps))
     return out
 
 

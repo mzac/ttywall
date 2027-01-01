@@ -56,7 +56,7 @@ for the next 60 days.
 
 Each task has its people in order; the turn moves on every day or every week, counted from `start` (a week begins on
 the weekday of `start`). "Done" marks this day's or week's turn; "swap" lets this person change places with the next
-one. Both can be pressed again to take them back, and are part of the board's undo.
+one, also on successive days. Both can be pressed again to take them back, and are part of the board's undo.
 
 ### Dinner
 
@@ -79,7 +79,8 @@ mon,Vegetable lasagne,Maya,18:30
 
 The level is applied before anything leaves the server: at `hidden` no name is in the source's data, the API (`/api/v1`
 including boards), MQTT, the text mirror, the text widgets or the picture. It does not change the source's options
-themselves, which administrators see under Sources and in a configuration export.
+themselves, which administrators see under Sources and in a configuration export, nor the board's and page's titles:
+put no name in those.
 
 - `privacy` in the source is the starting level.
 - The board's field `privacy` overrides it until cleared: the Boards page, a select in Home Assistant (MQTT), the API

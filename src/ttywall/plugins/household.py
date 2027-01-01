@@ -390,9 +390,10 @@ class EventsWidget(_Widget):
             lines.append((home.events_error, C_GREY, False))
         if not home.events:
             lines.append(("nothing in the next two weeks" if home.has_events else "no family calendar", C_GREY, False))
+        dw = max((len(e.day) for e in home.events), default=0)
         for e in home.events:
             who = ", ".join(p[0] for p in e.people)
-            lines.append((f"{e.day:<5} {M.clock_of(e, home.tz, hf):<8} {e.title}" + (f"  ({who})" if who else ""),
+            lines.append((f"{e.day:<{max(5, dw)}} {M.clock_of(e, home.tz, hf):<8} {e.title}" + (f"  ({who})" if who else ""),
                           C_WHITE, False))
         _lines(canvas, lines)
 

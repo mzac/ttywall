@@ -491,7 +491,9 @@ class BoardEngine:
         meta = self.clock_state(d)
         key = "done" if action == "done" else "swap"
         marks = dict(meta.get(key) or {})
-        if marks.get(t.task) == period:
+        if action == "swap":
+            marks[t.task] = H.toggle_swap(H.swaps_of(meta, t), period)
+        elif marks.get(t.task) == period:
             del marks[t.task]
         else:
             marks[t.task] = period

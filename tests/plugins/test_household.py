@@ -84,6 +84,32 @@ def test_the_rota_advances_swaps_and_is_marked_done():
         D.do(eng, "done", "9")
 
 
+def test_swaps_on_successive_days_add_up_and_can_be_taken_back():
+    eng, clock = D.engine()
+    d = eng.defs("home")[0]
+
+    def now():
+        t = eng.turns(d)[0]
+        return t["who"], t["swapped"]
+
+    assert now() == ("Leo", False)
+    D.do(eng, "swap", 1)
+    assert now() == ("Nora", True)
+    clock[0] = at(12)
+    assert now() == ("Leo", False)              # nothing to swap back today
+    D.do(eng, "swap", 1)
+    assert now() == ("Sam", True)
+    clock[0] = at(13)
+    assert now() == ("Leo", False)              # let off twice, not for good
+    clock[0] = at(12)
+    D.do(eng, "swap", 1)                        # back: yesterday's swap stays
+    assert now() == ("Leo", False)
+    clock[0] = at(14)
+    assert now() == ("Leo", False)              # the fourth day of three people
+    D.do(eng, "swap", 1)
+    assert eng.clock_state(d)["swap"] == {"Dishwasher": [3]}
+
+
 def test_bins_tonight_this_morning_and_later():
     facts = D.view().facts
     for now, days, bins in ((at(11, 8), 1, ["Blue bin"]), (at(11, 23), 1, ["Blue bin"]), (at(12, 8), 0, ["Blue bin"]),
@@ -120,6 +146,12 @@ def test_events_marked_as_somebodys():
     assert H.tagged("Football, away match, Leo", ["Leo"]) == ("Football, away match", ["Leo"])
     assert H.tagged("Lunch with Nora", ["Nora"]) == ("Lunch with Nora", [])
     assert H.initials("Nora", ["Nora", "Noah"]) == "Nor" and H.initials("Leo", ["Leo", "Sam"]) == "L"
+    assert H.initials("Leonard", ["Leo", "Leonard"]) == "Le"
+
+
+def test_an_event_of_next_week_is_not_this_weeks_weekday():
+    view = D.view(feeds={"events": D.events((12, "16:30", "Swimming"), (19, "16:30", "Swimming"))})
+    assert [e.day for e in M.home_of(view, D.NOW).events] == ["Thu", "Thu 19"]
 
 
 def _everything(eng, view) -> str:
