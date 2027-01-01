@@ -1909,6 +1909,17 @@ The card can also be named on itself instead of by a legend (#809, all off by de
 axis for the page), `hours_only`, `minor` (faint grid lines every N hours); `Series.name_size`, `name_at`, `name_ink`,
 `forecast_name`, `forecast_name_at`, and `forecast_colour` and `dot` for a `line` series.
 
+The card can also carry `marks`, thin dashed lines at a value with their word (#810), and `decimals` for the peak
+and low words; both off by default. A mark further from every value than the values span is left out of the axis.
+
+Scene `rivers` (#810: `core/riversopts.py`, `render/gfx/rivers.py`, model `render/riversmodel.py`): options `source`,
+`title`, `gauge` (name or station of the large one; default the first), `days` (3|5|7, default 5), `tz` (default: the
+source's, else the server's), `hour_format`, `alerts`. It reads the facts `unit`, `tz` and `gauges` (per gauge `key`,
+`id`, `name`, `river`, `level`, `at`, `old_after`, `rate`, `trend`, `flow`, `typical_low`, `typical_high`, `typical_by`,
+`record`, `record_year`, `marks`, `change_24h`, `week_low`, `week_low_at`, `datum`, `error`) and the series
+`level.<key>` of a `rivers` source. A reading older than `old_after` seconds, or a source that is not fresh, is drawn
+grey with its time and without a trend.
+
 Scene `gridmix` (#809: `core/gridmixopts.py`, `render/gfx/gridmix.py`, model `render/gridmixmodel.py`, also used by the
 `gridmix.mix` pixel box in `plugins/_grid_box.py`): options `source`, `title`, `tz` (default: the region's),
 `hour_format`, `hero` (`renewable`|`wind_solar`|`carbon`), `stack` (source keys from the bottom up), `alerts`. It reads
@@ -2080,7 +2091,7 @@ A source names its data provider with three facts, cleaned like every text from 
 
 | Fact | |
 |---|---|
-| `credit` | Who to name, one line, at most 80 characters (cut with `~`). |
+| `credit` | Who to name, one line, at most 100 characters (cut with `~`). |
 | `licence` | Optional SPDX id or short name, at most 40 characters. |
 | `credit_required` | True when the provider's terms oblige the wall to show it. No user option hides it. |
 

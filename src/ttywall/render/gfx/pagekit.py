@@ -291,7 +291,8 @@ class Curve:
     stacked or when there is no current value). ``legend`` off: a ``line`` series is named at its line instead.
     ``days``: ``(start, name)`` of the days in the window, named at the top, a line at each that begins inside it.
     ``foot``: room left free at the bottom of the card, for what a page adds under the time axis. ``hours_only``:
-    the time axis of the 24 h clock says ``06``, not ``06:00``. ``minor``: faint grid lines every so many hours."""
+    the time axis of the 24 h clock says ``06``, not ``06:00``. ``minor``: faint grid lines every so many hours.
+    ``marks``: thin dashed lines at a value, each with its word (a mark of your own on a river level)."""
 
     series: tuple[Series, ...]
     t0: float
@@ -317,6 +318,8 @@ class Curve:
     foot: float = 0
     hours_only: bool = False
     minor: int = 0
+    marks: tuple[tuple[float, str], ...] = ()      # thin level lines with a word: ``(value, label)`` (#810)
+    decimals: int | None = None                    # of the peak and low words (default: by the step of the axis)
 
 
 def _curve_number(v: float, decimals: int) -> str:
@@ -529,6 +532,9 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
     lo, hi = min(values), max(values)
     for t, a, b in curve.band:
         lo, hi = min(lo, a), max(hi, b)
+    reach = (hi - lo) or abs(hi) or 1.0                  # a mark far from every value is left out, not squeezed in
+    near = [v for v, _ in curve.marks if lo - reach <= v <= hi + reach]
+    lo, hi = min([lo, *near]), max([hi, *near])
     if curve.stacked:
         lo = min(0.0, lo)
     span = (hi - lo) or abs(hi) or 1.0
@@ -673,6 +679,10 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
         for word, pts, dy in (("typical high", highs, -7), ("typical low", lows, 22)):
             stroke(pts, wx.LABEL, 1.5, (8, 6))
             text(gx0 + 8, pts[0][1] + dy, word, wx.LABEL)
+    for value, word in curve.marks:
+        if bot_v <= value <= top_v:
+            stroke([(gx0, Y(value)), (gx1, Y(value))], wx.SOFT, 1.5, (3, 6))
+            text(gx0 + (gx1 - gx0) * 0.3, Y(value) - 7, word[:40], wx.SOFT)
 
     # ---- the names inside the bands of a stack: the colour is not the only sign
     for i in stacked:
@@ -769,7 +779,9 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
         when = clock_label(at_t, curve.hour_format)
         if by_day:
             when = f"{at_t:%a} {when}"
-        s = f"{word} {_value_text(v, curve.unit, step)}  ·  {when}"
+        said = _value_text(v, curve.unit, step) if curve.decimals is None else \
+            f"{_curve_number(v, curve.decimals)} {curve.unit}".rstrip()
+        s = f"{word} {said}  ·  {when}"
         half = _text_width(s, size, True) / 2
         ty = py - 14 if up else py + 28
         if ty > gy1 - 6:

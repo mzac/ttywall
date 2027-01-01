@@ -16,7 +16,7 @@ def available() -> bool:
 
 
 def make_scene(name: str, w: int, h: int, **options: Any):
-    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
+    """The built-in scene ``name`` ("radar", "cameras", "layer", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers") for a picture of w x h pixels. Raises RuntimeError without Pillow."""
     if not available():
         raise RuntimeError("graphics pages need Pillow")
     if name == "radar":
@@ -46,6 +46,9 @@ def make_scene(name: str, w: int, h: int, **options: Any):
     if name == "ships":
         from ttywall.render.gfx.ships import ShipsScene
         return ShipsScene(w, h, **options)
+    if name == "rivers":
+        from ttywall.render.gfx.rivers import RiversScene
+        return RiversScene(w, h, **options)
     if name == "gridmix":
         from ttywall.render.gfx.gridmix import GridMixScene
         return GridMixScene(w, h, **options)

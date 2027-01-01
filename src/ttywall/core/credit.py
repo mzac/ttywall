@@ -1,5 +1,5 @@
 """Credit and licence of a source's data (#805). A plugin states them as the facts ``credit`` (who to name, at most
-about 80 characters), ``licence`` (SPDX id or short name, optional) and ``credit_required`` (true when the licence
+about 100 characters), ``licence`` (SPDX id or short name, optional) and ``credit_required`` (true when the licence
 obliges the wall to show it). There is no user option to hide a required credit. Text from a source is untrusted:
 cleaned here like every other. The rule for boxes and pages: docs/INTERFACES.md 30.1."""
 from __future__ import annotations
@@ -9,7 +9,7 @@ from typing import Any, Mapping
 
 from ttywall.core.messages import clean
 
-CREDIT_MAX = 80
+CREDIT_MAX = 100
 LICENCE_MAX = 40
 
 

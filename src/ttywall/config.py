@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             # #813: scene scoreboard (core/scoreboardopts.py)
                             "board": {"type": "string", "maxLength": 40},
@@ -609,6 +609,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "order": {"enum": ["shuffle", "newest", "oldest", "chronological"]},
                             "caption": {"enum": ["none", "date"]},
                             "weather": {"type": "string", "maxLength": 64},   # layout frame, scene tides
+                            # #810: scene rivers (core/riversopts.py)
+                            "gauge": {"type": "string", "maxLength": 64},
+                            "days": {"enum": [3, 5, 7]},
                             # #809: scene gridmix (core/gridmixopts.py)
                             "hero": {"enum": ["renewable", "wind_solar", "carbon"]},
                             "stack": {"type": "array", "maxItems": 14, "uniqueItems": True,
