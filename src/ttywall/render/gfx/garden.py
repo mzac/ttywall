@@ -209,7 +209,12 @@ def frost_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, nigh
         c.text(x + 30, y + 206, "–", 84, wx.DIM)
         return
     used = c.text(x + 30, y + 206, M.near(n.low, n.below), 84, wx.TXT)
-    c.text(x + 38 + used, y + 206, P.fit(c, f"°C lowest, {n.low_when}", 20, 316 - used), 20, wx.LABEL)
+    low = f"°C lowest, {n.low_when}"
+    size = c.fit(low, 20, 314 - used)
+    if size < 15:                                               # the hour matters more than the word
+        low = f"°C, {n.low_when}"
+        size = max(15, c.fit(low, 20, 314 - used))
+    c.text(x + 38 + used, y + 206, P.fit(c, low, size, 316 - used), size, wx.LABEL)
     if n.ground_low is not None:
         c.text(x + 30, y + 246, f"at the ground about {M.near(n.ground_low, n.ground_below)} °C", 22, wx.SOFT)
     c.text(x + 30, y + 276, f"frost at or below {M.degrees(n.below)} °C", 19, wx.LABEL)

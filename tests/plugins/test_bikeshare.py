@@ -132,7 +132,7 @@ async def test_states_of_a_station():
                                                  {"id": "st-3"}, {"id": "nope"}], low=5)
     try:
         fake.flags = {"st-1": {"is_renting": False, "is_returning": False},
-                      "st-2": {"last_reported": int(T0) - 9000}, "st-3": {"num_docks_available": None}}
+                      "st-2": {"last_reported": int(T0) - 90000}, "st-3": {"num_docks_available": None}}
         snap = await plugin.poll(h.ctx)
         rows = by_name(snap)
         assert rows["Market Square"]["mark"] == "closed" and snap.items == ()
@@ -141,9 +141,13 @@ async def test_states_of_a_station():
         m = M.model(view_of(snap), T0)
         assert [r.mark for r in m.rows] == ["closed", "silent", "", "missing"]
         assert m.rows[1].bikes is None and m.rows[1].word == "No report"
-        fake.flags = {}
+        # a system that stamps a station only when a bike comes or goes: eleven quiet hours are not a silent station
+        fake.flags = {"st-2": {"last_reported": int(T0) - 11 * 3600}}
         clock.t += 60
-        assert by_name(await plugin.poll(h.ctx))["Market Square"]["mark"] == "few_bikes"
+        snap = await plugin.poll(h.ctx)
+        assert by_name(snap)["Market Square"]["mark"] == "few_bikes"
+        quiet = M.model(view_of(snap), T0).rows[1]
+        assert quiet.mark != "silent" and quiet.bikes is not None
     finally:
         await done(fake, h)
 

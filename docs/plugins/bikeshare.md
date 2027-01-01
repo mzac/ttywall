@@ -67,7 +67,7 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 ## What counts as a problem
 
 Nothing by default. With "Warn when" on a station, `warn` while it has no bike (`empty`), no free dock (`full`) or
-either (`both`). A closed station and one that has not reported for two hours give no problem.
+either (`both`). A closed station and one that has not reported for a day give no problem.
 
 The page and the widget mark "No bikes", "Full", "Closed", "No rentals", "No returns" and, with `low`, "Few bikes" and
 "Few docks". "since 08:21" is said only when ttywall saw the station become empty or full.

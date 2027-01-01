@@ -10,7 +10,9 @@ from zoneinfo import ZoneInfo
 
 from ttywall.render.cells import sanitize
 
-SILENT = 7200                    # a station that has not reported for this long is not counted as current
+#: A station that has not reported for this long is not counted as current. A day: some systems stamp a station only
+#: when a bike comes or goes, and on a quiet winter morning half of them are hours old with the right counts.
+SILENT = 86400
 FEED_OLD = 900
 WORDS = {"empty": "No bikes", "full": "Full", "few_bikes": "Few bikes", "few_docks": "Few docks", "closed": "Closed",
          "no_rentals": "No rentals", "no_returns": "No returns", "silent": "No report", "missing": "Not in feed"}

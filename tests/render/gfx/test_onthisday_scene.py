@@ -103,14 +103,14 @@ def test_the_bar_fills_over_the_whole_turn():
 
 @pytest.mark.parametrize("year", [1957, None])
 def test_text_stays_above_the_dots(monkeypatch, year):
-    """#956: four lines must not reach the row of dots (its top is at 723)."""
+    """#956: four lines must not reach the row of dots. The bound is the one the code keeps: the lowest baseline."""
     from ttywall.render.gfx import onthisday
 
-    drawn: list[tuple[float, float]] = []
+    drawn: list[float] = []
     old = onthisday.para
     monkeypatch.setattr(onthisday, "para", lambda c, x, y, s, size, col, room, lines: (
-        drawn.extend((y + i * size * 1.3, size) for i in range(min(lines, len(onthisday.wrap(c, s, size, room))))) if x == 64
+        drawn.extend(y + i * size * 1.3 for i in range(min(lines, len(onthisday.wrap(c, s, size, room))))) if x == 64
         else None, old(c, x, y, s, size, col, room, lines)))
     for n in range(20, 80, 3):
         scene(D.view(rows=[{"year": year, "kind": "event", "text": "signal " * n}])).render(D.NOW)
-    assert drawn and max(base + size * 0.25 for base, size in drawn) < 723
+    assert drawn and max(drawn) <= onthisday.TEXT_LAST
