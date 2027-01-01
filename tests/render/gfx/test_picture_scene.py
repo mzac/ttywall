@@ -8,10 +8,12 @@ import pytest
 
 pytest.importorskip("PIL")
 
+from PIL import Image  # noqa: E402
+
 from tests.plugins.fakes.picture import jpeg  # noqa: E402
 from tests.render.gfx import picture_data as D  # noqa: E402
 from ttywall.core.pagescenes import normalise, text_boxes  # noqa: E402
-from ttywall.core.photos import EARLIER, PhotoHub  # noqa: E402
+from ttywall.core.photos import EARLIER, PhotoHub, PictureState  # noqa: E402
 from ttywall.core.state import SourceState  # noqa: E402
 from ttywall.plugins.base import Photo  # noqa: E402
 from ttywall.render import gfx  # noqa: E402
@@ -229,3 +231,26 @@ async def test_hub_many_small_pictures_never_keep_a_current_one_waiting(monkeypa
         await asyncio.sleep(0.005)
     assert hub.picture_set("two").image is not None
     await hub.close()
+
+
+def test_a_long_credit_is_never_cut(monkeypatch):
+    credit = "W" * 60 + " Northfield Harbour Office, CC BY 4.0"
+    sc = gfx.make_scene("picture", 1280, 720, fmt="xrgb8888", source="picture", tz="UTC")
+    sc.set_data(D.view("custom", credit=credit))
+    sc.set_pictures(D.pictures("custom"))
+    drawn = words(monkeypatch)
+    sc.render(D.NOW)
+    assert credit in drawn
+
+
+def test_the_blurred_surround_is_of_the_cropped_part_only():
+    left_red = Image.new("RGB", (400, 400), (250, 0, 0))
+    left_red.paste((0, 0, 250), (200, 0, 400, 400))
+    photo = Photo("x", taken=D.TAKEN)
+    sc = gfx.make_scene("picture", 1280, 720, fmt="xrgb8888", source="picture", tz="UTC", layout="full",
+                        background="blur", crop=(50, 0, 50, 100))
+    sc.set_data(D.view("custom"))
+    sc.set_pictures(PictureState(True, photo, photo, left_red))
+    img = sc.render(D.NOW)
+    r, _g, b = img.getpixel((20, 300))[:3]
+    assert b > 40 and r < 10

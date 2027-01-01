@@ -262,7 +262,11 @@ async def test_test_button(fake):
     h = make(fake)
     text = await h.plugin.test(h.ctx)
     await h.sessions.close()
-    assert text.startswith("connected; 64x64 JPEG")
+    assert text.startswith("connected; 64x64 JPEG") and ", taken " in text
+    h = make(fake, preset="goes_east")
+    text = await h.plugin.test(h.ctx)
+    await h.sessions.close()
+    assert ", published " in text                                   # the file's stamp, not the time of the scan
 
 
 async def test_camera_of_the_source(fake):

@@ -313,9 +313,8 @@ class PictureScene(P.PartsScene):
         y = 1066
         room = 1856.0
         if m.credit:
-            credit = P.fit(c, m.credit, 20, 760)
-            c.text(1888, y, credit, 20, wx.LABEL, anchor="rs")
-            room -= c.tw(credit, 20) + 32
+            size = c.fit(m.credit, 20, 1200)           # a long credit gets smaller, it is never cut
+            room -= c.text(1888, y, m.credit, size, wx.LABEL, anchor="rs") + 32
         x = 32.0
         state = ""
         if m.down:
@@ -393,7 +392,7 @@ class PictureScene(P.PartsScene):
             if self.background == "blur" and pic.size != (bw_px, bh_px):
                 back = ("back", m.picture, id(image), bw_px, bh_px)
                 keep.add(back)
-                out.paste(self._made(back, lambda: scaled(image, max(8, bw_px // 8), max(8, bh_px // 8), "fill")
+                out.paste(self._made(back, lambda: scaled(cropped(image, self.crop), max(8, bw_px // 8), max(8, bh_px // 8), "fill")
                                      .filter(ImageFilter.GaussianBlur(6)).resize((bw_px, bh_px))
                                      .point(lambda v: v * 2 // 5)), (x0, y0))
             else:

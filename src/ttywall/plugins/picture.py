@@ -280,7 +280,8 @@ class PicturePlugin(Plugin):
         data = await self.picture(ctx, self._photos[0].id)  # type: ignore[index]
         from ttywall.plugins._camera import describe
 
-        when = f", taken {taken_text(current['taken'])}" if current["taken"] else ""
+        word = "taken" if self._preset(ctx) == "epic" else "published"
+        when = f", {word} {taken_text(current['taken'])}" if current["taken"] else ""
         return f"connected; {describe(data)}{when}"
 
 
