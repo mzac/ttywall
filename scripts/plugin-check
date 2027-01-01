@@ -66,6 +66,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._ais",
     "ttywall.plugins._ais_chart",
     "ttywall.plugins._ais_nmea",
+    "ttywall.plugins._ais_online",
     "ttywall.plugins._aiscatcher",
     "ttywall.plugins._aivdm",
     "ttywall.plugins._alpaca",

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
 
+from ttywall.core.credit import credit_of
 from ttywall.plugins import _ais as A
 from ttywall.plugins._adsb import NM_KM, polar_km
 from ttywall.render.gfx.pagekit import clock_label
@@ -111,6 +112,8 @@ class Model:
     rest: tuple[int, ...] = ()
     movements: tuple[tuple[str, str, str, str], ...] = ()
     phase: int = 0                   # the 1 Hz pulse of a distress mark
+    feed: str = ""                   # the online service the vessels come from; "" = your own receiver
+    credit: str = ""                 # its credit line, for the footer
 
 
 def group_of(cls: str, code: str) -> str:
@@ -245,27 +248,32 @@ def build(view: Any, t: float, o: Mapping[str, Any], range_now: float | None = N
         return Model(False, "source not found", "Check the page's source.", info="source not found",
                      pills=(("unknown", "alarms unknown"),), **base)
     state = view.status.state.value
+    feed = str(view.facts.get("feed") or "")
+    credit = credit_of(view.facts) if feed else None
+    base.update(feed=feed, credit=credit.line if credit else "")
+    source, who = feed or "own receiver", feed or "The receiver"
+    unreachable = "feed not reachable" if feed else "receiver not reachable"
     if "tracks" not in view.facts or "names" not in view.facts:
         if state == "fresh" and view.status.last_ok is not None:
             return Model(False, "not an ais source", "Check the page's source.", info="not an ais source",
                          pills=(("unknown", "alarms unknown"),), **base)
         if state == "fresh" or (view.status.last_error is None and view.status.last_ok is None):
-            return Model(False, "waiting for data", "", info="own receiver  ·  waiting for data",
+            return Model(False, "waiting for data", "", info=f"{source}  ·  waiting for data",
                          pills=(("unknown", "alarms unknown"),), **base)
     if state != "fresh" or view.status.last_ok is None:
         why = failure(view)
         since = view.status.last_ok
         if since is None:
-            said = "The receiver has not answered yet"
-            info = "own receiver"
+            said = f"{who} has not answered yet"
+            info = source
         else:
             at = datetime.fromtimestamp(since, tz)
-            said = f"The receiver has not answered since {clock_label(at, hf)}"
+            said = f"{who} has not answered since {clock_label(at, hf)}"
             age = max(0, int(t - since))
-            info = "own receiver  ·  last message " + (
+            info = f"{source}  ·  last message " + (
                 f"{age} s ago" if age < 60 else f"{age // 60} min ago" if age < 3600 else f"{age // 3600} h ago")
         return Model(False, said + (f" ({why})." if why else "."), "The chart comes back by itself when it does.",
-                     info=info, pills=(("unknown", "receiver not reachable"),), **base)
+                     info=info, pills=(("unknown", unreachable),), **base)
 
     vs = vessels_of(view)
     trail_n = 0
@@ -305,9 +313,9 @@ def build(view: Any, t: float, o: Mapping[str, Any], range_now: float | None = N
         distress.append(Distress(i, v.distress, DEVICES.get(mmsi[:3], "Distress"), mmsi, heard, said[:40]))
 
     pills: list[tuple[str, str]] = []
-    feed = next((it for it in view.items if it.key == "receiver/feed"), None)
-    if feed is not None and feed.severity.label in ("warn", "crit", "unknown"):
-        pills.append((feed.severity.label, "receiver: " + feed.detail[:50]))
+    item = next((it for it in view.items if it.key == "receiver/feed"), None)
+    if item is not None and item.severity.label in ("warn", "crit", "unknown"):
+        pills.append((item.severity.label, ("feed: " if feed else "receiver: ") + item.detail[:50]))
     for d in distress[:2]:
         if d.level != "ok":
             v = vs[d.index]
@@ -333,7 +341,7 @@ def build(view: Any, t: float, o: Mapping[str, Any], range_now: float | None = N
     if fastest >= 0:
         strip.append(f"FASTEST {A.fmt_speed(fastest, unit == 'km')} {'km/h' if unit == 'km' else 'kn'}")
 
-    info = ["own receiver"]
+    info = [source]
     every = view.facts.get("interval")
     if isinstance(every, (int, float)) and every > 0:
         info.append(f"every {every:g} s")

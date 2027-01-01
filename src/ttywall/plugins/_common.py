@@ -742,13 +742,8 @@ class PoliteFetch:
         self._wait_until = 0.0
         self._refused = 0           # the status that started the wait
 
-    async def get(self, session: Any, url: str, *, headers: Mapping[str, str] | None = None,
-                  what: str = "the service", redirects: bool = True) -> bytes:
-        """``redirects`` off: a redirect is an error, for a request whose headers hold a secret."""
-        now = self._clock()
-        hit = self._cache.get(url)
-        if hit is not None and now < hit[3]:
-            return hit[0]
+    def _allow(self, now: float, what: str) -> None:
+        """Raise (nothing is sent) during a back-off or over the hourly limit."""
         if now < self._wait_until:
             raise PoliteError(f"{what} answered {self._refused}: waiting {int(self._wait_until - now) + 1} s before "
                               "asking again")
@@ -756,6 +751,40 @@ class PoliteFetch:
             self._sent.popleft()
         if len(self._sent) >= self.per_hour:
             raise PoliteError(f"{what}: {self.per_hour} requests in the last hour, not asking again yet")
+
+    def _refuse(self, r: Any, now: float, what: str) -> None:
+        if r.status in (403, 429) or r.status >= 500:
+            self._failures += 1
+            wait = min(3600.0, 60.0 * 2 ** min(6, self._failures - 1))
+            asked = r.headers.get("Retry-After", "").strip()
+            if asked.isdigit():
+                wait = max(wait, min(86400.0, float(asked)))
+            self._wait_until, self._refused = now + wait, r.status
+        raise PoliteError(f"{what} answered {r.status}", r.status)
+
+    async def post(self, session: Any, url: str, *, headers: Mapping[str, str] | None = None,
+                   what: str = "the service", data: Any = None, json: Any = None) -> bytes:
+        """A POST that only reads (an OAuth token, a query too large for a URL): the same limits and back-off as
+        ``get``, nothing cached, no redirect followed."""
+        now = self._clock()
+        self._allow(now, what)
+        self._sent.append(now)
+        sent = {**(headers or {}), "User-Agent": PROJECT_USER_AGENT}
+        async with session.post(url, headers=sent, data=data, json=json, allow_redirects=False) as r:
+            if r.status != 200:
+                self._refuse(r, now, what)
+            body = await read_capped(r, self.max_bytes, what)
+        self._failures, self._wait_until = 0, 0.0
+        return body
+
+    async def get(self, session: Any, url: str, *, headers: Mapping[str, str] | None = None,
+                  what: str = "the service", redirects: bool = True) -> bytes:
+        """``redirects`` off: a redirect is an error, for a request whose headers hold a secret."""
+        now = self._clock()
+        hit = self._cache.get(url)
+        if hit is not None and now < hit[3]:
+            return hit[0]
+        self._allow(now, what)
         sent = {**(headers or {}), "User-Agent": PROJECT_USER_AGENT}
         if hit is not None and hit[1]:
             sent["If-None-Match"] = hit[1]
@@ -769,14 +798,7 @@ class PoliteFetch:
                 body = await read_capped(r, self.max_bytes, what)
                 etag, modified = r.headers.get("ETag", ""), r.headers.get("Last-Modified", "")
             else:
-                if r.status in (403, 429) or r.status >= 500:
-                    self._failures += 1
-                    wait = min(3600.0, 60.0 * 2 ** min(6, self._failures - 1))
-                    asked = r.headers.get("Retry-After", "").strip()
-                    if asked.isdigit():
-                        wait = max(wait, min(86400.0, float(asked)))
-                    self._wait_until, self._refused = now + wait, r.status
-                raise PoliteError(f"{what} answered {r.status}", r.status)
+                self._refuse(r, now, what)
             control = r.headers.get("Cache-Control", "").lower()
         self._failures, self._wait_until = 0, 0.0
         age = re.search(r"(?<![-\w])max-age=(\d{1,9})", control)

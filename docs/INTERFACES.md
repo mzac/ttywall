@@ -2133,6 +2133,8 @@ and #821 next): one instance per plugin instance; `await get(ctx.http(), url, he
 sends `PROJECT_USER_AGENT`, honours `Cache-Control: max-age`, revalidates with `ETag`/`Last-Modified`, caps the answer
 size, sends at most `per_hour` requests in any hour and backs off after 403, 429 and 5xx (`Retry-After` honoured).
 `PoliteError` (a `ConnectionError`, `status` 0 when nothing was sent) on anything but 200 and 304.
+`post(session, url, data=|json=, headers=, what=)` is the same for a POST that only reads (an OAuth token, a query
+(#790)): same limits and back-off, nothing cached, no redirect.
 
 ### 30.1 Credit and licence of a source (#805; `core/credit.py`, `render/creditline.py`)
 

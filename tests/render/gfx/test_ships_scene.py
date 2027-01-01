@@ -3,6 +3,7 @@ Synthetic data only (``ships_data``)."""
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -314,3 +315,20 @@ def test_golden(which, w, h, tmp_path):
         img.save(path, "WEBP", lossless=True, quality=100, method=6)
     with Image.open(path) as want:
         assert differing(img, want) < 0.002
+
+
+def test_an_online_feed_is_named_and_credited(monkeypatch):
+    from ttywall.plugins._ais_online import FEEDS
+    for feed in FEEDS.values():
+        seen = words(monkeypatch)
+        view = D.view("busy")
+        view = replace(view, facts={**view.facts, **feed.credit, "feed": feed.name})
+        m = build(view=view)
+        assert m.info.startswith(feed.name) and "own receiver" not in m.info and m.credit.startswith(feed.credit["credit"])
+        sc = make_scene("ships", 1920, 1080, fmt="xrgb8888", **D.options(map="none"))
+        sc.set_data(view)
+        sc.render(D.NOW)
+        foot = [s for s in seen if feed.credit["credit"] in s]
+        assert foot and not any("own receiver" in s for s in seen)
+        line = G.footer_text(D.options(map="detailed"), m.feed, m.credit)  # the longest; not cut at the edge
+        assert G.P.fit(wx.C(size=(64, 64)), line, 14, 1856) == line

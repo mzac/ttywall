@@ -76,7 +76,7 @@ SCENE_INFO: dict[str, tuple[str, str]] = {
     "gridmix": ("Grid now", "How the region's electricity is made today and tomorrow, and the greenest hours."),
     "energy": ("Energy", "Power flowing between solar, battery, grid and home, with today's curves."),
     "quakes": ("Earthquake map", "Recent earthquakes on a map of the region you choose."),
-    "ships": ("Ships", "A harbour chart from your own AIS receiver, the closest vessel, arrivals and departures."),
+    "ships": ("Ships", "A harbour chart from an AIS source, the closest vessel, arrivals and departures."),
     "starlink": ("Starlink", "The dish's link, latency, obstructions and outages."),
     "satellites": ("Satellites", "A sky plot, a world map and the next passes."),
     "hfprop": ("HF propagation", "Band conditions by day and night, and the solar numbers."),

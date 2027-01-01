@@ -1,8 +1,9 @@
 # AIS plugin (`ais`)
 
-Ships heard by your own AIS receiver: a list, a few statistics and the latest arrivals and departures, on any text
-display from 40x8. The receiver is a separate program or box. ttywall takes what it heard in one of three ways
-(`input`):
+Ships heard by your own AIS receiver, or given by a regional online service: a list, a few statistics and the latest
+arrivals and departures, on any text display from 40x8. The receiver is a separate program or box. Your own receiver is
+the real answer; ttywall takes what it heard in one of three ways (`input`), and the [online inputs](#online-inputs)
+are for those without one:
 
 | `input` | What ttywall does | For |
 |---|---|---|
@@ -16,15 +17,16 @@ nothing here is checked.
 
 Read-only. AIS-catcher input: only `GET /api/v1/vessels`, `/api/v1/events`, `/api/v1/statistics` and `/api/v1/health`,
 and the page cursors those answers give (refused when they point anywhere else); redirects are not followed. NMEA
-inputs: nothing is ever written to the TCP connection or sent over UDP. Nothing is configured, fed or shared, and only
-`nmea_udp` opens a listening socket.
+inputs: nothing is ever written to the TCP connection or sent over UDP. Online inputs: see their section. Nothing is
+configured, fed or shared (ttywall makes nobody a contributor), and only `nmea_udp` opens a listening socket.
 
 Vessels are **facts, not items**: a harbour with 200 ships must not flood the problem list, the header's ok count or
 Home Assistant.
 
 ## The account to create
 
-For the `aiscatcher` input. The NMEA inputs have no account: see [Raw NMEA](#raw-nmea).
+For the `aiscatcher` input. The NMEA inputs have no account: see [Raw NMEA](#raw-nmea). For the services see
+[Online inputs](#online-inputs).
 
 AIS-catcher **v0.71 or later** with its API on. It has no accounts; it can ask for a bearer key, and its configuration
 holds only the key's SHA-256. Give ttywall a key with the scope `data` only (never `system`).
@@ -182,10 +184,95 @@ the source is not already running: the port can be opened once).
 Differences from the AIS-catcher input: no flag column, no places, no `health`; aircraft (SAR, type 9) are not listed
 unless you set `hide` without `aircraft`; vessels heard in the first 6 minutes are not reported as "first heard".
 
+## Online inputs
+
+There is no free, sign-up-only, worldwide AIS service. These four are regional, or only for people who run a station.
+
+| `input` | Covers | What you need | Asked every | Credit shown |
+|---|---|---|---|---|
+| `digitraffic` | Finnish waters, northern Baltic | nothing | 60 s | Source: Fintraffic / digitraffic.fi, license CC 4.0 BY |
+| `barentswatch` | Norwegian economic zone, Svalbard, Jan Mayen | a BarentsWatch user and API client | 60 s | AIS: Norwegian Coastal Administration / BarentsWatch, NLOD |
+| `aiscatcher_community` | where stations feed the aiscatcher.org community map | a key for a station that has fed it for two weeks | 120 s | AIS data: AIS-catcher community (aiscatcher.org) |
+| `aishub` | where AISHub members have stations | a key, given to members who share a station | 60 s | Data: AISHub contributors, https://www.aishub.net |
+
+All need the `location` secret and `max_range` (at most 60 nm; with `units: metric` 111 km):
+
+```yaml
+sources:
+  - id: harbour
+    type: ais
+    input: digitraffic
+    max_range: 20
+    location_env: AIS_LOCATION   # or set the secret in the web interface
+```
+
+**Your area goes to the service.** The request holds an area round your location **rounded to 0.1 degree** (about
+11 km) and enlarged to cover `max_range`: a radius for Digitraffic, a box for the others. It is the same for every
+place in one 0.1 degree cell. The service also sees your network address, as with any request. The URL and body of a
+request are never logged or shown; an error names the service and the HTTP status or the kind of failure.
+
+**How they are asked.** The times above are floors: a shorter `interval` still shows the data with its age counting up
+but asks no more often, and a longer one is used as it is. A failed request is never repeated sooner. After HTTP 403,
+429 or 5xx nothing is sent for 1, 2, 4 ... minutes up to an hour, or as long as `Retry-After` says. Redirects are not
+followed. Requests accept gzip and name only the project (`User-Agent: ttywall`, with its repository address).
+
+**What differs from your own receiver.** Positions are a minute old or more (the list shows the age; the chart draws no
+course line for a position older than 3 minutes). No events, places, message rate, reception health or flag column
+(the community API has flags). The feed item is "AIS feed" and counts vessels. A vessel leaves the list when the service
+no longer gives it, or after `expire`. The ships page and the widgets show the service's name and credit line; it
+cannot be switched off. Under `identity: commercial`, where the service does not say whether a vessel is Class A
+(Digitraffic, AISHub), only one that has sent an IMO number, a draught, a destination or an ETA counts as Class A; the
+others are shown without a name, and `hide: [class_b]` does not work there.
+
+Only Digitraffic's requests and field names have been checked against the live service. BarentsWatch, AISHub and the
+community API need an account: they were built from their documentation, tested against fakes and **not tried live**.
+
+Not built: aisstream.io (closed to new accounts, stops at the end of 2026), VesselFinder and MarineTraffic/Kpler (paid),
+the Danish Maritime Authority and the US Coast Guard (no free live feed found).
+
+### Digitraffic
+
+Open data of Fintraffic (Finland), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): no account, no key. The
+[terms](https://www.digitraffic.fi/en/terms-of-service/) ask for the credit above, gzip and, by choice, the
+application's name (`Digitraffic-User: ttywall`). ttywall reads `GET /api/ais/v1/locations` for the area every poll and
+`GET /api/ais/v1/vessels` (names and sizes of all vessels heard; no location in the request) every 10 minutes.
+
+### BarentsWatch
+
+Register at [barentswatch.no](https://www.barentswatch.no/), create an API client on "My page", and set the secrets
+`client_id` and `client_secret`. ttywall requests a token (`POST https://id.barentswatch.no/connect/token`, client
+credentials, `scope=ais`; kept in memory only) and reads the latest positions inside your box
+(`POST /live/v1/latest/combined`, a query: it changes nothing). The data is the Norwegian Coastal Administration's under
+[NLOD](https://data.norge.no/nlod/en/2.0); fishing vessels under 15 m and leisure craft under 45 m are left out. The
+service states no request limit. The same data without sign-up is the [open NMEA
+stream](#without-a-radio-the-norwegian-open-stream).
+
+### AIS-catcher community API
+
+For a station that has [fed the community map](https://jvde-github.github.io/AIS-catcher-docs/api/community/) for two
+weeks: request a key on aiscatcher.org (reviewed weekly) and set it as `api_key`. The feeding is done by your
+AIS-catcher, never by ttywall. A key has 30 calls an hour; ttywall makes one every 2 minutes, of 100 vessels, newest
+first: a listing of the area once, then what changed since (`truncated` in the facts when there are more; vessels are
+kept between calls until `expire`). So a second program
+or a second ttywall source on the same key will run into the limit, as may Test. The box is at most 4 degrees a side,
+so far north `max_range` must be smaller than 60 nm. Its
+[terms](https://jvde-github.github.io/AIS-catcher-docs/api/community/#terms-of-use) (read January 2027): not for
+navigation, and the community is named wherever the data is shown, which ttywall does. They say nothing about screens in
+public places.
+
+### AISHub
+
+For members of [AISHub](https://www.aishub.net/join-us) who share their own station (their criteria: at least 10 vessels
+and 90 % uptime). Set your key (their "username") as `api_key`. One call a minute for each key; another program using
+it, or Test right after a poll, gets "too frequent". The service takes the key in the request's address: ttywall never
+logs or shows it. Its [terms](https://www.aishub.net/terms) (read January 2027) allow showing ships, also to the public,
+with the credit above clearly visible near the data; passing on the raw data (messages, positions, tracks) is not
+allowed, and the key is for you only. Not for navigation.
+
 ## Position and privacy
 
 `location` (secret, optional) is the observer as `lat,lon` or a grid square of 6 or 8 characters. Without it,
-distances and bearings are the station's own. No latitude or longitude is published: every position becomes
+distances and bearings are the station's own (the online inputs need it). No latitude or longitude is published: every position becomes
 kilometres east and north of the observer on arrival, and the coordinates are dropped. Nothing is stored: the vessel
 table, trails and movements live in memory only.
 
@@ -211,7 +298,7 @@ The text of a safety message is shown as broadcast (printable ASCII only); it ca
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `input` | `aiscatcher` / `nmea_tcp` / `nmea_udp` | `"aiscatcher"` | **Input.** aiscatcher: the read API of AIS-catcher v0.71 or later. nmea_tcp: connect to a stream of AIVDM sentences and only read (rtl-ais -T, AIS-catcher -S, ser2net). nmea_udp: receive AIVDM datagrams that a sender pushes here |
+| `input` | `aiscatcher` / `nmea_tcp` / `nmea_udp` / `digitraffic` / `barentswatch` / `aiscatcher_community` / `aishub` | `"aiscatcher"` | **Input.** aiscatcher: the read API of AIS-catcher v0.71 or later. nmea_tcp: connect to a stream of AIVDM sentences and only read (rtl-ais -T, AIS-catcher -S, ser2net). nmea_udp: receive AIVDM datagrams that a sender pushes here. Online, and each of these tells the service roughly where you are (an area from your location, rounded to 0.1 degree): digitraffic (Finnish waters, no account), barentswatch (Norway), aiscatcher_community (for stations that feed it), aishub (for members who share a station) |
 | `url` | string (uri) |  | **Station URL.** aiscatcher input only, required there. The address of AIS-catcher's server, e.g. http://192.0.2.10:8100 (the plugin adds /api/v1) |
 | `host` | string |  | **NMEA host.** nmea_tcp only, required there: host name or address to connect to, without a port |
 | `port` | integer | `10110` | **NMEA port.** nmea_tcp only: the TCP port (rtl-ais 10110, AIS-catcher -S 5010) |
@@ -221,7 +308,7 @@ The text of a safety message is shown as broadcast (printable ASCII only); it ca
 | `silence` | integer | `120` | **Failed after silence of.** NMEA inputs: no good AIS sentence for this long and the source is failed (a TCP connection is opened anew). A quiet bay is normal (s) *Advanced.* |
 | `own_ship` | boolean | `false` | **Show own ship.** NMEA inputs: also take VDO sentences (the receiver's own vessel) *Advanced.* |
 | `units` | `nautical` / `metric` | `"nautical"` | **Units.** nautical: knots and nautical miles; metric: km/h and km |
-| `max_range` | number | `0` | **Ignore vessels beyond.** nm or km; 0 keeps everything |
+| `max_range` | number | `0` | **Ignore vessels beyond.** nm or km; 0 keeps everything. The online inputs need it, at most 60 nm (111 km) |
 | `expire` | integer | `600` | **Forget after.** A vessel not heard this long is dropped (the station's own limit wins when shorter) (s) |
 | `hide` | list of text | `["aton", "base_station"]` | **Do not list.** Any of: aton (navigation aids), base_station, moored, class_b, aircraft. The NMEA inputs leave out aircraft too while this is not set |
 | `identity` | `all` / `commercial` / `none` | `"all"` | **Show names of.** all: every vessel; commercial: not Class B, sailing and pleasure craft or small fishing vessels; none: kind, speed and distance only |
@@ -247,8 +334,10 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 | Secret | Description | Bootstrap file |
 |---|---|---|
-| `location` | Observer position as 'lat,lon' or a grid square (locator) of 6 or 8 characters. Optional: without it the station's own distances and bearings are used. It is converted to km on arrival and never sent anywhere | `location_file: /path` or `location_env: VARIABLE` |
-| `api_key` | AIS-catcher bearer key, if the station has keys. Sent only over https or to an address on the local network | `api_key_file: /path` or `api_key_env: VARIABLE` |
+| `location` | Observer position as 'lat,lon' or a grid square (locator) of 6 or 8 characters. Optional: without it the station's own distances and bearings are used. It is converted to km on arrival. Never sent anywhere, except by the online inputs: they send the service an area round it, rounded to 0.1 degree | `location_file: /path` or `location_env: VARIABLE` |
+| `api_key` | aiscatcher: the station's bearer key, if it has keys (sent only over https or to an address on the local network). aiscatcher_community and aishub: your key of that service | `api_key_file: /path` or `api_key_env: VARIABLE` |
+| `client_id` | barentswatch only: the id of your API client | `client_id_file: /path` or `client_id_env: VARIABLE` |
+| `client_secret` | barentswatch only: the secret of your API client | `client_secret_file: /path` or `client_secret_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 `interval` is at least 5 s. `watch` takes one entry per line: an MMSI (9 digits), an IMO number (7 digits or
@@ -338,6 +427,8 @@ still for 2 minutes. When the station has places configured, its `place_enter` a
 
 ## Facts
 
+Online inputs add `feed` (the service), `credit`, `credit_required`, `licence`/`licence_url` where there is one.
+
 For value widgets and rules: `count`, `with_position`, `under_way`, `nearest_nm`, `nearest_name` (per `identity`),
 `max_range_nm`, `farthest_today_nm`, `messages_per_min`, `health` (`ok`, `degraded`, `down`), `units`, `count_series`,
 `rate_series`; NMEA inputs also `bad_sentences`, `jumps_dropped` and, over UDP, `senders_refused`. Distances in facts are nautical miles.
@@ -355,4 +446,5 @@ AIS-catcher input (the NMEA inputs request nothing; they publish every `interval
 
 Every `interval` (default 10 s): the vessels that changed since the last request, the new events, the health and the
 statistics, four small requests to your own station. After HTTP 429 the plugin waits as long as `Retry-After` says. A
-public or "limited" AIS-catcher server with an hourly quota is not what this is for.
+public or "limited" AIS-catcher server with an hourly quota is not what this is for (the community API has its own
+input). Online inputs: see [Online inputs](#online-inputs).
