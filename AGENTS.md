@@ -84,7 +84,8 @@ by a check where one is possible.
 4. Write `docs/plugins/<name>.md`: what it shows, the least-privilege account to create at the source, the options
    table (`scripts/plugin-check --write-docs` fills it), what counts as a problem, the request rate.
    A plugin with a full-screen page (`page_scenes`) also adds the page's picture (made by `scripts/gfx-screenshots.py`,
-   synthetic data only) at the top of its docs page and in `docs/gallery.md` (`tests/test_docs_pictures.py`).
+   synthetic data only) at the top of its docs page and in `docs/gallery.md`, then runs `scripts/readme-pages.py --write`
+   for the README (`tests/test_docs_pictures.py`).
    A new or changed graphics page or pixel box follows `docs/design/style-guide.md` (layout, type, colour, states,
    checklist; `tests/render/gfx/test_style.py`).
 5. Register it (built-in table in `plugins/base.py` and `[project.entry-points."ttywall.plugins"]` in
