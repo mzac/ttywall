@@ -15,15 +15,16 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterator, Mapping
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import aiohttp
 
 from ttywall.plugin_api import AuthError, Context
-from ttywall.plugins._ais import NAV_STATUSES, num, whole
+from ttywall.plugins._ais import NAV_STATUSES, clean, fmt_eta, num, whole
 from ttywall.plugins._ais_nmea import class_of
 from ttywall.plugins._common import PoliteError, PoliteFetch
 
@@ -95,7 +96,8 @@ def _row(mmsi: Any, *, transponder: str | None = None, status: Any = None, cours
     """A row of the shape of the AIS-catcher API. ``transponder`` None: the service does not say; only a message 5 (a
     Class A report) carries an IMO number, a draught, a destination or an ETA, so one of those means Class A. Else it
     is unknown, and ``identity: commercial`` withholds the name."""
-    static = values.get("imo") or values.get("draught_m") or values.get("destination") or values.get("eta")
+    static = (values.get("imo") or values.get("draught_m") or clean(values.get("destination"), 20)
+              or fmt_eta(values.get("eta")))          # "no ETA" is broadcast as month 0, day 0, 24:60
     tr = transponder or ("class_a" if static else "other")
     st = whole(status, 0, 14)
     ship = whole(values.pop("ship_type", None), 1, 255)
@@ -162,8 +164,11 @@ class Digitraffic(Feed):
             raise _layout(self.name)
         for v in doc[:MAX_STATIC]:
             mmsi = whole(v.get("mmsi"), 1, 999_999_999) if isinstance(v, Mapping) else None
-            if mmsi is not None and (mmsi in self._static or len(self._static) < MAX_STATIC):
+            if mmsi is not None:
+                self._static.pop(mmsi, None)          # to the end: the first ones are those not heard for longest
                 self._static[mmsi] = v
+        for mmsi in list(self._static)[:max(0, len(self._static) - MAX_STATIC)]:
+            del self._static[mmsi]
         self._static_at, self._static_wall = self._clock(), now
 
     async def vessels(self, ctx, home, range_km, expire):
@@ -200,13 +205,18 @@ class Digitraffic(Feed):
 
 class Community(Feed):
     """The community API of aiscatcher.org: the format of a station's own API. One request a poll (100 rows), so the
-    30 calls an hour of a key are never passed."""
+    30 calls an hour of a key are never passed. After the first listing only what changed since is asked for, as its terms
+    want: of the link in ``meta.poll`` only the cursor is used, never the address."""
 
     name = "aiscatcher.org community"
     floor = 120.0
     per_hour = 30
     whole_picture = False
-    credit = {"credit": "AIS data: aiscatcher.org community", "credit_required": True}
+    credit = {"credit": "AIS data: AIS-catcher community (aiscatcher.org)", "credit_required": True}
+
+    def __init__(self, now: Callable[[], float], clock: Callable[[], float]) -> None:
+        super().__init__(now, clock)
+        self._cursor = ""
 
     async def vessels(self, ctx, home, range_km, expire):
         key = ctx.secret("api_key")
@@ -216,19 +226,34 @@ class Community(Feed):
         if east - west > 4 or north - south > 4:
             raise ValueError("the area is more than the community API's 4 degrees a side: lower max_range")
         query = urlencode({"bbox": f"{west},{south},{east},{north}", "limit": 100,
-                           "max_age_s": int(min(expire, 1e7))}, safe=",")
+                           "max_age_s": int(min(expire, 1e7)),
+                           **({"cursor": self._cursor} if self._cursor else {})}, safe=",")
         try:
             body = await self._get(ctx, f"{COMMUNITY_URL}?{query}", {"Authorization": f"Bearer {key}"})
         except PoliteError as e:
             if e.status in (401, 403):
                 raise AuthError(f"the community API rejected the key (HTTP {e.status})") from None
+            if e.status in (400, 404, 410):
+                self._cursor = ""                     # perhaps no longer kept: the whole listing next time
             raise
         doc = _json(body, self.name)
         data, meta = (doc.get("data"), doc.get("meta")) if isinstance(doc, Mapping) else (None, None)
         if not isinstance(data, list) or not isinstance(meta, Mapping):
             raise _layout(self.name)
+        self._cursor = _cursor(meta.get("poll"))
         self.truncated = bool(whole(meta.get("more"), 0, 10_000_000))
         return data[:MAX_ROWS]
+
+
+def _cursor(link: Any) -> str:
+    """The cursor in a link of the answer, "" when there is none that is safe to send back."""
+    if not isinstance(link, str) or len(link) > 2000:
+        return ""
+    try:
+        values = parse_qs(urlsplit(link).query).get("cursor") or [""]
+    except ValueError:
+        return ""
+    return values[0] if re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", values[0]) else ""
 
 
 class BarentsWatch(Feed):
@@ -326,7 +351,7 @@ class AisHub(Feed):
     """AISHub's web service (``format=1``: human-readable values). The key is in the query string."""
 
     name = "AISHub"
-    credit = {"credit": "AIS data: AISHub.net", "credit_required": True}
+    credit = {"credit": "Data: AISHub contributors, https://www.aishub.net", "credit_required": True}
 
     async def vessels(self, ctx, home, range_km, expire):
         key = ctx.secret("api_key")

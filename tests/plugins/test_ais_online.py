@@ -138,8 +138,10 @@ async def test_digitraffic_requests_and_static_data(run):
 
 
 async def test_commercial_identity_where_the_class_is_unknown(run):
-    names = listed(await run("digitraffic", identity="commercial").poll())
-    assert "TEST CARGO 1" in names and "TEST YACHT 4" not in names
+    for kind in ("digitraffic", "aishub"):
+        assert "TEST FERRY 5" in listed(await run(kind).poll())
+        names = listed(await run(kind, identity="commercial").poll())
+        assert "TEST CARGO 1" in names and not {"TEST YACHT 4", "TEST FERRY 5"} & set(names)
     names = listed(await run("barentswatch", identity="commercial").poll())
     assert "TEST CARGO 1" in names and "TEST YACHT 4" not in names
 
@@ -168,6 +170,35 @@ async def test_community_box_key_and_merge(run):
     assert set(listed(snap)) == {"TEST CARGO 1", "TEST CARGO 2"} and snap.facts["truncated"] is True
     snap = await r.tick(600)
     assert set(listed(snap)) == {"TEST CARGO 2"}  # not heard for ``expire``
+
+
+async def test_community_asks_for_what_changed(run):
+    r = run("aiscatcher_community")
+    r.fake.poll = "https://elsewhere.example.com/other?cursor=v_12&limit=3"  # only the cursor is taken from it
+    await r.poll()
+    assert "cursor" not in r.fake.seen[0][2]
+    r.fake.rows, r.fake.poll = [], "/v1/vessels?cursor=a%0Ab"
+    assert "TEST CARGO 1" in listed(await r.tick(120))
+    assert r.fake.seen[1][2]["cursor"] == ["v_12"] and r.fake.seen[1][2]["bbox"] == r.fake.seen[0][2]["bbox"]
+    r.fake.poll = "/v1/vessels?cursor=v_13"
+    await r.tick(120)
+    assert "cursor" not in r.fake.seen[2][2]
+    r.fake.status["/v1/vessels"] = 400             # a cursor that is no longer kept
+    with pytest.raises(ConnectionError):
+        await r.tick(120)
+    r.fake.status.clear()
+    await r.tick(120)
+    assert r.fake.seen[3][2]["cursor"] == ["v_13"] and "cursor" not in r.fake.seen[4][2]
+
+
+async def test_digitraffic_names_make_room_for_new_ones(run, monkeypatch):
+    monkeypatch.setattr(O, "MAX_STATIC", 3)
+    r = run("digitraffic")
+    await r.poll()
+    static = r.plugin._feed._static
+    static[1] = static.pop(199000004)              # as if heard last of all, then not again
+    await r.tick(660)
+    assert list(static) == [199000001, 199000004, 199000005]
 
 
 async def test_community_box_over_four_degrees_asks_nothing(run):
@@ -268,4 +299,4 @@ async def test_missing_secret_asks_nothing(run, kind, missing):
 
 async def test_test_button(run):
     assert await run("digitraffic").plugin.test(run("digitraffic").h.ctx) == \
-        "Digitraffic: 2 vessels in the area asked for"
+        "Digitraffic: 3 vessels in the area asked for"

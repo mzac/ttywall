@@ -72,11 +72,15 @@ class FakeDigitraffic(Online):
                  "destination": "TESTPORT"},
                 {"name": "TEST YACHT 4", "mmsi": 199000004, "callSign": "TSTY4", "imo": 0, "draught": 0,
                  "eta": 0, "referencePointA": 8, "referencePointB": 4, "referencePointC": 2,
-                 "referencePointD": 2, "shipType": 37, "destination": ""}])
+                 "referencePointD": 2, "shipType": 37, "destination": ""},
+                # nothing of a message 5: 1596 is the broadcast "no ETA" (00-00 24:60)
+                {"name": "TEST FERRY 5", "mmsi": 199000005, "imo": 0, "draught": 0, "eta": 1596, "shipType": 60,
+                 "destination": "@@@@"}])
         return web.json_response({"type": "FeatureCollection", "dataUpdatedTime": iso(self.now), "features": [
             self.location(199000001, 1.2, 0.4),
             self.location(199000004, 0.8, 0.9, sog=102.3, cog=360, heading=511, navStat=15, timestampExternal=int(
                 (self.now - 250) * 1000)),
+            self.location(199000005, 2.0, 0.5),
             {"mmsi": 199000009, "type": "Feature", "geometry": None, "properties": {}}]})
 
 
@@ -87,6 +91,7 @@ class FakeCommunity(Online):
         super().__init__()
         self.rows = [self.row(199000001, "TEST CARGO 1", 1.2, 0.4)]
         self.more = 0
+        self.poll: str | None = None
 
     @staticmethod
     def row(mmsi: int, name: str, e: float, n: float) -> dict[str, Any]:
@@ -97,7 +102,7 @@ class FakeCommunity(Online):
 
     def answer(self, request: web.Request, body: str) -> web.Response:
         return web.json_response({"data": self.rows, "meta": {"count": len(self.rows), "more": self.more,
-                                                              "next": None}})
+                                                              "next": None, "poll": self.poll}})
 
 
 class FakeBarentsWatch(Online):
@@ -145,4 +150,7 @@ class FakeAisHub(Online):
             "MMSI": 199000001, "TIME": when, "LONGITUDE": lon, "LATITUDE": lat, "COG": 88.0, "SOG": 12.4,
             "HEADING": 90, "ROT": 0, "PAC": 1, "NAVSTAT": 0, "IMO": 9999991, "NAME": "TEST CARGO 1",
             "CALLSIGN": "TST1", "TYPE": 70, "A": 100, "B": 30, "C": 10, "D": 10, "DRAUGHT": 5.5,
-            "DEST": "TESTPORT", "ETA": "12-24 06:00"}]]))
+            "DEST": "TESTPORT", "ETA": "12-24 06:00"}, {
+            "MMSI": 199000005, "TIME": when, "LONGITUDE": lon, "LATITUDE": -lat, "COG": 360, "SOG": 102.3,
+            "HEADING": 511, "NAVSTAT": 15, "IMO": 0, "NAME": "TEST FERRY 5", "TYPE": 60, "DRAUGHT": 0, "DEST": "",
+            "ETA": "00-00 24:60"}]]))

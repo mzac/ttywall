@@ -192,8 +192,8 @@ There is no free, sign-up-only, worldwide AIS service. These four are regional, 
 |---|---|---|---|---|
 | `digitraffic` | Finnish waters, northern Baltic | nothing | 60 s | Source: Fintraffic / digitraffic.fi, license CC 4.0 BY |
 | `barentswatch` | Norwegian economic zone, Svalbard, Jan Mayen | a BarentsWatch user and API client | 60 s | AIS: Norwegian Coastal Administration / BarentsWatch, NLOD |
-| `aiscatcher_community` | where stations feed the aiscatcher.org community map | a key for a station that has fed it for two weeks | 120 s | AIS data: aiscatcher.org community |
-| `aishub` | where AISHub members have stations | a key, given to members who share a station | 60 s | AIS data: AISHub.net |
+| `aiscatcher_community` | where stations feed the aiscatcher.org community map | a key for a station that has fed it for two weeks | 120 s | AIS data: AIS-catcher community (aiscatcher.org) |
+| `aishub` | where AISHub members have stations | a key, given to members who share a station | 60 s | Data: AISHub contributors, https://www.aishub.net |
 
 All need the `location` secret and `max_range` (at most 60 nm; with `units: metric` 111 km):
 
@@ -252,17 +252,22 @@ stream](#without-a-radio-the-norwegian-open-stream).
 For a station that has [fed the community map](https://jvde-github.github.io/AIS-catcher-docs/api/community/) for two
 weeks: request a key on aiscatcher.org (reviewed weekly) and set it as `api_key`. The feeding is done by your
 AIS-catcher, never by ttywall. A key has 30 calls an hour; ttywall makes one every 2 minutes, of 100 vessels, newest
-first (`truncated` in the facts when there are more; they are kept between calls until `expire`). So a second program
+first: a listing of the area once, then what changed since (`truncated` in the facts when there are more; vessels are
+kept between calls until `expire`). So a second program
 or a second ttywall source on the same key will run into the limit, as may Test. The box is at most 4 degrees a side,
-so far north `max_range` must be smaller than 60 nm. Its terms for a screen in a public place have not been read: check
-them first.
+so far north `max_range` must be smaller than 60 nm. Its
+[terms](https://jvde-github.github.io/AIS-catcher-docs/api/community/#terms-of-use) (read January 2027): not for
+navigation, and the community is named wherever the data is shown, which ttywall does. They say nothing about screens in
+public places.
 
 ### AISHub
 
 For members of [AISHub](https://www.aishub.net/join-us) who share their own station (their criteria: at least 10 vessels
 and 90 % uptime). Set your key (their "username") as `api_key`. One call a minute for each key; another program using
 it, or Test right after a poll, gets "too frequent". The service takes the key in the request's address: ttywall never
-logs or shows it. Its terms for a screen in a public place have not been read: check them first.
+logs or shows it. Its [terms](https://www.aishub.net/terms) (read January 2027) allow showing ships, also to the public,
+with the credit above clearly visible near the data; passing on the raw data (messages, positions, tracks) is not
+allowed, and the key is for you only. Not for navigation.
 
 ## Position and privacy
 
