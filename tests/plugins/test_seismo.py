@@ -65,6 +65,19 @@ def test_one_channel_offset_removed_and_rate_derived():
     assert all(c is not None and c[1] > 80 for c in live)
 
 
+def test_a_lost_packet_does_not_change_the_rate():
+    rec, rates = sh.Recorder(), set()
+    for k in range(200):
+        if k % 7 != 6:
+            rec.add("EHZ", T + k * 0.25, wave(25, k))
+            rates.add(rec.rate)
+    assert rates == {100.0}
+    slow = sh.Recorder()
+    for k in range(20):
+        slow.add("EHZ", T + k * 0.5, wave(25, k))
+    assert slow.rate == 50.0
+
+
 def test_three_channels_take_the_vertical_one():
     rec = sh.Recorder()
     for k in range(40):
@@ -123,7 +136,7 @@ async def test_listens_publishes_and_goes_stale_without_any_severity():
     assert f["ground_now"] == pytest.approx(100 / math.sqrt(2) / 400, abs=0.02)
     assert isinstance(f["drum"][0], M.Trace) and len(repr(f["drum"][0])) < 80
     clock[0] = T + 20
-    await h.until(lambda: h.statuses, 4)
+    await h.until(lambda: h.statuses and h.statuses[-1][0] == SourceState.STALE, 4)
     assert h.statuses[-1][0] == SourceState.STALE and "no data from the sensor" in h.statuses[-1][1]
     await h.stop()
 
@@ -142,7 +155,7 @@ async def test_never_sends_anything_and_logs_no_packet_content(caplog):
         s.sendto(packet("EHZ", T - 1, wave(25, 0)), to)
         await h.until(lambda: h.snaps, 4)
         clock[0] = T + 20
-        await h.until(lambda: h.statuses, 4)
+        await h.until(lambda: h.statuses and h.statuses[-1][0] == SourceState.STALE, 4)
         send(plugin, [packet("EHZ", T + 20, wave(25, 1))])       # heard again: a new publish clears the stale state
         await h.until(lambda: len(h.snaps) > 1, 4)
         await asyncio.sleep(0.05)
@@ -164,6 +177,27 @@ def test_allow_from_and_a_wrong_device_clock():
     assert plugin.recorder.packets == 1 and abs(plugin.recorder.last - T) < 1
     assert SeismoPlugin.check_config({"allow_from": "the device"}) == (["allow_from"], "an IP address")
     assert validate_options(SeismoPlugin, {"port": 8888, "filter": "bandpass", "channel": "EHZ"}) is None
+
+
+def test_wrong_device_clock_and_uneven_arrivals_keep_the_timing():
+    h, plugin, clock = harness()
+    plugin.configure(h.ctx)
+    for k in range(40):
+        clock[0] = T + k * 0.25 + (0.2 if k % 3 else 0.0)        # the network delays two of three
+        plugin.on_datagram(packet("EHZ", T - 86400 + k * 0.25, wave(25, k)))
+    assert (plugin.recorder.packets, plugin.recorder.rate) == (40, 100.0)
+    assert abs(plugin.recorder.last - T - 9.75) < 0.01
+
+
+def test_stale_after_decides_when_it_is_silent():
+    h, plugin, clock = harness({"stale_after": 60})
+    plugin.configure(h.ctx)
+    plugin.on_datagram(packet("EHZ", T, [1, 2]))
+    plugin.step(h.ctx, T)
+    for at, want in ((40, SourceState.FRESH), (61, SourceState.STALE)):     # kept alive past 3 x interval
+        clock[0] = T + at
+        plugin.step(h.ctx, T)
+        assert h.statuses[-1][0] == want
 
 
 def test_never_received_is_stale_with_a_hint():

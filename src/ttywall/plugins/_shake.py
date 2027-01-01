@@ -74,6 +74,7 @@ class Recorder:
 
     def _reset(self) -> None:
         self._prev: tuple[float, int] | None = None      # (time, samples) of the packet before
+        self._rates: deque[float] = deque(maxlen=9)      # from the last packets; a lost packet makes one too low
         self._x = 0.0
         self._hp = 0.0
         self._lp = 0.0
@@ -105,8 +106,9 @@ class Recorder:
             if 0 < dt < 5:
                 r = self._prev[1] / dt
                 if 1 <= r <= 1000:
-                    self.rate = float(round(r))
-                    gap = dt > 1.5 * self._prev[1] / self.rate + 0.5
+                    self._rates.append(r)
+                    self.rate = float(round(sorted(self._rates)[len(self._rates) // 2]))
+                gap = dt > 1.5 * self._prev[1] / self.rate + 0.5
             elif -5 < dt <= 0:
                 return False                    # late or repeated
         if self.last and t < self.last - 2 * CHUNK_S:

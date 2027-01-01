@@ -74,6 +74,7 @@ class SeismoPlugin(Plugin):
         self.dropped = 0
         self.heard_at: float | None = None        # our clock, for silence
         self._new = False
+        self._shift = 0.0                         # added to the device's times while its clock is off
         self._usual: dict[int, float] = {}        # epoch hour -> RMS in counts
         self._saved_hour = 0
 
@@ -98,16 +99,25 @@ class SeismoPlugin(Plugin):
             self.dropped += 1
             return
         now = self._now()
-        if abs(t - now) > 120:                    # the device's clock is off: place the samples at their arrival
-            t = now - len(samples) / self.recorder.rate
+        if abs(t - now) <= 120:
+            self._shift = 0.0
+        else:       # the device's clock is off: one constant shift, so that late arrivals do not bend the trace
+            if abs(t + self._shift - now) > 5:
+                self._shift = now - len(samples) / self.recorder.rate - t
+            t += self._shift
         if self.recorder.add(channel, t, samples):
             self.heard_at = now
             self._new = True
 
     # ---- usual at this hour
+    @staticmethod
+    def _of(ctx: Context) -> str:
+        """What the remembered values were measured with; another channel or filter starts anew."""
+        return f"{ctx.config.get('channel') or 'auto'}/{ctx.config.get('filter') or 'none'}"
+
     def _load(self, ctx: Context) -> None:
         d = ctx.load_state()
-        if not isinstance(d, dict) or d.get("filter") != str(ctx.config.get("filter") or "none"):
+        if not isinstance(d, dict) or d.get("of") != self._of(ctx):
             return
         try:
             self._usual = {int(k): float(v) for k, v in d.get("hours", {}).items()}
@@ -125,7 +135,7 @@ class SeismoPlugin(Plugin):
             return
         self._usual[hour] = round(v, 2)
         self._usual = {h: x for h, x in self._usual.items() if h > hour - USUAL_DAYS * 86400}
-        ctx.save_state({"filter": str(ctx.config.get("filter") or "none"),
+        ctx.save_state({"of": self._of(ctx),
                         "hours": {str(h): x for h, x in self._usual.items()}})
 
     def usual(self, at: float) -> tuple[float, float] | None:
@@ -172,6 +182,8 @@ class SeismoPlugin(Plugin):
             port = int(ctx.config.get("port", PORT))
             ctx.set_status("stale", f"no data from the sensor on UDP {port}" if self.heard_at else
                            f"no packets received on UDP {port} (is the device's datacast sent to this host and port?)")
+        elif self.heard_at:
+            ctx.set_status("fresh")               # ``stale_after`` decides, not the store's 3 x interval
 
     async def run(self, ctx: Context) -> None:
         self.configure(ctx)

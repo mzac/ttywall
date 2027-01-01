@@ -40,6 +40,7 @@ def normalise(g: Mapping[str, Any], default_tz: str = "UTC", where: str = "graph
             gain = -1.0
         if not math.isfinite(gain) or gain < 0:
             raise ValueError(f"{where}.gain: auto, or a number of counts per line height")
+        gain = max(gain, 0.01) if gain else 0.0
     hazards = g.get("hazards", "")
     if not isinstance(hazards, str):
         raise ValueError(f"{where}.hazards: the id of a hazards source")
