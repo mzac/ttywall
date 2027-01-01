@@ -15,6 +15,7 @@ EBIKE = wx.SUN
 BIKE = wx.HUMID                          # identity colours: neither is a state
 TOP, BOTTOM, GAP = 124, 1040, 12
 FIRST_H, ROW_H = 234, 158
+NOTE = 130                               # room for "one dot = N"
 
 
 def bolt(c: wx.C, cx: float, cy: float, s: float) -> None:
@@ -49,7 +50,7 @@ def kinds_of(r: M.Row, per: int = 1) -> list[str]:
 
 def plan(r: M.Row, room: float, d: float, pitch: float) -> tuple[list[str], int, float, float, int]:
     """``(dots, rows, diameter, pitch, docks per dot)`` for a rack in ``room`` units: full size, then smaller, then
-    two rows, then one dot for several."""
+    two rows, then one dot for several (said behind the dots, for which ``NOTE`` units are kept)."""
     dots = kinds_of(r)
     n = len(dots)
     fit = lambda p: max(1, int((room - p * 0.75) // p) + 1)  # noqa: E731
@@ -61,6 +62,8 @@ def plan(r: M.Row, room: float, d: float, pitch: float) -> tuple[list[str], int,
     p = pitch * 0.62
     per = 1
     while len(dots) > 2 * fit(p):
+        if per == 1:
+            room -= NOTE
         per += 1
         dots = kinds_of(r, per)
     return dots, 2, d * 0.6, p, per
@@ -73,7 +76,7 @@ def rack(c: wx.C, x: float, cy: float, room: float, r: M.Row, d: float, pitch: f
         row, col = divmod(i, max(1, across))
         dot(c, x + d / 2 + col * pitch, cy + (row - (rows - 1) / 2) * pitch, d, kind)
     if per > 1:
-        c.text(x, cy + rows * pitch / 2 + 14, f"one dot = {per}", 14, wx.LABEL)
+        c.text(x + across * pitch + 8, cy + 5, f"one dot = {per}", 16, wx.LABEL)
 
 
 def number(c: wx.C, right: float, y: float, n: int | None, word: str, size: float, warn: bool,
@@ -200,6 +203,8 @@ class BikeshareScene(P.PartsScene):
     def _counts(self, c: wx.C, m: M.Model, r: M.Row, y: float, size: float, right_bikes: float, word: str,
                 subs: bool) -> None:
         electric = f"{r.ebikes} electric" if subs and r.ebikes else ""
+        if subs and max(r.bikes or 0, r.docks or 0) > 99:          # the large sizes have room for two digits
+            size *= 0.72 if max(r.bikes or 0, r.docks or 0) < 1000 else 0.55
         number(c, right_bikes, y, r.bikes, "bikes", size, r.mark in ("empty", "few_bikes"), electric)
         number(c, 1860, y, r.docks, word, size, r.mark in ("full", "few_docks"))
 
@@ -220,7 +225,7 @@ class BikeshareScene(P.PartsScene):
             trend = f"{abs(n)} {'more' if n > 0 else 'fewer'} bikes than at {M.clock(at, self.tz, self.hour_format)}"
             c.text(1860, y + 206, trend, 26, wx.SOFT, anchor="rs")
         if r.mark:
-            self._mark(c, m, r, x + 320 if walk else x + 28, y + 133)
+            self._mark(c, m, r, x + 28 + (c.tw(walk, 28) + 28 if walk else 0), y + 133)
         rack(c, x + 28, y + 190, 1790 - (c.tw(trend, 26) if trend else 0) - 40, r, 44, 54)
 
     def _row(self, c: wx.C, m: M.Model, r: M.Row, y: float, h: float) -> None:

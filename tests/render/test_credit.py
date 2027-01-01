@@ -186,3 +186,13 @@ def test_a_picture_that_prints_the_credit_is_not_credited_twice():
         (m,), (b,) = g.pixel_marks, g.marks
         assert "Example" not in text(g) and b.credits and (m.y, m.h) == (b.iy, b.ih)    # no row given up
         assert "Example Open Data" in text(draw(s))      # the text version still says it
+
+
+def test_a_link_to_the_terms_is_in_the_details_view_only():
+    terms = {**FACTS, "licence_url": "https://example.com/terms"}
+    s = store_for([box()], terms)
+    g = draw(s)
+    assert "example.com/terms" not in text(g)
+    said = str(overlays.box_lines(s, g.marks[0], None, now=s.clock()))
+    assert "https://example.com/terms" in said
+    assert credit_of({**FACTS, "licence_url": "javascript:x"}).url == ""

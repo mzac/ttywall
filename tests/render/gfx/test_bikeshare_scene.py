@@ -79,3 +79,33 @@ def test_only_what_changes_is_redrawn():
     before = dict(sc.drawn)
     sc.render(D.NOW + 10)                   # only the age in the header
     assert {k for k, v in sc.drawn.items() if v != before.get(k)} == {"head"}
+
+
+def test_large_counts_marks_and_notes_do_not_overlap(monkeypatch):
+    from ttywall.render.gfx import wxcanvas as wx
+
+    spans = []
+    real = wx.C.text
+
+    def text(self, x, y, s, size, *a, **kw):
+        w = self.tw(s, size, bool(kw.get("bold", False)))
+        left = x - w if kw.get("anchor") == "rs" else x
+        spans.append((str(s), left, left + w, y))
+        return real(self, x, y, s, size, *a, **kw)
+
+    monkeypatch.setattr(wx.C, "text", text)
+    rows = [D.station("Market Square", 1240, 16, 2, 130, 888, mark="few_docks"),
+            D.station("Canal Bridge", 1300, 17, 2, 130, 888)]
+    scene(D.view(data=D.facts(rows))).render(D.NOW)
+    got = {(s, int(y)): (a, b) for s, a, b, y in spans}
+    for word in ("132", "888"):
+        assert sum(s == word for s, _ in got) == 2
+    for y in {y for s, y in got if s == "888"}:
+        bikes = next(v for (s, yy), v in got.items() if s == "bikes" and yy == y)
+        docks = next(v for (s, yy), v in got.items() if s == "888" and yy == y)
+        assert bikes[1] + 8 < docks[0]
+    walk = next(v for (s, _), v in got.items() if "min walk" in s)
+    mark = next(v for (s, _), v in got.items() if s.upper() == "FEW DOCKS")
+    assert walk[1] < mark[0]
+    notes = [(b, y) for s, _, b, y in spans if s.startswith("one dot")]
+    assert len(notes) == 2 and all(b < 1860 for b, _ in notes) and notes[0][1] < 124 + 234

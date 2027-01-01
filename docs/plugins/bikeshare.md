@@ -25,8 +25,8 @@ None for almost every system: GBFS feeds are public. For the few that want a key
 
 The feed states its licence in `system_information` (`license_id` or `license_url`); a feed with neither is CC0 by the
 specification. The page's footer names who the feed asks to be named (else the operator or the system) and the
-licence. A `license_url` that ttywall does not know is shown as "operator's terms apply", and **Test** shows the
-link: read it. Each operator can have terms of its own.
+licence. A `license_url` that ttywall does not know is shown as "operator's terms apply", and **Test** and
+the details view of a box (`i`) show the link: read it. Each operator can have terms of its own.
 
 ## How often it asks
 

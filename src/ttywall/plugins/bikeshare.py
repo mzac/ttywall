@@ -25,7 +25,7 @@ from ttywall.render import bikesharemodel as M
 
 MAX_STATIONS = 8
 WARN = ("none", "empty", "full", "both")
-STATIC_TTL, STATUS_TTL = (3600, 86400), (30, 3600)     # the least and the most a file is kept, in seconds
+STATIC_TTL, STATUS_TTL = (3600, 86400), (30, 600)     # the least and the most a file is kept, in seconds
 FEED_OLD = 900                                         # a status file older than this is not current
 HISTORY = 7200
 SINCE_KEPT = 900                                       # "empty since" survives a restart shorter than this
@@ -117,7 +117,7 @@ class StationsWidget:
         cols = [Column("STATION", 10, 10, max_width=28), Column("BIKES", 5, 9, "r")]
         if electric:
             cols.append(Column("E", 2, 6, "r"))
-        cols += [Column("DOCKS", 5, 8, "r"), Column("", 9, 3), Column("", 8, 7)]
+        cols += [Column("DOCKS", 5, 8, "r"), Column("", 9, 3), Column("", 11, 7)]
         if walk:
             cols.append(Column("WALK", 6, 2, "r"))
         rows = []
