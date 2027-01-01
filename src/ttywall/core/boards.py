@@ -19,7 +19,9 @@ import re
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from typing import Any, Callable, Mapping
+from zoneinfo import ZoneInfo
 
 from ttywall.core import counter as C
 from ttywall.core import scoreboard as S
@@ -71,6 +73,8 @@ class FieldDef:
     step: float = 1
     max_length: int = MAX_TEXT
     numbers: bool = False  # a list of order numbers (#818): digits only, no number twice
+    times: bool = False  # a timetable (#822): rows of start, end, label, kind, plan (core/schoolday.py)
+    today: bool = False  # a value for today only (#822): it reads as empty from the next local midnight
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"id": self.id, "label": self.label, "type": self.type}
@@ -94,6 +98,7 @@ class BoardDef:
     fields: tuple[FieldDef, ...] = field(default_factory=tuple)
     score: S.Rules | None = None  # a board of kind scoreboard (#813, core/scoreboard.py)
     counter: C.Options | None = None  # a board of kind counter (#818, core/counter.py)
+    tz: str = "UTC"  # whose midnight ends the ``today`` fields
 
     @property
     def key(self) -> str:
@@ -257,6 +262,13 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
         out[0] = n
     if not any(out):
         raise BoardError("invalid", f"{f.id}: an empty row")
+    if f.times:
+        from ttywall.core.schoolday import check_row
+
+        try:
+            return check_row(out)
+        except ValueError as e:
+            raise BoardError("invalid", f"{f.id}: {e}") from None
     return out
 
 
@@ -340,8 +352,9 @@ def parse_lines(f: FieldDef, text: Any) -> tuple[list[list[str]], list[str]]:
             notes.append(f"line {n}: cut at {MAX_CELL} characters")
         try:
             rows.append(_row(f, cells))
-        except BoardError:
-            notes.append(f"line {n}: nothing to show, left out")
+        except BoardError as e:
+            why = e.message.partition(": ")[2] if f.times else "nothing to show"
+            notes.append(f"line {n}: {why}, left out")
     if len(notes) > 20:
         notes = notes[:20] + [f"and {len(notes) - 20} more notes"]
     return rows, notes
@@ -413,10 +426,15 @@ class BoardEngine:
     def value(self, d: BoardDef, f: FieldDef) -> Any:
         """The stored value, or empty when there is none or it no longer fits the definition."""
         raw = self._state.get(d.key, {}).get("v", {}).get(f.id)
+        if f.today and self.clock_state(d).get("day") != self._today(d):
+            return empty(f)
         try:
             return coerce(f, raw)
         except BoardError:
             return empty(f)
+
+    def _today(self, d: BoardDef) -> str:
+        return datetime.fromtimestamp(self.clock(), ZoneInfo(d.tz)).date().isoformat()
 
     def values(self, d: BoardDef) -> dict[str, Any]:
         return {f.id: self.value(d, f) for f in d.fields}
@@ -497,6 +515,10 @@ class BoardEngine:
                 old = {k: v for k, v in old.items() if k not in S.KEPT_ON_RESET}
             if d.counter:  # the specials and hours stay
                 old = {k: v for k, v in old.items() if k not in C.KEPT_ON_RESET}
+            if d.kind == "schoolday":  # the pasted timetable stays: reset is "today as timetabled"
+                from ttywall.core.schoolday import KEPT_ON_RESET
+
+                old = {k: v for k, v in old.items() if k not in KEPT_ON_RESET}
             updates, entry = {k: None for k in old}, {"op": "reset", "old": old}
         else:
             f = d.field_def(field_id)
@@ -835,16 +857,29 @@ class BoardEngine:
             if r.horn and left > -T.LATE_EVENT and self._crosses(r, stored):
                 self._emit(d)
 
+    def bell(self, key: str) -> None:
+        """Ring the display bell for a board (the school bell, #822)."""
+        self._emit(self.get(key))
+
     def _emit(self, d: BoardDef) -> None:
         ev = T.Event(d.key, d.source, d.id, d.label, "timer", self.clock(), bell=True)
         for fn in list(self._listeners):
             fn(ev)
 
     def _write(self, d: BoardDef, updates: Mapping[str, Any], by: str, entry: Mapping[str, Any] | None, *,
-               clock: Mapping[str, Any] | None = None) -> None:
+               clock: Mapping[str, Any] | None = None, stamp: bool = True) -> None:
         st = self._state.setdefault(d.key, {"v": {}, "u": [], "by": "", "at": None})
         if clock is not None:
             st["c"] = dict(clock)
+        today = {f.id for f in d.fields if f.today}
+        if stamp and today & set(updates):  # a value for today: what is left of another day goes
+            day, meta = self._today(d), dict(st.get("c") or {})
+            if meta.get("day") != day:
+                for k in today - set(updates):
+                    st["v"].pop(k, None)
+                if entry is not None:
+                    entry = {**entry, "c": meta}
+                st["c"] = {**meta, "day": day}
         for k, v in updates.items():
             if v in (None, "", []):
                 st["v"].pop(k, None)
@@ -873,6 +908,8 @@ class BoardEngine:
                 if "c" in entry:
                     st["c"] = dict(entry["c"])
             else:
+                if "c" in entry:  # the first change of a day (#822)
+                    st["c"] = dict(entry["c"])
                 f = d.field_def(entry["f"])
                 if entry["op"] == "set":
                     updates[f.id] = coerce(f, entry["old"])
@@ -888,7 +925,7 @@ class BoardEngine:
             self._persist()  # the definition changed under this step: it is dropped
             self._wake()
             raise BoardError("nothing_to_undo", "that change no longer fits the board; it was dropped", 409) from None
-        self._write(d, updates, by, None)
+        self._write(d, updates, by, None, stamp=False)
         return {"key": d.key, "action": "undo", "field": entry.get("f"), "changed": True, "value": None}
 
     def import_rows(self, key: str, field_id: str, text: Any, *, mode: str = "replace", dry_run: bool = True,

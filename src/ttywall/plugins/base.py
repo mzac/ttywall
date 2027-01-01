@@ -128,6 +128,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "rooms": "ttywall.plugins.rooms:RoomsPlugin",
     "rtl433": "ttywall.plugins.rtl433:Rtl433Plugin",
     "satellites": "ttywall.plugins.satellites:SatellitesPlugin",
+    "schoolday": "ttywall.plugins.schoolday:SchoolDayPlugin",
     "scrutiny": "ttywall.plugins.scrutiny:ScrutinyPlugin",
     "self": "ttywall.plugins.self_health:SelfPlugin",
     "selftest": "ttywall.plugins.selftest:SelfTestPlugin",

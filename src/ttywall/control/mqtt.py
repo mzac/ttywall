@@ -215,8 +215,20 @@ def timer_minutes_default(d: Any) -> float:
 def board_defs(config: Config) -> list[Any]:
     """The boards of every ``board`` source: what gets entities (#812)."""
     from ttywall.core import boards as B
+    from ttywall.core import schoolday as S
 
-    return [d for p in config.plugins if p.type == "board" for d in B.parse_defs(p.id, p.raw)]
+    out = [d for p in config.plugins if p.type == "board" for d in B.parse_defs(p.id, p.raw)]
+    for p in config.plugins:  # today's override of a school day (#822), with the plans of the pasted rows
+        if p.type == S.KIND and (d := S.current_def(p.id, p.raw, B.engine())) is not None:
+            out.append(d)
+    return out
+
+
+def school_plans(config: Config) -> list[Any]:
+    """The plans each school day offers: they change without a configuration change when a timetable is pasted."""
+    if not any(p.type == "schoolday" for p in config.plugins):
+        return []
+    return [(d.key, d.field_def("plan").choices) for d in board_defs(config) if d.kind == "schoolday"]
 
 
 BOARD_NUMBER_LIMIT = 1_000_000_000  # Home Assistant's number needs bounds; a field's own min/max wins
@@ -1449,7 +1461,7 @@ class MqttBridge:
             await client.publish(self.names.timer_events, doc, qos=1, retain=False)
 
     async def _publish_discovery(self, client: aiomqtt.Client) -> None:
-        self._cam_opts = camera_options(self.config, self.store)
+        self._cam_opts, self._plans = camera_options(self.config, self.store), school_plans(self.config)
         for topic, payload, retain in discovery_messages(self.config, cameras=self._cam_opts):
             await client.publish(topic, payload, qos=1, retain=retain)
 
@@ -1465,10 +1477,11 @@ class MqttBridge:
             if nv != v:
                 await asyncio.sleep(DEBOUNCE)
                 v = self.store.version
-            if checked != (v, self.config):  # the cameras can only change with the store or the config
+            if checked != (v, self.config):  # these can only change with the store or the config
                 checked = (v, self.config)
-                if camera_options(self.config, self.store) != getattr(self, "_cam_opts", None):
-                    await self._publish_discovery(client)   # a camera appeared or went: the select's options changed
+                if (camera_options(self.config, self.store) != getattr(self, "_cam_opts", None)
+                        or school_plans(self.config) != getattr(self, "_plans", None)):
+                    await self._publish_discovery(client)   # a camera or a plan appeared or went: a select's options
                     checked = (self.store.version, self.config)
             await self._publish_state(client)
 

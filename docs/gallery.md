@@ -107,6 +107,9 @@ The graphics pages, then the text dashboards every display can show.
 <td align="center" valign="top"><a href="images/scoreboard.webp"><img src="../src/ttywall/web/static/preview-scoreboard.webp" width="300" alt="Scoreboard with two invented teams"></a><br><sub><a href="plugins/board.md#scoreboards">Scoreboard and match clock</a></sub></td>
 <td align="center" valign="top"><a href="images/counter.webp"><img src="../src/ttywall/web/static/preview-counter.webp" width="300" alt="Counter board of an invented bakery: order numbers ready and preparing, specials and hours"></a><br><sub><a href="plugins/board.md#order-counters">Counter board</a></sub></td>
 </tr>
+<tr>
+<td align="center" valign="top"><a href="images/schoolday.webp"><img src="../src/ttywall/web/static/preview-schoolday.webp" width="300" alt="School day of an invented school: Period 3, 12 minutes until the bell, and the day's bells"></a><br><sub><a href="plugins/schoolday.md">School day</a></sub></td>
+</tr>
 </table>
 
 ## Boxes on a text page
