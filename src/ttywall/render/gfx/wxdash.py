@@ -154,7 +154,7 @@ def temperature_card(c, x, y, w, h, d):
         word = "warmer" if ch >= 0 else "colder"
         s_ch = f"{'+' if ch >= 0 else '−'}{abs(u.diff(ch)):.1f}°"
         c.text(hx + 4, y + 400, s_ch, 20, HOT if ch >= 0 else COLD)
-        c.text(hx + 4 + c.tw("+0.0°" if u.native else s_ch, 20) + 10, y + 400, f"{word} than 24 h ago", 20, LABEL)
+        c.text(hx + 4 + c.tw("+0.0°" if u.native and len(s_ch) == 5 else s_ch, 20) + 10, y + 400, f"{word} than 24 h ago", 20, LABEL)
 
 
 def sock_geometry(x, y):

@@ -509,3 +509,11 @@ def test_short_temperature_keeps_its_size(monkeypatch, t):
                                   (WD.pro_data, wxpro.temp_card, wxpro.PL["temp"], 122)):
         said = drawn_text(monkeypatch, card, box, make(cold_facts(t, "C"), None, T, {"tz": "UTC"}))
         assert [z for s, _, _, z in said if s == f"{t:.1f}"][0] == size
+
+
+@pytest.mark.parametrize("change", [-1.4, 9.9, -20.4, 12.0])
+def test_the_24_h_change_stays_left_of_its_words(monkeypatch, change):
+    data = WD.dash_data(cold_facts(-10.8, "C"), None, T, {"tz": "UTC"})
+    said = drawn_text(monkeypatch, wxdash.temperature_card, wxdash.layout()["temp"], {**data, "temp_24h": change})
+    at = next(i for i, (s, *_) in enumerate(said) if s.endswith("than 24 h ago"))
+    assert said[at - 1][0].endswith(f"{abs(change):.1f}°") and said[at][1] - said[at - 1][2] >= 9
