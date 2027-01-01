@@ -2468,6 +2468,19 @@ number on the ready list arrived, `BoardEngine.tick` removes the expired ones wi
 `timers.Event` as a scoreboard's horn. Inbound webhooks have the action `counter: {board, action, number}`. `pagekit.header` has
 `strip_mono=False` for a plain sentence in the strip.
 
+**Word wall** (#828, `plugins/wordwall.py`, `render/wordwallmodel.py`): source type `wordwall`, not a `board` source,
+but it defines one board `<source>/words` (`kind: wordwall`) with the list `cards` (`Word, Reading, Meaning, Example,
+Translation, Note`), so the import with its preview, undo, API and audit are the boards' own. `FieldDef.verbatim` keeps
+every printable letter of a list (also wide ones such as CJK, which `clean` would turn into `?`); whoever draws decides
+what it can show: `wordwallmodel.console_shows(text, profile)` for text (on `linux*` the glyphs of the bundled Uni2
+Terminus), `render/gfx/wordwall.shows` for the page (the bundled DejaVu Sans, no right-to-left). `BoardEngine.memory` /
+`remember` is a board's own state beside the values (saved with them, no undo step, not in `row()`): here
+`{day, last, new, back, seen}` of card keys. `parse_lines` also takes a first line with the first columns' names (two
+or more) as the header. Scene `wordwall` (`core/wordwallopts.py`; options `source`, `title`, `tz`, `hour_format`,
+`alerts`): facts `tz`, `total`, `language`, `card` (`word`, `reading`, `sound`, `meaning`, `example`, `translation`,
+`note`, `index`, `tag`), `show`, `since`, `until`, `revealed`, `reveal_at`, `recent_title`, `recent`, `new_today`,
+`back_count`, `credit`.
+
 **School day** (#822, `plugins/schoolday.py`, `core/schoolday.py`): source type `schoolday`, not a `board` source, but
 it defines one board `<source>/today` (`kind: schoolday`, `BoardDef.tz`) in the engine while it runs, so keys, MQTT,
 API, the Boards page, undo and audit are the boards' own. `FieldDef.today` marks a value for today: the board's `c`

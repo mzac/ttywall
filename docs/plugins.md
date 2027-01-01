@@ -177,6 +177,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `rooms` | [Rooms (now and next)](plugins/rooms.md) | Now and next by room, from one calendar feed per room or a conference schedule. |
 | `schoolday` | [School day (period now and the bell)](plugins/schoolday.md) | Which period it is and how long until the bell, from your own timetable. |
 | `timer` | [Timers and countdowns](plugins/timer.md) | Countdowns, timers and stopwatches. |
+| `wordwall` | [Word wall (vocabulary cards)](plugins/wordwall.md) | One word of your own list at a time, large, with its reading, meaning and an example. |
 
 ### Home and world
 

@@ -477,6 +477,14 @@ notices stand at the right of the strip; rooms with old data have a grey edge, t
 and eight rooms get lower rows and more rooms turn in pages. The resource rows (`render/gfx/resourcerows.py`) are meant
 for #794, #822 and #823. Not run on real hardware.
 
+## Word wall (#828)
+
+Built to the approved mockup of #804 (idea 20), as described in `docs/plugins/wordwall.md`. Differences from the
+mockup: no "no alarms" word in the strip; the footer does not name Tatoeba (a credit is the source's own `credit`
+text); the sentence card gives its place to the other cards when a card has no sentence the font can show; a long
+meaning or sentence goes on two lines. No user font file yet, so CJK, Arabic and Indic words show in their reading.
+Not run on real hardware.
+
 ## School day (#822)
 
 Built to the approved mockup of #804 (idea 14), as described in `docs/plugins/schoolday.md`. Differences from the

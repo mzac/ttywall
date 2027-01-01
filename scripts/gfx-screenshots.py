@@ -170,7 +170,7 @@ def _page_image(scene: str, style: str = "dashboard"):
     """One full-screen source page at 1920x1080 from the synthetic data of its tests."""
     sys.path.insert(0, str(ROOT))
     from ttywall.render import gfx
-    from tests.render.gfx import (makerspace_data, bikeshare_data, birds_data, nowplaying_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, rivers_data, rooms_data, satellites_data,
+    from tests.render.gfx import (makerspace_data, wordwall_data, bikeshare_data, birds_data, nowplaying_data, energy_data, garden_data, gridmix_data, hfprop_data, icinga_data, observatory_data, launches_data, onthisday_data, picture_data, prayer_data, rivers_data, rooms_data, satellites_data,
                                   counter_data, household_data, schoolday_data, scoreboard_data, ships_data, starlink_data, quakes_data, tides_data, tonight_data, transit_data, weather_data)
 
     if scene == "weather":
@@ -190,6 +190,8 @@ def _page_image(scene: str, style: str = "dashboard"):
         return makerspace_data.picture()
     if scene == "schoolday":  # an invented school
         return schoolday_data.picture()
+    if scene == "wordwall":  # an invented list
+        return wordwall_data.picture()
     if scene == "counter":  # an invented bakery
         sc = gfx.make_scene("counter", 1920, 1080, fmt="xrgb8888", title=counter_data.TITLE, tz="UTC",
                             hour_format="24h")

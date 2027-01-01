@@ -49,6 +49,8 @@
         ['room', 'or booked room', 40], ['free', 'Values: free', 200], ['busy', 'Values: in use', 200], ['out', 'Values: out of order', 200],
         ['note', 'Note when out of order', 60], ['note_fact', 'Note from fact', 200], ['note_item', 'Note from item', 200]]],
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
+    wordwall: { name: 'word wall page', widgets: ['card'], title: 'Word wall', titleHint: 'such as Greek for beginners',
+      selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     schoolday: { name: 'school day page', widgets: ['now', 'day'], title: 'School day', titleHint: 'the name of the school',
       selects: [['hour_format', 'Clock', [['inherit', 'as the server setting'], ['24h', '24 hours'], ['12h', '12 hours']]]] },
     household: { name: 'household page', widgets: ['bins', 'turns', 'dinner'], title: 'the name of the board', titleHint: 'such as Our week',

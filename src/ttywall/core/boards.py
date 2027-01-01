@@ -78,6 +78,7 @@ class FieldDef:
     times: bool = False  # a timetable (#822): rows of start, end, label, kind, plan (core/schoolday.py)
     today: bool = False  # a value for today only (#822): it reads as empty from the next local midnight
     dinner: bool = False  # the dinner list of a household (#825): day, dish, cook, time (core/household.py)
+    verbatim: bool = False  # a list that keeps letters no text cell holds, such as CJK (the word wall, #828)
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"id": self.id, "label": self.label, "type": self.type}
@@ -249,6 +250,12 @@ def empty(f: FieldDef) -> Any:
     return [] if f.type == "list" else None if f.type in ("number", "choice") else ""
 
 
+def _letters(s: Any, limit: int) -> str:
+    """As ``clean``, but every printable letter stays as typed: whoever draws it decides what it can show."""
+    t = " ".join("".join(c if c.isprintable() else " " for c in str(s)).split())
+    return t if len(t) <= limit else t[: max(0, limit - 1)] + "~"
+
+
 def _row(f: FieldDef, raw: Any) -> list[str]:
     """A list row: a list of cells, or one string (the first column)."""
     cells = [raw] if isinstance(raw, (str, int, float)) and not isinstance(raw, bool) else raw
@@ -257,7 +264,8 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
         raise BoardError("invalid", f"{f.id}: a row is a list of cells")
     if len(cells) > len(f.columns):
         raise BoardError("invalid", f"{f.id}: a row has at most {len(f.columns)} cell(s)")
-    out = [clean("" if c is None else c, MAX_CELL) for c in cells]
+    keep = _letters if f.verbatim else clean
+    out = [keep("" if c is None else c, MAX_CELL) for c in cells]
     out += [""] * (len(f.columns) - len(out))
     if f.numbers:
         n = C.number(out[0])
@@ -351,7 +359,8 @@ def parse_lines(f: FieldDef, text: Any) -> tuple[list[list[str]], list[str]]:
             continue
         if not seen_first:
             seen_first = True
-            if [c.strip().casefold() for c in cells] == [c.casefold() for c in f.columns]:
+            names_ = [c.strip().casefold() for c in cells]
+            if names_ and names_ == [c.casefold() for c in f.columns][: max(len(names_), min(2, len(f.columns)))]:
                 notes.append(f"line {n}: taken as the header")
                 continue
         if len(cells) > len(f.columns):
@@ -381,6 +390,7 @@ class BoardEngine:
         self._state: dict[str, dict[str, Any]] = {
             str(k): {"v": dict(v.get("v") or {}), "u": list(v.get("u") or []), "by": clean(v.get("by", ""), 80),
                      "c": dict(v["c"]) if isinstance(v.get("c"), Mapping) else {},
+                     **({"m": dict(v["m"])} if isinstance(v.get("m"), Mapping) else {}),
                      "at": v.get("at") if isinstance(v.get("at"), (int, float)) else None}
             for k, v in (state or {}).items()
             if isinstance(v, Mapping) and isinstance(v.get("v") or {}, Mapping) and isinstance(v.get("u") or [], list)}
@@ -503,6 +513,14 @@ class BoardEngine:
 
     def clock_state(self, d: BoardDef) -> dict[str, Any]:
         return dict(self._state.get(d.key, {}).get("c") or {})
+
+    def memory(self, d: BoardDef) -> dict[str, Any]:
+        """What a board's source remembers beside the values (the cards a word wall has shown); no undo step."""
+        return dict(self._state.get(d.key, {}).get("m") or {})
+
+    def remember(self, d: BoardDef, memory: Mapping[str, Any]) -> None:
+        self._state.setdefault(d.key, {"v": {}, "u": [], "by": "", "at": None})["m"] = dict(memory)
+        self._persist()
 
     def scoreboard(self, source: str, board: str = "") -> BoardDef | None:
         """The scoreboard ``board`` of a source ("" = its first one)."""
@@ -1037,7 +1055,7 @@ class BoardEngine:
 
     def _persist(self) -> None:
         if self._save is not None:
-            self._save({k: v for k, v in self._state.items() if v["v"] or v["u"] or v.get("c")})
+            self._save({k: v for k, v in self._state.items() if v["v"] or v["u"] or v.get("c") or v.get("m")})
 
 
 _ENGINE: BoardEngine | None = None
