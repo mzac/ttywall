@@ -70,6 +70,11 @@ def test_parse_missing_confidence_counts_only_without_a_floor():
     assert parse(message(conf=None), "UTC", 0.01, NOW) is None
 
 
+def test_confidence_is_the_percent_it_says():
+    assert [parse(message(conf=c / 100), "UTC", 0.0, NOW)["conf"] for c in range(101)] == list(range(101))
+    assert parse(message(conf=0.999), "UTC", 0.0, NOW)["conf"] == 99
+
+
 def test_parse_times_and_names():
     no_begin = parse(message(BeginTime=None, Date="2027-05-15", Time="06:05:04"), "Europe/Berlin", 0.7, NOW)
     assert no_begin["at"] == int(datetime(2027, 5, 15, 4, 5, 4, tzinfo=timezone.utc).timestamp())
@@ -143,7 +148,15 @@ def test_the_state_stays_small_and_survives_a_restart():
         for k in range(12):
             h.plugin.handle(h.ctx, message(f"Example bird number {n}", f"Avis exemplaris {n}", at=DAY + 3600 * k + n))
     assert len(h.plugin._book.today) == 200
-    assert len(json.dumps(h.plugin._book.saved())) <= STATE_LIMIT + 1000
+    assert len(json.dumps(h.plugin._book.saved())) <= STATE_LIMIT
+    book = Book()                                       # names as long as they may be: still something is kept
+    for i in range(500):
+        name = f"{i:03d}" + "x" * 57
+        book.today[name] = [name, name, i, 1, 2, 90, {"1": 1}]
+        book.year[name] = [name, "01-02"]
+        book.prev[name] = "01-02"
+    kept = book.saved()
+    assert len(json.dumps(kept)) <= STATE_LIMIT and kept["year"] and len(book.today) == 500
     f = h.plugin.snapshot(h.ctx).facts
     assert len(f["birds"]) == LISTED and f["species_count"] == 200 and f["detections"] == 2400
     assert sum(n for r in f["birds"] for _, n in r["bins"]) + sum(n for _, n in f["rest"]) == 2400

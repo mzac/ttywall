@@ -105,7 +105,8 @@ class ChorusWidget(_Widget):
                     canvas.text(x0 + i * cw, y, ch * max(1, cw - (cw > 2)), C_GREEN)
                 elif h <= now_h:
                     canvas.text(x0 + i * cw, y, ".", C_DIM)
-            canvas.text(canvas.w - min(4, len(str(s.count))), y, str(s.count)[:4], C_WHITE, bold=True)
+            count = str(s.count) if s.count < 10000 else f"{min(s.count // 1000, 999)}k"
+            canvas.text(canvas.w - len(count), y, count, C_WHITE, bold=True)
         if len(m.species) > len(rows):
             canvas.text_ellipsis(0, len(rows) + 1, f"+{m.species_count - len(rows)} more species", canvas.w, C_GREY)
         axis = canvas.h - 1
@@ -114,7 +115,8 @@ class ChorusWidget(_Widget):
         mark = (sun_h - start) * cw if sun_h is not None and start <= sun_h < start + shown else None
         for i in range(0, shown, step):
             if mark is None or not i * cw - 1 <= mark <= i * cw + 2:       # the sunrise mark has its place
-                canvas.text(x0 + i * cw, axis, f"{start + i:02d}"[:max(1, shown * cw - i * cw)], C_GREY)
+                if x0 + i * cw + 2 <= canvas.w:
+                    canvas.text(x0 + i * cw, axis, f"{start + i:02d}", C_GREY)
         if mark is not None:
             canvas.text(x0 + mark, axis, "^", C_YELLOW)
             canvas.text_ellipsis(0, axis, f"^ sunrise {M.clock(m.sun[1], m.tz, m.hour_format)}", name_w, C_YELLOW)

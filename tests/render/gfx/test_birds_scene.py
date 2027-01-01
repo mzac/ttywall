@@ -63,3 +63,34 @@ def test_names_wrap_and_never_overflow():
     for name in ("Northern Rough-winged Swallow", "Black-throated Blue Warbler of the Example Woodland", "X" * 60):
         lines, size = B.wrap_name(c, name, (58, 40), 294)
         assert all(c.tw(t, size, True) <= 295 for t in lines) and 1 <= len(lines) <= 2
+
+
+def _texts(monkeypatch, view, now=D.NOW):
+    """(text, box) of everything the band card writes."""
+    out, text = [], B.wx.C.text
+
+    def spy(self, x, y, s, size, *a, **k):
+        w = self.tw(s, size, k.get("bold", False))
+        x0 = x - {"l": 0, "m": w / 2, "r": w}[k.get("anchor", "ls")[0]]
+        out.append((s, (x0, y - size * 0.74, x0 + w, y)))
+        return text(self, x, y, s, size, *a, **k)
+
+    monkeypatch.setattr(B.wx.C, "text", spy)
+    scene(view, now)
+    monkeypatch.undo()
+    x, y, w, h = B.BAND
+    return [(s, b) for s, b in out if b[0] >= x and y < b[3] <= y + h]
+
+
+@pytest.mark.parametrize("rise, sset", [(5.1, 20.9), (8.0, 16.0), (9.5, 15.0), (11.0, 13.0)])
+@pytest.mark.parametrize("hour_format", ["24h", "12h"])
+def test_short_days_keep_the_words_apart(monkeypatch, rise, sset, hour_format):
+    from dataclasses import replace
+    v = D.view(hour_format=hour_format)
+    sun = {k: int(D.MIDNIGHT + h * 3600) for k, h in (("dawn", rise - 0.7), ("rise", rise), ("set", sset), ("dusk", sset + 0.7))}
+    got = _texts(monkeypatch, replace(v, facts={**v.facts, "sun": sun}))
+    assert {"sunrise", "sunset", "Dawn chorus"} <= {s for s, _ in got}
+    for i, (s, a) in enumerate(got):
+        assert a[2] <= B.BAND[0] + B.BAND[2], s
+        for t, b in got[i + 1:]:
+            assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (s, t)

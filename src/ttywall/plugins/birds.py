@@ -89,7 +89,7 @@ def parse(payload: bytes, tz: str, floor: float, now: float) -> dict[str, Any] |
     if now - at > MAX_AGE:
         return None
     ident = doc.get("detectionId")
-    return {"name": name, "sci": sci, "conf": None if conf is None else int(conf * 100), "at": int(at),
+    return {"name": name, "sci": sci, "conf": None if conf is None else int(conf * 100 + 1e-6), "at": int(at),
             "id": str(ident)[:40] if isinstance(ident, (str, int)) and ident != "" else ""}
 
 
@@ -122,15 +122,29 @@ class Book:
                 "year": self.year, "prev": self.prev, "ids": list(self.ids)}
 
     def saved(self) -> dict[str, Any]:
-        """``data`` within the state's size: the quarter counts of the least heard species go first."""
+        """``data`` within the state's size, as a larger one would not be kept at all. What goes, until it fits: the
+        10-minute counts of the least heard species, last year's dates, the least heard species of today, the species
+        of the year."""
         out = self.data()
-        if len(json.dumps(out)) > STATE_LIMIT:
-            today = {k: list(v) for k, v in self.today.items()}
-            out["today"] = today
-            for k in sorted(today, key=lambda k: today[k][2]):
-                today[k][6] = {}
-                if len(json.dumps(out)) <= STATE_LIMIT:
-                    break
+        over = len(json.dumps(out)) - STATE_LIMIT
+        if over <= 0:
+            return out
+        today = out["today"] = {k: list(v) for k, v in self.today.items()}
+        year = out["year"] = dict(self.year)
+        seldom = sorted(today, key=lambda k: today[k][2])
+        for k in seldom:
+            if over <= 0:
+                return out
+            over -= len(json.dumps(today[k][6])) - 2
+            today[k][6] = {}
+        if over > 0:
+            over -= len(json.dumps(self.prev)) - 2
+            out["prev"] = {}
+        for table, keys in ((today, seldom), (year, list(year))):
+            for k in keys:
+                if over <= 0:
+                    return out
+                over -= len(json.dumps({k: table.pop(k)}))
         return out
 
     def roll(self, now: float, tz: str) -> None:
@@ -438,6 +452,7 @@ class BirdsPlugin(Plugin):
             await sub.close()
 
     async def test(self, ctx: Context) -> str:
+        self._sun_times(ctx, M.local(self._now(), self._tz(ctx)).date().isoformat())    # a bad location is told
         sub = await self._open(ctx)
         try:
             n = 0

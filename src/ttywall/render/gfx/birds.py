@@ -255,14 +255,22 @@ class BirdsScene(P.PartsScene):
             return fx((i + 0.5) / n_bin)
 
         order = stack_order(m.species)
-        layers = [(smooth(m.species[i].series()), hue(i)) for i in order]
+
+        def level(v: list[int]) -> list[float]:
+            """Smoothed up to now. The 10 minutes still running are no drop: they stand at least at the level before."""
+            v = v[:now_bin + 1]
+            if now_bin:
+                v[now_bin] = max(v[now_bin], v[now_bin - 1])
+            return smooth(v) + [0.0] * (M.BINS - len(v))
+
+        layers = [(level(m.species[i].series()), hue(i)) for i in order]
         others = [0] * M.BINS
         for s in m.species[len(HUES):]:
             for i, n in s.bins:
                 others[i] += n
         for i, n in m.rest:
             others[i] += n
-        layers.append((smooth(others), OTHER))
+        layers.append((level(others), OTHER))
         total = [sum(v[i] for v, _ in layers) for i in range(M.BINS)]
         past = smooth(list(m.yesterday)) if m.yesterday else []
         peak = max(1.0, *total, *past)
@@ -270,6 +278,7 @@ class BirdsScene(P.PartsScene):
         # the chorus words sit above the band: the band gives way under them
         what = M.chorus(m)
         words, box = None, None
+        empty = "No bird heard yet today" if not m.old else "No data for today"
         if what:
             title, a, b, count = what
             sub = f"{M.hour_label(a, hf)} to {M.hour_label(b, hf)}  ·  {count} detection{'' if count == 1 else 's'}"
@@ -277,10 +286,20 @@ class BirdsScene(P.PartsScene):
             tx = fx(b + 0.6)
             if tx + wide > px1 - 220:
                 tx = max(px0 + 24, fx(a - 0.4) - wide)
+            if sset is not None and tx - 16 < fx(sset) < tx + wide + 16:      # short days: not across the sunset line
+                left, right = fx(sset) - 16 - wide, fx(sset) + 16
+                if left >= (px0 + 24 if rise is None else fx(rise) + 16):
+                    tx = left
+                elif right + wide <= px1 - 8:
+                    tx = right
             under = max([total[i] for i in range(M.BINS) if tx - 12 <= bx(i) <= tx + wide + 12] or [0])
             if under:
                 scale = max(scale * 0.55, min(scale, 2 * 60 / under))
             words, box = (title, sub, tx), (tx - 12, tx + wide + 12)
+        elif not m.species:
+            wide = c.tw(empty, 30)
+            box = (X + W / 2 - wide / 2 - 12, X + W / 2 + wide / 2 + 12)
+        gaps = [] if box is None else [(*box, mid - 148, mid - 62)]      # where the line of now does not go
         start = lo * n_bin
         end = min(hi * n_bin, now_bin + 1)
         base = [-t / 2 for t in total]
@@ -307,34 +326,47 @@ class BirdsScene(P.PartsScene):
         if rise is not None and lo <= rise <= hi:
             wx.icon_sun(c, fx(rise), top + 62, 56)
             c.line([(fx(rise), top + 96), (fx(rise), bot)], wx.mix(wx.SUN, sky, 0.45), width=2, round_cap=False)
-            c.text(fx(rise) + 40, top + 58, "sunrise", 19, wx.SOFT)
-            c.text(fx(rise) + 40, top + 86, M.clock(m.sun[1], m.tz, hf), 26, wx.TXT, bold=True)
+            text = M.clock(m.sun[1], m.tz, hf)
+            wide = max(c.tw(text, 26, True), c.tw("sunrise", 19))
+            near = sset is not None and fx(sset) - fx(rise) < wide + 70     # the sunset's sun would stand on the label
+            x0, side = (fx(rise) - 40, "rs") if near else (fx(rise) + 40, "ls")
+            c.text(x0, top + 58, "sunrise", 19, wx.SOFT, anchor=side)
+            c.text(x0, top + 86, text, 26, wx.TXT, anchor=side, bold=True)
+            x0 -= wide if near else 0
+            gaps.append((x0 - 8, x0 + wide + 8, top + 40, top + 94))
         if sset is not None and lo <= sset <= hi:
-            wx.icon_sun(c, fx(sset), top + 92, 44, col=wx.mix(wx.SUN, sky, 0.4))
-            c.line([(fx(sset), top + 118), (fx(sset), bot)], wx.mix(wx.SUN, sky, 0.7), width=2, round_cap=False)
-            c.text(fx(sset) - 34, top + 88, "sunset", 19, wx.LABEL, anchor="rs")
-            c.text(fx(sset) - 34, top + 116, M.clock(m.sun[2], m.tz, hf), 26, wx.SOFT, anchor="rs", bold=True)
+            text, xs = M.clock(m.sun[2], m.tz, hf), fx(sset)
+            wide = max(c.tw(text, 26, True), c.tw("sunset", 19))
+            # on a short day the label stands right of the line, clear of the sunrise's, and above the words
+            after = rise is not None and xs - fx(rise) < 2 * wide + 90
+            x0, x1 = (xs + 34, xs + 34 + wide) if after else (xs - 34 - wide, xs - 34)
+            up = 30 if box and x0 - 10 < box[1] and x1 + 10 > box[0] else 0
+            wx.icon_sun(c, xs, top + 92 - up, 44, col=wx.mix(wx.SUN, sky, 0.4))
+            c.line([(xs, top + 118 - up), (xs, bot)], wx.mix(wx.SUN, sky, 0.7), width=2, round_cap=False)
+            side, tx = ("ls", x0) if after else ("rs", x1)
+            c.text(tx, top + 88 - up, "sunset", 19, wx.LABEL, anchor=side)
+            c.text(tx, top + 116 - up, text, 26, wx.SOFT, anchor=side, bold=True)
+            gaps.append((x0 - 8, x1 + 8, top + 70 - up, top + 124 - up))
         c.caps(X + 22, Y + 34, "The day in song", 15, wx.SOFT)
         note = "band height = detections per 10 minutes"
         c.caps(X + W - 20, Y + 34, note, 13, wx.LABEL, bold=False, anchor="r")
         if lo <= here <= hi and not m.old:
             xn = fx(here)
-            if box and box[0] <= xn <= box[1]:         # not through the words
-                cuts = [(top + 40, mid - 148), (mid - 62, bot)]
-            else:
-                cuts = [(top + 40, bot)]
-            for y0, y1 in cuts:
-                c.line([(xn, y0), (xn, y1)], wx.TXT, width=2.5, round_cap=False)
-            # the pill leaves the title and the note alone
-            low = xn < X + 250 or xn > X + W - 400
-            wx.pill(c, xn, bot - 22 if low else top + 30, "NOW", 16, P.INK, wx.TXT, anchor="m")
+            y = top + 40
+            for y0, y1 in sorted((g[2], g[3]) for g in gaps if g[0] <= xn <= g[1]) + [(bot, bot)]:
+                if y0 > y:
+                    c.line([(xn, y), (xn, y0)], wx.TXT, width=2.5, round_cap=False)
+                y = max(y, y1)
+            # the pill leaves the title, the note and the sun's labels alone
+            low = xn < X + 250 or xn > X + W - 400 or any(
+                g[0] - 34 <= xn <= g[1] + 34 and g[2] < top + 46 for g in gaps)
+            wx.pill(c, min(max(xn, px0 + 42), px1 - 42), bot - 22 if low else top + 30, "NOW", 16, P.INK, wx.TXT, anchor="m")
         if words:
             title, sub, tx = words
             c.text(tx, mid - 104, title, 40, wx.TXT, bold=True)
             c.text(tx, mid - 72, sub, 21, wx.SOFT)
         elif not m.species:
-            c.text(X + W / 2, mid - 104, "No bird heard yet today" if not m.old else "No data for today", 30, wx.SOFT,
-                   anchor="ms")
+            c.text(X + W / 2, mid - 104, empty, 30, wx.SOFT, anchor="ms")
         for h in range(lo + lo % 2, hi, 2):
             if h == lo:
                 continue
@@ -365,8 +397,9 @@ class BirdsScene(P.PartsScene):
             ry = ry0 + r * rh
             col = hue(r)
             c.rect(X + 22, ry + 6, 8, rh - 14, col, r=3)
-            size = max(19.0, c.fit(s.name, 23, 212, r < 3))
-            c.text(X + 42, ry + rh / 2 + 1, P.fit(c, s.name, size, 218, r < 3), size, wx.TXT, anchor="lm", bold=r < 3)
+            bold = r < 3 and c.tw(s.name, 19, True) <= 212       # a long name is rather thin than cut
+            size = max(17.0, c.fit(s.name, 23, 212, bold))
+            c.text(X + 42, ry + rh / 2 + 1, P.fit(c, s.name, size, 218, bold), size, wx.TXT, anchor="lm", bold=bold)
             per = M.per_hour(s.series(), lo, hi)
             most = max(per) or 1
             for i, v in enumerate(per):
