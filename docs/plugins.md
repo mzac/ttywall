@@ -183,6 +183,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 
 | Type | Source | What it shows |
 |---|---|---|
+| `birds` | [Birds heard today (BirdNET-Go)](plugins/birds.md) | The birds your own BirdNET-Go heard today, read from its MQTT messages. |
 | `homeassistant` | [Home Assistant](plugins/homeassistant.md) | Entities and problems from Home Assistant. |
 | `printer3d` | [3D printer](plugins/printer3d.md) | Print job, progress, time left and temperatures from Moonraker (Klipper) or OctoPrint. |
 | `rtl433` | [rtl_433 sensors](plugins/rtl433.md) | 433/868/915 MHz sensors (weather stations, thermometers, leak and door sensors) decoded by rtl_433. |

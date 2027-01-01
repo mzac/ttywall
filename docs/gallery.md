@@ -34,6 +34,7 @@ Full-screen graphics pages.
 <td align="center" valign="top"><a href="images/picture.webp"><img src="../src/ttywall/web/static/preview-picture.webp" width="300" alt="The Earth from space"></a><br><sub><a href="plugins/picture.md">The Earth from space</a></sub></td>
 <td align="center" valign="top"><a href="images/launches.webp"><img src="../src/ttywall/web/static/preview-launches.webp" width="300" alt="Rocket launches"></a><br><sub><a href="plugins/launches.md">Rocket launches</a></sub></td>
 <td align="center" valign="top"><a href="images/museum.webp"><img src="../src/ttywall/web/static/preview-museum.webp" width="300" alt="Museum picture frame"></a><br><sub><a href="plugins/museum.md">Museum picture frame</a></sub></td>
+<td align="center" valign="top"><a href="images/birds.webp"><img src="../src/ttywall/web/static/preview-birds.webp" width="300" alt="Birds heard today"></a><br><sub><a href="plugins/birds.md">Birds heard today</a></sub></td>
 </tr>
 </table>
 
