@@ -73,6 +73,7 @@ class Window:
     first: int
     hours: str               # "12–16"
     value: float             # percent renewable, or g CO2/kWh
+    so_far: bool = False     # the rest of the day is not known
 
 
 @dataclass(frozen=True)
@@ -243,7 +244,8 @@ def build(view: Any, t: float, o: Mapping[str, Any]) -> Model:
     t0, mid = midnight(today, tz), midnight(today + timedelta(days=1), tz)
     ahead = {n: [p for p in _points(view, f"forecast.{n}", scale if n in ("wind", "solar", "load") else 1.0)
                  if p[0] > at] for n in ("wind", "solar", "load", "renewable", "carbon")}
-    t1 = midnight(today + timedelta(days=2), tz) if any(ahead.values()) else mid
+    # a forecast of the load alone (USA) says nothing about tomorrow's mix: the chart then ends tonight
+    t1 = midnight(today + timedelta(days=2), tz) if any(v for k, v in ahead.items() if k != "load") else mid
     past = {k: [p for p in _points(view, f"day.{k}", scale) if p[0] <= at] for k in STACK}
     times = sorted({t for n in ("wind", "solar") for t, _ in ahead[n]})
     order = [k for k in o.get("stack") or () if k in STACK]
@@ -273,8 +275,9 @@ def build(view: Any, t: float, o: Mapping[str, Any]) -> Model:
     elif not later and ahead["load"] and times:             # worked out from the forecast of wind, solar and load
         demand = dict(ahead["load"])
         parts = [dict(a) for k, _, a in stack if k in renewable and a]
+        needed = [{x for x, _ in ahead[k]} for k in ("wind", "solar") if past[k]]
         later = [(x, 100.0 * sum(p.get(x, 0.0) for p in parts) / demand[x]) for x in times
-                 if demand.get(x, 0.0) > 0 and all(x in dict(ahead[k]) for k in ("wind", "solar") if past[k])]
+                 if demand.get(x, 0.0) > 0 and all(x in have for have in needed)]
     lane = _hourly([*measured, *later], t0, n)
     ahead_from = max(0, min(n, int((at - t0) // 3600) + 1))
     split = int(round((mid - t0) / 3600))
@@ -282,7 +285,8 @@ def build(view: Any, t: float, o: Mapping[str, Any]) -> Model:
     for a, b in ((0, split), (split, n)):
         best = _best(lane, a, b, measure == "carbon")
         windows.append(None if best is None else Window(
-            best[0], hours_text(t0 + best[0] * 3600, t0 + (best[0] + GREENEST_HOURS) * 3600, tz, hf), best[1]))
+            best[0], hours_text(t0 + best[0] * 3600, t0 + (best[0] + GREENEST_HOURS) * 3600, tz, hf), best[1],
+            a == 0 and not any(v is not None for v in lane[ahead_from:split]) and ahead_from < split))
 
     # ---- tomorrow
     tomorrow = Tomorrow()
@@ -330,7 +334,8 @@ def build(view: Any, t: float, o: Mapping[str, Any]) -> Model:
     notes = [x for x in (f"{BASIS.get(provider, 'generation')}" + (f", {every.replace('values', 'means')}" if every else ""),
                          f"share = renewable generation / {facts.get('share_of')}" if facts.get("share_of") else "",
                          "forecast of carbon intensity, wind and solar by the provider" if ahead["carbon"] else
-                         "forecast covers wind, solar and load only" if times else "no forecast at the moment") if x]
+                         "forecast covers wind, solar and load only" if times else
+                         "forecast covers the load only" if load_ahead else "no forecast at the moment") if x]
     pills = (("unknown", why[:60]),) if old else ()
     return Model(now, tzname, hf, title, info, not old, "Stale" if old else "", old, "", pills, "   ".join(strip), hero,
                  unit, t0, mid, t1, tuple(stack), tuple(load_past), tuple(load_ahead), measure, tuple(lane), ahead_from,
@@ -354,7 +359,8 @@ def _hero(o: Mapping[str, Any], facts: Mapping[str, Any], value: Mapping[str, fl
             end += part
     share = _num(facts.get("renewable_pct"))
     if mode == "wind_solar":
-        share = 100.0 * end if whole > 0 else None
+        # can be more than 100 % of the load: the rest is exported
+        share = 100.0 * sum(value.get(k, 0.0) for k in counted) / whole if whole > 0 else None
     rest = sorted((k for k in value if k not in counted and value[k] > 0), key=lambda k: -value[k])
     names = [NAMES[k].lower() for k in rest[:2]]
     if names and set(rest) <= {"gas", "coal"}:

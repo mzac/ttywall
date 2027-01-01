@@ -143,3 +143,62 @@ def test_box_picture(view):
     m = build(view)
     for size in ((960, 540), (480, 270), (1200, 400), (1, 1)):
         assert G.box_picture(m, *size).size == size
+
+
+def test_wind_and_solar_can_be_more_than_the_load():
+    m = build(D.view(load_mw=20000.0), hero="wind_solar")
+    assert m.hero.value == "178" and m.hero.bar_end == pytest.approx(1.0)
+
+
+def test_a_load_forecast_alone_ends_the_chart_tonight():
+    view = D.view()
+    for k in ("wind", "solar", "renewable"):
+        del view.series[f"forecast.{k}"]
+    m = build(view)
+    assert m.t1 == m.mid and m.load_ahead and m.tomorrow == M.Tomorrow()
+    assert m.windows[0].so_far and not build().windows[0].so_far
+    assert m.notes[-1] == "forecast covers the load only"
+
+
+def _boxes(monkeypatch) -> list[tuple[str, float, float, float]]:
+    """(words, left, right, baseline) of every text, in the units of the page."""
+    seen = []
+    real = wx.C.text
+
+    def text(c, x, y, s, size, *a, anchor="ls", bold=False, **k):
+        w = c.tw(s, size, bold)
+        left = x - (w if anchor[0] == "r" else w / 2 if anchor[0] == "m" else 0)
+        seen.append((s, left, left + w, y))
+        return real(c, x, y, s, size, *a, anchor=anchor, bold=bold, **k)
+
+    monkeypatch.setattr(wx.C, "text", text)
+    return seen
+
+
+def test_greenest_hours_next_to_each_other_keep_their_words_apart(monkeypatch):
+    view = D.view()
+    mid = D.DAY + 86400
+    view.series["forecast.renewable"] = Series("forecast.renewable", "%", tuple(
+        (t, 95 - abs(t - mid) / 3600) for t, _ in view.series["forecast.wind"].points))
+    seen = _boxes(monkeypatch)
+    draw(view)
+    a, b = (s for s in seen if s[0].startswith("greenest "))
+    assert "20–24" in a[0] and "00–04" in b[0] and a[2] < b[1]
+
+
+def test_big_numbers_stay_on_their_cards(monkeypatch):
+    view = D.view()
+    for k, s in list(view.series.items()):
+        if s.unit == "MW":
+            view.series[k] = Series(k, "MW", tuple((t, v * 6.3) for t, v in s.points))
+    for f in view.facts["mix"]:
+        f["mw"] *= 6.3
+    view.facts["load_mw"] *= 6.3
+    seen = _boxes(monkeypatch)
+    draw(view)
+    assert any("at most" in s for s, *_ in seen)
+    for s, left, right, y in seen:
+        if y > G.ROW_Y and y < 1040 and left > 1284:
+            assert right <= 1880, s
+    low = sorted(s for s in seen if s[3] == 124 + 608)
+    assert len(low) == 4 and max(s[2] for s in low) <= 552

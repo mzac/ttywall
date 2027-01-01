@@ -556,6 +556,7 @@ def _curve_ops(x: float, y: float, w: float, h: float, label: str | None, curve:
     legend = [(i, s) for i, s in enumerate(curve.series) if s.name and curve.legend]
     gx0 = x + 24 + max(_text_width(s, size) for s in [*labels, curve.unit]) + 12
     gx1 = x + w - 24
+    ops.append(("plot", gx0, gx1))
     rows = []                                            # the legend, in as many rows as it needs
     lx = x + 22
     for i, s in legend:
@@ -818,7 +819,7 @@ def _draw_ops(c: wx.C, ops: Sequence[tuple]) -> None:
             c.circle(a[0], a[1], a[2], fill=a[3])
         elif kind == "glyph":
             sev_glyph(c, *a)
-        else:
+        elif kind != "plot":
             tx, ty, s, size, col, anchor, bold = a
             c.text(tx, ty, s, size, col, anchor=anchor, bold=bold)
 
@@ -838,6 +839,8 @@ def _ops_between(ops: Sequence[tuple], a: float, b: float) -> tuple:
         if kind == "card":
             out.append(op)
             continue
+        if kind == "plot":                               # says where the axes are, draws nothing
+            continue
         if kind == "rect":
             x0, x1 = op[1], op[1] + op[3]
         elif kind == "text":
@@ -852,9 +855,12 @@ def _ops_between(ops: Sequence[tuple], a: float, b: float) -> tuple:
 
 
 def curve_card(c: wx.C, x: float, y: float, w: float, h: float, label: str | None, curve: Curve,
-               note: str | None = None, level: str = "ok", night: bool = False) -> None:
-    """A card with a curve over time: see ``Curve``; from about 200 units high. ``night`` (the red look) gives the lines different dashes."""
-    _draw_ops(c, _curve_ops(x, y, w, h, label, curve, note, level, night))
+               note: str | None = None, level: str = "ok", night: bool = False) -> tuple[float, float]:
+    """A card with a curve over time: see ``Curve``; from about 200 units high. ``night`` (the red look) gives the
+    lines different dashes. Returns the left and right edge of the plot, for what a page lines up with it."""
+    ops = _curve_ops(x, y, w, h, label, curve, note, level, night)
+    _draw_ops(c, ops)
+    return next(((op[1], op[2]) for op in ops if op[0] == "plot"), (x + 24, x + w - 24))
 
 
 # ---------------------------------------------------------------- the scene base

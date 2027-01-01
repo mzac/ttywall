@@ -70,7 +70,7 @@ def curve_of(m: M.Model, *, small: bool = False, foot: float = 0) -> P.Curve:
         series.append(P.Series(m.load, ink(wx.TXT), "Load", forecast=m.load_ahead, line=True,
                                name_at=m.t0 + 6.7 * hour, forecast_colour=ink(wx.SOFT), dot=True,
                                forecast_name="Load forecast",
-                               forecast_name_at=m.t0 + 27.5 * hour))
+                               forecast_name_at=m.t0 + (29 if small else 27.5) * hour))
     two = m.t1 > m.mid
     days = ((m.t0, "Today"), (m.mid, "Tomorrow")) if two else ((m.t0, "Today"),)
     return P.Curve(tuple(series), m.t0, m.t1, unit=m.unit, tz=m.tz, hour_format=m.hour_format,
@@ -87,14 +87,12 @@ def curve_part(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, nigh
     what = "carbon intensity" if carbon else "renewable share"
     label = "Generation  ·  today and tomorrow" if m.t1 > m.mid else "Generation  ·  today"
     unit = "shares in %" if m.unit == "%" else "GW"
-    P.curve_card(c, x, y, w, h, label, curve, note=f"{unit}  ·  stacked  ·  lane: {what} per hour, brighter = greener",
-                 night=night)
+    px0, px1 = P.curve_card(
+        c, x, y, w, h, label, curve, note=f"{unit}  ·  stacked  ·  lane: {what} per hour, brighter = greener",
+        night=night)
     have = [v for v in m.lane if v is not None]
     if not have:
         return
-    # the kit's plot: its left edge follows the widest axis label
-    px0 = x + 24 + max(c.tw(s, P.CURVE_TEXT) for s in ("100", m.unit)) + 12
-    px1 = x + w - 24
     ly, lh = y + h - 86, 40
     n = len(m.lane)
     lo, hi = min(have), max(have)
@@ -108,6 +106,7 @@ def curve_part(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, nigh
         t = max(0.0, min(1.0, (hi - v if carbon else v - lo) / span)) ** 1.3
         col = ink(wx.mix(LANE_LOW, LANE_HIGH, t))
         c.rect(x0 + 1.5, ly, cw - 3, lh, wx.mix(col, wx.CARD, 0.35) if i >= m.ahead_from else col, r=5)
+    names: list[list] = []                       # [centre, half width, words]
     for win in m.windows:
         if win is None or m.old:
             continue
@@ -116,7 +115,14 @@ def curve_part(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float, nigh
         value = f"{win.value:.0f} g" if carbon else f"{win.value:.0f} %"
         s = f"greenest {win.hours}  ·  {value}"
         half = c.tw(s, 20, True) / 2
-        c.text(max(px0 + half, min(px1 - half, (x0 + x1) / 2)), ly + lh + 30, s, 20, wx.TXT, anchor="ms", bold=True)
+        names.append([max(px0 + half, min(px1 - half, (x0 + x1) / 2)), half, s])
+    if len(names) == 2:                          # late today and early tomorrow: side by side, not on each other
+        (a, ha, _), (b, hb, _) = names
+        over = a + ha + 28 - (b - hb)
+        if over > 0:
+            names[0][0], names[1][0] = a - over / 2, b + over / 2
+    for cx, _, s in names:
+        c.text(cx, ly + lh + 30, s, 20, wx.TXT, anchor="ms", bold=True)
 
 
 # ---------------------------------------------------------------- the cards
@@ -155,13 +161,18 @@ def hero_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> No
         c.caps(x + 124, yy - 72, word, 17, col)
         c.value(x + 120, yy, number, "" if number == "–" else hero.unit, 80, ink.text)
     c.line([(x + 28, y + 566), (x + w - 28, y + 566)], wx.CARD_EDGE, width=1.5, round_cap=False)
-    for i, (word, number, suffix) in enumerate(hero.bottom[:2]):
+    pairs = hero.bottom[:2]
+    big = 40.0                                   # smaller when two long numbers would meet
+    while big > 24 and sum(c.tw(a.upper(), 15, True) * 1.2 + 27 + c.tw(b, big) + c.tw(u, 20)
+                           for a, b, u in pairs) > w - 76:
+        big -= 2
+    for i, (word, number, suffix) in enumerate(pairs):
         left = x + 28 if not i else x + 290
         if i:                                    # a wide pair ends at the card's edge
-            wide = c.tw(word.upper(), 15, True) * 1.2 + 16 + c.tw(number, 40) + 8 + c.tw(suffix, 20)
+            wide = c.tw(word.upper(), 15, True) * 1.2 + 16 + c.tw(number, big) + 8 + c.tw(suffix, 20)
             left = min(left, x + w - 22 - wide)
         used = c.caps(left, y + 604, word, 15)
-        c.value(left + used + 16, y + 608, number, suffix, 40, ink.text if not i else wx.SOFT, usize=20)
+        c.value(left + used + 16, y + 608, number, suffix, big, ink.text if not i else wx.SOFT, usize=20)
 
 
 def mix_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> None:
@@ -172,7 +183,10 @@ def mix_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -> Non
     for i, r in enumerate(m.mix):
         ry = y + 72 + i * 32
         big = r.key in ("wind", "solar")
-        c.text(x + 22, ry + 7, P.fit(c, r.name, 22, 110, big), 22, ink.text, bold=big)
+        size = 22
+        while size > 16 and c.tw(r.name, size, big) > 110:
+            size -= 1
+        c.text(x + 22, ry + 7, P.fit(c, r.name, size, 110, big), size, ink.text, bold=big)
         c.rect(x + 138, ry - 10, 300, 20, wx.TRACK, r=5)
         if r.frac > 0:
             c.rect(x + 138, ry - 10, max(6, 300 * r.frac), 20, ink(COLOURS[r.key]), r=5)
@@ -192,7 +206,7 @@ def greenest_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -
         xx = x + 24 + d * 286
         if d:
             c.line([(xx - 18, y + 62), (xx - 18, y + h - 26)], wx.CARD_EDGE, width=1.5, round_cap=False)
-        c.caps(xx, y + 84, name, 16, wx.SOFT)
+        c.caps(xx, y + 84, "Today so far" if win and win.so_far and not m.old else name, 16, wx.SOFT)
         if win is None or m.old:
             c.text(xx, y + 172, "–", 70, wx.DIM)
             c.text(xx, y + 234, "data is old" if m.old else "no forecast", 22, wx.LABEL)
@@ -225,18 +239,20 @@ def tomorrow_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -
     P.card(c, x, y, w, h, "Tomorrow", "forecast  ·  whole day")
     if m.old or (t.share is None and t.carbon is None and t.wind is None and t.solar is None):
         P.sev_glyph(c, x + 46, y + 130, 34, "info")
-        c.text(x + 78, y + 138, "Data is old" if m.old else "No forecast yet", 30, wx.SOFT)
-        c.text(x + 30, y + 190, "no outlook is shown" if m.old else "the provider has not published tomorrow", 20,
+        c.text(x + 78, y + 138, "Data is old" if m.old else "No forecast", 30, wx.SOFT)
+        c.text(x + 30, y + 190, "no outlook is shown" if m.old else "the provider has none for tomorrow now", 20,
                wx.LABEL)
         return
-    if t.share is None and t.carbon is not None:
-        wn = c.text(x + 24, y + 176, f"{t.carbon:.0f}", 120, ink.text)
-        c.text(x + 24 + wn + 8, y + 176, "g", 46, wx.LABEL)
-    elif t.share is None:
-        c.text(x + 24, y + 176, "–", 120, wx.DIM)
+    number, suffix = (f"{t.share:.0f}", "%") if t.share is not None else \
+        (f"{t.carbon:.0f}", "g") if t.carbon is not None else ("", "")
+    if number:
+        size = 120.0                             # three digits end before the column at the right
+        while c.tw(number, size) + 8 + c.tw(suffix, 46) > 250:
+            size -= 4
+        wn = c.text(x + 24, y + 176, number, size, ink.text)
+        c.text(x + 24 + wn + 8, y + 176, suffix, 46, wx.LABEL)
     else:
-        wn = c.text(x + 24, y + 176, f"{t.share:.0f}", 120, ink.text)
-        c.text(x + 24 + wn + 8, y + 176, "%", 46, wx.LABEL)
+        c.text(x + 24, y + 176, "–", 120, wx.DIM)
     c.text(x + 24, y + 218, "CO2 per kWh expected" if t.share is None and t.carbon is not None
            else "renewable expected", 22, wx.SOFT)
     if t.today_share is not None:
@@ -255,11 +271,18 @@ def tomorrow_card(c: wx.C, m: M.Model, x: float, y: float, w: float, h: float) -
             c.text(xx + 58, top, f"{key}: no forecast", 20, wx.LABEL)
             continue
         number = f"{new:.0f}" if new >= 10 or unit == "%" else f"{new:.1f}"
-        c.value(xx + 58, top, number, f"{unit} {key} at most", 46, ink.text, usize=19)
+        room = w - 306 - 58 - 20                 # to the card's edge, whatever the numbers are
+        words, usize = f"{unit} {key} at most", 19
+        while usize > 14 and c.tw(number, 46) + 46 * 0.08 + c.tw(words, usize) > room:
+            usize -= 1
+        c.value(xx + 58, top, number, words, 46, ink.text, usize=usize)
         if before is not None:
             word = _against(new, before, more, less)
             was = f"{before:.0f}" if before >= 10 or unit == "%" else f"{before:.1f}"
-            c.text(xx + 58, top + 28, f"today {was}  ·  {word}", 20, wx.LABEL)
+            line, size = f"today {was}  ·  {word}", 20
+            while size > 14 and c.tw(line, size) > room:
+                size -= 1
+            c.text(xx + 58, top + 28, line, size, wx.LABEL)
 
 
 def header_part(c: wx.C, m: M.Model) -> None:

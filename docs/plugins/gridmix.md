@@ -49,7 +49,8 @@ What the page shows depends on the provider:
   Energy-Charts publishes tomorrow during the day; until then tomorrow stays empty and says so.
 - **Great Britain** has shares, not megawatts: the chart goes to 100 % and the hourly cells and greenest hours are
   carbon intensity. Its forecast of the mix exists only for a numbered region.
-- **USA** has a load forecast only and **Québec** none: the chart ends tonight and tomorrow says there is no forecast.
+- **USA** has a load forecast only and **Québec** none: the chart ends tonight, tomorrow says there is no forecast, and
+  the greenest hours are those of today so far.
 - A source that is stale or failed, or whose newest value is older than 6 hours, is drawn grey with the reason; no
   greenest hours and no outlook are given then.
 
