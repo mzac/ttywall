@@ -21,12 +21,15 @@ getty and no login. It connects to the ttywall server over TLS and a WebSocket (
    the device, in `/var/lib/ttywall/fonts/`, in which about a dozen unused DOS symbols (`☺ ☻ ↕ ⌂ ...`) are redrawn
    as `▀ ▄ ▌ ▐ ▓ ▁`-`▇`. It reports `glyphs: blocks` when that worked; otherwise the server draws with the stock
    glyphs (bars `░█`, three-shade sparklines). With no font chosen it patches the console-setup font.
-   It also draws heavy (`━┃┏┓┗┛`) and dashed (`╌╎`) box lines for the box appearance setting, made from the font's own
-   light lines; Terminus otherwise shows them all as light lines. They take no character away: the slots come from
+   It also draws heavy (`━┃┏┓┗┛`), dashed (`╌╎`), rounded (`╭╮╰╯`) and double (`═║╔╗╚╝`) box lines, made from the
+   font's own light lines; Terminus otherwise shows them all as light lines. The junctions of double lines
+   (`╠╣╦╩╬`, used by big digits in the `double` style) fit the 6x12, 8x14 and 10x18 fonts only; with the others the
+   server draws those digits with single lines. They take no character away: the slots come from
    pairs of characters that look the same (`o` and the Greek omicron), which then share one. A style that does not fit
    is not added, and such boxes keep a single border. A display gets them by updating the client only (the installer's
    upgrade or the Update client button); no packages, fonts or configuration change. Until then, and with an older
-   server, the borders are single as before.
+   server, the borders are single as before. (A server older than the rounded and double glyphs may show mismatched
+   junctions in big `double` digits on a font without them.)
 4. If the connection drops or no frame arrives for 10 s, it draws `DISCONNECTED since HH:MM` itself, then a small moving
    notice after `dim_after` seconds (burn-in protection), and reconnects with back-off.
    The full screen also shows `clock not synchronised` (systemd-timesyncd flag or the kernel, via `adjtimex`) in place of a

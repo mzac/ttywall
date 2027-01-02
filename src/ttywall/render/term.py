@@ -12,7 +12,7 @@ Colours are ints 0-15 in ANSI order (0 black, 1 red, 2 green, 3 yellow/brown,
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Sequence
+from typing import Any, Sequence
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,9 @@ class GlyphSet:
     # font with the CP437 leftover slots it reuses, a Uni* font that also has the CP437 arrows; not yet checked on a
     # device). The stock profile may run a Lat* font, so it keeps < > ^ v.
     arrows: bool = False
+    # the junctions of the double lines (╠ ╣ ╦ ╩ ╬) match the lines. False for a console font the client gave double
+    # lines but had no room for the junctions (#543): the big digits then use single lines
+    double_joints: bool = True
     # per-box looks (#92): a profile whose font lacks the glyphs leaves them None and the box falls back to single
     heavy: BoxChars | None = None
     rounded: BoxChars | None = None
@@ -97,7 +100,9 @@ LINUX_BLOCKS_GLYPHS = GlyphSet(
     bullet="•",
     half_blocks=True,
     arrows=True,
-    rounded=BoxChars("─", "│", "╭", "╮", "╰", "╯"),  # #92: with the Uni2 Terminus fonts these look like the square ones
+    # #92: a stock Uni2 Terminus font draws these (and the double lines) like the single ones; the client's patch
+    # gives them glyphs of their own (#543)
+    rounded=BoxChars("─", "│", "╭", "╮", "╰", "╯"),
 )
 
 # Pure 7-bit fallback.
@@ -154,16 +159,22 @@ PROFILES: dict[str, TermProfile] = {"linux": LINUX, "xterm": XTERM, "kmscon": KM
 _XTERMISH = ("xterm", "screen", "tmux", "rxvt", "alacritty", "kitty", "foot", "vt100", "vt220", "wezterm", "ghostty", "konsole", "gnome", "putty")  # fmt: skip
 
 
-BORDER_STYLES = ("heavy", "dashed")  # border glyphs a client may add to its console font (#543)
+# border glyphs a client may add to its console font and reports (#543). rounded and double are drawn either way
+# (without the glyphs they look single); joints says the double junctions are there too
+BORDER_STYLES = ("heavy", "dashed", "rounded", "double", "joints")
 
 
 def _linux_blocks(borders: object) -> TermProfile:
     """LINUX_BLOCKS plus the border styles the client reports. The name differs per set: render caches key on it."""
-    have = [s for s in BORDER_STYLES if isinstance(borders, (list, tuple)) and s in borders]
-    if not have:
+    got = [s for s in BORDER_STYLES if isinstance(borders, (list, tuple)) and s in borders]
+    have = [s for s in ("heavy", "dashed") if s in got]
+    changes: dict[str, Any] = {s: getattr(UNICODE_GLYPHS, s) for s in have}
+    if "double" in got and "joints" not in got:
+        changes["double_joints"] = False
+        have.append("nojoints")
+    if not changes:
         return LINUX_BLOCKS
-    glyphs = replace(LINUX_BLOCKS_GLYPHS, **{s: getattr(UNICODE_GLYPHS, s) for s in have})
-    return LINUX.with_glyphs(glyphs, name="+".join(["linux-blocks", *have]))
+    return LINUX.with_glyphs(replace(LINUX_BLOCKS_GLYPHS, **changes), name="+".join(["linux-blocks", *have]))
 
 
 def profile_for_term(term: str | None, glyphs: str | None = None, borders: object = None) -> TermProfile:

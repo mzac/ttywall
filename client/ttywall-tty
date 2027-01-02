@@ -1633,11 +1633,20 @@ EXTRA = (0x25BC, 0x25B6)  # ▼ ▶ get glyphs of their own when slots are left 
 DONORS = (0x263A, 0x263B, 0x2195, 0x21A8, 0x221F, 0x263C, 0x2310, 0x2320, 0x2321, 0x21D4, 0x21D5, 0x21D0,
           0x21D1, 0x21D3, 0x2302)  # ☺ ☻ ↕ ↨ ∟ ☼ ⌐ ⌠ ⌡ ⇔ ⇕ ⇐ ⇑ ⇓ ⌂ (CP437 leftovers)
 PSF1, PSF2 = b"\x36\x04", b"\x72\xb5\x4a\x86"
-# heavy and dashed box lines (#543): code point -> the light one whose shape it is made from. Stock Terminus draws
-# them all with the light glyph. A style is added whole or not at all.
+# heavy, dashed, rounded and double box lines (#543): code point -> the light one it looks like in stock Terminus,
+# which draws them all with the light glyph. A style is added whole or not at all, in this order. "joints" are the
+# junctions of the double lines (the big digits use them); the larger fonts have no room left for them.
 BORDERS = {"heavy": {0x2501: 0x2500, 0x2503: 0x2502, 0x250F: 0x250C, 0x2513: 0x2510, 0x2517: 0x2514,
                      0x251B: 0x2518},
-           "dashed": {0x254C: 0x2500, 0x254E: 0x2502}}
+           "dashed": {0x254C: 0x2500, 0x254E: 0x2502},
+           "rounded": {0x256D: 0x250C, 0x256E: 0x2510, 0x2570: 0x2514, 0x256F: 0x2518},
+           "double": {0x2550: 0x2500, 0x2551: 0x2502, 0x2554: 0x250C, 0x2557: 0x2510, 0x255A: 0x2514,
+                      0x255D: 0x2518},
+           "joints": {0x2560: 0x251C, 0x2563: 0x2524, 0x2566: 0x252C, 0x2569: 0x2534, 0x256C: 0x253C}}
+# the arms (up, down, left, right) of the rounded and double characters, which are drawn from the light lines
+ARMS = {0x2550: "lr", 0x2551: "ud", 0x2554: "dr", 0x2557: "dl", 0x255A: "ur", 0x255D: "ul", 0x2560: "udr",
+        0x2563: "udl", 0x2566: "dlr", 0x2569: "ulr", 0x256C: "udlr", 0x256D: "dr", 0x256E: "dl", 0x2570: "ur",
+        0x256F: "ul"}
 
 
 def _psf_read(data: bytes) -> dict[str, Any]:
@@ -1728,15 +1737,56 @@ def _block_glyph(cp: int, w: int, h: int, bpr: int) -> bytearray | None:
     return draw(fn) if fn else None
 
 
-def _border_glyph(cp: int, light: bytearray, w: int, h: int, bpr: int) -> bytearray:
-    """``cp`` made from the font's own light line, so it meets the neighbouring cells where that one does."""
+def _arm_shape(cp: int, cols: list[int], rows: list[int], w: int, h: int) -> Callable[[int, int], bool]:
+    """A rounded or double box character around the columns of the light ``│`` and the rows of the light ``─``."""
+    arms = ARMS[cp]
+    x0, y0, tx, ty = cols[0], rows[0], len(cols), len(rows)
+    if cp >= 0x256D:  # rounded: a quarter circle, then straight on to the edges
+        cx, cy = x0 + tx / 2, y0 + ty / 2
+        r = max(1.0, min(cx, w - cx, cy, h - cy) - 0.5)
+        sx, sy = 1 if "r" in arms else -1, 1 if "d" in arms else -1
+
+        def curve(x: int, y: int) -> bool:
+            dx, dy = (x + 0.5 - cx) * sx, (y + 0.5 - cy) * sy
+            if dx < r and dy < r:
+                return abs(((r - dx) ** 2 + (r - dy) ** 2) ** 0.5 - r) * 2 <= max(tx, ty)
+            return x in cols if dy >= r else y in rows
+
+        return curve
+    ox = max(1, min(tx, x0, w - x0 - tx))  # each line this far from where the light one is
+    oy = max(1, min(ty, y0, h - y0 - ty))
+
+    def inside(x: int, y: int, xa: int, xb: int, ya: int, yb: int) -> bool:
+        """In the square xa..xb, ya..yb or in a band of its width running from it to the edge along an arm."""
+        if xa <= x < xb:
+            return ya <= y < yb or ("u" in arms and y < ya) or ("d" in arms and y >= yb)
+        return ya <= y < yb and (("l" in arms and x < xa) or ("r" in arms and x >= xb))
+
+    # the outline of a wide line: its outer shape without its inner one
+    return lambda x, y: inside(x, y, x0 - ox, x0 + tx + ox, y0 - oy, y0 + ty + oy) and \
+        not inside(x, y, x0 - ox + tx, x0 + ox, y0 - oy + ty, y0 + oy)
+
+
+def _border_glyph(cp: int, light: bytearray, w: int, h: int, bpr: int,
+                  lines: tuple[bytearray, bytearray] | None = None) -> bytearray:
+    """``cp`` made from the font's own light lines, so it meets the neighbouring cells where those do (``lines``:
+    the glyphs of ``─`` and ``│``, for the rounded and double characters)."""
     top = bpr * 8 - 1
     rows = [int.from_bytes(light[y * bpr:(y + 1) * bpr], "big") for y in range(h)]
 
     def lit(x: int, y: int) -> bool:
         return bool(rows[y] >> (top - x) & 1)
 
-    if cp in BORDERS["heavy"]:  # thicker to the right and downwards; the clamp keeps the cell edges joined
+    if cp in ARMS:
+        across, down = (lines or (light, light))
+        hy = [y for y in range(h) if int.from_bytes(across[y * bpr:(y + 1) * bpr], "big") >> top & 1]
+        bits0 = int.from_bytes(down[:bpr], "big")
+        vx = [x for x in range(w) if bits0 >> (top - x) & 1]
+        if hy and vx:
+            fn = _arm_shape(cp, vx, hy, w, h)
+        else:
+            fn = lit
+    elif cp in BORDERS["heavy"]:  # thicker to the right and downwards; the clamp keeps the cell edges joined
         n = 1 + max(1, w // 8)
 
         def fn(x: int, y: int) -> bool:
@@ -1761,7 +1811,7 @@ def _lacking(f: dict[str, Any], where: dict[int, int], style: str) -> list[int] 
     """The code points of a border style the font does not draw as their own; None without the light lines."""
     out = []
     for cp, light in BORDERS[style].items():
-        if light not in where:
+        if light not in where or (cp in ARMS and not (0x2500 in where and 0x2502 in where)):
             return None
         if cp not in where or f["glyphs"][where[cp]] == f["glyphs"][where[light]]:
             out.append(cp)
@@ -1785,6 +1835,8 @@ def _spare_slots(f: dict[str, Any], donors: list[int]) -> list[tuple[int, int]]:
 def _add_borders(f: dict[str, Any], donors: list[int]) -> None:
     table: list[list[int]] = f["table"]
     for style in BORDERS:
+        if style == "joints" and _lacking(f, {c: i for i, cps in enumerate(table) for c in cps}, "double") != []:
+            continue  # junctions without the lines they join are no use
         where = {c: i for i, cps in enumerate(table) for c in cps}
         need = _lacking(f, where, style)
         if not need:
@@ -1804,10 +1856,11 @@ def _add_borders(f: dict[str, Any], donors: list[int]) -> None:
         where = {c: i for i, cps in enumerate(table) for c in cps}  # code points moved
         for cp, i in zip(need, free):
             light = f["glyphs"][where[BORDERS[style][cp]]]
+            lines = (f["glyphs"][where[0x2500]], f["glyphs"][where[0x2502]]) if cp in ARMS else None
             for cps in table:
                 if cp in cps:
                     cps.remove(cp)
-            f["glyphs"][i], table[i] = _border_glyph(cp, light, f["w"], f["h"], f["bpr"]), [cp]
+            f["glyphs"][i], table[i] = _border_glyph(cp, light, f["w"], f["h"], f["bpr"], lines), [cp]
 
 
 def font_borders(data: bytes) -> list[str]:

@@ -139,9 +139,13 @@ def test_patched_font_file_and_system_font(tt, tmp_path, monkeypatch):
     assert tt.system_font(str(conf)) == ""
 
 
-# ---- heavy and dashed borders (#543) ----
+# ---- heavy, dashed, rounded and double borders (#543) ----
 
 HEAVY, DASHED = "━┃┏┓┗┛", "╌╎"
+ROUNDED, DOUBLE, JOINTS = "╭╮╰╯", "═║╔╗╚╝", "╠╣╦╩╬"
+# the fonts with enough slots that share a bitmap for the double junctions too
+WITH_JOINTS = {"Uni2-Terminus12x6", "Uni2-Terminus14", "Uni2-Terminus18x10", "Uni2-TerminusBold14",
+               "Uni2-TerminusBold18x10", "Uni2-TerminusBoldVGA14"}
 
 
 @pytest.mark.parametrize("path", sorted(CONSOLE_DIR.glob("*.psf.gz")), ids=lambda p: p.name)
@@ -151,13 +155,15 @@ def test_borders_fit_every_bundled_font_without_losing_a_character(tt, path):
     assert tt.font_borders(raw) == []  # stock: drawn with the light glyphs
     data, ok = tt.patch_font(raw)
     after, new = _map(tt, data)
-    assert ok and tt.font_borders(data) == ["heavy", "dashed"]
+    joints = path.name.removesuffix(".psf.gz") in WITH_JOINTS
+    assert ok and tt.font_borders(data) == ["heavy", "dashed", "rounded", "double"] + ["joints"] * joints
     assert set(before) - set(after) <= set(tt.DONORS)  # nothing else is gone ...
     changed = set(tt.BLOCKS + tt.EXTRA) | {0x25BE, 0x25B8} | {cp for s in tt.BORDERS.values() for cp in s}
     for cp in set(before) & set(after) - changed:  # ... or looks different
         assert new["glyphs"][after[cp]] == old["glyphs"][before[cp]], hex(cp)
-    for ch in HEAVY + DASHED:
-        assert sum(map(bool, new["table"][after[ord(ch)]])) == 1, ch
+    own = HEAVY + DASHED + ROUNDED + DOUBLE + JOINTS * joints
+    for ch in own:
+        assert new["table"][after[ord(ch)]] == [ord(ch)], ch
     assert tt.patch_font(data)[0] == data
 
 
@@ -183,9 +189,38 @@ def test_border_shapes_join_the_neighbouring_cells(tt, name):
     assert right(px(g, "━")) == {y for x, y in px(g, "┓") if x == 0}
     assert bottom(px(g, "┏")) == {x for x, y in px(g, "┃") if y == 0}
     assert bottom(px(g, "┃")) == {x for x, y in px(g, "┗") if y == 0}
-    for ch in HEAVY + DASHED:  # the preview draws what the client loads
+    for ch in HEAVY + DASHED + ROUNDED + DOUBLE:  # the preview draws what the client loads
         lit = fontpreview.glyph_pixels(f, ch)
         assert {(x, y) for y in range(f.h) for x in range(f.w) if lit(x, y)} == px(g, ch), ch
+
+
+@pytest.mark.parametrize("path", sorted(CONSOLE_DIR.glob("*.psf.gz")), ids=lambda p: p.name)
+def test_rounded_and_double_shapes_join_the_neighbouring_cells(tt, path):
+    g = fontpreview.read_psf(tt.patch_font(path.read_bytes())[0])
+
+    def px(ch):
+        b = g.bitmap(ord(ch))
+        return {(x, y) for y in range(g.h) for x in range(g.w) if g.pixel(b, x, y)}
+
+    def edge(ch, side):
+        at = {"l": (0, 0), "r": (0, g.w - 1), "u": (1, 0), "d": (1, g.h - 1)}[side]
+        return {p[1 - at[0]] for p in px(ch) if p[at[0]] == at[1]}
+
+    # two lines, clear of the single one
+    assert len(edge("═", "l")) == 2 * len(edge("─", "l")) and len(edge("║", "u")) == 2 * len(edge("│", "u"))
+    assert not edge("═", "l") & edge("─", "l") and not edge("║", "u") & edge("│", "u")
+    # a rounded corner meets the single lines and leaves the sharp corner out
+    for ch, sides in (("╭", "rd"), ("╮", "ld"), ("╰", "ru"), ("╯", "lu")):
+        assert len(px(ch)) and px(ch) != px({"╭": "┌", "╮": "┐", "╰": "└", "╯": "┘"}[ch])
+        for s in "lrud":
+            assert edge(ch, s) == (edge("─" if s in "lr" else "│", s) if s in sides else set()), (ch, s)
+    # every double character meets ═ and ║ on its arms, and nothing leaves the cell elsewhere
+    chars = [("╔", "rd"), ("╗", "ld"), ("╚", "ru"), ("╝", "lu")]
+    if path.name.removesuffix(".psf.gz") in WITH_JOINTS:
+        chars += [("╠", "udr"), ("╣", "udl"), ("╦", "lrd"), ("╩", "lru"), ("╬", "lrud")]
+    for ch, sides in chars:
+        for s in "lrud":
+            assert edge(ch, s) == (edge("═" if s in "lr" else "║", s) if s in sides else set()), (ch, s)
 
 
 def test_borders_left_out_whole_when_there_is_no_room(tt):

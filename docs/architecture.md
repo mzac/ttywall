@@ -2145,7 +2145,7 @@ A box may carry `appearance:` next to `title` and `options`; all keys optional, 
 | `state_tag` | `false` hides the tag (`ok`, `1 warn`) while all is calm |
 | `padding` | `0` (default) or `1` empty cell inside the border |
 
-Glyph fallbacks (`render/term.py`): `rounded` is drawn on xterm and linux-blocks, `heavy` and `dashed` on xterm and on linux-blocks when the client reports them in its font (`borders`, docs/wire.md); elsewhere
+Glyph fallbacks (`render/term.py`): `rounded` is drawn on xterm and linux-blocks, `heavy` and `dashed` on xterm and on linux-blocks when the client reports them in its font (`borders`, docs/wire.md); on a console, `rounded` and `double` look like `single` until the client has patched the font; elsewhere
 they fall back to `single`; `ascii` is `+-|` everywhere. State always wins: warn, acknowledged and stale recolour the frame and
 crit flashes it whatever the style, the state tag is shown whenever the box is not calm, and with `border: none` the first row
 becomes a title bar that turns into a bar in the state colour (flash colours for crit). `border: single` keeps the state's

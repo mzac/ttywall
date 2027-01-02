@@ -12,7 +12,8 @@ room is a filled shape, not an outline). Styles:
   the digit width), so a big digit reads as a filled shape, not an outline, from across the room.
 - ``line``: box-drawing lines (``┌─┐ ├─┤ └─┘``; ``+-|`` in the ASCII set), one cell thick, a digit k+2 cells
   wide and k+2 rows high. Every console font has these glyphs.
-- ``double``: the same with double lines (``╔═╗ ╠═╣ ╚═╝``).
+- ``double``: the same with double lines (``╔═╗ ╠═╣ ╚═╝``); single lines on a console font that has the double
+  lines but not their junctions.
 - ``solid``: the original 3x5 pixel font scaled up as whole blocks (chunky).
 - ``auto`` (default): ``bold`` where half blocks exist, else ``solid`` where the font has the full block (the stock
   Linux console font), else ``line`` (7-bit ASCII).
@@ -258,7 +259,7 @@ def big_number(canvas: Canvas, x: int, y: int, text: str, fg: int, scale: int = 
                     canvas.put(x + cx, y + cy, ch, fg, bg)
         return w, h
     ascii_set = canvas.glyphs.single.h == "-"
-    table = _LINES["double" if st == "double" else "single"]
+    table = _LINES["double" if st == "double" and canvas.glyphs.double_joints else "single"]
     # line styles: connections come from the segments (not from neighbouring cells), so the top and middle bars
     # of a small digit never fuse into tees
     flags = [[[False, False, False, False] for _ in range(w)] for _ in range(ph)]  # up, down, left, right

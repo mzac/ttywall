@@ -265,3 +265,21 @@ def test_golden_all_styles_240x67(profile):
     s = store_for(boxes, sev=Severity.WARN, grid=(3, 3))
     g = render_page(s, "p", 240, 67, profile, 0, info(now=s.clock(), page_name="p", page_count=1))
     check_golden(f"appearance_styles_{profile.name}_240x67", g)
+
+
+def test_double_without_junctions_draws_big_digits_in_single_lines():
+    """#543: the larger console fonts have no room for ╠╣╦╩╬; double digits would mix double lines and single ├┤."""
+    from ttywall.render.bignum import big_number
+    from ttywall.render.cells import Canvas, Grid
+
+    def digits(borders):
+        profile = profile_for_term("linux", "blocks", borders)
+        grid = Grid(12, 6)
+        big_number(Canvas(grid, glyphs=profile.glyphs), 0, 0, "8", 7, style="double")
+        return profile.name, "\n".join(grid.text_lines())
+
+    for old in (None, ["heavy", "dashed"], ["rounded", "double", "joints"]):  # old clients, or all glyphs there
+        name, text = digits(old)
+        assert "╠" in text and "nojoints" not in name
+    name, text = digits(["rounded", "double"])
+    assert name == "linux-blocks+nojoints" and "├" in text and "═" not in text
