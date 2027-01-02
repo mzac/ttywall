@@ -249,6 +249,22 @@
     return el('div', {}, [el('h3', { text: 'Whose turn today' }),
       rows.length ? el('ul', { 'class': 'turns' }, rows) : el('p', { 'class': 'dim', text: 'no turns in the source' })]);
   }
+  // ---- due dates (#993): every date, nearest first, each with "done"; the pasted list is the field below
+  function dueBlock(b) {
+    var can = data.can_control;
+    var rows = b.due.rows.map(function (r) {
+      var left = r.done ? 'done' : r.days === 0 ? 'today' : r.days === 1 ? 'tomorrow' : r.days > 1 ? 'in ' + r.days + ' days' : -r.days + (r.days === -1 ? ' day' : ' days') + ' overdue';
+      var word = r.level === 'crit' ? 'CRIT ' : r.level === 'warn' ? 'WARN ' : '';
+      var kids = [el('span', { 'class': 'turn-task' + (word ? ' due-' + r.level : ''), text: word + r.name + ': ' + left + ' (' + r.due + (r.repeat ? ', ' + r.repeat : '') + ')' })];
+      if (can) {
+        var x = btn(r.done ? 'Not done' : 'Done', function () { act(b, 'done', { value: r.id }); }, 'big', r.name + ': ' + (r.done ? 'Not done' : 'Done'));
+        x.dataset.act = 'done:' + r.id;
+        kids.push(x);
+      }
+      return el('li', {}, kids);
+    });
+    return el('div', {}, [rows.length ? el('ul', { 'class': 'turns' }, rows) : el('p', { 'class': 'dim', text: 'no dates yet: type them in the source, or import a list below' })]);
+  }
   function card(b) {
     var head = [el('h2', { text: b.label })];
     var acts = [];
@@ -256,11 +272,11 @@
       var undo = btn('Undo', function () { act(b, 'undo'); }, 'big', 'Undo the last change of ' + b.label);
       undo.dataset.act = 'undo'; undo.disabled = !b.undo;
       var reset = btn('Reset', function () {
-        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : b.household ? 'Take the done and swapped marks off "' + visible(b.label) + '"? The dinners and the names setting stay. Undo brings them back.' : b.kind === 'schoolday' ? 'Take today\'s plan and notice away? The pasted timetable stays. Undo brings them back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
+        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : b.due ? 'Take every done mark off "' + visible(b.label) + '"? Each row shows its own date again; the list stays. Undo brings the marks back.' : b.household ? 'Take the done and swapped marks off "' + visible(b.label) + '"? The dinners and the names setting stay. Undo brings them back.' : b.kind === 'schoolday' ? 'Take today\'s plan and notice away? The pasted timetable stays. Undo brings them back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
       }, '', 'Reset ' + b.label);
       acts.push(undo, reset);
     }
-    if (data.can_admin && writable(b.source) && !b.household) {
+    if (data.can_admin && writable(b.source) && !b.household && !b.due) {
       acts.push(btn('Edit', function () { edit(b); }, 'cfg', 'Edit ' + b.label), btn('Delete', function () { remove(b); }, 'cfg danger', 'Delete ' + b.label));
     }
     head.push(el('span', { 'class': 'head-acts' }, acts));
@@ -273,6 +289,7 @@
       body = [b.score ? scoreBlock(b) : counterBlock(b), more];
     }
     if (b.household) body = [householdBlock(b), fields];
+    if (b.due) { fields.classList.add('wide'); body = [dueBlock(b), fields]; }  // the list has five columns
     return el('article', { 'class': 'board', 'data-key': b.key }, [el('div', { 'class': 'sec-head' }, head),
       el('p', { 'class': 'dim', text: 'source ' + b.source + (b.kind !== 'generic' ? ', ' + b.kind : '') + (b.by ? ', last change: ' + b.by : '') })].concat(body));
   }

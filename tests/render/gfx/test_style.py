@@ -43,7 +43,7 @@ PAGES = [*DATA, "weather", "weather-pro"]
 
 # the modules that draw full pages (not the kit itself: wxcanvas, pagekit, and wx for the weather boxes)
 PAGE_MODULES = ("news", "daypicture", "seismo", "makerspace", "wordwall", "nowplaying", "household", "birds", "launches", "bikeshare", "museum", "picture", "schoolday", "garden", "counter", "prayer", "rivers", "gridmix", "scoreboard", "icinga", "ships", "shipsmap", "rooms", "resourcerows", "onthisday", "tides", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes",
-                "skycast", "spacebox", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
+                "skycast", "spacebox", "duedates", "worldmap", "weather", "weatherdata", "weatherpro", "wxdash", "wxpro", "wxextra")
 # the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
 OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",
                  "historypic", "layer", "looks", "map", "osmmap", "pagekit", "palette", "photos", "qrpic", "radar",

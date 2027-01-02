@@ -277,7 +277,9 @@ def boxes(out: Path) -> None:
     sys.path.insert(0, str(ROOT))
     from tests.render.gfx import (energy_data, gridmix_data, hfprop_data, icinga_data, observatory_data, satellites_data, skycast_data,
                                   space_data, starlink_data, tides_data, tonight_data, transit_data)
+    from tests.render.gfx import duedates_data
     from ttywall.plugins.base import PixelEnv
+    from ttywall.plugins.due_dates import DueDatesPlugin
     from ttywall.plugins.energy import EnergyPlugin
     from ttywall.plugins.gridmix import GridMixPlugin
     from ttywall.plugins.hazards import HazardsPlugin
@@ -308,6 +310,7 @@ def boxes(out: Path) -> None:
             ("skycast-hours", SkycastPlugin, "hours", skycast_data, (1260, 180)),
             ("skycast-outlook", SkycastPlugin, "outlook", skycast_data, (620, 140)),
             ("skycast-now", SkycastPlugin, "now", skycast_data, (620, 140)),
+            ("due-dates", DueDatesPlugin, "list", duedates_data, (960, 420)),
             ("guiding", ObservatoryPlugin, "guiding", observatory_data, (800, 540)),
             ("pointing", ObservatoryPlugin, "pointing", observatory_data, (960, 540))):
         w, env = plugin.widgets[widget]({}), PixelEnv(timezone="UTC")

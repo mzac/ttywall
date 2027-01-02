@@ -60,6 +60,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "dns": "ttywall.plugins.dns:DnsPlugin",
     "docker": "ttywall.plugins.docker:DockerPlugin",
     "domains": "ttywall.plugins.domains:DomainsPlugin",
+    "due_dates": "ttywall.plugins.due_dates:DueDatesPlugin",
     "ecowitt": "ttywall.plugins.ecowitt:EcowittPlugin",
     "endoflife": "ttywall.plugins.endoflife:EndOfLifePlugin",
     "energy": "ttywall.plugins.energy:EnergyPlugin",
