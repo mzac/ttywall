@@ -299,3 +299,14 @@ def test_golden(cols, rows):
     g = render_page(s, "vals", cols, rows, LINUX_BLOCKS, 0,
                     info(page_name="vals", page_count=1, now=s.clock()))
     check_golden(f"value_{cols}x{rows}", g)
+
+
+def test_an_unknown_item_is_grey_whatever_the_box_thresholds_say():
+    """#794: an MQTT topic that went silent keeps its last number in an unknown item while the source is fresh."""
+    s = mk_store()
+    s.publish("ha", Snapshot(items=(Item("t", "Freezer 1", Severity.UNKNOWN, "-78 C (no message for 20m)"),)))
+    opts = {"source": "ha", "item": "t", "thresholds": {"warn": -70, "crit": -60}}
+    rd = V.read(s, opts, "", s.clock())
+    assert rd.number == "-78" and rd.dim and rd.fg == W.C_DIM
+    g, _ = draw(s, opts, 40, 8)
+    assert colours(g) == {W.C_DIM}

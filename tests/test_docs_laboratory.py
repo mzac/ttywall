@@ -20,6 +20,7 @@ from ttywall.render.layout import box_rects, parse_page, render_page
 from ttywall.render.term import LINUX
 from tests.conftest import FakeClock
 from tests.render.test_layout import T0, info
+from tests.web.test_m11 import call, wenv  # noqa: F401
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "laboratory.md"
 BLOCKS = [yaml.safe_load(b) for b in re.findall(r"^```yaml\n(.*?)^```", DOC.read_text(encoding="utf-8"), re.S | re.M)]
@@ -112,3 +113,27 @@ def test_pages_draw(name):
                                      info(page_name=name, page_count=1, now=T0)).text_lines())
         for bad in ("render error", "widget error", "does not exist", "no widget"):
             assert bad not in text, f"{name} {cols}x{rows}: {bad}"
+
+
+async def test_snippets_import_in_the_web_interface_without_the_secret_lines(wenv):  # noqa: F811
+    for block in BLOCKS:
+        if "displays" in block:   # the page says to set the display on the Displays page
+            block = {k: v for k, v in block.items() if k != "displays"}
+        doc = {**block, "plugins": [{k: v for k, v in p.items() if not k.endswith("_env")}
+                                    for p in block.get("plugins", [])]}
+        st, d = await call(wenv, "post", "config/import", {"yaml": yaml.safe_dump(doc)})
+        assert st == 200, d
+
+
+def test_each_bench_timer_has_a_box_of_its_own():
+    """The keys s, p, c and + act on the first timer of a box."""
+    shown = [b["options"]["timers"] for b in DATA["pages"]["lab-timers"]["boxes"]]
+    assert sorted(t for ts in shown for t in ts) == sorted(t["id"] for t in PLUGINS["timers"]["timers"])
+    assert all(len(ts) == 1 for ts in shown)
+
+
+def test_the_door_rule_matches_the_door():
+    topics = Topics([parse_rule(line, i) for i, line in enumerate(PLUGINS["cold"]["topics"], 1)], clock=lambda: T0)
+    topics.message("lab/coldroom/door", b"open", False)
+    (item,) = REG.get("mqtt_topic")().snapshot(topics, 0, "", []).items
+    assert DATA["rules"][0]["match"]["key"] == item.key

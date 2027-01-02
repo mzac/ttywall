@@ -16,6 +16,8 @@ All names, topics and addresses are invented; replace them with your own. Two wa
   list, one `pages:` mapping. What the file declares is locked in the web interface.
 - **One at a time.** Import a snippet under Settings > Import and export (preview first), in the order of this page.
   The web interface does not accept `*_env:` lines: delete them and type the secret into the source's form instead.
+  An import **replaces** what has the same name, and the whole list of alert rules: if you already have rules, leave
+  the `rules:` part out and add that rule under Alerts.
 
 Passwords, tokens and calendar addresses never go into the file: `password_env: LAB_MQTT_PASSWORD` names an environment
 variable of the server.
@@ -65,8 +67,8 @@ pages:
   since ttywall started is not known at all, so it cannot be reported missing.
 - A retained message counts as new when ttywall receives it, so after a restart an old retained value looks fresh until
   `stale` has passed. Have the sensor or gateway publish regularly.
-- A [`value` box](plugins.md) shows one number in very big digits. It does not show the age, and its own `thresholds`
-  option colours an old number as if it were current, so the recipe uses tiles.
+- A [`value` box](plugins.md) shows one number in very big digits. It greys a reading that is too old but does not show
+  the age, so the recipe adds a list, which does.
 - By default only `crit` flashes. A warning is listed in the problems box without flashing.
 
 ### From Home Assistant
@@ -176,6 +178,9 @@ pages:
       - {widget: checks.next, at: [8, 0, 4, 12]}
 ```
 
+A red row is a critical problem: it flashes and holds the rotation on its page until somebody acknowledges it. For
+dates that only need to be seen, write `crit: "off"`: such a row turns red only when it is overdue.
+
 "Done" on the wall moves a row to its next date. It is a reminder, not a record: it says nothing about who did what, or
 with which result. Write that down where you always have.
 
@@ -198,12 +203,14 @@ pages:
     grid: {cols: 12, rows: 12}
     boxes:
       - {widget: timers.big, at: [0, 0, 12, 6], options: {timers: [session]}}
-      - {widget: timers.list, at: [0, 6, 12, 6], title: Bench timers, options: {kinds: [timer]}}
+      - {widget: timers.big, at: [0, 6, 6, 6], options: {timers: [lysis]}}
+      - {widget: timers.big, at: [6, 6, 6, 6], options: {timers: [stain]}}
 ```
 
 Start them on the Timers page (a phone will do), over MQTT or the API, or on the display's keyboard (see the last
-snippet): open the timer box, then `s` starts, `p` pauses, `c` cancels, `+` adds a minute. The bell sounds only on a
-display whose `bell` setting is on. Do not rely on a wall timer for a step where a late reaction spoils something that
+snippet): open the timer's box (`Tab` to it, `Enter`), then `s` starts, `p` pauses, `c` cancels, `+` adds a minute. The
+keys act on the first timer of a box, so each bench timer has its own. The bell sounds only on a display whose `bell`
+setting is on. Do not rely on a wall timer for a step where a late reaction spoils something that
 matters: use a timer that you carry.
 
 ## Who is on duty, and notices
@@ -246,7 +253,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 ## Put them on one screen
 
 Import this one last: a dashboard can only name pages that exist. Take out the pages you did not make. The display is
-the one you paired, by its name.
+the one you paired, by its name. In the web interface leave the `displays:` part out and choose the dashboard and the
+keyboard mode in the display's settings on the Displays page: an import would replace that display's other settings
+(graphics mode, theme, schedules).
 
 ```yaml
 dashboards:
