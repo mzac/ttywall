@@ -184,6 +184,9 @@ def _page_image(scene: str, style: str = "dashboard"):
         sc = gfx.make_scene("rooms", 1920, 1080, fmt="xrgb8888", source="rooms", title="Riverside Centre")
         sc.set_data(rooms_data.view())
         return sc.render(rooms_data.NOW)
+    if scene == "news":  # invented feeds and headlines
+        from tests.render.gfx import news_data
+        return news_data.picture()
     if scene == "household":  # an invented family
         return household_data.picture()
     if scene == "makerspace":  # an invented workshop

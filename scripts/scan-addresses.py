@@ -33,7 +33,7 @@ DOMAIN_OK_SUFFIX = (
     "example.com", "hamqsl.com", "pskreporter.info", "retrieve.pskreporter.info", "wspr.live", "db1.wspr.live", "wsprnet.org", "example.net", "example.org", "example", "test", "invalid", "local", "lan", "internal",
     "localhost", "home.arpa", "github.com", "githubusercontent.com", "ghcr.io", "github.io", "githubassets.com",
     "python.org", "pypi.org", "pythonhosted.org", "docker.com", "kubernetes.io", "helm.sh", "home-assistant.io",
-    "mozilla.org", "w3.org", "ietf.org", "rfc-editor.org", "wikipedia.org", "creativecommons.org", "mit-license.org",
+    "mozilla.org", "w3.org", "jsonfeed.org", "search.yahoo.com", "ietf.org", "rfc-editor.org", "wikipedia.org", "creativecommons.org", "mit-license.org",
     "npmjs.com", "playwright.dev", "sqlite.org", "mosquitto.org", "eclipse.org", "openstreetmap.org", "unsplash.com",
     "pixabay.com", "pexels.com", "wikimedia.org", "mediawiki.org", "gnu.org", "apache.org", "opensource.org", "shields.io",
     "tailscale.com", "talos.dev", "cert-manager.io", "icinga.com", "librenms.org", "ui.com", "ubnt.com", "ntp.org", "pool.ntp.org",

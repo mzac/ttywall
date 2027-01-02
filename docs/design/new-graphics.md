@@ -506,3 +506,10 @@ Built to the approved mockup of #804 (idea 17), as described in `docs/plugins/ho
 mockup: the card "Holiday" is "Marked date" (any typed date); "Tomorrow morning" is "Next bus" with "Leave by" for the
 first departure that can still be walked to, because a departure feed does not reach the next morning reliably; coming
 up shows a person only for an event marked as theirs ("Swimming (Nora)"); names are initials by default.
+
+## News (#903, scene `news`)
+
+Built as the approved "front page" design (a lead story with its summary and a bar, seven more headlines, a lane per
+feed for the last 12 hours) with the opened story and its QR code; `docs/plugins/rss.md`. Differences from the mockup:
+the QR code has the full quiet zone of four modules; up to eight feeds get lower lanes. The second layout of the design
+(a wire list) and pictures from feeds are not built.

@@ -166,6 +166,21 @@ def school_help() -> list[tuple[str, str]]:
     return [("School day", ""), ("V", "another plan for today, until midnight"), ("U", "undo")]
 
 
+# the news page as a picture (#903), navigate or operate: these win over the keys of a text page with the same name
+NEWS_KEYS = ("up", "down", "enter", "esc")
+
+
+def news_hints(opened: bool) -> list[Hint]:
+    """The footer keys of the news page, before those of any source page."""
+    out = [("Up Down", "story", 1)]
+    return out + ([("Esc", "back", 2)] if opened else [("Enter", "open", 2)])
+
+
+def news_help() -> list[tuple[str, str]]:
+    return [("News", ""), ("Up Down", "the previous / next story"),
+            ("Enter", "open the story: summary and a QR code of its link"), ("Esc", "close it; again: back to the front page")]
+
+
 # a household page in operate mode (#825): turns and guests. Asked of the client only while such a page is on screen.
 HOUSEHOLD_KEYS = {**{str(d): "home_digit" for d in range(1, 10)}, "w": "home_swap", "v": "home_privacy",
                   "u": "home_undo"}

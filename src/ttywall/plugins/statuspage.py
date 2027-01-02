@@ -18,19 +18,17 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
-import html
 import json
 import re
 import time
 import xml.etree.ElementTree as ET
-from datetime import timezone
-from email.utils import parsedate_to_datetime
-from xml.parsers import expat
 from typing import Any, Mapping
 from urllib.parse import urlsplit
+from xml.parsers import expat
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
+from ttywall.plugins._feed import NoDTD, local, stamp, text_of, xml_tree
 from ttywall.plugins._statusformats import CONVERTERS, detect
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
                                      Tile, draw_table, draw_tiles, fmt_age, notice, parse_iso, read_capped)
@@ -55,7 +53,6 @@ MAX_FEED_ENTRIES = 50
 FEED_SUFFIXES = (".rss", ".atom", ".xml")
 FEED_DONE = ("resolved", "completed", "postmortem", "post-mortem", "cancelled", "canceled")
 FEED_OPEN = ("investigating", "identified", "monitoring", "in progress", "update", "scheduled", "verifying")
-_TAG = re.compile(r"<[^>]*>")
 _STATUS = re.compile(r"\b(" + "|".join(re.escape(w) for w in FEED_DONE + FEED_OPEN) + r")\b")
 ATLASSIAN_PATH = "/api/v2/summary.json"
 STATUSIO_PATH = "/1.0/status/"
@@ -131,30 +128,6 @@ def _since(*texts: Any) -> float | None:
     return None
 
 
-def _local(tag: str) -> str:
-    return tag.rpartition("}")[2].lower()
-
-
-def _text(el: ET.Element | None) -> str:
-    if el is None:
-        return ""
-    return " ".join(html.unescape(_TAG.sub(" ", "".join(el.itertext()))).split())
-
-
-def _stamp(text: str) -> float | None:
-    if not text:
-        return None
-    dt = parse_iso(text) if text[:1].isdigit() else None
-    if dt is None:
-        try:
-            dt = parsedate_to_datetime(text)
-        except (TypeError, ValueError):
-            return None
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-    return dt.timestamp() if dt else None
-
-
 def feed_resolved(text: str, title: str = "") -> bool:
     """Whether the latest update of an entry says it is over. Feeds list the newest update first, so the first status
     word of the text wins; the title decides only when the text has none (a title such as "Monitoring service slow"
@@ -166,54 +139,29 @@ def feed_resolved(text: str, title: str = "") -> bool:
     return False
 
 
-class _NoDTD(ValueError):
-    pass
-
-
-def _xml_tree(raw: bytes) -> ET.Element:
-    """Parse with expat directly so that any DOCTYPE, entity or notation declaration stops the parse whatever the
-    document's encoding (a byte search for ``<!DOCTYPE`` misses UTF-16); only the five predefined entities remain."""
-    def refuse(*_a: Any) -> None:
-        raise _NoDTD("the status feed carries a DOCTYPE or entity declaration; refused")
-
-    tb = ET.TreeBuilder()
-    p = expat.ParserCreate(namespace_separator="}")
-    p.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    p.StartDoctypeDeclHandler = refuse
-    p.EntityDeclHandler = refuse
-    p.UnparsedEntityDeclHandler = refuse
-    p.NotationDeclHandler = refuse
-    p.ExternalEntityRefHandler = refuse
-    p.StartElementHandler = lambda tag, attrs: tb.start(tag, attrs)
-    p.EndElementHandler = lambda tag: tb.end(tag)
-    p.CharacterDataHandler = tb.data
-    p.Parse(raw, True)
-    return tb.close()
-
-
 def parse_feed(raw: bytes) -> dict[str, Any]:
     """RSS 2.0, RSS 1.0 (RDF) or Atom -> ``{"_feed": [{id, title, body, at}]}``. Refuses DOCTYPE/entities."""
     if raw.lstrip()[:15].lower().startswith((b"<!doctype html", b"<html")):
         raise ValueError("the status page answered an HTML page, not JSON or an RSS/Atom feed")
     try:
-        root = _xml_tree(raw)
-    except _NoDTD as err:
+        root = xml_tree(raw, "the status feed")
+    except NoDTD as err:
         raise ValueError(str(err)) from None
     except (expat.ExpatError, ValueError, IndexError):
         raise ValueError("the status page answered neither JSON nor a valid feed") from None
-    if _local(root.tag) not in ("rss", "feed", "rdf"):
+    if local(root.tag) not in ("rss", "feed", "rdf"):
         raise ValueError("not an Atlassian Statuspage summary or an RSS/Atom feed")
-    entries = [e for e in root.iter() if _local(e.tag) in ("item", "entry")][:MAX_FEED_ENTRIES]
+    entries = [e for e in root.iter() if local(e.tag) in ("item", "entry")][:MAX_FEED_ENTRIES]
     out = []
     for e in entries:
         f: dict[str, ET.Element] = {}
         for c in e:
-            f.setdefault(_local(c.tag), c)
-        title = _text(f.get("title"))[:120] or "incident"
-        body = " ".join(_text(f[k]) for k in ("content", "summary", "description", "encoded") if k in f)
-        stamps = (_stamp(_text(f[k])) for k in ("updated", "pubdate", "published", "date") if k in f)
+            f.setdefault(local(c.tag), c)
+        title = text_of(f.get("title"))[:120] or "incident"
+        body = " ".join(text_of(f[k]) for k in ("content", "summary", "description", "encoded") if k in f)
+        stamps = (stamp(text_of(f[k])) for k in ("updated", "pubdate", "published", "date") if k in f)
         when = next((t for t in stamps if t is not None), None)
-        ident = _text(f.get("id")) or _text(f.get("guid")) or title
+        ident = text_of(f.get("id")) or text_of(f.get("guid")) or title
         out.append({"id": ident[:80], "title": title, "body": body[:4000], "at": when})
     return {"_feed": out}
 

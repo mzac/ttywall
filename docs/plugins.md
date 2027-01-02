@@ -224,6 +224,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `museum` | [Museum picture frame](plugins/museum.md) | Public-domain paintings and prints from museum collections, one at a time. |
 | `picture` | [Picture from a URL (Earth from space)](plugins/picture.md) | One picture that changes over the day: the Earth from space, or a URL of your own. |
 | `plex` | [Plex](plugins/plex.md) | Who is streaming from a Plex Media Server, and how many transcodes. |
+| `rss` | [News feeds (RSS, Atom)](plugins/rss.md) | Headlines from RSS, Atom and JSON feeds: boxes and a full-screen news page. |
 | `servarr` | [Sonarr / Radarr / Prowlarr](plugins/servarr.md) | Health checks of Sonarr, Radarr, Lidarr, Readarr and Prowlarr. |
 
 **Weather and nature**
@@ -959,7 +960,7 @@ loaded and shown under "Generic and scripts" with its title only.
 the filter "With full-screen page" (the search finds "graphics" and "full screen") and shows an example picture of
 each page on hover, on keyboard focus or, on touch screens, with the "Preview" button; the form of a new source
 repeats it. The scenes are built into the server (`core/pagescenes.py` `SCENE_INFO`: `radar`, `cameras`, `weather`,
-`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `picture`, `schoolday`, `bikeshare`, `nowplaying`); any other name is ignored. An
+`clock`, `transit`, `energy`, `starlink`, `satellites`, `hfprop`, `observatory`, `tonight`, `quakes`, `onthisday`, `rooms`, `prayer`, `picture`, `schoolday`, `bikeshare`, `nowplaying`, `news`); any other name is ignored. An
 external plugin should name a scene only when it publishes that scene's data. Graphics are an option per display;
 text displays show the page's text version.
 

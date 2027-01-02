@@ -146,6 +146,10 @@ text. All pictures are rendered by the code itself from made-up data. Click one 
 <td align="center" valign="top"><a href="docs/images/schoolday.webp"><img src="src/ttywall/web/static/preview-schoolday.webp" width="200" alt="School day of an invented school: Period 3, 12 minutes until the bell, and the day's bells"></a><br><sub><a href="docs/plugins/schoolday.md">School day</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/makerspace.webp"><img src="src/ttywall/web/static/preview-makerspace.webp" width="200" alt="Makerspace page of an invented workshop: the OPEN sign, eight machines, what is coming up and a print job"></a><br><sub><a href="docs/plugins/spaceapi.md">Makerspace</a></sub></td>
 <td align="center" valign="top"><a href="docs/images/wordwall.webp"><img src="src/ttywall/web/static/preview-wordwall.webp" width="200" alt="Word wall with an invented Greek list: one word across the screen, its reading and meaning, a sentence and the cards back from yesterday"></a><br><sub><a href="docs/plugins/wordwall.md">Word wall</a></sub></td>
+<td align="center" valign="top"><a href="docs/images/news.webp"><img src="src/ttywall/web/static/preview-news.webp" width="200" alt="News: a lead story, the next headlines and a timeline per feed"></a><br><sub><a href="docs/plugins/rss.md">News</a></sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/news-open.webp"><img src="docs/images/news-open.webp" width="200" alt="News: a story opened with the keyboard, with its summary and a QR code"></a><br><sub><a href="docs/plugins/rss.md">News, a story opened</a></sub></td>
 </tr>
 </table>
 

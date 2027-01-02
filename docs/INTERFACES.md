@@ -2183,6 +2183,16 @@ size, sends at most `per_hour` requests in any hour and backs off after 403, 429
 `post(session, url, data=|json=, headers=, what=)` is the same for a POST that only reads (an OAuth token, a query
 (#790)): same limits and back-off, nothing cached, no redirect.
 
+Scene `news` (#903: `core/newsopts.py`, `render/gfx/news.py`, model `render/newsmodel.py`, also used by the `rss`
+widgets, the `rss.feature` pixel box and the keyboard): options `source`, `title`, `turn` (seconds a story leads,
+5-120, default 20), `tz` (default: the source's, else the server's), `hour_format`, `alerts`. It reads the facts
+`feeds` (`name`, `colour`, `ok`, `error`, `marks` = epochs of the stories of the last 12 hours), `stories` (newest
+first: `key`, `feed` = index into `feeds`, `title`, `summary`, `link`, `at`), `read`, `tz` and `time_format` of an `rss`
+source. A `PartsScene`: while one story leads only the bar's strip is drawn again (once a second). The keyboard
+(`NewsView` in `transport/keysession.py`, `K.NEWS_KEYS`, `navigate` or `operate`) picks a story with Up/Down, opens it
+with Enter (title, summary, QR code of `link` from `render/qrencode.py`) and steps back with Esc; it is not saved and
+ends on a page change or after the idle time. The shared feed reading of `rss` and `statuspage` is `plugins/_feed.py`.
+
 ### 30.1 Credit and licence of a source (#805; `core/credit.py`, `render/creditline.py`)
 
 A source names its data provider with these facts, cleaned like every text from a source:

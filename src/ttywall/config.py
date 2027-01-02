@@ -562,7 +562,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "birds", "museum", "household", "nowplaying", "makerspace", "wordwall", "seismo", "daypicture"]},
+                            "scene": {"enum": ["radar", "cameras", "clock", "weather", "transit", "energy", "starlink", "satellites", "hfprop", "observatory", "tonight", "quakes", "photos", "icinga", "onthisday", "tides", "ships", "rooms", "gridmix", "scoreboard", "rivers", "prayer", "counter", "garden", "schoolday", "picture", "bikeshare", "launches", "birds", "museum", "household", "nowplaying", "makerspace", "wordwall", "seismo", "daypicture", "news"]},
                             "region": {"type": "string", "maxLength": 32},  # scene quakes (core/quakeopts.py)
                             # #813: scene scoreboard (core/scoreboardopts.py)
                             "board": {"type": "string", "maxLength": 40},
@@ -685,7 +685,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                             "wind_warn": {"type": "number", "minimum": 1, "maximum": 500},
                             "wind_alarm": {"type": "number", "minimum": 1, "maximum": 500},
                             "hours": {"enum": [6, 12, 24, 36, 48]},
-                            "turn": {"type": "integer", "minimum": 5, "maximum": 120},   # scene rooms: page turn
+                            "turn": {"type": "integer", "minimum": 5, "maximum": 120},   # scene rooms: page turn; news: seconds per lead story
                             # #826: scene seismo (core/seismoopts.py; hours is shared with tides)
                             "gain": {"anyOf": [{"const": "auto"}, {"type": "number", "minimum": 0}]},
                             "hazards": {"type": "string", "maxLength": 64},
