@@ -85,6 +85,7 @@ tomorrow are read, so a longer outage reads "until" the end of the event as the 
 source; capitals do not matter) and a short note (up to 60 characters, shown on the wall), and remove the row when it
 works again. "Undo" takes the last change back, "Reset" removes every mark. The same board works through the API
 (`POST /api/v1/boards/lab/out/add` with `{"field": "out", "value": ["Microscope", "laser"]}`, `remove` with the name).
+While none of the feeds can be read the source has failed: a mark set then is shown when a feed answers again.
 The marks are kept in ttywall's runtime state; nothing is written to the calendar. If that state is lost, the row
 follows its calendar again, so hang a sign on an instrument that must not be used.
 
@@ -115,12 +116,12 @@ all can be read the source fails.
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `kind` | `rooms` / `instruments` | `"rooms"` | **What the rows are.** instruments (shared instruments and rooms): no titles unless asked for ("Busy"), "out of order" in an event title counts, and a board marks one out of order |
+| `rooms` | list of rows |  | **Rooms.** One row each, in this order. A room with a calendar address reads that feed (the 1st row is the secret `url1`, the 2nd `url2`, and so on); a room without one takes its sessions from the schedule, by its name there. Empty with a schedule: all its rooms |
 | `schedule_url` | string (uri) |  | **Schedule address.** A public frab schedule.json, as pretalx publishes it: https://<server>/<event>/schedule/export/schedule.json (optional) |
 | `tracks` | list of text |  | **Only these tracks.** Schedule: names of the tracks to show (all when empty) *Advanced.* |
 | `show_speakers` | boolean | `false` | **Show speakers.** Schedule: speaker names under a session. No pictures or biographies, ever *Advanced.* |
 | `timezone` | string | `"UTC"` | **Time zone.** Where the rooms are: times are shown in it, and feed events without a zone are read in it |
 | `busy_only` | boolean | `false` | **Show "In use" for every room.** No event title is shown: the wall is visible to anyone who passes |
-| `rooms` | list of rows |  | **Rooms.** One row each, in this order. A room with a calendar address reads that feed (the 1st row is the secret `url1`, the 2nd `url2`, and so on); a room without one takes its sessions from the schedule, by its name there. Empty with a schedule: all its rooms |
 | `show_titles` | boolean | `false` | **Show event titles of instruments.** Instruments only. Titles often name people; off: "Busy" |
 | `out_keywords` | list of text |  | **Out of order keywords.** An event whose title contains one of these marks the row out of order while it lasts. Empty: "out of order" for instruments, none for rooms *Advanced.* |
 | `allday` | `notice` / `booking` | `"notice"` | **All-day entries.** notice: listed as a note (closed today, room moved) and the room's state comes from the timed events; booking: the room is in use all day |

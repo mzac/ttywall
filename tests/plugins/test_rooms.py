@@ -361,6 +361,11 @@ def test_the_out_of_order_board_and_undo(engine):
     assert rows() == [["Studio", ""]]
 
 
+def test_a_name_in_another_script_can_be_marked(engine):
+    engine.configure("inst", [board_def("inst", {"rooms": [{"name": "顕微鏡"}]})])
+    assert engine.command("inst/out", "add", "out", ["顕微鏡", "lamp"])["value"] == [["顕微鏡", "lamp"]]
+
+
 async def test_a_board_change_is_published_without_reading_the_feeds(fake, engine):
     fake.feeds["hall"] = ics(("run", "20261112T140000Z", "20261112T150000Z", "Run"),
                              ("two", "20261112T160000Z", "20261112T170000Z", "Run"))
@@ -410,6 +415,30 @@ def test_pixel_box():
     for w, h in ((400, 128), (1600, 600)):
         assert widget.render_pixels(view, None, w, h, rooms_data.NOW).size == (w, h)
     assert RoomsWidget({"pixels": "off"}).pixel_state(view, None, rooms_data.NOW) is None
+
+
+def test_pixel_box_keeps_titles_notes_and_notices(monkeypatch):
+    pytest.importorskip("PIL")
+    from ttywall.render.gfx import wxcanvas
+    from ttywall.render.gfx.roomsbox import box_picture
+
+    seen: list[str] = []
+    text = wxcanvas.C.text
+    monkeypatch.setattr(wxcanvas.C, "text", lambda self, x, y, s, *a, **k: (seen.append(s), text(self, x, y, s, *a, **k))[1])
+    view = rooms_data.view(notices=((0, "Open day"),))
+    view.facts["rooms"][2]["out"] = "floor"
+    box_picture(M.board(view, now=rooms_data.NOW), 1280, 600)
+    assert {"Toddler music group", "floor", "All day: Open day (Main Hall)", "Garden Café"} <= set(seen)
+    seen.clear()
+    box_picture(M.board(view, now=rooms_data.NOW), 640, 480)        # no "next" column: the note follows the state
+    assert "floor" in seen
+    seen.clear()
+    many = rooms_data.view(rooms=[(f"Lab {n}", []) for n in range(1, 13)])
+    box_picture(M.board(many, now=rooms_data.NOW), 640, 480)
+    assert "Lab 12" in seen and not any("more" in s for s in seen)
+    seen.clear()
+    box_picture(M.board(many, now=rooms_data.NOW), 320, 128)
+    assert any(s.startswith("+") and s.endswith("more") for s in seen)
 
 
 def test_a_machine_of_the_makerspace_page_reads_out_of_order():

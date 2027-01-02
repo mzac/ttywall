@@ -36,6 +36,12 @@ BUSY = "In use"
 BUSY_INSTRUMENT = "Busy"
 OUT_KEYWORD = "out of order"    # the calendar keyword of instruments when none is given
 OUT_BOARD, OUT_FIELD, OUT_KIND = "out", "out", "outoforder"
+WINDOW_DAYS = 2
+SOON_TICK = 30.0
+AT_ONCE = 4             # requests in flight (the connection limit of a source): a request waits for its turn before
+                        # its timeout starts, so 24 slow feeds do not time each other out
+
+Event = tuple[str, str, float, float, bool, str]        # uid, title, start, end, allday, speakers
 
 
 def _keywords(cfg: Mapping[str, Any]) -> list[str]:
@@ -47,14 +53,9 @@ def board_def(source: str, options: Mapping[str, Any]) -> B.BoardDef:
     """The "out of order" board of a source of instruments: a list of name and note."""
     names = tuple(clean(r.get("name") or "", 40) or f"Room {n}"
                   for n, r in enumerate(options.get("rooms") or [], start=1) if isinstance(r, Mapping))[:MAX_ROOMS]
-    field = B.FieldDef(OUT_FIELD, "Out of order", "list", columns=("Name", "Note"), outages=True, resources=names)
+    field = B.FieldDef(OUT_FIELD, "Out of order", "list", columns=("Name", "Note"), outages=True, resources=names,
+                       verbatim=True)       # a name is compared with the source's own, in any script
     return B.BoardDef(source, OUT_BOARD, "Out of order", OUT_KIND, (field,))
-WINDOW_DAYS = 2
-SOON_TICK = 30.0
-AT_ONCE = 4             # requests in flight (the connection limit of a source): a request waits for its turn before
-                        # its timeout starts, so 24 slow feeds do not time each other out
-
-Event = tuple[str, str, float, float, bool, str]        # uid, title, start, end, allday, speakers
 
 
 class RoomsPlugin(Plugin):
@@ -63,8 +64,8 @@ class RoomsPlugin(Plugin):
     title = "Rooms (now and next)"
     category = "time"
     summary = "Now and next by room or shared instrument, from calendar feeds or a conference schedule."
-    keywords = ("instrument", "equipment", "lab", "machine", "out of order", "room", "booking", "ics", "pretalx", "frab", "conference", "schedule", "community", "library",
-                "school", "coworking", "foyer")
+    keywords = ("instrument", "equipment", "lab", "machine", "out of order", "room", "booking", "ics", "pretalx",
+                "frab", "conference", "schedule", "community", "library", "school", "coworking", "foyer")
     page_scenes = ("rooms",)
     default_interval = 300.0
     secrets = {f"url{n}": f"Calendar feed address (ICS URL or webcal://) of room {n} (the {n}. entry of `rooms`); "
@@ -85,7 +86,7 @@ class RoomsPlugin(Plugin):
                       "items": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
                           "name": {"type": "string", "minLength": 1, "maxLength": 40, "title": "Room name"},
                           "busy_only": {"type": "boolean", "default": False, "title": "Show \"In use\" only"}}},
-                      "x-ttywall": {"order": 6, "row_secret": {"prefix": "url", "first": 1}}},
+                      "x-ttywall": {"order": 1, "row_secret": {"prefix": "url", "first": 1}}},
             "schedule_url": {"type": "string", "format": "uri", "maxLength": 512, "title": "Schedule address",
                              "description": "A public frab schedule.json, as pretalx publishes it: "
                                             "https://<server>/<event>/schedule/export/schedule.json (optional)",
