@@ -224,3 +224,25 @@ def test_the_chosen_theme_reaches_text_scenes_and_boxes(wenv):  # noqa: F811
     reg = gfxpreview._Registry(wenv.store, wenv.ctx.config_getter(), amber, None, time.time)
     for theme_of in (reg.base_theme_for, reg.theme_for, reg.pixel_theme_for):
         assert theme_of(gfxpreview.DISPLAY_ID) is amber
+
+
+async def test_photo_boxes_show_drawn_placeholders_only(wenv):  # noqa: F811
+    """#905: the boxes ask the preview's stand-in, never the real photo hub."""
+    from ttywall.plugins._photobox import PhotoWidget, StripWidget
+
+    wenv.store.register_source("album", widgets={"photo": PhotoWidget, "strip": StripWidget})
+    wenv.store.photos = wenv.registry.photos = None
+    page = {"grid": {"cols": 12, "rows": 12}, "boxes": [
+        {"widget": "album.photo", "at": [0, 0, 6, 12]}, {"widget": "album.strip", "at": [6, 0, 6, 12], "options": {"count": 4}}]}
+    st, d = await call(wenv, "post", "pages/preview", {"page": page, "mode": "graphics", "width": 1280, "height": 720})
+    assert st == 200, d
+    img = picture(d)
+    for box in ((8, 24, 632, 696), (648, 24, 1272, 696)):
+        assert (206, 150, 120) in set(img.crop(box).get_flattened_data())      # the sky of the first placeholder
+
+
+def test_the_stand_in_has_every_method_the_registry_and_the_boxes_call():
+    from ttywall.core.photos import PhotoHub
+
+    for name in ("want", "peek", "drawn", "end_view", "picture_set"):
+        assert callable(getattr(PhotoHub, name)) and callable(getattr(gfxpreview._PlaceholderPhotos, name))
