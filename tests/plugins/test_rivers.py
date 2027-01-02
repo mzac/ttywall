@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+from urllib.parse import unquote
 
 import jsonschema
 import pytest
 
-from tests.plugins.fakes.rivers import NOW, FakeRivers
+from tests.plugins.fakes.rivers import NOW, FakeRivers, level
 from tests.plugins.harness import SIZES, Harness, check_golden, render, view_of
 from ttywall.core.state import Severity, Snapshot, SourceState, SourceStatus, SourceView
 from ttywall.plugin_api import AuthError
@@ -19,7 +20,7 @@ from ttywall.plugins.rivers import (GaugeWidget, LevelsWidget, RiversPlugin, fmt
 from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM
 
 GOLDEN_SIZES = (*SIZES, ("160x45", 160, 45, (LINUX_BLOCKS,)))
-STATIONS = {"ea": "0000TH", "pegelonline": "NEUSTÄDT", "wsc": "00AA001"}
+STATIONS = {"ea": "0000TH", "pegelonline": "NEUSTÄDT", "wsc": "00AA001", "usgs": "00000001"}
 
 
 @pytest.fixture
@@ -38,13 +39,13 @@ class Clock:
         return self.t
 
 
-def make(fake, provider="ea", clock=None, stations=None, **config):
+def make(fake, provider="ea", clock=None, stations=None, secrets=None, **config):
     clock = clock or Clock()
     plugin = RiversPlugin(now=clock)
     plugin._polite = PoliteFetch(per_hour=300, clock=clock)
     if stations is None:
         stations = [{"id": STATIONS[provider]}]
-    return Harness(plugin, {"url": fake.url, "provider": provider, "stations": stations, **config})
+    return Harness(plugin, {"url": fake.url, "provider": provider, "stations": stations, **config}, secrets or {})
 
 
 async def poll(fake, provider="ea", **config) -> Snapshot:
@@ -66,12 +67,15 @@ def test_schema_and_station_checks():
     check = RiversPlugin.check_config
     for provider, sid in STATIONS.items():
         assert check({"provider": provider, "stations": [{"id": sid}]}) is None
-    for provider, sid in (("ea", "../x"), ("ea", ".."), ("pegelonline", "a/b"), ("wsc", "0000TH")):
+    for provider, sid in (("ea", "../x"), ("ea", ".."), ("pegelonline", "a/b"), ("wsc", "0000TH"),
+                          ("usgs", "0000TH"), ("usgs", "123")):
         assert check({"provider": provider, "stations": [{"id": sid}]})[0] == ["stations", 0, "id"]
     assert check({"stations": [{"id": "1"}, {"id": "1"}]})[0] == ["stations", 1, "id"]
     assert check({"stations": [{"id": "1", "typical_low": 1}]})[0] == ["stations", 0, "typical_high"]
     assert check({"stations": [{"id": "1", "typical_low": 2, "typical_high": 1}]})
     assert check({"provider": "wsc", "stations": [{"id": "00aa001"}, {"id": "00AA001"}]})[0] == ["stations", 1, "id"]
+    assert check({"provider": "usgs", "stations": [{"id": "USGS-00000001"}, {"id": "00000001"}]})[0] \
+        == ["stations", 1, "id"]
     assert check({}) is None
 
 
@@ -117,6 +121,88 @@ async def test_water_survey_of_canada(fake):
     assert (g["name"], g["river"], g["datum"]) == ("Greyholm", "Saltmarsh River", True)
     assert 58 < g["level"] < 59.5 and g["flow"] == 1470.0
     assert snap.facts["credit"] == "Data Source: Environment and Climate Change Canada" and not fake.violations
+
+
+async def test_us_geological_survey(fake):
+    snap = await poll(fake, "usgs", stations=[{"id": "USGS-00000001"}])
+    g = snap.facts["gauges"][0]
+    assert (g["name"], g["river"], g["datum"]) == ("Greyholm, XX", "Saltmarsh River", False)
+    newest = NOW - 900                                       # the old second series and -999999 are left out
+    assert g["at"] == newest and g["level"] == pytest.approx(level(newest), abs=0.01)     # feet -> metres
+    assert g["flow"] == pytest.approx(28.32, abs=0.01) and g["trend"] == "rising"
+    assert snap.facts["credit"].startswith("U.S. Geological Survey") and "provisional" in snap.facts["credit"]
+    assert snap.facts["credit_required"] and len(snap.series[0].points) > 600 and not fake.violations
+    assert set(fake.sent_keys) == {""}
+    feet = (await poll(fake, "usgs", unit="ft")).facts["gauges"][0]
+    assert feet["level"] == pytest.approx(level(newest) / 0.3048, abs=0.006)              # converted once
+
+
+async def test_usgs_keeps_to_one_of_two_sensors(fake):
+    """Two sensors of one station can have different zeros: the order of the answer must not swap them, and when the
+    one that was read is gone, the other one starts a new curve."""
+    clock = Clock()
+    h = make(fake, "usgs", clock=clock)
+    try:
+        for second in ("before", "after"):
+            fake.second_sensor = second
+            clock.t += 86400 + 1
+            fake.now, fake.newest = clock.t, clock.t - 900
+            g = (await h.plugin.poll(h.ctx)).facts["gauges"][0]
+            assert g["level"] == pytest.approx(level(g["at"]), abs=0.01)
+        fake.second_sensor = "only"
+        clock.t += 86400 + 1
+        fake.now, fake.newest = clock.t, clock.t - 900
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert min(v for _, v in snap.series[0].points) > 90
+
+
+async def test_usgs_pages_and_later_polls(fake):
+    fake.page = 400
+    clock = Clock()
+    h = make(fake, "usgs", clock=clock)
+    try:
+        snap = await h.plugin.poll(h.ctx)
+        assert snap.facts["gauges"][0]["at"] == NOW - 900 and sum("cursor=" in p for _, p in fake.requests) >= 3
+        fake.requests.clear()
+        clock.t = fake.now = NOW + 900
+        fake.newest = NOW
+        assert (await h.plugin.poll(h.ctx)).facts["gauges"][0]["at"] == NOW
+    finally:
+        await h.sessions.close()
+    assert len(fake.requests) == 1 and "datetime=2027-04-20T06" in fake.requests[0][1]
+
+
+async def test_usgs_key_goes_in_the_header_only(fake, caplog):
+    caplog.set_level(logging.DEBUG, logger="ttywall")
+    fake.key = "MARKERKEY"
+    h = make(fake, "usgs", secrets={"api_key": "MARKERKEY"})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert set(fake.sent_keys) == {"MARKERKEY"} and not any("MARKERKEY" in p for _, p in fake.requests)
+    assert "MARKERKEY" not in caplog.text and "MARKERKEY" not in repr(snap)
+    h = make(fake, "usgs", secrets={"api_key": "WRONG"})
+    try:
+        with pytest.raises(AuthError) as e:
+            await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert "WRONG" not in str(e.value)
+
+
+async def test_usgs_rate_limit_waits(fake):
+    fake.status = 429
+    h = make(fake, "usgs", stations=[{"id": "00000001"}, {"id": "00000002"}])
+    try:
+        for _ in range(2):
+            with pytest.raises(ConnectionError, match="429"):
+                await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert len(fake.requests) == 1                          # nothing more is sent until the wait is over
 
 
 async def test_units_and_your_own_values(fake):
@@ -221,7 +307,9 @@ async def test_later_polls_ask_only_for_new_readings(fake):
 
 @pytest.mark.parametrize("provider,words,found", [("ea", "greyholm", "0000TH = Greyholm Bridge (Saltmarsh River)"),
                                                   ("pegelonline", "salzbach", "NEUSTÄDT = Neustädt (Salzbach)"),
-                                                  ("wsc", "greyholm", "00AA001 = Greyholm (Saltmarsh River)")])
+                                                  ("wsc", "greyholm", "00AA001 = Greyholm (Saltmarsh River)"),
+                                                  ("usgs", "saltmarsh", "00000002 = Below Upper Weir, XX (Saltmarsh River)"),
+                                                  ("usgs", "00000001", "00000001 = Greyholm, XX (Saltmarsh River)")])
 async def test_find_a_station(fake, provider, words, found):
     h = make(fake, provider, stations=[], search=words)
     try:
@@ -238,9 +326,9 @@ async def test_test_without_a_search(fake):
         await h.sessions.close()
 
 
-async def test_no_secrets_and_no_station_in_the_logs(fake, caplog):
-    """The source has no secret. Which stations were chosen is not logged either."""
-    assert not RiversPlugin.secrets
+async def test_no_station_in_the_logs(fake, caplog):
+    """The only secret is the optional USGS key. Which stations were chosen is not logged."""
+    assert list(RiversPlugin.secrets) == ["api_key"]
     caplog.set_level(logging.DEBUG, logger="ttywall")
     await poll(fake, stations=[{"id": "MARKERTH"}])
     assert "MARKERTH" not in caplog.text
@@ -253,3 +341,12 @@ async def test_golden_frames(fake):
     check_golden("rivers_gauge", GaugeWidget({"gauge": "upper weir"}), v, GOLDEN_SIZES)
     flagged = await poll(fake, stations=[{"id": "0000TH", "warn_above": 1.5}])
     check_golden("rivers_problems", RiversPlugin.widgets["problems"](), view(flagged), GOLDEN_SIZES)
+
+
+async def test_usgs_search_words_cannot_change_the_filter(fake):
+    h = make(fake, "usgs", stations=[], search="o'salt%_\\")
+    try:
+        await h.plugin.test(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert "LIKE CASEI('%o%salt%') AND" in unquote(fake.requests[0][1])

@@ -1,5 +1,5 @@
 """Fake providers of the ``rivers`` source, all on one server, with invented gauges: the Environment Agency,
-PEGELONLINE and MSC GeoMet. GET only."""
+PEGELONLINE, MSC GeoMet and the USGS Water Data API. GET only."""
 
 from __future__ import annotations
 
@@ -39,6 +39,10 @@ class FakeRivers(FakeBase):
         self.broken: set[str] = set()     # parts of a path that answer 404
         self.mashed = False               # well formed JSON of the wrong shape
         self.empty = False                # no readings in the window
+        self.key = ""                     # the only USGS key that is accepted; requests without one pass
+        self.sent_keys: list[str] = []
+        self.second_sensor = ""           # another USGS level series: "before" or "after" the first, or "only"
+        self.page = 10_000                # rows of a USGS "continuous" page
 
     def times(self, since: float) -> list[float]:
         start = since - since % 900
@@ -55,6 +59,12 @@ class FakeRivers(FakeBase):
         if self.mashed:
             return web.json_response({"items": [1, 2], "features": "x", "timeseries": None})
         q = request.query
+        if path.startswith("/collections/") and "continuous" in path or path.endswith("monitoring-locations/items"):
+            key = request.headers.get("X-Api-Key", "")
+            self.sent_keys.append(key)
+            if key and key != self.key:
+                return web.json_response({"error": {"code": "API_KEY_INVALID"}}, status=403)
+            return web.json_response(self.usgs(path, q))
         if path.startswith("/id/"):
             return web.json_response({"meta": {}, "items": self.ea(path, q)})
         if path.startswith("/collections/"):
@@ -116,3 +126,49 @@ class FakeRivers(FakeBase):
         since = epoch(q["datetime"].split("/")[0])
         return [{"properties": {"DATETIME": iso(t), "LEVEL": round(57.0 + level(t), 3), "DISCHARGE": 1470.0}}
                 for t in reversed(self.times(since))]
+
+    # ---- U.S. Geological Survey (feet and cubic feet per second, values as text) ----------------------------------
+
+    def usgs_rows(self, loc: str, codes: list[str], times: list[float]) -> list[dict[str, Any]]:
+        rows = []
+        for t in times:
+            for code in codes:
+                flow = code == "00060"
+                rows.append({"monitoring_location_id": loc, "parameter_code": code, "time": iso(t),
+                             "time_series_id": "ts-flow" if flow else "ts-level",
+                             "value": "1000" if flow else f"{level(t) / 0.3048:.4f}",
+                             "unit_of_measure": "ft^3/s" if flow else "ft", "approval_status": "Provisional"})
+        if self.second_sensor and "00065" in codes:
+            other = [{**r, "time_series_id": "ts-level-2", "value": "328"} for r in rows if r["unit_of_measure"] == "ft"]
+            rows = other + rows if self.second_sensor == "before" else rows + other
+            if self.second_sensor == "only":
+                rows = [r for r in rows if r["time_series_id"] != "ts-level"]
+        return rows
+
+    def usgs(self, path: str, q: Any) -> dict[str, Any]:
+        collection = path.split("/")[2]
+        features = lambda rows, ids=None: [{"type": "Feature", "id": i, "properties": r, "geometry": None}  # noqa: E731
+                                           for i, r in zip(ids or (str(n) for n in range(len(rows))), rows)]
+        links: list[dict[str, str]] = []
+        if collection == "monitoring-locations":
+            known = {"USGS-00000001": "SALTMARSH RIVER NEAR GREYHOLM, XX",
+                     "USGS-00000002": "SALTMARSH RIVER BL UPPER WEIR, XX"}
+            if "id" in q:
+                known = {k: v for k, v in known.items() if k == q["id"]}
+            elif "SALTMARSH" not in q["filter"].upper():
+                known = {}
+            return {"type": "FeatureCollection", "links": links,
+                    "features": features([{"monitoring_location_name": v} for v in known.values()], list(known))}
+        loc = q["monitoring_location_id"]
+        codes = q["parameter_code"].split(",")
+        if collection == "latest-continuous":
+            rows = [r for i in loc.split(",") for r in self.usgs_rows(i, codes, [self.newest - self.newest % 900])]
+            old = {**rows[-1], "time": "2001-01-01T00:00:00+00:00", "time_series_id": "ts-old", "value": "99"}
+            return {"type": "FeatureCollection", "links": links, "features": features(rows + [old])}
+        rows = self.usgs_rows(loc, codes, self.times(epoch(q["datetime"].split("/")[0])))
+        rows.append({**rows[-1], "time_series_id": "ts-level", "value": "-999999", "time": iso(self.newest + 60)}
+                    if rows else {})
+        start = int(q.get("cursor", 0))
+        if start + self.page < len(rows):
+            links.append({"rel": "next", "href": f"https://example.com/next?cursor={start + self.page}"})
+        return {"type": "FeatureCollection", "links": links, "features": features(rows[start:start + self.page])}
