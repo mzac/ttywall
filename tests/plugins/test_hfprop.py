@@ -6,10 +6,14 @@ import jsonschema
 import pytest
 
 from tests.plugins.fakes.hfprop import XML, FakeHamqsl
-from tests.plugins.harness import Harness, check_golden, render, view_of
+from tests.plugins.fakes.swpc import FakeSwpc, documents as swpc_documents
+from tests.plugins.harness import T0, Harness, check_golden, render, view_of
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins.base import validate_options
+from ttywall.plugins._swpc import PRODUCTS, xray_class
 from ttywall.plugins.hfprop import HfPropPlugin, parse_xml, xray_flux
+from ttywall.render import hfpropmodel
+from ttywall.render.term import LINUX
 
 
 @pytest.fixture
@@ -172,5 +176,82 @@ async def test_polls_inside_an_hour_reuse_the_last_answer(hq):
         assert hq.count() == 2 and snap.facts["k"] == 7
         await h.plugin.test(h.ctx)
         assert hq.count() == 3
+    finally:
+        await h.sessions.close()
+
+
+@pytest.fixture
+async def swpc():
+    f = FakeSwpc()
+    await f.start()
+    yield f
+    await f.stop()
+    assert not f.violations
+
+
+async def test_swpc_extras_are_opt_in(hq, swpc):
+    snap = await poll(hq, swpc_url=swpc.url)
+    assert swpc.requests == [] and "f107" not in snap.facts
+
+
+async def test_swpc_extras_are_facts_on_the_widget_and_the_page_model(hq, swpc):
+    h = Harness(HfPropPlugin(now=lambda: T0), {"url": hq.url, "swpc": True, "swpc_url": swpc.url})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    f = snap.facts
+    assert (f["f107"], f["f107_mean90"], f["f107_forecast_1"], f["f107_forecast_3"]) == (142, 131, 145, 150)
+    assert (f["swpc_ssn"], f["goes_xray"], f["goes_xray_peak"], f["drap_mhz"]) == (96, "C2.3", "M4.2", 12.4)
+    assert f["sfi"] == 142 and f["credit"] == "HAMQSL.com"
+    assert all(i.severity is Severity.OK for i in snap.items)
+    text = render(HfPropPlugin.widgets["solar"]({}), view_of(snap), 60, 12, LINUX)
+    for word in ("10.7  142", "145 148 150", "GOES  C2.3", "12.4 MHz", "HAMQSL.com, NOAA SWPC"):
+        assert word in text
+    m = hfpropmodel.model(view_of(snap), T0)
+    assert (m.f107, m.f107_forecast, m.goes_xray, m.drap_mhz) == (142, (145, 148, 150), "C2.3", 12.4)
+
+
+async def test_one_broken_or_old_swpc_product_leaves_the_rest(hq, swpc):
+    swpc.broken.add("/json/goes/primary/xrays-6-hour.json")
+    swpc.docs["/text/drap_global_frequencies.txt"] = "<html>moved</html>"
+    swpc.docs.pop("/json/predicted_f107cm_flux.json")
+    h = Harness(HfPropPlugin(now=lambda: T0), {"url": hq.url, "swpc": True, "swpc_url": swpc.url})
+    try:
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    keys = by_key(snap)
+    assert {"swpc/xray", "swpc/drap", "swpc/forecast"} <= set(keys) and keys["swpc/xray"].severity is Severity.UNKNOWN
+    assert "goes_xray" not in snap.facts and "drap_mhz" not in snap.facts
+    assert snap.facts["f107"] == 142 and snap.facts["swpc_ssn"] == 96 and snap.facts["sfi"] == 142
+
+
+def test_old_swpc_values_are_left_out():
+    docs = swpc_documents()
+    for name, _, path, _, parse in PRODUCTS:
+        assert parse(docs[path].encode(), T0), name
+        assert parse(docs[path].encode(), T0 + 4 * 86400) == {}, name
+        with pytest.raises(ValueError):
+            parse(b"<html></html>", T0)
+
+
+def test_xray_class_of_a_flux():
+    assert [xray_class(v) for v in (3e-9, 2.34e-6, 9.96e-7, 1.5e-3)] == ["A0.3", "C2.3", "C1.0", "X15.0"]
+
+
+async def test_swpc_answers_are_reused(hq, swpc):
+    clock = [T0]
+    h = Harness(HfPropPlugin(now=lambda: clock[0]), {"url": hq.url, "swpc": True, "swpc_url": swpc.url})
+    try:
+        await h.plugin.poll(h.ctx)
+        clock[0] += 60
+        await h.plugin.poll(h.ctx)
+        assert len(swpc.requests) == 5
+        clock[0] += 400
+        await h.plugin.poll(h.ctx)
+        assert len(swpc.requests) == 7  # the X-ray flux and D-RAP only
+        await h.plugin.test(h.ctx)
+        assert len(swpc.requests) == 12
     finally:
         await h.sessions.close()

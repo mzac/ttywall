@@ -6,7 +6,8 @@ The classic shack panel: solar flux, sunspots, A and K index, X-ray class, solar
 night conditions of the HF band groups (80m-40m, 30m-20m, 17m-15m, 12m-10m), from the public
 [HAMQSL solar feed](https://www.hamqsl.com/solar.html) (N0NBH). Credit goes to HAMQSL.com; the widgets carry it as a footer.
 
-Read-only and receive-only: one `GET` of `/solarxml.php`. No key, no account, **no callsign and no locator**: nothing
+Read-only and receive-only: one `GET` of `/solarxml.php` (and, with `swpc: true`, of five public NOAA SWPC files,
+[below](#noaa-swpc-extras)). No key, no account, **no callsign and no locator**: nothing
 personal is read, stored or sent. Documents with a DOCTYPE or entity declaration are refused.
 
 **Nothing is a problem by default.** Rows are `ok` until you set `warn_kp` / `crit_kp` or `warn_xray` / `crit_xray`.
@@ -33,6 +34,26 @@ Default interval one hour, one request per poll. The feed changes about every th
 than hourly polling: with a shorter `interval` the plugin reuses its last answer until an hour has passed (the
 threshold options still apply at every poll). The Test button always asks the feed.
 
+## NOAA SWPC extras
+
+Off by default. With `swpc: true` the source also reads five public files of the
+[NOAA Space Weather Prediction Center](https://www.swpc.noaa.gov/) (US public domain, no key; the ttywall host must then
+reach `https://services.swpc.noaa.gov`). Nothing about your station is sent.
+
+| Figure | Facts | Read at most every |
+|---|---|---|
+| Observed 10.7 cm flux (the daily noon value) and its 90-day mean | `f107`, `f107_mean90` | hour |
+| Predicted 10.7 cm flux for the next three days | `f107_forecast_1`, `f107_forecast_2`, `f107_forecast_3` | hour |
+| Daily sunspot number (SESC) | `swpc_ssn` | hour |
+| GOES X-ray flux (0.1-0.8 nm): now and the 6 hour peak | `goes_xray`, `goes_xray_peak` (class text), `goes_xray_flux` (W/m2) | 5 minutes |
+| D-RAP: the highest frequency anywhere on Earth absorbed by 1 dB or more | `drap_mhz` | 5 minutes |
+
+A file is read when the source polls, so with the default interval of one hour the X-ray flux and D-RAP are up to an
+hour old; set `interval: 5m` to follow flares (HAMQSL is still asked only hourly). A value too old to be current (X-ray
+30 minutes, D-RAP one hour, daily figures three days) is left out. A file that cannot be read is a grey `unknown` row of
+its own; the rest stays. The `solar` widget and the full-screen page show the figures. The thresholds (`warn_xray`, ...)
+keep judging the X-ray class of the HAMQSL feed: the SWPC figures are never a problem by themselves.
+
 ## Options
 
 <!-- BEGIN GENERATED:options -->
@@ -43,6 +64,8 @@ threshold options still apply at every poll). The Test button always asks the fe
 | `warn_xray` | `M1` / `M5` / `X1` / `X10` |  | **Warn from X-ray class.** Unset: the X-ray class is never a problem (M5 is an R2, X1 an R3 radio blackout) |
 | `crit_xray` | `M1` / `M5` / `X1` / `X10` |  | **Critical from X-ray class.** |
 | `url` | string (uri) | `"https://www.hamqsl.com"` | **HAMQSL URL.** Change only for a mirror or a test server *Advanced.* |
+| `swpc` | boolean | `false` | **NOAA SWPC extras.** Also read the observed and predicted 10.7 cm flux, sunspot number, GOES X-ray flux and D-RAP absorption from NOAA SWPC |
+| `swpc_url` | string (uri) | `"https://services.swpc.noaa.gov"` | **SWPC URL.** Change only for a mirror or a test server *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 <!-- END GENERATED:options -->
@@ -97,7 +120,7 @@ marked "Old feed". Text displays, the text mirror and `/view` show the `bands`, 
 
 Facts (for value widgets and rules): `sfi`, `ssn`, `a`, `k`, `k_night`, `xray` (class text), `xray_flux` (W/m2),
 `solarwind` (km/s), `bz` (nT), `muf`, `fof2` (MHz, only when reported), `protons`, `electrons`, `geomag` (text),
-`noise` (text), `updated` (text), `warn_kp`, `crit_kp`, `warn_xray`, `crit_xray` (only when set), and `band_<group>_<day|night>` such as `band_80m_40m_day` (0 poor, 1 fair, 2 good).
+`noise` (text), `updated` (text), with `swpc` those [listed above](#noaa-swpc-extras), `warn_kp`, `crit_kp`, `warn_xray`, `crit_xray` (only when set), and `band_<group>_<day|night>` such as `band_80m_40m_day` (0 poor, 1 fair, 2 good).
 
 The `bands` box as a picture:
 
@@ -105,6 +128,6 @@ The `bands` box as a picture:
 
 ## Not built yet
 
-This is the first step of the ham radio umbrella: the nearest-ionosonde MUF (KC2G), the SWPC extras, spots from
-WSPR, RBN or a DX cluster, WSJT-X and rig status, and a map. Spots from PSK Reporter are their own source
-([`pskreporter`](pskreporter.md)).
+Still open in the ham radio umbrella: the nearest-ionosonde MUF (KC2G), spots from RBN or a DX cluster, WSJT-X and
+rig status, and a D-RAP map overlay. Spots are their own sources ([`pskreporter`](pskreporter.md),
+[`wspr`](wspr.md)).

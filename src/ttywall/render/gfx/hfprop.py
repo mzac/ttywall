@@ -231,8 +231,23 @@ def xray_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> N
             c.text(tx, y + 82, P.fit(c, R_WORD[0], 22, room, True), 22, wx.TXT, bold=True)
             c.text(tx, y + 112, P.fit(c, "below R1 (M1)", 18, room), 18, wx.SOFT)
         mant, exp = f"{m.flux:.1e}".split("e")
-        c.text(tx, y + 138, f"{mant}e{int(exp)} W/m²", 18, wx.LABEL)
+        line = f"{mant}e{int(exp)} W/m²"
+        if m.goes_xray:                             # fresher than the feed's class
+            line = f"GOES {m.goes_xray}"
+            both = f"{line} · max {m.goes_peak}"    # the highest of six hours, only when it fits whole
+            if m.goes_peak and c.tw(both, 18) <= room:
+                line = both
+        c.text(tx, y + 138, P.fit(c, line, 18, room), 18, wx.LABEL)
     xray_scale(c, x + 24, y + 176, w - 48, m.flux)
+
+
+def _noaa_flux(m: SM.Model) -> str:
+    parts = []
+    if m.f107 is not None:
+        parts.append(f"NOAA {m.f107:g}" + ("" if m.f107_mean90 is None else f" (90 d {m.f107_mean90:g})"))
+    if m.f107_forecast:
+        parts.append("next 3 d " + " ".join(f"{v:g}" for v in m.f107_forecast))
+    return " · ".join(parts)
 
 
 def sfi_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> None:
@@ -252,6 +267,9 @@ def sfi_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> No
     for yy, label, v in ((76, "Sunspots", m.ssn), (160, "A index", m.a)):
         c.caps(rx, y + yy, label, 13, wx.LABEL)
         c.text(rx, y + yy + 50, _g(v, ".0f"), 48, wx.TXT if v is not None else wx.UNKNOWN)
+    noaa = _noaa_flux(m)
+    if noaa:
+        c.text(x + 24, y + h - 12, P.fit(c, noaa, 16, w - 48), 16, wx.SOFT)
 
 
 def wind_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> None:
@@ -306,6 +324,9 @@ def field_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> 
     for cx, label, v in ((x + 24, "Protons", m.protons), (x + 24 + (w - 48) / 2, "Electrons", m.electrons)):
         c.caps(cx, yy + 28, label, 13, wx.LABEL)
         c.text(cx, yy + 56, _g(v), 22, wx.SOFT if v is not None else wx.UNKNOWN)
+    if m.drap_mhz is not None:
+        words = (f"D-RAP: absorption up to {m.drap_mhz:g} MHz" if m.drap_mhz > 0 else "D-RAP: no absorption")
+        c.text(x + 24, y + h - 12, P.fit(c, words, 16, w - 48), 16, wx.SOFT)
 
 
 def vhf_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> None:
@@ -422,7 +443,9 @@ def footer_text(m: SM.Model) -> str:
         ("warn", "", m.warn_xray or None), ("crit", "", m.crit_xray or None)) if v is not None]
     mid = "" if m.reason else (f"K and X-ray limits: {', '.join(limits)} (options)  ·  " if limits
                                else "no K or X-ray limit set  ·  ")
-    return (f"Band conditions and solar data: HAMQSL.com (N0NBH), polled hourly  ·  {mid}"
+    swpc = m.f107 is not None or m.f107_forecast or m.goes_xray or m.drap_mhz is not None
+    return (f"Band conditions and solar data: HAMQSL.com (N0NBH), polled hourly  ·  "
+            f"{'flux, X-ray and D-RAP: NOAA SWPC  ·  ' if swpc else ''}{mid}"
             f"grey line from the clock, no location, no callsign")
 
 
@@ -462,13 +485,14 @@ class HfPropScene(P.PartsScene):
             ("head", (0, 0, 1920, 112), head, draw_head),
             ("bands", (32, 124, 978, 496), (m.reason, m.bands), lambda c: bands_card(c, m)),
             card("k", (xr, 124, cw, 240), (m.reason, m.k, m.k_night, m.k_level, m.warn_kp), k_card),
-            card("xray", (x2, 124, cw, 240), (m.reason, m.xray, m.flux, m.x_level), xray_card),
-            card("sfi", (xr, 380, cw, 240), (m.reason, m.sfi, m.ssn, m.a), sfi_card),
+            card("xray", (x2, 124, cw, 240), (m.reason, m.xray, m.flux, m.x_level, m.goes_xray, m.goes_peak), xray_card),
+            card("sfi", (xr, 380, cw, 240), (m.reason, m.sfi, m.ssn, m.a, m.f107, m.f107_mean90, m.f107_forecast),
+                 sfi_card),
             card("wind", (x2, 380, cw, 240), (m.reason, m.wind, m.bz), wind_card),
             ("map", (32, 636, 978, 404), (step, r, m.x_level if r else "", self.night),
              lambda c: map_card(c, 32, 636, 978, 404, m, step, self.night)),
-            card("field", (xr, 636, cw, 404), (m.reason, m.geomag, m.noise, m.muf, m.fof2, m.protons, m.electrons),
-                 field_card),
+            card("field", (xr, 636, cw, 404),
+                 (m.reason, m.geomag, m.noise, m.muf, m.fof2, m.protons, m.electrons, m.drap_mhz), field_card),
             card("vhf", (x2, 636, cw, 404), (m.reason, m.vhf), vhf_card),
             ("foot", (0, 1046, 1920, 34), footer_text(m), lambda c: P.footer(c, footer_text(m))),
         ]

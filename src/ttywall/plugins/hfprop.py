@@ -2,7 +2,9 @@
 
 Read-only, receive-only: one ``GET`` of the public HAMQSL solar XML (``<url>/solarxml.php``, N0NBH, no key, no
 account). It carries the solar flux, sunspots, A and K index, X-ray class, solar wind, Bz, MUF and the calculated
-day/night band conditions per band group. Nothing is a problem unless a threshold is set (``warn_kp``, ``warn_xray``,
+day/night band conditions per band group. With ``swpc: true`` also NOAA SWPC's
+observed and predicted 10.7 cm flux, sunspot number, GOES X-ray flux and D-RAP absorption (``plugins/_swpc.py``),
+as facts. Nothing is a problem unless a threshold is set (``warn_kp``, ``warn_xray``,
 ...). No callsign or locator is needed or read. Please credit HAMQSL.com (https://www.hamqsl.com/solar.html); the
 data changes about every three hours, so the default interval is one hour.
 """
@@ -19,6 +21,8 @@ from ttywall.plugin_api import Canvas, Column, Context, Item, Plugin, Severity, 
 from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, SEV_FG, Cell, ProblemsWidget,
                                      draw_table, meter_row, notice, read_capped)
 from ttywall.plugins._hfprop_box import PixelBands
+from ttywall.plugins._swpc import BASE_URL as SWPC_URL
+from ttywall.plugins._swpc import PRODUCTS, get_bytes
 
 MAX_BYTES = 200_000
 USER_AGENT = "ttywall (+https://github.com/mzac/ttywall)"
@@ -138,12 +142,19 @@ class HfPropPlugin(Plugin):
             "url": {"type": "string", "format": "uri", "default": "https://www.hamqsl.com", "title": "HAMQSL URL",
                     "description": "Change only for a mirror or a test server",
                     "x-ttywall": {"order": 5, "advanced": True}},
+            "swpc": {"type": "boolean", "default": False, "title": "NOAA SWPC extras",
+                     "description": "Also read the observed and predicted 10.7 cm flux, sunspot number, GOES X-ray flux "
+                                    "and D-RAP absorption from NOAA SWPC", "x-ttywall": {"order": 6}},
+            "swpc_url": {"type": "string", "format": "uri", "default": SWPC_URL, "title": "SWPC URL",
+                         "description": "Change only for a mirror or a test server",
+                         "x-ttywall": {"order": 7, "advanced": True}},
         },
     }
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
         self._last: tuple[float, str, dict[str, Any]] | None = None  # (fetched at, url, parsed document)
+        self._swpc: dict[str, tuple[float, str, bytes]] = {}          # per product: (fetched at, url, answer)
 
     async def _fetch(self, ctx: Context) -> dict[str, Any]:
         """The parsed feed; within ``MIN_FETCH`` seconds of the last good answer that answer is reused (polite)."""
@@ -158,6 +169,25 @@ class HfPropPlugin(Plugin):
         doc = parse_xml(raw)
         self._last = (now, url, doc)
         return doc
+
+    async def _extras(self, ctx: Context, facts: dict[str, Any]) -> list[Item]:
+        """The SWPC figures into ``facts``. A product that cannot be read is an ``unknown`` row; the others and the
+        HAMQSL data stay."""
+        base = str(ctx.config.get("swpc_url") or SWPC_URL).rstrip("/")
+        items: list[Item] = []
+        for name, title, path, keep, parse in PRODUCTS:
+            url, now = base + path, self._now()
+            got = self._swpc.get(name)
+            try:
+                if got is None or got[1] != url or not 0 <= now - got[0] < keep:
+                    got = (now, url, await get_bytes(ctx, url, title, accept="*/*"))
+                facts.update(parse(got[2], now))
+                self._swpc[name] = got  # only an answer that could be read is reused
+            except Exception as e:
+                ctx.logger.debug("%s: %s", title, type(e).__name__)
+                items.append(Item(f"swpc/{name}", title, Severity.UNKNOWN, "could not be read",
+                                  labels={"kind": "error"}))
+        return items
 
     async def poll(self, ctx: Context) -> Snapshot:
         cfg = ctx.config
@@ -230,10 +260,13 @@ class HfPropPlugin(Plugin):
                                   labels={"kind": "vhf", "name": n, "location": l, "state": t}))
         if not items:
             raise ValueError("unexpected answer from the solar feed")
+        if cfg.get("swpc"):
+            items += await self._extras(ctx, facts)
         return Snapshot(items=tuple(items), facts=facts)
 
     async def test(self, ctx: Context) -> str:
         self._last = None  # Test always asks the feed
+        self._swpc.clear()
         snap = await self.poll(ctx)
         bands = sum(1 for i in snap.items if i.labels.get("kind") == "band")
         sfi = snap.facts.get("sfi")
@@ -311,7 +344,10 @@ class SolarWidget:
         parts = [("SFI", f.get("sfi")), ("SSN", f.get("ssn")), ("A", f.get("a")), ("X-ray", f.get("xray")),
                  ("Wind", None if f.get("solarwind") is None else f"{f['solarwind']} km/s"),
                  ("Bz", f.get("bz")), ("MUF", None if f.get("muf") is None else f"{f['muf']} MHz")]
-        parts = [(n, v) for n, v in parts if v is not None]
+        forecast = " ".join(f"{f[k]}" for k in ("f107_forecast_1", "f107_forecast_2", "f107_forecast_3") if k in f)
+        swpc = [("10.7", f.get("f107")), ("Fcst", forecast or None), ("GOES", f.get("goes_xray")),
+                ("D-RAP", None if f.get("drap_mhz") is None else f"{f['drap_mhz']:g} MHz")]
+        parts = [(n, v) for n, v in parts + swpc if v is not None]
         # two columns when wide, one otherwise
         cols = 2 if canvas.w >= 36 else 1
         for i, (n, v) in enumerate(parts):
@@ -325,7 +361,8 @@ class SolarWidget:
             canvas.text_ellipsis(x, row, f"{n:<5} {v}", max(0, canvas.w // cols - 1), fg)
         end = y + (len(parts) + cols - 1) // cols
         if end < canvas.h and canvas.h >= end + 2:
-            canvas.text_ellipsis(0, canvas.h - 1, "HAMQSL.com", canvas.w, C_DIM)
+            credit = "HAMQSL.com, NOAA SWPC" if any(v is not None for _, v in swpc) else "HAMQSL.com"
+            canvas.text_ellipsis(0, canvas.h - 1, credit, canvas.w, C_DIM)
 
 
 HfPropPlugin.widgets = {"bands": BandsWidget, "solar": SolarWidget, "problems": ProblemsWidget}
