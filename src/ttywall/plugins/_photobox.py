@@ -1,6 +1,6 @@
 """The photo boxes of ordinary pages, for any source that has photos (``Plugin.photos``, #905): ``<source>.photo``
 (one photo) and ``<source>.strip`` (a few side by side). Pixel boxes on graphics displays; elsewhere one neutral line
-(how many photos, never a name, and the date only with ``caption: date``).
+(how many photos, never a name or a date).
 
 Pictures come from the page's ``PhotoHub``: fetched only while a lit display shows the box, kept in memory only,
 reduced once. A box has a slideshow of its own (the oldest photo of the box is replaced, one at a time), so it does
@@ -57,6 +57,8 @@ class PhotoWidget:
     def count(self) -> int:
         return 1
 
+    pixel_photos = True             # the server drops the picture when the screen goes off
+
     def bind(self, env: Any) -> None:
         self.env = env
 
@@ -67,11 +69,6 @@ class PhotoWidget:
         except (TypeError, ValueError):
             duration = float(DEFAULT_DURATION)
         return env.source, order if order in ORDERS else "shuffle", duration, 1.0, f"row{self.count}"
-
-    def _dated(self, photos: Any, tz: str) -> str:
-        if self.o.get("caption") != "date":
-            return ""
-        return " \u00b7 ".join(dict.fromkeys(filter(None, (_month(p.taken, tz) for p in photos))))
 
     # -- text (always works; never causes a fetch)
     def render(self, view: Any, canvas: Any, caps: Any) -> None:
@@ -86,9 +83,6 @@ class PhotoWidget:
             text = "[photos] none"
         else:
             text = f"[photos] {state.position} of {state.count}" if state.position else f"[photos] {state.count}"
-            date = self._dated(state.frame.photos, env.timezone) if state.frame is not None else ""
-            if date:
-                text += f" \u00b7 {date}"
         canvas.text_ellipsis(max(0, (canvas.w - len(text)) // 2), canvas.h // 2, text, canvas.w, C_GREY)
 
     # -- pixels
@@ -112,10 +106,10 @@ class PhotoWidget:
     def render_pixels(self, view: Any, env: Any, w: int, h: int, now: float) -> Any:
         from PIL import Image, ImageDraw
 
-        from ttywall.render.gfx.photos import _pill, compose
+        from ttywall.render.gfx.photos import _pill, compose, dither
         from ttywall.render.gfx.scene import font
 
-        state = env.photos.peek(*self._args(env))
+        state = env.photos.drawn(*self._args(env))
         frame = state.frame
         size = max(11, min(w, h) // 18)
         if frame is None:
@@ -136,11 +130,18 @@ class PhotoWidget:
             a, b = round(i * room / n) + i * gap, round((i + 1) * room / n) + i * gap
             x, y, tw, th = (a, 0, b - a, h) if across else (0, a, w, b - a)
             tw, th = max(1, tw), max(1, th)
-            out.paste(compose(img, tw, th, "auto", background), (x, y))
+            rects: list = []
+            tile = compose(img, tw, th, "auto", background, rects=rects)
+            if env.fmt == "rgb565" and background == "blur" and rects != [(0, 0, tw, th)]:
+                smooth = dither(tile)                         # the surround only, as on the photo page
+                for rx, ry, rw, rh in rects:
+                    smooth.paste(tile.crop((rx, ry, rx + rw, ry + rh)), (rx, ry))
+                tile = smooth
+            out.paste(tile, (x, y))
             small = max(10, min(tw, th) // 16)
             if new:
                 _pill(out, "NEW", "tl", small, fill=(240, 170, 40), ink=(18, 10, 6), box=(x, y, tw, th))
-            date = self._dated((photo,), env.timezone)
+            date = _month(photo.taken, env.timezone) if self.o.get("caption") == "date" else ""
             if date:
                 _pill(out, date, "br", small, box=(x, y, tw, th))
         stale = self._stale(view, env.timezone)

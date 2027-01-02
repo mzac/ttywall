@@ -1297,7 +1297,8 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
 - `PhotoHub.browse(display, source, order, duration, pair, wall)` (`""`, `"none"` or `"full"`) copies the running
   slideshow into a private one (`Sequence.copy`); `view_state(..., paused=)` is its demand, `step(display, +1|-1)` moves
   it (`past`, at most `HELD`, and `future`), `end_view(display)` drops it. A private slideshow records nothing (no shown
-  hashes, no memory after it stops) and a reconfigured source ends it. A wall of displays has one view, its lead's.
+  hashes, no memory after it stops) and a reconfigured source ends it. The shared slideshow it left is not fetched for
+  but kept as long as the view, so Esc returns at once. A wall of displays has one view, its lead's.
 
 ### 16.x Grouped rows in the problems list (issue #160)
 
@@ -2440,8 +2441,9 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
 `immich` as `<source>.photo` and `<source>.strip`): pixel boxes that call `env.photos.want(source, order, duration, 1.0,
 "row<n>")`. `row<n>` (`photowall.ROW_MAX` = 6) is a wall of `n` numbered places, replaced like the polaroids; pictures
 are reduced to `TILE_SIDE` (1280 for one, 960 for more). At most `MAX_BOX_SHOWS` = 6 such slideshows, counted apart from
-`MAX_SHOWS`. `PixelEnv.photos` (plugin API 1.20) is the hub, `DarkPhotos` while the screen is off, None without one;
-`render` only peeks. A box is composed with `render.gfx.photos.compose` (same `CROP_MAX`).
+`MAX_SHOWS`. `PixelEnv.photos` (plugin API 1.20) is the hub, None without one; `PixelEnv.fmt` the pixel format (the surround is dithered for rgb565).
+`render` only peeks, `render_pixels` (worker thread) reads `drawn(...)`, exactly the slideshow `want` was called for.
+`pixel_photos = True` on the widget makes the server stop the layer when the screen goes off, so no picture is kept. A box is composed with `render.gfx.photos.compose` (same `CROP_MAX`).
 
 **Shown photos across a restart.** `PhotoHub(..., state=store)`: on every change of a slideshow the hub hands
 `Store.set_photo_shown(source, "order|duration[|shape[|layout]]", text)` the 12-hex-digit SHA-256 prefixes of the ids

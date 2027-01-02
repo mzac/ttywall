@@ -166,7 +166,7 @@ class PhotoFrame:
 
     @property
     def photos(self) -> tuple[Photo, ...]:
-        if self.wall in ("collage", "polaroids") and self.tiles:
+        if self.wall and self.wall != "filmstrip" and self.tiles:
             return tuple(t.photo for t in self.tiles)
         first = (self.photo,) if self.partner_photo is None else (self.photo, self.partner_photo)
         return first + tuple(t.photo for t in self.tiles)
@@ -460,16 +460,6 @@ def _kind(e: BaseException) -> str:
 DOWN = ("auth", "timeout", "unreachable")     # the source's fault, not the photo's: the photo keeps its turn
 
 
-class DarkPhotos:
-    """The hub as the photo boxes of a display with its screen off see it: nothing is fetched or shown."""
-
-    @staticmethod
-    def want(*_a: Any, **_k: Any) -> PhotoState:
-        return PhotoState()
-
-    peek = want
-
-
 class PhotoHub:
     """``provider(source_id)`` returns a ``scheduler.PhotoSource`` (plugin, ctx, token) or None."""
 
@@ -708,6 +698,7 @@ class PhotoHub:
         s = self._shows[key]
         s.last_want = self.clock()
         if direction < 0:
+            s.asked = False                                  # a step forward still waiting for its picture is off
             if not s.past:
                 return False
             if s.state.frame is not None:
@@ -735,6 +726,12 @@ class PhotoHub:
         s.state.frame, s.state.position = frame, position
         s.since = self.clock()
         self._changed()
+
+    def drawn(self, source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> PhotoState:
+        """The state of exactly this slideshow, for drawing what ``want`` asked for. Called from the graphics worker
+        thread: one lookup, no loop over the slideshows and no call into the source."""
+        s = self._shows.get(self.key(source, order, duration, pair, wall))
+        return s.state if s is not None else PhotoState(error="too many slideshows")      # else ``want`` had made it
 
     def peek(self, source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> PhotoState:
         """What is known without fetching anything: the running show (of this shape, else any with these settings),
@@ -840,7 +837,7 @@ class PhotoHub:
         for s in self._shows.values():
             if s.source == source:
                 for f in self._frames(s):
-                    if f.wall in ("collage", "polaroids"):
+                    if f.wall and f.wall != "filmstrip":
                         continue                          # reduced pictures
                     if f.photo == photo:
                         return f.image
@@ -1286,6 +1283,8 @@ class PhotoHub:
         if s is None or self.clock() - s.last_want > ACTIVE:
             return
         self._sync(s)
+        if s.private and (base := self._shows.get(key[:-2])) is not None:
+            self._sync(base)                                 # it waits for this display: removed photos go there too
         if not s.photos:
             return
         if s.state.frame is None:
@@ -1352,7 +1351,9 @@ class PhotoHub:
     def reap(self) -> list[tuple]:
         """Forget what nobody wanted for ``linger`` seconds: the pictures and the list go."""
         now = self.clock()
-        gone = [k for k, s in self._shows.items() if now - s.last_want > self.linger]
+        # the slideshow a display left for a view of its own stays as long as that view, so it can be gone back to
+        left = {k[:-2] for k, s in self._shows.items() if s.private and now - s.last_want <= self.linger}
+        gone = [k for k, s in self._shows.items() if now - s.last_want > self.linger and k not in left]
         for k in gone:
             self._stop(k)
         for key in [k for k, f in self._stills.items() if now - f.last_want > self.linger]:

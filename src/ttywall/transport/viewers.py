@@ -24,7 +24,6 @@ from ttywall.control.metrics import Metrics
 from ttywall.core import boards, pagescenes, photoopts, photowall, scoreboard
 from ttywall.core import dashboards as dash
 from ttywall.core.keyboard import VIEWER_PREFIX  # noqa: F401  re-exported: registry id of an SSH pty viewer (#266)
-from ttywall.core.photos import DarkPhotos
 from ttywall.core.camentry import MIN_INTERVAL, VIDEO_MAX_CAMERAS, VIDEO_MIN_INTERVAL, CamEntry, parse_entry, parse_grid, reading_order
 from ttywall.core.pictures import PICTURE_SOURCE
 from ttywall.plugins._adsb import home_of
@@ -111,6 +110,7 @@ class Viewer:
     gfx_stop: Callable[..., None] | None = None
     gfx_pump: Any = None
     gfx_key: tuple | None = None  # (scene options, fps, bandwidth) the running pump was built for
+    layer_photos: bool = False  # its pixel boxes show photos: nothing of them is kept while the screen is off
     gfx_fed: tuple | None = None  # (source state, last_ok) of the facts the scene has
     mirror_grid: Grid | None = None  # the text version of a graphics page, kept for the text mirror (never sent)
     mirror_at: float = 0.0
@@ -2565,8 +2565,13 @@ class ViewerRegistry:
         return self._photo_args(shown, spec[1]["source"], spec[1])
 
     def _photos_dark(self, v: Viewer) -> None:
-        """The screen is off: a photo page's pump goes, and with it the composed picture in its scene and encoder (#905:
-        photos are kept only while a display shows them). A wall's pumps go when all its screens are off."""
+        """The screen is off: the pump of a photo page or of a page with photo boxes goes, and with it the composed
+        picture in its scene and encoder (#905: photos are kept only while a display shows them). A wall's pumps go
+        when all its screens are off."""
+        if self._is_layer(v) and v.layer_photos:
+            self._gfx_stop(v)
+            v.last_grid = None
+            return
         if v.gfx_pump is None or not v.gfx_key or v.gfx_key[:2] != ("page", "photos"):
             return
         wall = self.wall_for(v.display_id)
@@ -2693,10 +2698,7 @@ class ViewerRegistry:
                 return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
             state = (("state_crit", rgb(9)), ("state_warn", rgb(11)), ("state_ok", rgb(2)), ("state_unknown", rgb(7)))
             kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6), "colours": theme.pixel_colours() + state}
-        photos = self.photos
-        if photos is not None and not v.screen_on:     # a dark screen is no demand, and its boxes hold no picture
-            photos = DarkPhotos()
-        return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, photos=photos, **kw)
+        return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, photos=self.photos, fmt=g["fmt"], **kw)
 
     @staticmethod
     def _blank(grid: Grid, m: Any) -> bool:
@@ -2760,6 +2762,7 @@ class ViewerRegistry:
             v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
             v.last_grid = None  # S2: a full text paint follows the G
             self._m_gfx_on.set(1, display=v.display_id)
+        v.layer_photos = any(getattr(i[0], "pixel_photos", False) for i in items)
         motion = dash.effective_motion(self.config, self.store.display_state(v.display_id), v.display_id)
         self._feed_scene(v, lambda sc, _i=items, _m=motion: (sc.set(_i), sc.set_motion(_m)))
         self._gfx_export(v)

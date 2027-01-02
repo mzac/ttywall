@@ -537,7 +537,7 @@ def photo_boxes(out: Path) -> None:
             (StripWidget({"count": 4}), ("photo-nyhavn", "photo-cat", "photo-lotus", "photo-tower"), (0, 458), (1280, 262))):
         tiles = tuple(tile(n, i) for i, n in enumerate(names))
         state = PhotoState(PhotoFrame(tiles[0].image, tiles[0].photo, 1, wall="row", tiles=tiles), 12, 3)
-        env = PixelEnv(source="album", photos=SimpleNamespace(peek=lambda *_a, _s=state: _s))
+        env = PixelEnv(source="album", photos=SimpleNamespace(drawn=lambda *_a, _s=state: _s))
         sheet.paste(widget.render_pixels(view, env, *size, T), at)
     save(sheet, out / "photos-box.webp", quality=75)
 

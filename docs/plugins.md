@@ -987,7 +987,8 @@ a source fills only when the user switched on its own option for them (the page 
 the ids and the captions live in memory: never put them into items, facts, saved state or a log (facts: counts only).
 
 Since API 1.20 `PixelEnv.photos` is the server's photo hub, for the built-in photo boxes (`immich.photo`,
-`immich.strip`). Its methods are not part of the versioned API.
+`immich.strip`); its methods are not part of the versioned API. `PixelEnv.fmt` is the framebuffer's pixel format
+(`rgb565`, `xrgb8888`), empty when unknown.
 
 ### Required programs (API 1.6)
 

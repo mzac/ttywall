@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("PIL")
 
 from tests.photofakes import FakePhotos, source  # noqa: E402
-from ttywall.core.photos import MAX_BOX_SHOWS, MAX_SHOWS, DarkPhotos, PhotoHub  # noqa: E402
+from ttywall.core.photos import MAX_BOX_SHOWS, MAX_SHOWS, PhotoHub  # noqa: E402
 
 ARGS = ("album1", "oldest", 30.0)
 KEY = ("album1", "oldest", 30.0)
@@ -176,6 +176,60 @@ async def test_one_photo_box_and_limits_of_its_own(clock):
     assert state.frame is None and state.count == 0
 
 
-def test_a_dark_screen_sees_nothing():
-    assert DarkPhotos.want("album1", "oldest", 30.0).frame is None
-    assert DarkPhotos.peek("album1", "oldest", 30.0).count is None
+@pytest.mark.asyncio
+async def test_back_cancels_a_step_that_still_waits_for_its_picture(clock):
+    hub, *_ = make(clock)
+    await shown(hub, clock)
+    clock.advance(31)
+    await shown(hub, clock)
+    hub.browse("d1", *ARGS)
+    hub._untake(hub._shows[VIEW])
+    state = hub.view_state("d1", *ARGS)
+    hub.step("d1", 1)
+    assert hub.step("d1", -1) and number(state) == 0
+    await hub.tick(VIEW)
+    await hub.tick(VIEW)
+    assert number(state) == 0                               # it does not jump forward by itself
+
+
+@pytest.mark.asyncio
+async def test_the_show_left_behind_is_kept_as_long_as_the_view(clock):
+    hub, plugin, _saved = make(clock)
+    shared = await shown(hub, clock)
+    hub.browse("d1", *ARGS)
+    for _ in range(4):
+        clock.advance(20)
+        hub.view_state("d1", *ARGS, paused=True)
+        hub.reap()
+    assert shared.frame is not None                         # Esc has a picture at once
+    plugin.listing = plugin.listing[1:]
+    await hub.tick(VIEW)
+    assert shared.frame is None                             # but never a photo removed meanwhile
+    clock.advance(31)
+    hub.reap()
+    hub.reap()
+    assert hub._shows == {} and hub.held_bytes() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_page_never_gets_the_reduced_picture_of_a_box(clock):
+    hub, plugin, _saved = make(clock)
+    from tests.photofakes import picture
+    plugin.data[plugin.listing[0].id] = picture(0, (1800, 1200))
+    row = (*ARGS, 1.0, "row3")
+    strip = hub.want(*row)
+    await hub.tick(hub.key(*row))
+    assert max(strip.frame.tiles[0].image.size) == 960
+    page = await shown(hub, clock)
+    assert page.frame.image.size == (1800, 1200)
+    assert [p.id for p in strip.frame.photos] == [p.id for p in plugin.listing[:3]]      # each once
+
+
+@pytest.mark.asyncio
+async def test_drawn_is_exactly_the_slideshow_asked_for(clock):
+    hub, *_ = make(clock)
+    row = (*ARGS, 1.0, "row3")
+    strip = hub.want(*row)
+    await hub.tick(hub.key(*row))
+    assert hub.drawn(*row) is strip
+    assert hub.drawn(*ARGS, 1.0, "row1").frame is None      # not the strip's photos in a box for one

@@ -198,3 +198,34 @@ async def test_the_view_ends_by_itself_and_with_a_page_change(clock):
     rig.press("right")
     assert rig.v.page == "other" and rig.v.keys.photo.is_default()
     assert shared.frame is not None
+
+
+@pytest.mark.asyncio
+async def test_photo_boxes_keep_no_picture_while_the_screen_is_off(clock, monkeypatch):
+    from tests.transport.test_layer import Rig as LayerRig
+    from ttywall.plugins.immich import ImmichPlugin
+
+    cfg = build_config({
+        "plugins": [{"id": "album1", "type": "immich", "url": "http://192.0.2.10"}],
+        "pages": {"text": {"boxes": [{"widget": "problems", "at": [0, 0, 12, 12]}]},
+                  "home": {"boxes": [{"widget": "album1.photo", "at": [0, 0, 6, 12]},
+                                     {"widget": "album1.strip", "at": [6, 0, 6, 12]}]}},
+        "displays": {"d1": {"pages": ["text", "home"], "mode": "graphics"}}})
+    r = LayerRig(clock, cfg, monkeypatch)
+    r.store.register_source("album1", 300.0, ImmichPlugin.widgets)
+    r.store.publish("album1", Snapshot())
+    hub = PhotoHub(lambda sid: source(FakePhotos(range(6))), autorun=False, clock=clock)
+    r.reg.photos = r.store.photos = hub
+    r.v.framed = True
+    r.go("home")
+    assert len(r.pumps) == 1 and len(hub._shows) == 2 and r.v.layer_photos
+    r.reg.command_screen("d1", False)
+    r.reg.render_pass()
+    assert r.v.gfx_pump is None
+    clock.advance(31)
+    r.reg.render_pass()
+    hub.reap()
+    assert hub._shows == {}
+    r.reg.command_screen("d1", True)
+    r.reg.render_pass()
+    assert len(r.pumps) == 2 and r.v.gfx_pump is r.pumps[1] and len(hub._shows) == 2

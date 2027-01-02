@@ -112,9 +112,9 @@ ends with Esc, with a page change, and by itself after the keyboard's idle time 
 an hour). Details show the position only: no album, file or place name, and the date only when the page has
 `caption: date`.
 
-After Up, Down or Space the display runs its own copy of the slideshow, which counts as one more of the six that can
-run at once; with no room the display says "too many slideshows". On `collage`, `polaroids` and `filmstrip` there is
-no earlier picture until Down has been pressed or a change has happened.
+After Up, Down or Space the display runs its own copy of the slideshow (the one it left is kept for the way back),
+which counts as one more of the six that can run at once; with no room the display says "too many slideshows". On
+`collage`, `polaroids` and `filmstrip` there is no earlier picture until Down has been pressed or a change has happened.
 
 ## Boxes on an ordinary page
 
@@ -141,8 +141,7 @@ pages:
 
 - On a display in graphics mode the box is pixels. A photo fills its place when at most 18 % is cut away, else it is
   whole. The strip replaces its oldest photo, one at a time.
-- Text displays, the web mirror and `/view` show one line, `[photos] 12 of 348`, never a picture or a name (the date
-  with `caption: date`, and only while a graphics display shows the same box).
+- Text displays, the web mirror and `/view` show one line, `[photos] 12 of 348`, never a picture, a name or a date.
 - The boxes run their own slideshows (equal options share one), so they do not disturb a photo page of the same
   source. At most six different box slideshows run at once, apart from the six of photo pages.
 - Pictures are fetched only while a lit display shows the box and are forgotten as those of the page; decoded ones are
@@ -150,7 +149,7 @@ pages:
   no picture.
 
 Measured at 1920x1080, 16-bit framebuffer, with two `photo` boxes of a quarter screen and strips of 4 and 6 across the
-full width, all changing at the same moment: 1.3 MB for the first picture, 0.4 to 1.1 MB per change, about 40 MB of
+full width, all changing at the same moment: about 1.5 MB for the first picture, 0.4 to 1.3 MB per change, about 40 MB of
 decoded pictures, and 30 to 90 ms of server time per change (desktop-class x86).
 
 ## Dimming
