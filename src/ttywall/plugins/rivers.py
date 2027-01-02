@@ -1,8 +1,8 @@
 """rivers plugin: level and flow of your river gauges (docs/plugins/rivers.md, #810).
 
 Read-only, ``GET`` only. Four providers behind one row model (``plugins/_rivers.py``): the Environment Agency
-(England), PEGELONLINE (German federal waterways), the Water Survey of Canada and the U.S. Geological Survey. Information from public gauges,
-shown with their age: not a flood warning. Official warnings are not read.
+(England), PEGELONLINE (German federal waterways), the Water Survey of Canada and the U.S. Geological Survey.
+Information from public gauges, shown with their age: not a flood warning. Official warnings are not read.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ ID_HELP = {"ea": "the station reference, such as 1234TH", "pegelonline": "the st
            "wsc": "the station number, such as 00AA001",
            "usgs": "the monitoring location number, 8 to 15 digits, such as 00000000"}
 ID_RE = {"ea": r"[A-Za-z0-9_.-]{1,30}", "pegelonline": r"[^/\\?#]{1,64}", "wsc": r"[0-9]{2}[A-Za-z]{2}[0-9]{3}",
-          "usgs": R.USGS_ID}
+         "usgs": R.USGS_ID}
 ERRORS = (ValueError, OSError, TimeoutError, aiohttp.ClientError, KeyError, TypeError, IndexError, AttributeError)
 
 
@@ -207,6 +207,8 @@ class RiversPlugin(Plugin):
             if have:                       # yesterday's description still holds
                 return have[1]
             raise
+        if have and have[1].level_id != st.level_id:     # another sensor, maybe with another zero: never one curve
+            self._levels.pop(sid, None)
         self._meta[sid] = (now, st)
         return st
 

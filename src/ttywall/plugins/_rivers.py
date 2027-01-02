@@ -371,11 +371,15 @@ async def usgs_station(ctx: Context, polite: PoliteFetch, base: str, sid: str) -
     latest, _ = await _usgs(ctx, polite, base, "latest-continuous",
                             {"monitoring_location_id": loc, "parameter_code": f"{USGS_FLOW},{USGS_LEVEL}",
                              "properties": USGS_FIELDS})
-    series: dict[str, tuple[float, str, float | None]] = {}     # a station may have two sensors: the newest
+    sensors: dict[str, list[tuple[float, str, float | None]]] = {}
     for _, r in latest:
         code, t, ts = str(r.get("parameter_code")), epoch(r.get("time")), str(r.get("time_series_id") or "")
-        if code in USGS_UNITS and t is not None and ts and (code not in series or t > series[code][0]):
-            series[code] = (t, ts, _usgs_value(r))
+        if code in USGS_UNITS and t is not None and ts:
+            sensors.setdefault(code, []).append((t, ts, _usgs_value(r)))
+    # A station may have two sensors with different zeros (above and below a weir): of those that still report, always
+    # the same one, whatever the order of the answer or a few minutes between them.
+    series = {code: min((s for s in found if s[0] > max(f[0] for f in found) - 86400), key=lambda s: s[1])
+              for code, found in sensors.items()}
     if USGS_LEVEL not in series:
         raise ValueError("this station has no water level")
     at, level_id, value = series[USGS_LEVEL]

@@ -41,6 +41,7 @@ class FakeRivers(FakeBase):
         self.empty = False                # no readings in the window
         self.key = ""                     # the only USGS key that is accepted; requests without one pass
         self.sent_keys: list[str] = []
+        self.second_sensor = ""           # another USGS level series: "before" or "after" the first, or "only"
         self.page = 10_000                # rows of a USGS "continuous" page
 
     def times(self, since: float) -> list[float]:
@@ -137,6 +138,11 @@ class FakeRivers(FakeBase):
                              "time_series_id": "ts-flow" if flow else "ts-level",
                              "value": "1000" if flow else f"{level(t) / 0.3048:.4f}",
                              "unit_of_measure": "ft^3/s" if flow else "ft", "approval_status": "Provisional"})
+        if self.second_sensor and "00065" in codes:
+            other = [{**r, "time_series_id": "ts-level-2", "value": "328"} for r in rows if r["unit_of_measure"] == "ft"]
+            rows = other + rows if self.second_sensor == "before" else rows + other
+            if self.second_sensor == "only":
+                rows = [r for r in rows if r["time_series_id"] != "ts-level"]
         return rows
 
     def usgs(self, path: str, q: Any) -> dict[str, Any]:

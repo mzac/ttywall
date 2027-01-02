@@ -63,7 +63,9 @@ Read from the [USGS Water Data API](https://api.waterdata.usgs.gov/docs/ogcapi/)
 `latest-continuous` and `continuous`; the older `waterservices.usgs.gov` is not used): gage height (parameter `00065`,
 feet) and, where the station has it, discharge (`00060`, cubic feet per second). The height is shown in your `unit`
 (set `unit: ft` for feet); the flow is shown in m³/s like everywhere else. USGS marks recent readings as provisional:
-they can be corrected later, and the credit says so. A station without a gage height cannot be used.
+they can be corrected later, and the credit says so. A station without a gage height cannot be used. A few
+stations have two sensors for the height (above and below a weir, for example): ttywall always reads the same one of
+them, and it cannot be chosen; compare the level with the station's page at USGS once.
 
 ```yaml
 plugins:
@@ -158,7 +160,7 @@ Gauges read every 5 or 15 minutes, but some send their readings only once or twi
 for the new readings of each station (one request for level and one for flow; one for both from `wsc`), and once a day
 for the station's description (`usgs`: one request for level and flow together, and two once a day). The first request
 brings seven days of history. After 403, 429 or a server error ttywall waits (`Retry-After` is honoured), longer each
-time, up to an hour. This includes the service's "too many requests" (429).
+time, up to an hour.
 
 ## What counts as a problem
 

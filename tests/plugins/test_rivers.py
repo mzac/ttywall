@@ -67,7 +67,8 @@ def test_schema_and_station_checks():
     check = RiversPlugin.check_config
     for provider, sid in STATIONS.items():
         assert check({"provider": provider, "stations": [{"id": sid}]}) is None
-    for provider, sid in (("ea", "../x"), ("ea", ".."), ("pegelonline", "a/b"), ("wsc", "0000TH"), ("usgs", "0000TH"), ("usgs", "123")):
+    for provider, sid in (("ea", "../x"), ("ea", ".."), ("pegelonline", "a/b"), ("wsc", "0000TH"),
+                          ("usgs", "0000TH"), ("usgs", "123")):
         assert check({"provider": provider, "stations": [{"id": sid}]})[0] == ["stations", 0, "id"]
     assert check({"stations": [{"id": "1"}, {"id": "1"}]})[0] == ["stations", 1, "id"]
     assert check({"stations": [{"id": "1", "typical_low": 1}]})[0] == ["stations", 0, "typical_high"]
@@ -134,6 +135,27 @@ async def test_us_geological_survey(fake):
     assert set(fake.sent_keys) == {""}
     feet = (await poll(fake, "usgs", unit="ft")).facts["gauges"][0]
     assert feet["level"] == pytest.approx(level(newest) / 0.3048, abs=0.006)              # converted once
+
+
+async def test_usgs_keeps_to_one_of_two_sensors(fake):
+    """Two sensors of one station can have different zeros: the order of the answer must not swap them, and when the
+    one that was read is gone, the other one starts a new curve."""
+    clock = Clock()
+    h = make(fake, "usgs", clock=clock)
+    try:
+        for second in ("before", "after"):
+            fake.second_sensor = second
+            clock.t += 86400 + 1
+            fake.now, fake.newest = clock.t, clock.t - 900
+            g = (await h.plugin.poll(h.ctx)).facts["gauges"][0]
+            assert g["level"] == pytest.approx(level(g["at"]), abs=0.01)
+        fake.second_sensor = "only"
+        clock.t += 86400 + 1
+        fake.now, fake.newest = clock.t, clock.t - 900
+        snap = await h.plugin.poll(h.ctx)
+    finally:
+        await h.sessions.close()
+    assert min(v for _, v in snap.series[0].points) > 90
 
 
 async def test_usgs_pages_and_later_polls(fake):
