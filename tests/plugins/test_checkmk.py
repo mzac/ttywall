@@ -132,6 +132,73 @@ async def test_filters_by_labels_and_folders(cm):
     assert cm.violations == []
 
 
+def _busy(cm):
+    cm.hosts[WEB]["labels"] = {"env": "prod", "note": "it's a b"}
+    cm.hosts[NAS]["labels"] = {"env": "lab"}
+    cm.hosts[WEB]["groups"] = ["linux", "web"]
+    cm.hosts[NAS]["groups"] = ["storage"]
+    cm.services[(WEB, "HTTP")]["labels"] = {"team": "web"}
+    for h in (CORE, NAS, WEB):
+        cm.set(h, None, 1, state_type=0)
+    cm.set(WEB, "HTTP", 2)
+    cm.set(WEB, "CPU load", 2)
+    cm.set(NAS, "Filesystem /volume1", 2)
+
+
+FILTERS = [{"host_labels": ["env:prod"]}, {"host_labels": ["note:it's a b"]}, {"host_labels": ["gone:"]},
+           {"folders": ["/servers"]}, {"folders": ["servers/lin"]}, {"folders": ["network", "storage/"]},
+           {"folders": ["/"]}, {"folders": ["serv.rs"]}, {"host_groups": ["web"]}, {"host_groups": ["lin"]},
+           {"host_groups": ["storage", "linux"]}, {"service_labels": ["team:web"]},
+           {"host_labels": ["env:prod"], "folders": ["servers"], "host_groups": ["linux"], "service_labels": ["team:web"]}]
+
+
+@pytest.mark.parametrize("config", FILTERS, ids=str)
+async def test_filters_in_the_query_give_what_the_check_here_gives(cm, config):
+    _busy(cm)
+    pushed = await poll(cm, **config)
+    asked = list(cm.queries)
+    cm.refuse_filters = True  # the same answer with everything sent and filtered here
+    local = await poll(cm, **config)
+    assert {i.key for i in pushed.items} == {i.key for i in local.items} and pushed.facts == local.facts
+    if config != {"folders": ["/"]}:
+        assert asked[-1]["op"] == "and"  # not OK, and the filters
+    assert cm.violations == []
+
+
+async def test_checkmk_sends_only_what_the_filters_let_through(cm):
+    _busy(cm)
+    snap = await poll(cm, host_groups=["web"])
+    assert {i.key for i in snap.items} == {f"host/{WEB}", f"service/{WEB}!HTTP", f"service/{WEB}!CPU load"}
+    assert cm.sent == [1, 2]
+    assert cm.queries == [{"op": ">=", "left": "groups", "right": "web"},
+                          {"op": "and", "expr": [{"op": "!=", "left": "state", "right": "0"},
+                                                 {"op": ">=", "left": "host_groups", "right": "web"}]}]
+    cm.sent.clear()
+    await poll(cm, folders=["servers"], service_labels=["team:web"])
+    assert cm.sent == [1, 1]
+
+
+async def test_a_refused_filter_is_left_out_for_an_hour(cm):
+    _busy(cm)
+    cm.refuse_filters = True
+    now = [1000.0]
+    h = Harness(CheckmkPlugin(lambda: now[0]), {"url": cm.url, "site": "mysite", "username": "ttywall-ro",
+                                               "host_groups": ["web"]}, {"automation_secret": SECRET})
+    try:
+        await h.plugin.poll(h.ctx)
+        n = len(cm.requests)
+        assert n == 3  # hosts: with the filter (refused), then without; services: without at once
+        await h.plugin.poll(h.ctx)
+        assert len(cm.requests) == n + 2
+        now[0] += 3601
+        cm.refuse_filters = False
+        cm.queries.clear()
+        await h.plugin.poll(h.ctx)
+        assert cm.queries[0] == {"op": ">=", "left": "groups", "right": "web"}
+    finally:
+        await h.sessions.close()
+
+
 async def test_severity_override(cm):
     cm.set(WEB, "HTTP", 1)
     cm.set(CORE, None, 1)

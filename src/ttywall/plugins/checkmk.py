@@ -1,13 +1,15 @@
 """checkmk plugin: host and service problems from the Checkmk REST API (docs/plugins/checkmk.md).
 
 Two ``GET`` requests per poll: the monitored hosts (``/domain-types/host/collections/all``) and the services that are
-not OK (``/domain-types/service/collections/all`` with a livestatus query filter). Read-only: nothing is acknowledged,
+not OK (``/domain-types/service/collections/all`` with a livestatus query filter). The label, folder and host group
+filters are part of that query, and are checked again here on the answer. Read-only: nothing is acknowledged,
 scheduled or changed in Checkmk.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
@@ -25,7 +27,8 @@ HOST_COLUMNS = ["name", "state", "state_type", "last_state_change", "acknowledge
                 "plugin_output"]
 SERVICE_COLUMNS = ["host_name", "description", "state", "state_type", "last_state_change", "acknowledged",
                    "scheduled_downtime_depth", "host_scheduled_downtime_depth", "plugin_output"]
-NOT_OK = json.dumps({"op": "!=", "left": "state", "right": "0"}, separators=(",", ":"))
+NOT_OK = {"op": "!=", "left": "state", "right": "0"}
+PUSH_RETRY = 3600.0  # seconds the filters stay out of the query after Checkmk refused one
 SERVICE_WORDS = {1: "WARNING", 2: "CRITICAL", 3: "UNKNOWN"}
 HOST_WORDS = {0: "UP", 1: "DOWN", 2: "UNREACHABLE"}
 
@@ -61,6 +64,55 @@ def _norm_folder(f: str) -> str:
 
 def _in_folders(folder: str, folders: list[str]) -> bool:
     return any(f == "" or folder == f or folder.startswith(f + "/") for f in folders)
+
+
+def _leaf(left: str, op: str, right: str) -> dict[str, Any]:
+    return {"op": op, "left": left, "right": right}
+
+
+def _all(parts: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return {"op": "and", "expr": parts} if len(parts) > 1 else parts[0] if parts else None
+
+
+def _any(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"op": "or", "expr": parts} if len(parts) > 1 else parts[0]
+
+
+def _quoted(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _label_filter(column: str, label: str) -> dict[str, Any]:
+    """``key:value`` as a filter on a livestatus dictionary column: ``labels = 'key' 'value'``."""
+    key, _, value = label.partition(":")
+    return _leaf(column, "=", f"{_quoted(key)} {_quoted(value)}")
+
+
+def _folder_filter(column: str, folder: str) -> dict[str, Any]:
+    """A regular expression over the ``filename`` that takes in at least what ``_folder`` puts in ``folder``."""
+    escaped = re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", folder)
+    return _leaf(column, "~", f"^/*(wato/)?{escaped}(/|$)")
+
+
+def filter_query(prefix: str, host_labels: list[str], folders: list[str], groups: list[str],
+                 service_labels: list[str]) -> list[dict[str, Any]]:
+    """The filters as livestatus query parts (all must hold), for hosts (``prefix`` "") or services ("host_"). They
+    only need to let through everything the check in ``poll`` would keep; a value that cannot be written in a query
+    is left to that check."""
+    def usable(values: list[str]) -> bool:
+        return not any("\n" in v or "\r" in v for v in values)
+
+    parts = [_label_filter(prefix + "labels", x) for x in host_labels if usable([x])]
+    if folders and "" not in folders and usable(folders):  # "" is the root: every host
+        parts.append(_any([_folder_filter(prefix + "filename", f) for f in folders]))
+    if groups and usable(groups):
+        parts.append(_any([_leaf(prefix + "groups", ">=", g) for g in groups]))  # >= on a list: contains
+    parts += [_label_filter("labels", x) for x in service_labels if usable([x])]
+    return parts
+
+
+class _Refused(ConnectionError):
+    """Checkmk did not take the request (HTTP 400 or 500): perhaps a filter it cannot read."""
 
 
 class CheckmkPlugin(Plugin):
@@ -106,11 +158,16 @@ class CheckmkPlugin(Plugin):
             "folders": {"type": "array", "items": {"type": "string"}, "default": [], "title": "Folders",
                         "description": "Only hosts in one of these Setup folders or below (servers/linux; / = all), and their services",
                         "x-ttywall": {"order": 6, "group": "Filters"}},
+            "host_groups": {"type": "array", "items": {"type": "string"}, "default": [], "title": "Host groups",
+                            "description": "Only hosts in at least one of these host groups (the name, not the alias), "
+                                           "and their services",
+                            "x-ttywall": {"order": 9, "group": "Filters"}},
         },
     }
 
     def __init__(self, now: Callable[[], float] = time.time) -> None:
         self._now = now
+        self._push_after = 0.0  # when the filters go into the query again
 
     async def _get(self, ctx: Context, path: str, params: list[tuple[str, str]] | None = None) -> Any:
         base = f"{str(ctx.config['url']).rstrip('/')}/{quote(str(ctx.config['site']), safe='')}/check_mk/api/1.0"
@@ -121,6 +178,8 @@ class CheckmkPlugin(Plugin):
                 raise AuthError("Checkmk rejected the automation user or secret (HTTP 401)")
             if r.status == 403:
                 raise AuthError("the Checkmk automation user may not read this (HTTP 403): check its role")
+            if r.status in (400, 500):
+                raise _Refused(f"Checkmk answered HTTP {r.status} for {path}")
             if r.status != 200:
                 raise ConnectionError(f"Checkmk answered HTTP {r.status} for {path}")
             raw = await read_capped(r, MAX_BODY, "the Checkmk answer")
@@ -143,12 +202,31 @@ class CheckmkPlugin(Plugin):
             out.append(ext)
         return out
 
+    async def _filtered(self, ctx: Context, path: str, columns: list[str], base: list[dict[str, Any]],
+                        filters: list[dict[str, Any]]) -> list[Mapping[str, Any]]:
+        """The rows, with the filters in the query unless Checkmk refused one lately: then it sends everything and
+        the check in ``poll`` does all the filtering."""
+        async def ask(parts: list[dict[str, Any]]) -> list[Mapping[str, Any]]:
+            query = _all(parts)
+            return await self._rows(ctx, path, columns,
+                                    json.dumps(query, separators=(",", ":")) if query else None)
+
+        if not filters or self._now() < self._push_after:
+            return await ask(base)
+        try:
+            return await ask(base + filters)
+        except _Refused:
+            rows = await ask(base)  # fails too: not the filters' fault
+            self._push_after = self._now() + PUSH_RETRY
+            return rows
+
     async def poll(self, ctx: Context) -> Snapshot:
-        # Filters are applied here, on extra columns read only when a filter is set (labels and folders are not
-        # livestatus filters every Checkmk version takes the same way).
+        # Filters go into the livestatus query and are applied again here, on extra columns read only when a filter
+        # is set.
         host_labels = set(ctx.config.get("host_labels") or ())
         service_labels = set(ctx.config.get("service_labels") or ())
         folders = [_norm_folder(f) for f in ctx.config.get("folders") or ()]
+        groups = [str(g) for g in ctx.config.get("host_groups") or ()]
         hcols, scols = list(HOST_COLUMNS), list(SERVICE_COLUMNS)
         if host_labels:
             hcols.append("labels")
@@ -156,10 +234,16 @@ class CheckmkPlugin(Plugin):
         if folders:
             hcols.append("filename")
             scols.append("host_filename")
+        if groups:
+            hcols.append("groups")
+            scols.append("host_groups")
         if service_labels:
             scols.append("labels")
-        hosts = await self._rows(ctx, "/domain-types/host/collections/all", hcols, None)
-        services = await self._rows(ctx, "/domain-types/service/collections/all", scols, NOT_OK)
+        hosts = await self._filtered(ctx, "/domain-types/host/collections/all", hcols, [],
+                                     filter_query("", sorted(host_labels), folders, groups, []))
+        services = await self._filtered(ctx, "/domain-types/service/collections/all", scols, [NOT_OK],
+                                        filter_query("host_", sorted(host_labels), folders, groups,
+                                                     sorted(service_labels)))
         sev = {**SEVERITY_DEFAULTS, **(ctx.config.get("severity") or {})}
         items: list[Item] = []
         facts = {"hosts_up": 0, "hosts_down": 0, "hosts_unreachable": 0, "services_warning": 0,
@@ -168,6 +252,8 @@ class CheckmkPlugin(Plugin):
 
         def wanted(row: Mapping[str, Any], prefix: str) -> bool:
             if host_labels and not host_labels <= _label_set(row.get(prefix + "labels")):
+                return False
+            if groups and not set(groups) & set(row.get(prefix + "groups") or ()):
                 return False
             return not folders or _in_folders(_folder(row.get(prefix + "filename")), folders)
 

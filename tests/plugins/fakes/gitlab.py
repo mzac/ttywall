@@ -1,5 +1,5 @@
 """Fake GitLab REST API v4 (synthetic data, GET only): issues, merge requests, statistics, pipelines, project and
-token info."""
+token info. Plus ``POST /api/graphql`` for queries only (incident SLA, counts)."""
 
 from __future__ import annotations
 
@@ -53,13 +53,47 @@ class FakeGitLab(FakeBase):
         self.limited = False
         self.redirect_to: str | None = None
         self.raw: str | None = None
+        self.queries: list[tuple[str, dict[str, Any]]] = []  # (document, variables) of each GraphQL request
+        self.graphql = "on"  # on | off (404) | broken (500) | ce (no slaDueAt field)
+        self.sla: dict[str, str | None] = {}  # full reference -> slaDueAt
+        self.sla_page = 100
+        self.counts: dict[str, int] = {}  # connection name -> count
 
     def allowed(self, method: str, path: str) -> bool:
+        if method == "POST":
+            return path == "/api/graphql"
         return method == "GET" and path.startswith("/api/v4/") and (
             path.endswith(("/issues", "/merge_requests", "/issues_statistics", "/pipelines", "/personal_access_tokens/self"))
             or path.startswith("/api/v4/projects/") and "/-/" not in path and path.count("/") <= 6)
 
+    async def _graphql(self, request: web.Request) -> web.StreamResponse:
+        if self.token is not None and request.headers.get("Authorization") != f"Bearer {self.token}":
+            return web.json_response({"message": "401 Unauthorized"}, status=401)
+        body = await request.json()
+        doc, var = body["query"], body["variables"]
+        self.queries.append((doc, var))
+        if not doc.startswith("query ttywall") or "mutation" in doc or "subscription" in doc:
+            self.violations.append(("POST", doc))
+        if self.graphql in ("off", "broken"):
+            return web.Response(status=404 if self.graphql == "off" else 500)
+        scope = "group" if " group(fullPath" in doc else "project"
+        if "slaDueAt" in doc:
+            if self.graphql == "ce":
+                return web.json_response({"errors": [{"message": "Field 'slaDueAt' doesn't exist on type 'Issue'"}]})
+            refs = [i["references"]["full"] for i in sorted(self.items, key=lambda i: i["created_at"])
+                    if i["_type"] == "incident" and i["references"]["full"].startswith(
+                        var["path"] + ("/" if scope == "group" else "#"))]
+            start = int(var["after"] or 0)
+            nodes = [{"reference": r, "slaDueAt": self.sla.get(r)} for r in refs[start:start + self.sla_page]]
+            end = start + self.sla_page
+            return web.json_response({"data": {scope: {"issues": {
+                "pageInfo": {"hasNextPage": end < len(refs), "endCursor": str(end)}, "nodes": nodes}}}})
+        name = "mergeRequests" if "mergeRequests(" in doc else "issues"
+        return web.json_response({"data": {scope: {name: {"count": self.counts.get(name, 0)}}}})
+
     async def handle(self, request: web.Request) -> web.StreamResponse:
+        if request.method == "POST":
+            return await self._graphql(request)
         if self.token is not None and request.headers.get("PRIVATE-TOKEN") != self.token:
             return web.json_response({"message": "401 Unauthorized"}, status=401)
         if self.limited:
