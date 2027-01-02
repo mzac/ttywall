@@ -94,10 +94,31 @@ A photo is never cut by more than 18 % to fill a place; if more would be lost, i
   where one photo is shown whole. A removed photo goes at once.
 - Displays of the same shape with the same source, order, duration and layout show the same.
 
+## Dimming
+
+Two ways, which add up:
+
+- **Between two times**, this page only: `night_from` and `night_to` above (dimmed and warmed).
+- **The display's brightness**, 10 to 100 % (default 100), which darkens every picture before it is sent, the photos
+  too: the display's setting, a [schedule](INTERFACES.md) (`set: {brightness: 30}`), the Home Assistant number
+  "Brightness" or the API command `brightness`. The latest command wins. See
+  [night look and brightness](display-device.md#night-look-and-brightness).
+
+```yaml
+schedules:
+  evening:
+    start: "20:00"
+    end: "23:00"
+    set: {brightness: 40}
+```
+
 ## What happens
 
 - A photo added to the source is shown next, once, with a small "NEW" mark. A removed photo disappears at once when the
   source lists its photos again.
+- A restarted server goes on where it was: `shuffle` finishes the round without the photos already shown, the other
+  orders go on after the last one. Photos added while the server was down are not marked "NEW". Changing `order`,
+  `duration` or the layout's shape starts over, and at most the last 5000 shown photos of a slideshow are remembered.
 - The next photo is fetched before it is due. Photos are cut, not faded.
 - A picture that cannot be fetched or decoded is skipped.
 - While the source is stale or failed, the page says since when and keeps showing the pictures it still holds (the
@@ -145,7 +166,8 @@ shows fewer rather than go over it.
 
 Pictures, the list of photos and captions are kept in the server's memory only, are fetched only while a display shows a
 photo page, and are forgotten 30 seconds after the last one stopped. They are never written to the database, a backup,
-an export or a log, and are not part of metrics, MQTT, the API, the MCP endpoint, the text mirror or `/view`. What the
-server keeps until it restarts is which photo ids it has shown (random strings), so that a page in a rotation goes on
-where it was. The page editor previews with a drawn placeholder. The last picture stays on a display's screen until
-something else is drawn there.
+an export or a log, and are not part of metrics, MQTT, the API, the MCP endpoint, the text mirror or `/view`. The one
+thing kept is which photos were shown, so that a page in a rotation and a restarted server go on where they were: in the
+runtime state (the database, and so also a backup) short hashes of the photo ids, never the ids themselves, names,
+dates or pictures. They are deleted with the source. The page editor previews with a drawn placeholder. The last picture
+stays on a display's screen until something else is drawn there.

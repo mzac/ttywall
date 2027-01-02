@@ -219,7 +219,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | Type | Source | What it shows |
 |---|---|---|
 | `hdhomerun` | [HDHomeRun](plugins/hdhomerun.md) | HDHomeRun tuners in use, signal quality, firmware and lineup scan. |
-| `immich` | [Immich photos](plugins/immich.md) | Immich: the photos of your albums on a full-screen photo page. |
+| `immich` | [Immich photos](plugins/immich.md) | Immich: photos of albums, favourites or memories on a full-screen photo page. |
 | `jellyfin` | [Jellyfin](plugins/jellyfin.md) | Who is streaming from a Jellyfin or Emby server, and how many transcodes. |
 | `museum` | [Museum picture frame](plugins/museum.md) | Public-domain paintings and prints from museum collections, one at a time. |
 | `picture` | [Picture from a URL (Earth from space)](plugins/picture.md) | One picture that changes over the day: the Earth from space, or a URL of your own. |

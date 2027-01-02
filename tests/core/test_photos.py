@@ -287,3 +287,88 @@ async def test_the_task_and_the_reaper_run_and_close():
             break
     assert not hub._shows and st.frame is None
     await hub.close()
+
+
+class Saved:
+    """The two methods of the ``Store`` the hub keeps the shown photos in."""
+
+    def __init__(self) -> None:
+        self.data: dict = {}
+
+    def photo_shown(self, source, show):
+        return self.data.get((source, show), "")
+
+    def set_photo_shown(self, source, show, shown):
+        self.data[source, show] = shown
+
+
+@pytest.mark.asyncio
+async def test_a_restart_finishes_the_round_instead_of_beginning_again():
+    saved, plugin = Saved(), FakePhotos(range(7))
+    hub, clock = make(plugin, state=saved)
+    first = await shown(hub, clock, KEY, 4)
+    await hub.close()
+    text = saved.data["album1", "shuffle|30.0"]
+    assert len(text.split()) == 4 and "id-" not in text        # hashes, never the ids
+    hub, clock = make(plugin, state=saved)                     # another process
+    rest = await shown(hub, clock, KEY, 3)
+    assert sorted(first + rest) == sorted(p.id for p in plugin.listing)
+    await hub.close()
+    assert len(saved.data["album1", "shuffle|30.0"].split()) == 7
+    hub, clock = make(plugin, state=saved)                     # the round was complete: a new one
+    again = await shown(hub, clock, KEY, 2)
+    assert again[0] != rest[-1] and len(saved.data["album1", "shuffle|30.0"].split()) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_restart_goes_on_in_order_and_ignores_photos_that_are_gone():
+    saved, plugin = Saved(), FakePhotos(range(5))
+    key = ("album1", "chronological", 30.0)
+    hub, clock = make(plugin, state=saved)
+    await shown(hub, clock, key, 3)                            # 0 1 2
+    await hub.close()
+    plugin.listing = [p for p in plugin.listing if p.id != photo(2).id]
+    hub, clock = make(plugin, state=saved)
+    assert await shown(hub, clock, key, 2) == [photo(3).id, photo(4).id]
+    await hub.close()
+    saved.data["album1", "chronological|30.0"] = "nothing known here"
+    hub, clock = make(plugin, state=saved)
+    assert await shown(hub, clock, key, 1) == [photo(0).id]
+
+
+def test_what_is_kept_is_bounded(monkeypatch):
+    monkeypatch.setattr(P, "SHOWN_MAX", 3)
+    seq = P.Sequence("shuffle", random.Random(1), "a b c d e")
+    assert seq.shown_text() == "c d e"
+    seq.mark(["x", "y"])
+    assert len(seq.shown) == 3
+
+
+def test_ids_that_are_not_newly_added_are_not_marked_new():
+    seq = P.Sequence("shuffle", random.Random(1))
+    seq.update({p.id: p for p in (photo(0), photo(1))}, False)
+    seq.take(2)
+    seq.update({p.id: p for p in (photo(2), photo(3))}, False)
+    picks = [seq.take(2) for _ in range(2)]
+    assert sorted(p.id for p in picks) == [photo(2).id, photo(3).id] and not any(p.new for p in picks)
+
+
+def test_the_store_keeps_them_across_a_restart_and_follows_the_source(tmp_path):
+    from ttywall.core.state import Store
+
+    path = str(tmp_path / "state.json")
+    now = [1000.0]
+    store = Store(path=path, clock=lambda: now[0])
+    store.set_photo_shown("album1", "shuffle|30.0", "aa bb")
+    assert Store(path=path).photo_shown("album1", "shuffle|30.0") == ""       # not a write for every photo
+    now[0] += 61
+    store.tick()
+    assert Store(path=path).photo_shown("album1", "shuffle|30.0") == "aa bb"
+    for n in range(20):
+        store.set_photo_shown("album1", f"shuffle|{n}.0", "cc")
+    assert len(store.photos_state["album1"]) == Store.PHOTO_SHOWS_MAX
+    store.rename_source("album1", "family")
+    assert store.photo_shown("family", "shuffle|19.0") == "cc"
+    store.remove_source("family")
+    store.save()
+    assert Store(path=path).photos_state == {}

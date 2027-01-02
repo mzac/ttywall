@@ -273,6 +273,9 @@ class Store:
         self.webhook_state: dict[str, Any] = {}  # core/webhooks.py: pending `for:` returns, message/problem keys (#525)
         self.timers_state: dict[str, Any] = {}  # core/timers.py: what runs (end times), kept in the runtime state
         self.boards_state: dict[str, Any] = {}  # core/boards.py: values and undo steps, kept in the runtime state
+        #: core/photos.py: source id -> slideshow -> hashes of the photos shown, so a restart does not begin again
+        self.photos_state: dict[str, dict[str, str]] = {}
+        self._photos_unsaved = False
         self._version = 0
         self._other_version = 0   # bumps that are not one source's data (#543)
         self._problems_version = 0   # bumps that can change the header counts (problems, OK items, freshness)
@@ -404,6 +407,8 @@ class Store:
             self.object_timeline.forget(object_key(source_id, k))
         if self.plugin_state.pop(source_id, None) is not None:
             self._dirty_save()
+        if self.photos_state.pop(source_id, None) is not None:
+            self._dirty_save()
         acks = [k for k, a in self._acks.items() if a.source_id == source_id]
         for k in acks:
             del self._acks[k]
@@ -417,7 +422,7 @@ class Store:
         """Everything kept under a source id moves to ``new`` (#230): items, facts, series, freshness, acks, incident
         history, the plugin's saved state. The mute is global and stays."""
         for table in (self._items, self._facts, self._facts_ro, self._series, self._series_ro, self._status,
-                      self._widgets, self.plugin_state, self._src_version):
+                      self._widgets, self.plugin_state, self.photos_state, self._src_version):
             if old in table:
                 table[new] = table.pop(old)
         self._facts_up.pop(old, None)
@@ -870,6 +875,8 @@ class Store:
             self._dirty_save()
         if self.daylog.tick(self, now):
             self._dirty_save()
+        if self._photos_unsaved and now - self._saved_at >= self.PHOTO_SAVE_EVERY:
+            self._dirty_save()
         changed = self._expire(now)
         seen = self._backups_state(now)
         if seen != self._backups_seen:
@@ -1193,6 +1200,23 @@ class Store:
         self.boards_state = state
         self._dirty_save()
 
+    PHOTO_SHOWS_MAX = 8        # slideshows remembered per source
+    PHOTO_SAVE_EVERY = 60.0    # a photo changes every few seconds: not a write each time
+
+    def photo_shown(self, source_id: str, show: str) -> str:
+        return self.photos_state.get(source_id, {}).get(show, "")
+
+    def set_photo_shown(self, source_id: str, show: str, shown: str) -> None:
+        """Kept with the next save of the runtime state (at the latest a minute from now, and at shutdown)."""
+        shows = self.photos_state.setdefault(source_id, {})
+        if shows.get(show) == shown:
+            return
+        shows.pop(show, None)
+        shows[show] = shown
+        while len(shows) > self.PHOTO_SHOWS_MAX:
+            del shows[next(iter(shows))]
+        self._photos_unsaved = True
+
     def save_webhooks(self, state: dict[str, Any]) -> None:
         """Persist what the webhook hub must not lose in a restart (pending ``for:`` returns, keyed messages and
         problems) with the rest of the runtime state."""
@@ -1336,7 +1360,9 @@ class Store:
             "webhooks": self.webhook_state,
             "display_missing": self.display_missing,
             "plugins": self.plugin_state,
+            "photos": self.photos_state,
         }
+        self._photos_unsaved = False
         self._saved_at = self.clock()
         if self._runtime is not None:
             self._runtime.runtime_write(data)
@@ -1408,6 +1434,9 @@ class Store:
                 self.webhook_state = data["webhooks"]
             if isinstance(data.get("plugins"), dict):
                 self.plugin_state = {str(k): v for k, v in data["plugins"].items()}
+            if isinstance(data.get("photos"), dict):
+                self.photos_state = {str(k): {str(n): t for n, t in v.items() if isinstance(t, str)}
+                                     for k, v in data["photos"].items() if isinstance(v, dict)}
             for did, props in (data.get("provenance") or {}).items():
                 self._prov[str(did)] = {str(k): {"by": str(v["by"])[:80], "at": float(v["at"])}
                                         for k, v in props.items()}

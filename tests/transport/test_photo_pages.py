@@ -99,3 +99,16 @@ async def test_several_photos_go_by_the_shape_of_the_turned_picture(clock, monke
     rig.v.gfx = {**rig.v.gfx, "rotate": 1}
     rig.reg.render_pass()
     assert list(rig.hub._shows) == [("album1", "shuffle", 60.0, round(160 / 256, 2), *wall)]
+
+
+@pytest.mark.asyncio
+async def test_the_brightness_of_the_display_dims_the_photo_page(clock):
+    """#799 brightness (setting, schedule, MQTT, API; the latest wins) reaches the photo pump, which darkens every
+    picture before it is sent (render/night.py)."""
+    rig = Rig(clock)
+    rig.reg.render_pass()
+    looks = []
+    rig.v.gfx_pump.set_look = looks.append
+    rig.store.set_display_state("d1", brightness=30, by="mqtt")
+    rig.reg.render_pass()
+    assert looks[-1].brightness == 30 and len(rig.pumps) == 1       # the same stream, no new photo
