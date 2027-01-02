@@ -54,6 +54,7 @@ ALLOWED_IMPORT_ROOTS = {"ttywall.plugin_api"}
 BUILTIN_ONLY_IMPORTS = {
     "ttywall.core.astro",
     "ttywall.core.boards",
+    "ttywall.core.duedates",
     "ttywall.core.household",
     "ttywall.core.schoolday",
     "ttywall.core.shore",
@@ -78,6 +79,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._common",
     "ttywall.plugins._digest",
     "ttywall.plugins._dnsblock",
+    "ttywall.plugins._due_box",
     "ttywall.plugins._energy_box",
     "ttywall.plugins._energy_day",
     "ttywall.plugins._energy_direct",
@@ -160,6 +162,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.render",
     "ttywall.render.bikesharemodel",
     "ttywall.render.birdsmodel",
+    "ttywall.render.duemodel",
     "ttywall.render.householdmodel",
     "ttywall.render.makerspacemodel",
     "ttywall.render.newsmodel",
@@ -170,6 +173,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.render.schooldaymodel",
     "ttywall.render.seismomodel",
     "ttywall.render.transitmodel",
+    "ttywall.render.widgets",
     "ttywall.render.wordwallmodel",
     "yaml",
 }

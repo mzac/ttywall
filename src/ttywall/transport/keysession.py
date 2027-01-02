@@ -42,6 +42,7 @@ COUNTER_SECONDS = 15.0  # a typed order number is forgotten after this (#818)
 PAUSE_MAX = 3600.0  # a forgotten pause ends by itself
 REPAINT_GAP = 2.0
 GOTO_TYPE_GAP = 0.8  # go-to list: seconds a typed digit waits for a second one (#232)
+DUE_REPEAT = 1.0  # seconds: a "d" this soon after the last one is the key repeating (#993)
 WAKE_RESULTS = ("accepted", "ignored", "rate_limited")
 
 
@@ -214,6 +215,7 @@ class KeyState:
     photo: PhotoView = field(default_factory=PhotoView)
     game: GameSession | None = None
     home_swap_until: float = 0.0  # a household: "w" was pressed, a number follows (#825)
+    due_done_at: float = -1e9  # due dates: the last "d" (a key that repeats must not mark one date after another, #993)
     score_reset_until: float = 0.0  # a scoreboard: the second "r" resets (#813)
     counter_typed: str = ""  # a counter: the order number typed so far (#818) ...
     counter_until: float = 0.0  # ... forgotten after this
@@ -628,7 +630,7 @@ class Keyboard:
         ov = ks.overlay
         ctx = ov.kind if ov else K.PAGE
         if ctx == K.BOX and self._board_box(v, ov.box) is not None:
-            ctx = K.BOARD  # the same overlay, other keys
+            ctx = K.DUE if self._is_due(v, ov.box) else K.BOARD  # the same overlay, other keys
         if ctx == K.PAGE and not gfx and (gst := self.game_state(v)) is not None:
             act = K.game_action(name, gst, self.game_opts(v)["name"])
             if act is not None and not (name == "esc" and v.msg_banner):  # Esc first puts a message banner away
@@ -1773,9 +1775,64 @@ class Keyboard:
         """The mark of box ``index`` when it shows a board: its own two widgets only (a ``value`` box of a board source
         says nothing about which field is shown, so the keys must not change one)."""
         m = self._mark(v, index)
-        if m is None or not m.source or not m.widget.endswith((".fields", ".list")) or not any(p.id == m.source and p.type == "board" for p in self.reg.config.plugins):
+        if m is None or not m.source:
+            return None
+        kinds = {"board": (".fields", ".list"), "due_dates": (".list", ".next")}
+        if not any(p.id == m.source and m.widget.endswith(kinds.get(p.type, ())) for p in self.reg.config.plugins
+                   if p.type in kinds):
             return None
         return m
+
+    def _is_due(self, v, index) -> bool:
+        """The box shows due dates (#993)."""
+        m = self._board_box(v, index)
+        return m is not None and any(p.id == m.source and p.type == "due_dates" for p in self.reg.config.plugins)
+
+    def _due_target(self, v, ks) -> tuple[Any, list, str | None] | None:
+        """(board, its rows as they are now, the id of the row ``d`` acts on) of an opened due dates box."""
+        from ttywall.core import boards as B
+
+        if ks.overlay is None or not self._is_due(v, ks.overlay.box):
+            return None
+        m = self._mark(v, ks.overlay.box)
+        d = next(iter(B.engine().defs(m.source)), None)
+        if d is None or d.due is None:
+            return None
+        rows = B.engine().due_rows(d)
+        ids = [r["id"] for r in rows]
+        picked = ks.sel.get(m.index)
+        if m.widget.endswith(".next") or picked not in ids:  # nothing picked yet: the one shown first
+            picked = ids[0] if ids else None
+        return d, rows, picked
+
+    def _due_do(self, v, ks, now, action: str) -> None:
+        from ttywall.core.boards import BoardError
+
+        t = self._due_target(v, ks)
+        if t is None:
+            return
+        d, rows, picked = t
+        row = next((r for r in rows if r["id"] == picked), None)
+        if action == "undo":
+            ks.due_done_at = -1e9
+        else:
+            last, ks.due_done_at = ks.due_done_at, now
+            if action != "inc" or row is None or now - last < DUE_REPEAT:
+                return
+        out: dict = {}
+        try:
+            self.reg.command_by_keyboard(lambda c: out.update(c.board_command(
+                d.key, "undo" if action == "undo" else "done", None, None if action == "undo" else picked,
+                by=self.origin(v), origin="keyboard", audit=False)))
+        except BoardError as e:
+            self._say(ks, e.message, now)
+            return
+        if not out.get("changed"):
+            return
+        if action != "undo" and (m := self._mark(v, ks.overlay.box)) is not None and not m.widget.endswith(".next"):
+            ks.sel[m.index] = picked  # the mark ">" stays on this row when the list is sorted again
+        self._audit(v, "board_" + out["action"], self.reg.controller.board_audit_text(out, "keyboard"))
+        self._say(ks, "undone" if action == "undo" else f"{row['name']}: {'not done' if row['done'] else 'done'}", now)
 
     def _board_target(self, v, ks) -> tuple[str, dict, str | None] | None:
         """(board key, the field, the selected list row or None) the keys act on."""
@@ -1821,6 +1878,9 @@ class Keyboard:
     def _board_do(self, v, ks, now, action: str) -> None:
         from ttywall.core.boards import BoardError
 
+        if ks.overlay is not None and self._is_due(v, ks.overlay.box):
+            self._due_do(v, ks, now, action)
+            return
         t = self._board_target(v, ks)
         if t is None:
             return
@@ -1852,8 +1912,9 @@ class Keyboard:
                   else f"{f['label']}: {'-' if value in (None, '') else value}", now)
 
     def _board_move(self, v, ks, now, how: str) -> None:
+        ks.due_done_at = -1e9  # another row: "d" acts at once
         m = self._focused(v, ks)
-        if m is not None and m.keys and not m.widget.endswith(".list") and self._cur(ks, m) < 0:
+        if m is not None and m.keys and (not m.widget.endswith(".list") or self._is_due(v, m.index)) and self._cur(ks, m) < 0:
             self._select(ks, m, 0)  # the first field is marked before anything is picked: move from there
         self._move(v, ks, now, how)
 
@@ -2075,7 +2136,7 @@ class Keyboard:
         elif show:
             ctx = ks.overlay.kind if ks.overlay and not graphics else K.PAGE
             if ctx == K.BOX and self._board_box(v, ks.overlay.box) is not None:
-                ctx = K.BOARD
+                ctx = K.DUE if self._is_due(v, ks.overlay.box) else K.BOARD
             hints = tuple(K.hints_for(ctx, ks.cfg.mode, chooser=len(self.reachable(v, ks.cfg)) > 1,
                                       pages=npages, goto_key=gk,
                                       graphics=graphics, flight=graphics and bool(ks.gfx.sel),
@@ -2199,7 +2260,14 @@ class Keyboard:
             m = by_idx.get(ov.box)
             title = "BOX " + (m.title.upper() if m else "")
             lines = O.box_lines(store, m, self.reg.config, now=now) if m else ["(gone)"]
-            if m is not None and self._board_box(v, ov.box) is not None:
+            if m is not None and self._is_due(v, ov.box):
+                t = self._due_target(v, ks)
+                if t is not None:
+                    title = "DUE DATES"
+                    lines, selected = O.due_lines(t[1], t[2], ks.cfg.mode == K.OPERATE)
+                    room = max(1, O.overlay_rect(out.cols, out.rows)[3] - 2)
+                    ov.scroll = max(0, (selected or 0) - room + 2)
+            elif m is not None and self._board_box(v, ov.box) is not None:
                 t = self._board_target(v, ks)
                 if t is not None:
                     title = "BOARD " + t[0].partition("/")[2].upper()

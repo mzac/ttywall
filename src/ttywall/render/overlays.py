@@ -267,6 +267,28 @@ def board_lines(f: Any, row: str | None, operate: bool, fields: Sequence[Any]) -
     return lines, selected
 
 
+def due_lines(rows: Sequence[Any], picked: str | None, operate: bool) -> tuple[list[Any], int | None]:
+    """The opened box of due dates (#993): every date with the one ``d`` marks as done behind ``>``. ``rows``: as the
+    engine evaluates them (``core/duedates.evaluate``)."""
+    from ttywall.render.duemodel import days_text
+
+    lines: list[Any] = []
+    selected = None
+    for r in rows:
+        mark = r["id"] == picked
+        if mark:
+            selected = len(lines)
+        left = "done" if r["done"] else days_text(r["days"])
+        colour = W.C_DIM if r["done"] else W.C_TEXT
+        lines.append((f"{'>' if mark else ' '} {r['due']}  {left:<16} {sanitize(r['name'])}", colour, mark))
+    if not lines:
+        lines.append("  no dates")
+    lines.append("")
+    lines.append(("Up/Down pick a row    d done (a one-off again: not done)    u undo" if operate
+                  else "This display cannot change boards (keyboard mode navigate).", W.C_DIM, False))
+    return lines, selected
+
+
 def help_lines(mode: str, *, chooser: bool, display: str, dashboard: str, page: int, pages: int, client: str,
                rows_key: Sequence[tuple[str, str]], page_rows: Sequence[tuple[str, str, bool, bool]] = (),
                page_note: str = "", goto_key: str = "G", web: str = "") -> list[Any]:

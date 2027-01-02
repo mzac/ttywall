@@ -19,11 +19,12 @@ import re
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
 from ttywall.core import counter as C
+from ttywall.core import duedates as D
 from ttywall.core import household as H
 from ttywall.core import scoreboard as S
 from ttywall.core import timers as T
@@ -32,7 +33,7 @@ from ttywall.core.messages import clean
 TYPES = ("number", "text", "choice", "list")
 ACTIONS = ("set", "inc", "dec", "next", "prev", "clear", "add", "remove", "reset", "undo", "clock", "next_period",
            *C.ACTIONS, "done", "swap")
-# the ones without a field
+# the ones without a field (``done`` also of due dates, #993)
 BOARD_ACTIONS = ("reset", "undo", "clock", "next_period", *C.ACTIONS, "done", "swap")
 CLOCK_ACTIONS = ("start", "stop", "toggle", "reset")  # or a time for the face: "07:30"
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}\Z")
@@ -78,6 +79,7 @@ class FieldDef:
     times: bool = False  # a timetable (#822): rows of start, end, label, kind, plan (core/schoolday.py)
     today: bool = False  # a value for today only (#822): it reads as empty from the next local midnight
     dinner: bool = False  # the dinner list of a household (#825): day, dish, cook, time (core/household.py)
+    due: bool = False  # the list of a due_dates source (#993): name, date, repeat, warn, critical (core/duedates.py)
     verbatim: bool = False  # a list that keeps letters no text cell holds, such as CJK (the word wall, #828)
 
     def public(self) -> dict[str, Any]:
@@ -104,6 +106,7 @@ class BoardDef:
     counter: C.Options | None = None  # a board of kind counter (#818, core/counter.py)
     tz: str = "UTC"  # whose midnight ends the ``today`` fields
     home: H.Home | None = None  # the board of a household source (#825): the rota and who may be named
+    due: D.Due | None = None  # the board of a due_dates source (#993): the rows of its options
 
     @property
     def key(self) -> str:
@@ -279,6 +282,11 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
             return H.check_row(out)
         except ValueError as e:
             raise BoardError("invalid", f"{f.id}: {e}") from None
+    if f.due:
+        try:
+            return D.check_row(out)
+        except ValueError as e:
+            raise BoardError("invalid", f"{f.id}: {e}") from None
     if f.times:
         from ttywall.core.schoolday import check_row
 
@@ -290,6 +298,8 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
 
 
 def _check_list(f: FieldDef, rows: list[list[str]]) -> list[list[str]]:
+    if f.due and len(rows) > D.MAX_ITEMS:
+        raise BoardError("full", f"{f.id}: at most {D.MAX_ITEMS} rows", 409)
     if f.numbers:
         if len(rows) > C.MAX_ORDERS:
             raise BoardError("full", f"{f.id}: at most {C.MAX_ORDERS} numbers", 409)
@@ -371,7 +381,7 @@ def parse_lines(f: FieldDef, text: Any) -> tuple[list[list[str]], list[str]]:
         try:
             rows.append(_row(f, cells))
         except BoardError as e:
-            why = e.message.partition(": ")[2] if f.times or f.dinner else "nothing to show"
+            why = e.message.partition(": ")[2] if f.times or f.dinner or f.due else "nothing to show"
             notes.append(f"line {n}: {why}, left out")
     if len(notes) > 20:
         notes = notes[:20] + [f"and {len(notes) - 20} more notes"]
@@ -511,6 +521,30 @@ class BoardEngine:
         self._write(d, {}, by, {"op": "reset", "old": {}, "c": meta}, clock={**meta, key: marks})
         return True
 
+    # ---- due dates (#993) -------------------------------------------------------------------------------------
+    def due_rows(self, d: BoardDef) -> list[dict[str, Any]]:
+        """Every row as it stands today in the source's time zone: open ones by date, then the done ones."""
+        assert d.due is not None
+        rows = d.due.rows(self.value(d, d.field_def("items")))
+        return D.evaluate(rows, self.clock_state(d).get("done") or {}, date.fromisoformat(self._today(d)))
+
+    def _due_done(self, d: BoardDef, value: Any, by: str, origin: str) -> bool:
+        """A row is done: a repeating one moves to its next date (a one-off done already is due again)."""
+        assert d.due is not None
+        rows = d.due.rows(self.value(d, d.field_def("items")))
+        meta = self.clock_state(d)
+        marks = meta.get("done") if isinstance(meta.get("done"), Mapping) else {}
+        today = date.fromisoformat(self._today(d))
+        row = D.find(rows, marks, value, today)
+        if row is None:
+            raise BoardError("invalid", "value: the name of a row")
+        new = D.mark_done(row, marks, today)
+        keep = {r.id for r in rows}  # marks of rows that are gone go too
+        self._rate(f"{origin}:{by}")
+        self._write(d, {}, by, {"op": "reset", "old": {}, "c": meta},
+                    clock={**meta, "done": {k: v for k, v in new.items() if k in keep}})
+        return True
+
     def clock_state(self, d: BoardDef) -> dict[str, Any]:
         return dict(self._state.get(d.key, {}).get("c") or {})
 
@@ -547,6 +581,8 @@ class BoardEngine:
                               "last": str((st.get("u") or [{}])[-1].get("t", ""))}}
         if d.home is not None:
             sb = {"household": {"turns": self.turns(d), "privacy": self.privacy(d)}}
+        if d.due is not None:
+            sb = {"due": {"rows": self.due_rows(d)}}
         return {**sb, "key": d.key, "source": d.source, "id": d.id, "label": d.label, "kind": d.kind,
                 "fields": [{**f.public(), "value": self.public_value(d, f)} for f in d.fields],
                 "undo": len(st.get("u") or []), "by": st.get("by", ""), "at": st.get("at")}
@@ -585,6 +621,9 @@ class BoardEngine:
                 raise BoardError("invalid", f"{action}: only a counter has it")
             n = self._counter_command(d, action, value, by, origin)
             return {"key": d.key, "action": action, "field": None, "changed": n is not None, "value": n}
+        if action == "done" and d.due is not None:
+            return {"key": d.key, "action": action, "field": None, "changed": self._due_done(d, value, by, origin),
+                    "value": None}
         if action in ("done", "swap"):
             if d.home is None:
                 raise BoardError("invalid", f"{action}: only a household has it")
@@ -608,6 +647,8 @@ class BoardEngine:
                 old = {k: v for k, v in old.items() if k not in KEPT_ON_RESET}
             if d.home is not None:
                 old = {k: v for k, v in old.items() if k not in H.KEPT_ON_RESET}
+            if d.due is not None:  # the imported list stays: reset is "the original dates again"
+                old = {}
             updates, entry = {k: None for k in old}, {"op": "reset", "old": old}
         else:
             f = d.field_def(field_id)
@@ -635,7 +676,7 @@ class BoardEngine:
                 new = self._step(f, cur, action, value)
                 updates, entry = {f.id: new} if new != cur else {}, {"op": "set", "f": f.id, "old": cur}
         clock = None
-        if d.home is not None:
+        if d.home is not None or d.due is not None:
             if action == "reset" and self.clock_state(d):  # done and swapped marks go
                 clock, entry = {}, {**entry, "c": self.clock_state(d)}
             elif f is not None and f.id == "privacy":

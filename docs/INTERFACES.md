@@ -2499,6 +2499,12 @@ A small local state somebody operates; used by later pages (#813, #818, #822, #8
   value only for numbers and choices, never free text.
 - **API**: `GET /boards` (read), `POST /boards/{source}/{id}/{action}` and `.../import` (control, and
   `api_boards.may_operate`: never a viewer account, although the viewer role holds `control`).
+- **Due dates** (#993, `core/duedates.py`, source `due_dates`): `BoardDef.due`, board `<source>/dates` with one list
+  `items` (`Name, Date, Repeat, Warn, Critical`, at most 200 rows). Action `done` (`value`: a row's name or id) keeps
+  `{row id: ISO date up to which it is done}` in the board state (`c.done`); a lost mark means the original date.
+  `row(d)` adds `due.rows` (`id, name, due, days, done, level, repeat, warn, crit`). `reset` clears the marks, never
+  the list. Keys: the overlay of a `due_dates.list|next` box has the context `due` (`up`/`down`, `d` done, `u` undo).
+  MQTT: `.../dates/done/set` with the name.
 - **Keys**: in the overlay of a `board.*` box the key context is `board` (`up`/`down` pick, `+`/`-` change, `u` undo;
   changing needs operate mode). No new key on the page itself, so custom keys are unaffected.
 - **MQTT**: a device per board, state on `<instance>/board/<source>/<id>/state`, commands on

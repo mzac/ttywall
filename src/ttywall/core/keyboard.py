@@ -28,6 +28,7 @@ MAX_KEY_BYTES = 64  # a K payload is at most this long
 
 PAGE, HELP, PROBLEM, BOX, CHOOSER, CONFIRM = "page", "help", "problem", "box", "chooser", "confirm"
 BOARD = "board"  # the opened box of a board (#812): Up/Down pick a field or row, + - change it, u undoes
+DUE = "due"  # the opened box of due dates (#993): Up/Down pick a row, d = done, u undoes
 GFX = "gfx"  # the page is a graphics radar picture, in radar control (Enter): select, pan, follow; see GFX_OUT
 GOTO = "goto"  # the go-to page list (#232): Up/Down/PgUp/PgDn/Home/End move, Enter jumps, digits jump by number, Esc closes
 CAM = "cam"  # a camera page: Up/Down pick a tile, Enter shows it full screen, Esc goes back; see resolve()
@@ -82,6 +83,8 @@ _TABLE: dict[str, dict[str, str]] = {
           "s": "timer_start", "p": "timer_pause", "c": "timer_cancel", "+": "timer_add"},
     BOARD: {**_CLOSE, **_REPAINT, "?": "help", "f1": "help", "up": "board_up", "down": "board_down",
             "+": "board_inc", "=": "board_inc", "-": "board_dec", "u": "board_undo"},
+    DUE: {**_CLOSE, **_REPAINT, "?": "help", "f1": "help", "up": "board_up", "down": "board_down",
+          "d": "board_inc", "u": "board_undo"},
     CHOOSER: {**_CLOSE, "up": "choose_up", "down": "choose_down", "enter": "choose", **_REPAINT},
     GOTO: {**_CLOSE, "up": "goto_up", "down": "goto_down", "pgup": "goto_pgup", "pgdn": "goto_pgdn",
            "home": "goto_home", "end": "goto_end", "enter": "goto_go", "?": "help", "f1": "help", **_REPAINT,
@@ -610,6 +613,9 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
     if context == BOARD:
         out = [("Esc", "close", 0), ("^v", "field", 1)]
         return out + ([("+/-", "change", 2), ("u", "undo", 3)] if op else [])
+    if context == DUE:
+        out = [("Esc", "close", 0), ("^v", "row", 1)]
+        return out + ([("d", "done", 2), ("u", "undo", 3)] if op else [])
     out = [("Esc", "close", 0), ("^v", "scroll", 1)]
     if context == PROBLEM:
         out.append(("</>", "step", 2))

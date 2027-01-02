@@ -166,6 +166,7 @@ A graphics display draws these widgets as pictures inside an ordinary page; a te
 <tr>
 <td align="center" valign="top"><a href="images/guiding-box.webp"><img src="images/guiding-box.webp" width="300" alt="Guiding"></a><br><sub><a href="plugins/observatory.md">Guiding</a></sub></td>
 <td align="center" valign="top"><a href="images/pointing-box.webp"><img src="images/pointing-box.webp" width="300" alt="Telescope pointing"></a><br><sub><a href="plugins/observatory.md">Telescope pointing</a></sub></td>
+<td align="center" valign="top"><a href="images/due-dates-box.webp"><img src="images/due-dates-box.webp" width="300" alt="Due dates"></a><br><sub><a href="plugins/due_dates.md">Due dates</a></sub></td>
 </tr>
 </table>
 

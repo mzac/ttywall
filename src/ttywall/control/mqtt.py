@@ -228,6 +228,11 @@ def board_defs(config: Config) -> list[Any]:
             from ttywall.plugins.household import board_def
 
             out.append(board_def(p.id, p.raw))
+    for p in config.plugins:  # the "done" marks and the pasted list of due dates (#993)
+        if p.type == "due_dates":
+            from ttywall.plugins.due_dates import board_def as due_def
+
+            out.append(due_def(p.id, p.raw))
     return out
 
 
@@ -260,6 +265,9 @@ def _board_entities(n: Names, d: Any, sdev: str, sa: list[dict[str, str]], add: 
                 # the task's number, not its name: a name in a task name must not be announced
                 ent("button", f"{action}_{i}", f"{word}: turn {i}", command_topic=n.b_entity_set(d.source, d.id, action),
                     payload_press=str(i), icon=icon)
+    if d.due is not None:  # #993: the name of the row that is done
+        ent("text", "done", "Mark done", command_topic=n.b_entity_set(d.source, d.id, "done"), min=0, max=60,
+            icon="mdi:check")
     for f in d.fields:
         cmd = n.b_entity_set(d.source, d.id, f.id)
         tpl = f"{{{{ value_json['{f.id}'] }}}}"
@@ -346,6 +354,8 @@ def _parse_board(config: Config, src: str, bid: str, entity: str, p: str) -> Com
         return Command("board", None, (d.key, entity, None, value))
     if d.home is not None and entity in ("done", "swap"):
         return Command("board", None, (d.key, entity, None, p))
+    if d.due is not None and entity == "done":
+        return Command("board", None, (d.key, entity, None, p)) if p else None
     if entity in ("undo", "reset") or (entity == "next_period" and d.score is not None):
         return Command("board", None, (d.key, entity, None, None)) if p.upper() == "PRESS" else None
     fid, _, op = entity.partition(".")
