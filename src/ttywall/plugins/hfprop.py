@@ -11,6 +11,7 @@ data changes about every three hours, so the default interval is one hour.
 
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 import time
@@ -175,12 +176,20 @@ class HfPropPlugin(Plugin):
         HAMQSL data stay."""
         base = str(ctx.config.get("swpc_url") or SWPC_URL).rstrip("/")
         items: list[Item] = []
-        for name, title, path, keep, parse in PRODUCTS:
-            url, now = base + path, self._now()
-            got = self._swpc.get(name)
+        now = self._now()
+
+        async def answer(name: str, title: str, path: str, keep: float) -> tuple[float, str, bytes]:
+            url, got = base + path, self._swpc.get(name)
+            if got is not None and got[1] == url and 0 <= now - got[0] < keep:
+                return got
+            return now, url, await get_bytes(ctx, url, title, accept="*/*")
+
+        # together: a host that does not answer costs one timeout, not five
+        answers = await asyncio.gather(*(answer(*p[:4]) for p in PRODUCTS), return_exceptions=True)
+        for (name, title, _, _, parse), got in zip(PRODUCTS, answers):
             try:
-                if got is None or got[1] != url or not 0 <= now - got[0] < keep:
-                    got = (now, url, await get_bytes(ctx, url, title, accept="*/*"))
+                if isinstance(got, BaseException):
+                    raise got
                 facts.update(parse(got[2], now))
                 self._swpc[name] = got  # only an answer that could be read is reused
             except Exception as e:
@@ -360,8 +369,9 @@ class SolarWidget:
                 fg = SEV_FG.get(xr.severity, C_WHITE)
             canvas.text_ellipsis(x, row, f"{n:<5} {v}", max(0, canvas.w // cols - 1), fg)
         end = y + (len(parts) + cols - 1) // cols
-        if end < canvas.h and canvas.h >= end + 2:
-            credit = "HAMQSL.com, NOAA SWPC" if any(v is not None for _, v in swpc) else "HAMQSL.com"
+        extras = any(v is not None for _, v in swpc)
+        if end < canvas.h and (extras or canvas.h >= end + 2):  # the longer list still names its sources at 40x8
+            credit = "HAMQSL.com, NOAA SWPC" if extras else "HAMQSL.com"
             canvas.text_ellipsis(0, canvas.h - 1, credit, canvas.w, C_DIM)
 
 

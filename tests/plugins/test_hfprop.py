@@ -208,6 +208,9 @@ async def test_swpc_extras_are_facts_on_the_widget_and_the_page_model(hq, swpc):
     text = render(HfPropPlugin.widgets["solar"]({}), view_of(snap), 60, 12, LINUX)
     for word in ("10.7  142", "145 148 150", "GOES  C2.3", "12.4 MHz", "HAMQSL.com, NOAA SWPC"):
         assert word in text
+    small = render(HfPropPlugin.widgets["solar"]({}), view_of(snap), 40, 8, LINUX)
+    for word in ("145 148 150", "12.4 MHz", "HAMQSL.com, NOAA SWPC"):  # nothing cut, the sources still named
+        assert word in small
     m = hfpropmodel.model(view_of(snap), T0)
     assert (m.f107, m.f107_forecast, m.goes_xray, m.drap_mhz) == (142, (145, 148, 150), "C2.3", 12.4)
 

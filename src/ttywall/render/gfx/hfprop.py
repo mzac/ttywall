@@ -216,6 +216,7 @@ def xray_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> N
     nw = c.text(x + 24, y + 134, value, size, col)
     tx = x + 24 + nw + 22
     room = x + w - 14 - tx
+    line = ""
     if m.flux is None:
         c.text(tx, y + 82, "no value", 22, wx.UNKNOWN, bold=True)
     else:
@@ -232,11 +233,12 @@ def xray_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> N
             c.text(tx, y + 112, P.fit(c, "below R1 (M1)", 18, room), 18, wx.SOFT)
         mant, exp = f"{m.flux:.1e}".split("e")
         line = f"{mant}e{int(exp)} W/m²"
-        if m.goes_xray:                             # fresher than the feed's class
-            line = f"GOES {m.goes_xray}"
-            both = f"{line} · max {m.goes_peak}"    # the highest of six hours, only when it fits whole
-            if m.goes_peak and c.tw(both, 18) <= room:
-                line = both
+    if m.goes_xray:                                 # fresher than the feed's class
+        line = f"GOES {m.goes_xray}"
+        both = f"{line} · max {m.goes_peak}"        # the highest of six hours, only when it fits whole
+        if m.goes_peak and c.tw(both, 18) <= room:
+            line = both
+    if line:
         c.text(tx, y + 138, P.fit(c, line, 18, room), 18, wx.LABEL)
     xray_scale(c, x + 24, y + 176, w - 48, m.flux)
 
@@ -263,11 +265,11 @@ def sfi_card(c: wx.C, x: float, y: float, w: float, h: float, m: SM.Model) -> No
     for v in (60, 150, 300):
         c.text(tx + (v - 60) / 240 * tw, ty + 28, str(v), 13, wx.DIM, anchor="ms")
     rx = x + 262
-    c.line([(rx - 18, y + 58), (rx - 18, y + h - 24)], wx.CARD_EDGE, width=1.5, round_cap=False)
+    noaa = _noaa_flux(m)                            # its line runs under both halves, so the divider ends above it
+    c.line([(rx - 18, y + 58), (rx - 18, y + h - (36 if noaa else 24))], wx.CARD_EDGE, width=1.5, round_cap=False)
     for yy, label, v in ((76, "Sunspots", m.ssn), (160, "A index", m.a)):
         c.caps(rx, y + yy, label, 13, wx.LABEL)
         c.text(rx, y + yy + 50, _g(v, ".0f"), 48, wx.TXT if v is not None else wx.UNKNOWN)
-    noaa = _noaa_flux(m)
     if noaa:
         c.text(x + 24, y + h - 12, P.fit(c, noaa, 16, w - 48), 16, wx.SOFT)
 

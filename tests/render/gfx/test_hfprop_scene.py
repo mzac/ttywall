@@ -130,3 +130,22 @@ def test_day_twilight_and_night_are_far_apart():
     img = scene(view(), 1920, 1080).render(NOW)
     later = scene(view(now=NOW + 6 * 3600), 1920, 1080).render(NOW + 6 * 3600)
     assert ImageChops.difference(img, later).crop((54, 684, 988, 1026)).getbbox()
+
+
+EXTRAS = {"f107": 166, "f107_mean90": 151, "f107_forecast_1": 168, "f107_forecast_2": 170, "f107_forecast_3": 172,
+          "goes_xray": "C2.6", "goes_xray_peak": "M1.3", "drap_mhz": 12.4}
+
+
+@pytest.mark.parametrize("data", [GOOD, BLACKOUT, dict(GOOD, xray="")])
+def test_the_noaa_swpc_extras_are_on_the_cards(monkeypatch, data):
+    said = []
+    real = H.wx.C.text
+    monkeypatch.setattr(H.wx.C, "text", lambda c, x, y, s, *a, **k: said.append(s) or real(c, x, y, s, *a, **k))
+    v = view(data)
+    scene(v).render(NOW)
+    assert not any("NOAA" in s or "D-RAP" in s or "GOES" in s for s in said)
+    said.clear()
+    scene(replace(v, facts={**v.facts, **EXTRAS}), 1920, 1080).render(NOW)
+    for words in ("NOAA 166 (90 d 151) · next 3 d 168 170 172", "GOES C2.6", "D-RAP: absorption up to 12.4 MHz",
+                  "D-RAP: NOAA SWPC"):
+        assert any(words in s for s in said), words
