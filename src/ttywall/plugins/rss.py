@@ -160,7 +160,7 @@ def parse(raw: bytes) -> tuple[list[dict[str, Any]], float]:
     for el in root.iter():
         if local(el.tag) == "ttl":
             text = (el.text or "").strip()
-            ttl = min(MAX_TTL, int(text[:6]) * 60.0) if text.isdigit() else 0.0
+            ttl = min(MAX_TTL, int(text[:6]) * 60.0) if text.isdecimal() else 0.0
             break
     out = []
     for e in (x for x in root.iter() if local(x.tag) in ("item", "entry")):
@@ -217,7 +217,7 @@ class _Feed:
         self.mark, self.fetch = mark, fetch
         self.entries: list[dict[str, Any]] | None = None
         self.next_at = 0.0          # the feed's ttl
-        self.seen: dict[str, float] = {}        # entry id -> first seen, for entries without a date
+        self.seen: dict[str, float] = {}        # entry id -> first seen, for entries without a date or with one in the future
 
 
 class RssPlugin(Plugin):
@@ -392,11 +392,12 @@ class RssPlugin(Plugin):
             entries = (feed.entries or []) if isinstance(feed, _Feed) else []
             seen: dict[str, float] = {}
             mine: list[dict[str, Any]] = []
+            own: set[tuple[str, str]] = set()       # within one feed only the same title and link is a repeat
             for e in entries:
                 at = e["at"]
-                if at is None:
-                    at = seen[e["id"]] = feed.seen.get(e["id"], now)
-                at = min(at, now)
+                if at is None or at > now or e["id"] in feed.seen:
+                    first = seen[e["id"]] = feed.seen.get(e["id"], now)
+                    at = first if at is None else min(at, first)
                 if at < oldest:
                     continue
                 text = f"{e['title']} {e['summary']}"
@@ -404,10 +405,10 @@ class RssPlugin(Plugin):
                     continue
                 link = clean_link(e["link"], url if secret else "")
                 title_key, link_key = _same(e["title"], link)
-                if (title_key and title_key in titles) or (link_key and link_key in links):
+                if (title_key and title_key in titles) or (link_key and link_key in links) \
+                        or (title_key, link_key) in own:
                     continue
-                titles.add(title_key)
-                links.add(link_key)
+                own.add((title_key, link_key))
                 key = hashlib.sha256(f"{i}|{e['id']}|{e['title']}".encode("utf-8", "replace")).hexdigest()[:12]
                 mine.append({"key": key, "feed": i, "title": e["title"], "summary": e["summary"], "link": link,
                              "at": at})
@@ -416,7 +417,11 @@ class RssPlugin(Plugin):
             mine.sort(key=lambda s: -s["at"])
             feeds.append({"name": name, "colour": colour, "ok": not errors[i], "error": cut(errors[i], 120),
                           "marks": [s["at"] for s in mine if now - s["at"] <= M.WINDOW][:MAX_MARKS]})
-            stories += mine[:per_feed]
+            for s in mine[:per_feed]:       # only what is shown hides the copy of a later feed
+                title_key, link_key = _same(s["title"], s["link"])
+                titles.add(title_key)
+                links.add(link_key)
+                stories.append(s)
         stories.sort(key=lambda s: -s["at"])
         stories = stories[:MAX_STORIES]
 

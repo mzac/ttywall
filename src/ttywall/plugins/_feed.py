@@ -13,9 +13,11 @@ from xml.parsers import expat
 
 from ttywall.plugins._common import parse_iso
 
-_TAG = re.compile(r"<[^>]*>")
+_TAG = re.compile(r"<[^<>]*>")       # no "<" inside: linear on a huge "<<<<"
+_GAP = re.compile(r"\x00+([,.;:!?)]?)")      # where tags were; "<b>word</b>, next" gets no space before the comma
+_COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.S)
 _HIDDEN = re.compile(r"<(script|style)\b[^>]*>.*?(</\1\s*>|$)", re.I | re.S)
-MAX_TEXT_IN = 20_000        # characters of one element that are cleaned (the tag pattern is slow on a huge "<<<<")
+MAX_TEXT_IN = 20_000        # characters of one element that are cleaned
 
 
 class NoDTD(ValueError):
@@ -50,8 +52,13 @@ def local(tag: str) -> str:
 def plain(text: str) -> str:
     """One line of text from a string that may hold HTML: no mark-up, no scripts, entities resolved, single spaces,
     printable characters only."""
-    text = _HIDDEN.sub(" ", text[:MAX_TEXT_IN])
-    text = " ".join(html.unescape(_TAG.sub(" ", text)).split())
+    if len(text) > MAX_TEXT_IN:
+        text = text[:MAX_TEXT_IN]
+        if text.rfind("<") > text.rfind(">"):       # cut inside a tag, such as a picture written into its src
+            text = text[:text.rfind("<")]
+    text = _HIDDEN.sub(" ", _COMMENT.sub(" ", text))
+    text = _GAP.sub(lambda m: m[1] or " ", _TAG.sub("\x00", text))
+    text = " ".join(html.unescape(text).split())
     return "".join(ch for ch in text if ch.isprintable())
 
 

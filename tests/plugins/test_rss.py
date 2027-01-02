@@ -14,6 +14,7 @@ from ttywall.core.state import Severity, Snapshot, SourceState, SourceStatus, So
 from ttywall.plugin_api import AuthError
 from ttywall.plugins._news_boxes import FeatureWidget, HeadlinesWidget, TickerWidget
 from ttywall.plugins.base import validate_options
+from ttywall.plugins._feed import plain  # noqa: E402
 from ttywall.plugins.rss import RssPlugin, clean_link, cut, parse
 from ttywall.render import newsmodel as M
 from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM
@@ -284,3 +285,38 @@ async def test_pixel_box(fake):
     assert w.pixel_state(view, None, NOW) and FeatureWidget({"pixels": "off"}).pixel_state(view, None, NOW) is None
     for size in ((320, 160), (960, 540), (1900, 300)):
         assert w.render_pixels(view, None, *size, NOW).size == size
+
+
+async def test_entries_of_one_feed_may_share_a_link_or_a_title(fake):
+    same = "https://example.com/"
+    fake.docs["/world.xml"] = ("application/rss+xml", rss([
+        ("Release 2", 5, "", same), ("Release 1", 50, "", same), ("Daily news", 60, "", same + "b"),
+        ("Daily news", 90, "", same + "a"), ("Daily news", 91, "", same + "a")]))
+    h = harness(fake, feeds=[fake.row("/world.xml")])
+    assert titles(await poll(h)) == ["Release 2", "Release 1", "Daily news", "Daily news"]
+    await h.stop()
+
+
+async def test_a_story_over_the_cap_does_not_hide_its_copy(fake):
+    fake.docs["/world.xml"] = ("application/rss+xml", rss([
+        ("First", 5, "", "https://example.com/1"), ("Second", 50, "", "https://example.com/2")]))
+    fake.docs["/city.atom"] = ("application/atom+xml", atom([("Second", 40, "", "https://example.net/2")]))
+    h = harness(fake, feeds=[fake.row("/world.xml"), fake.row("/city.atom")], per_feed=1)
+    assert titles(await poll(h)) == ["First", "Second"]
+    await h.stop()
+
+
+async def test_a_date_in_the_future_counts_from_the_first_sight(fake):
+    fake.docs["/world.xml"] = ("application/rss+xml", rss([("Ahead", -60, "", "https://example.com/n")]))
+    h = harness(fake, feeds=[fake.row("/world.xml")])
+    for later in (0, 1200, 7200):       # also once the date has passed
+        h.clock.t = NOW + later
+        assert (await poll(h)).facts["stories"][0]["at"] == NOW
+    await h.stop()
+
+
+def test_plain_text():
+    assert plain("<p>A <a href='x'><b>harbour</b></a>, and</p><p>more</p>") == "A harbour, and more"
+    assert plain("<!-- wp:paragraph <p>no</p> -->Yes &amp; <!-- cut") == "Yes &"
+    assert plain('Words <img src="data:' + "a" * 30_000 + '"> after') == "Words"
+    assert parse(rss([("A", 1, "", "")]).replace("<channel>", "<channel><ttl>²</ttl>").encode())[1] == 0

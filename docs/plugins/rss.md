@@ -42,7 +42,8 @@ plugins:
 Up to 8 feeds. Filters apply to the title and summary: `include` keeps only stories with one of the words or
 phrases, `exclude` drops them (whole words, any case). Stories older than `max_age_hours` are left out and at most
 `per_feed` of each feed are kept. The same story in two feeds (same title or same link) is shown once, under the feed
-listed first. A story without a date counts from the moment ttywall first saw it.
+listed first. A story without a date, or with one in the future, counts from the
+moment ttywall first saw it.
 
 ## How often it asks
 

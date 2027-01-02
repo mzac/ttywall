@@ -56,7 +56,8 @@ def wrap(c: wx.C, text: str, size: float, room: float, lines: int, bold: bool = 
     out = out[:max(1, lines)]
     last = out[-1]
     while last and c.tw(last + " …", size, bold) > room:
-        last = last[:-1]
+        space = last.rfind(" ")
+        last = last[:space if space > len(last) // 2 else -1]       # whole words, unless one fills the line
     out[-1] = last.rstrip(" ,;:.-") + " …"
     return out, True
 
