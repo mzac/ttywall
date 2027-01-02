@@ -413,7 +413,8 @@ def row_data(view: SourceView | None, row: Mapping[str, Any], hours: float, now_
              units: wxunits.Units | None) -> tuple[list[tuple[float, float]], float | None, str, Mapping[str, Any]]:
     """(points, current value, unit, row) of one graph row, in the box's display units when it names some: the row's
     ``min``/``max``/``thresholds`` come back converted with the values. The unit is the row's, else (only to convert)
-    the one of the weather contract field the row reads."""
+    the one of the weather contract field the row reads. What is measured comes from that field or the ``unit_fact``
+    (``quantity``: given by the trend box), else from the unit text."""
     if view is None:
         return [], None, "", row
     pts = row_points(view, row, hours, now_t)
@@ -421,14 +422,15 @@ def row_data(view: SourceView | None, row: Mapping[str, Any], hours: float, now_
     cur = num(view.facts.get(str(row["value"]))) if row.get("value") else (pts[-1][1] if pts else None)
     if units is None:
         return pts, cur, unit, row
-    source = unit
-    if not source and not row.get("unit_fact"):
+    source, unit_fact = unit, str(row.get("unit_fact") or "")
+    if not unit_fact:
         for key in ("value", "fact", "series"):
             field = wx.FIELDS.get(str(row.get(key) or "").removesuffix("_long").removesuffix("_history"))
             if field and field[0]:
-                source = str(view.facts.get(field[0]) or "")
+                unit_fact = field[0]
+                source = source or str(view.facts.get(unit_fact) or "")
                 break
-    quantity = wxunits.quantity_of(source)
+    quantity = row.get("quantity") or boxunits.OF_UNIT_FACT.get(unit_fact) or wxunits.quantity_of(source)
     conv = wxunits.source_conversion(quantity, source, units) if quantity else None
     if conv is None:
         return pts, cur, unit, row
@@ -436,7 +438,7 @@ def row_data(view: SourceView | None, row: Mapping[str, Any], hours: float, now_
     if row.get("thresholds"):
         out["thresholds"] = converted_limits(row["thresholds"], conv)
     label = conv.label + ("/h" if source.endswith("/h") and source not in ("km/h", "mi/h") else "")
-    return [(t, conv.v(v)) for t, v in pts], conv.v(cur), label, out
+    return [(t, conv.point(v)) for t, v in pts], conv.v(cur), label, out
 
 
 def extremes(pts: Sequence[tuple[float, float]]) -> tuple[tuple[float, float], tuple[float, float]] | None:
@@ -615,7 +617,7 @@ def draw_trend(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -
     row: dict[str, Any] = {"label": str(o.get("label") or ("Pressure" if pressure else "Rain today")),
                            "value": str(o.get("value") or ("pressure" if pressure else "rain_today")),
                            "fact": str(o.get("fact") or ("pressure_history" if pressure else "rain_history")),
-                           "unit_fact": unit_fact,
+                           "unit_fact": unit_fact, "quantity": quantity,
                            "style": "line" if pressure else "area"}
     row.update({k: o[k] for k in ("series", "unit", "min", "max", "digits") if o.get(k) is not None})
     row.setdefault("digits", 2 if fine else 1)

@@ -53,7 +53,9 @@ can use. It works on the core widgets (`wind`, `trend`, `forecast`, `history`), 
 Only the display changes. The source, its problems and its thresholds keep their own units, and so do the limits in a
 box's options (`thresholds`, `min`, `max`, `cross_limit`, `tail_limit`): they are converted together with the values. A
 value in a unit the box does not know stays as it is. On `history` the option applies to every row whose unit is a
-weather unit (the row's `unit` or `unit_fact`, else the unit of the contract fact it reads). Boxes that show no such
+weather unit (the row's `unit` or `unit_fact`, else the unit of the contract fact it reads).
+Texts that often mean something else (`ms`, `MB`, `m`, `K`) count as a weather unit only on a row that reads a contract
+fact or a weather `unit_fact`, so a latency row in `ms` stays as it is. Boxes that show no such
 quantity (`uv_meter`, `suntimes`, `sun_arc`, `light_gauge`, `air_quality`) have no unit option, and neither have the
 `value` and `template` widgets. There is no page or server default: set it per box.
 

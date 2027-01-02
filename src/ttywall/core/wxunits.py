@@ -29,7 +29,7 @@ TO_KM = {"km": 1.0, "": 1.0, "mi": 1.609344, "m": 0.001, "nmi": 1.852}
 TO_MM = {"mm": 1.0, "": 1.0, "in": 25.4, "cm": 10.0}
 # other spellings of a unit that a choice already names
 _SAME = {"km/h": "kmh", "kph": "kmh", "m/s": "ms", "kt": "kn", "kts": "kn", "knots": "kn", "mbar": "hpa", "mb": "hpa",
-         "inch": "in", "miles": "mi", "mile": "mi"}
+         "mi/h": "mph", "inch": "in", "miles": "mi", "mile": "mi"}
 
 
 @dataclass(frozen=True)
@@ -162,6 +162,12 @@ class Conversion:
             return x
         return round(self.to.v(x * self.factor + self.offset), max(1, self.to.digits))
 
+    def point(self, x: Any) -> Any:
+        """A value of a series (a graph, sums of hours): as ``v``, one decimal more for the coarse units (inHg, in)."""
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            return x
+        return round(self.to.v(x * self.factor + self.offset), 3 if self.to.digits >= 2 else 1)
+
     def diff(self, x: Any) -> Any:
         """A difference or a rate of change: no offset."""
         if isinstance(x, bool) or not isinstance(x, (int, float)):
@@ -190,9 +196,13 @@ def source_conversion(quantity: str, text: Any, units: Units) -> Conversion | No
 
 
 def quantity_of(text: Any) -> str | None:
-    """The quantity a unit text measures (for a graph row that only has its unit), None when it is not a weather unit."""
+    """The quantity a unit text measures (for a graph row that only has its unit), None when it is not a weather unit.
+    Texts that usually mean something else on a graph of any source (``ms`` milliseconds, ``MB`` megabytes, ``m`` a
+    length or a level, ``K`` thousands) are not taken for one."""
     u = str(text or "").replace("°", "").replace(" ", "").lower()
-    if u in ("c", "f", "k"):
+    if u in ("ms", "mb", "m", "k"):
+        return None
+    if u in ("c", "f"):
         return "temp"
     if u.endswith("/h") and u not in ("km/h", "mi/h"):
         u = u[:-2]
@@ -203,4 +213,4 @@ def quantity_of(text: Any) -> str | None:
         return "press"
     if u in ("mm", "cm", "in"):
         return "rain"
-    return "dist" if u in ("km", "mi", "m", "nmi") else None
+    return "dist" if u in ("km", "mi", "nmi") else None

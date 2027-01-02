@@ -465,8 +465,11 @@ def wind_limits(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
         return _blank(w, h, pal, d.get("state", "---"))
     s = Surf(w, h, pal.bg)
     fs = max(8.0, min(h * 0.16, 22.0))
-    s.text(4, fs + 2, d.get("title", "WIND LIMITS"), fs, pal.soft, "ls", True)
-    s.text(w - 4, fs + 2, d.get("limits", ""), fs, pal.dim, "rs")
+    title, limits = d.get("title", "WIND LIMITS"), d.get("limits", "")
+    need = s.width(title, fs, True) + s.width(limits, fs) + 8 + fs
+    hs = max(7.0, fs * min(1.0, w / need))                       # title and limits share one line without touching
+    s.text(4, fs + 2, title, hs, pal.soft, "ls", True)
+    s.text(w - 4, fs + 2, limits, hs, pal.dim, "rs")
     x0, x1 = 6, w - 6
     by0, by1 = fs * 2.2, fs * 2.2 + max(8.0, h * 0.2)
     scale = d.get("scale") or 1.0

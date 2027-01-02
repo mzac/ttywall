@@ -1394,7 +1394,7 @@ class NowWidget:
         if f.get("wind_gust") is not None:
             wind.append((f"  gust {_n(f['wind_gust'], 1)}", C_DIM, False))
         lines.append(wind)
-        rain = [("rain today ", C_DIM, False), (_n(f.get("rain_today"), 1, " " + f.get("rain_unit", "")), C_WHITE, False)]
+        rain = [("rain today ", C_DIM, False), (_n(f.get("rain_today"), 2 if f.get("rain_unit") == "in" else 1, " " + f.get("rain_unit", "")), C_WHITE, False)]
         if f.get("raining"):
             rain.append(("  raining", C_CYAN, True))
         if f.get("uv") is not None:
@@ -1511,7 +1511,7 @@ class HistoryWidget:
                 break
             lw = 9
             canvas.text_ellipsis(0, y, label, lw, C_DIM)
-            val = _n(now_v, 2 if unit == "inHg" else d, unit if unit in ("C", "F", "%") else "")
+            val = _n(now_v, 2 if unit in ("inHg", "in") else d, unit if unit in ("C", "F", "%") else "")
             canvas.text_ellipsis(lw, y, val, 8, C_WHITE, bold=True)
             sx = lw + 9
             if label == "rain":

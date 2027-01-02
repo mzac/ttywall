@@ -14,6 +14,7 @@ from ttywall.plugins.weatherflow import NowWidget
 from ttywall.render import boxunits, historypixels, weatherwidgets as WW
 from ttywall.render.cells import Canvas, Grid
 from ttywall.render.term import LINUX_BLOCKS
+from ttywall.render.wxwidgets import WxBox
 
 FACTS = {"place": "node1", "temperature": 20.0, "temp_unit": "C", "feels_like": 19.0, "dew_point": 10.0, "humidity": 50,
          "wind": 36.0, "wind_gust": 54.0, "wind_lull": 18.0, "wind_dir": 225.0, "wind_unit": "km/h", "pressure": 1013.2,
@@ -173,3 +174,37 @@ def test_the_layout_converts_text_and_pixel_boxes():
             data = mark.widget.values(mark.view) if key == "temp" else mark.widget.data(mark.view, "UTC")
             tokens.append(data[key])
         assert tokens == ([20.0, 68.0] if key == "temp" else ["20", "68"])
+
+
+def test_a_history_row_of_another_kind_is_not_converted():
+    """``ms`` is a latency, ``MB`` a size and ``m`` a level unless the row reads a weather fact."""
+    view = mk_store(ping=12.0, used=300.0, level=1.5, wind_unit="ms", visibility=800.0, dist_unit="m").view("wx")
+    units = boxunits.chosen(IMPERIAL)
+    for row in ({"value": "ping", "unit": "ms"}, {"value": "used", "unit": "MB"}, {"value": "level", "unit": "m"}):
+        _, cur, unit, out = WW.row_data(view, row, 24, T0, units)
+        assert (cur, unit, out) == (view.facts[row["value"]], row["unit"], row)
+    assert WW.row_data(view, {"value": "wind", "unit": "m/s"}, 24, T0, units)[2] == "mph"
+    assert WW.row_data(view, {"value": "wind", "unit_fact": "wind_unit"}, 24, T0, units)[2] == "mph"
+    assert WW.row_data(view, {"value": "visibility"}, 24, T0, units)[1:3] == (0.5, "mi")
+
+
+def test_trend_converts_value_and_change_for_any_spelling_of_the_unit():
+    out = core("trend", {"pressure_unit": "inhg"}, pressure_unit="mb")
+    assert "29.92 inHg" in out and "-0.06 inHg/3h" in out
+
+
+def test_default_lightning_rings_follow_the_source_unit():
+    f = {"dist_unit": "mi", "lightning_bands": [1, 0, 0, 0, 0]}
+    assert boxunits.facts(f, boxunits.chosen({"distance_unit": "km"}))["lightning_band_edges"] == [4.8, 9.7, 19.3, 40.2]
+
+
+def test_inches_keep_two_decimals():
+    """0.04 in is not 0.0 in, and the meteogram's pressure change is in the unit it names."""
+    f = boxunits.facts({**FACTS, "rain_today": 1.0, "rain_rate": 1.0}, boxunits.chosen(IMPERIAL))
+    view = mk_store(**f).view("wx")
+    d = WP.meteo_data(view, "UTC")
+    assert d["p_now"] == "29.92" and "-0.06/3h" in d["code_text"]
+    assert "0.04 in" in text(lambda c: NowWidget().render(view, c, LINUX_BLOCKS), 44, 9)
+    for kind in ("rain_gauge", "today"):
+        box = WxBox(kind, {"source": "wx"})
+        assert "0.04 in" in text(lambda c: box.render(view, c, LINUX_BLOCKS), 44, 9), kind  # noqa: B023

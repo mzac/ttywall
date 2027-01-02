@@ -145,7 +145,8 @@ def meteo_data(view: SourceView, tzname: str) -> dict[str, Any]:
         if r.get("ts", 0) >= now - hours * 3600 - 3600:
             rows.append({"ts": r["ts"], "dew": r.get("dew_point"), "wind": r.get("wind"), "gust": r.get("wind_gust"),
                          "dir": r.get("wind_dir"), "rain": r.get("rain")})
-    code, ch = tendency_info(f)
+    code, ch = tendency_info(f)[0], num(f, "pressure_trend")      # the change in the unit the panel names
+    pd = _digits(d["pu"])
     gust_rows = [r for r in rows if r["gust"] is not None]
     gmax = max(gust_rows, key=lambda r: r["gust"]) if gust_rows else None
     wind, _, _, w_short = mean_wind(f)
@@ -155,12 +156,12 @@ def meteo_data(view: SourceView, tzname: str) -> dict[str, Any]:
              rows=rows, t_now=fnum(num(f, "temperature")), td_now="" if td is None else fnum(td),
              hi=fnum(num(f, "temp_high")), hi_t=str(f.get("temp_high_time") or "--:--"),
              lo=fnum(num(f, "temp_low")), lo_t=str(f.get("temp_low_time") or "--:--"),
-             p_now=fnum(num(f, "pressure")), code=code, word=str(f.get("trend_word") or ""),
-             code_text=("" if code is None else f"a={code} ") + ("" if ch is None else f"{ch:+.1f}/3h") + " derived",
+             p_now=fnum(num(f, "pressure"), pd), code=code, word=str(f.get("trend_word") or ""),
+             code_text=("" if code is None else f"a={code} ") + ("" if ch is None else f"{ch:+.{pd}f}/3h") + " derived",
              w_now=fnum(wind, 0), g_now="" if g10 is None else f"G{fnum(g10, 0)}", w_lab=f"{w_short}/{g_short[1:] or 'gust'}",
              g_level=limit_level(g10, d["warn"], d["alarm"]) if g10 is not None else 0,
              gmax=fnum(gmax["gust"], 0) if gmax else "---", gmax_t=_hm(gmax["ts"] + 1800, tz) if gmax else "--:--",
-             rain_total=fnum(sum(r["rain"] or 0 for r in rows if r["rain"] is not None), 1))
+             rain_total=fnum(sum(r["rain"] or 0 for r in rows if r["rain"] is not None), _digits(d["ru"])))
     return d
 
 
@@ -247,6 +248,11 @@ def metar_text(view: SourceView, tzname: str, *, mps: bool = False, inhg: bool =
     return " ".join(parts)
 
 
+def _digits(unit: Any) -> int:
+    """Decimals of a pressure or a rain amount: a tenth of an inch is too coarse."""
+    return 2 if str(unit) in ("inHg", "in") else 1
+
+
 OBS_COLS = (("TIME", 6, "l"), ("WIND", 10, "l"), ("T", 5, "r"), ("Td", 5, "r"), ("RH", 3, "r"), ("QNH", 6, "r"),
             ("3h", 5, "r"), ("RAIN", 5, "r"))
 
@@ -258,6 +264,7 @@ def obs_rows(view: SourceView, n: int) -> tuple[list[str], list[list[tuple[str, 
     live = is_live(view)
     warn, alarm = f.get("wind_limit_warn"), f.get("wind_limit_alarm")
     src = list(f.get("obs_history") or [])
+    pd, rd = _digits(f.get("pressure_unit")), _digits(f.get("rain_unit"))
     header = ["TIME", "WIND", "T", "Td", "RH", "QNH", "3h", "RAIN"]
     out: list[list[tuple[str, int]]] = []
     for i, r in enumerate(src[:n]):
@@ -271,10 +278,10 @@ def obs_rows(view: SourceView, n: int) -> tuple[list[str], list[list[tuple[str, 
             wnd += f"G{r['wind_gust']:.0f}"
         glvl = limit_level(r.get("wind_gust"), warn, alarm) if (warn or alarm) else 0
         p, p3 = r.get("pressure"), src[i + 3].get("pressure") if i + 3 < len(src) else None
-        chg = "---" if p is None or p3 is None else f"{p - p3:+.1f}"
+        chg = "---" if p is None or p3 is None else f"{p - p3:+.{pd}f}"
         out.append([(r.get("time", "--:--") + ("*" if r.get("partial") else ""), 0), (wnd, max(glvl, 0)),
                     (fnum(r.get("temp")), 0), (fnum(r.get("dew_point")), 0), (fnum(r.get("humidity"), 0), 0),
-                    (fnum(p, 1 if str(f.get("pressure_unit")) != "inHg" else 2), 0), (chg, 0), (fnum(r.get("rain")), 0)])
+                    (fnum(p, pd), 0), (chg, 0), (fnum(r.get("rain"), rd), 0)])
     return header, out
 
 

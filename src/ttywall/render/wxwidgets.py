@@ -481,7 +481,7 @@ class WxBox:
         rain = g("rain_today")
         day = wx.daylight(f, view.now) if view is not None else None
         d.update(icon=night_kind(ICONS.get(str(code)), day), cond=cond, temp=_round(g("temperature"), 0), hi=_round(hi, 0), lo=_round(lo, 0),
-                 unit=unit, fahr=unit.upper().startswith("F"), pop=_round(WW.num(first.get("pop")), 0), rain=_round(rain, 1),
+                 unit=unit, fahr=unit.upper().startswith("F"), pop=_round(WW.num(first.get("pop")), 0), rain=_round(rain, 2 if str(f.get("rain_unit") or "").lower().startswith("in") else 1),
                  rain_unit=str(f.get("rain_unit") or "mm")[:8], rise=None, set=None)
         sun: dict[str, Any] = {}
         self._sun(sun, f, view)
@@ -882,17 +882,18 @@ def _t_humid(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
 def _t_rain(canvas: Canvas, d: Mapping[str, Any], caps: TermProfile) -> None:
     w, h = canvas.w, canvas.h
     today, rate = d["today"], d["rate"]
+    dig = 2 if d["unit"].lower().startswith("in") else 1          # a tenth of an inch is too coarse
     frac = None if today is None else today / d["full"]
     x = 0
     if h >= 4 and w >= 14:
         _vtube(canvas, frac, W.C_BLUE)
         x = 3
-    canvas.text(x, 0, f"{_s(today, 1)} {d['unit']} today", W.C_WHITE if today is not None else W.C_DIM, bold=True, max_w=w - x)
+    canvas.text(x, 0, f"{_s(today, dig)} {d['unit']} today", W.C_WHITE if today is not None else W.C_DIM, bold=True, max_w=w - x)
     if h > 1:
         band = d.get("band", "")
-        canvas.text(x, 1, f"rate {_s(rate, 1)} {d['unit']}/h", W.C_GREY if rate is not None else W.C_DIM, max_w=w - x)
+        canvas.text(x, 1, f"rate {_s(rate, dig)} {d['unit']}/h", W.C_GREY if rate is not None else W.C_DIM, max_w=w - x)
         if band and rate:
-            used = len(f"rate {_s(rate, 1)} {d['unit']}/h") + 1
+            used = len(f"rate {_s(rate, dig)} {d['unit']}/h") + 1
             canvas.text(x + used, 1, band.upper(), RAIN_TEXT.get(band, W.C_CYAN), bold=True, max_w=max(0, w - x - used))
     hrs = d.get("hours")
     if h > 2 and hrs:

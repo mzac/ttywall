@@ -500,7 +500,8 @@ def today_tile(w: int, h: int, d: Mapping[str, Any], pal: Pal) -> Image.Image:
     if pop is not None:
         parts.append(f"{pop:.0f}%")
     if rain is not None:
-        parts.append(f"{num_text(rain, 1)} {d.get('rain_unit') or ''}".strip())
+        fine = 2 if str(d.get("rain_unit") or "").lower().startswith("in") else 1
+        parts.append(f"{num_text(rain, fine)} {d.get('rain_unit') or ''}".strip())
     a.text(52, 196, "  ".join(parts) or "---", 32, SC.RAIN if parts else pal.dim, "ls", True)
     if d.get("rise") is not None and d.get("set") is not None:
         a.text(16, 246, f"sunrise {_hm(d['rise'])}", 26, SC.SUN, "ls")

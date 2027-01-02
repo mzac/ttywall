@@ -576,13 +576,14 @@ def rain_gauge(w: int, h: int, d: Mapping[str, Any], pal: Pal, now: float = 0.0)
         a.line([(x + 4, y), (x, y + 15)], mix(RAIN, (255, 255, 255), 0.45), 3)
     nx = 150.0
     unit = str(d.get("unit") or "")
-    txt = num_text(today, 1 if (today or 0) < 100 else 0)
+    fine = 2 if unit.lower().startswith("in") else 1              # a tenth of an inch is too coarse
+    txt = num_text(today, fine if (today or 0) < 100 else 0)
     size = a.fit(txt, 88, 190)
     a.text(nx, 120, txt, size, pal.fg if today is not None else pal.dim)
     a.text(nx, 160, f"{unit} today", 30, pal.label)
     band, bcol = str(d.get("band") or ""), d.get("bcol") or pal.soft
     a.text(nx, 226, "rate", 24, pal.label)
-    a.text(nx + 66, 232, f"{num_text(rate, 1)}", 48, pal.fg if rate is not None else pal.dim)
+    a.text(nx + 66, 232, num_text(rate, fine), 48, pal.fg if rate is not None else pal.dim)
     a.text(nx + 66, 268, f"{unit}/h", 24, pal.label)
     if band and rate is not None:
         tw_b = a.tw(band, 26, True)

@@ -176,7 +176,7 @@ def test_units_are_the_sources():
     assert "8 m/s" in out
     assert "70" in text("thermometer", s, 40, 8)[1]
     assert "29.92 inHg" in text("barometer", s, 40, 8)[1]
-    assert "0.5 in" in text("rain_gauge", s, 40, 8)[1]
+    assert "0.50 in" in text("rain_gauge", s, 40, 8)[1]
 
 
 def test_thermometer_scale_shifts_only_when_needed():

@@ -391,7 +391,6 @@ async def test_source_text_with_escape_sequences_is_shown_literally(ha):
     finally:
         await h.stop()
     from tests.plugins.harness import render
-    from ttywall.render.term import LINUX
     from ttywall.render.term import LINUX, XTERM
     for name, factory in HomeAssistantPlugin.widgets.items():
         for prof in (LINUX, XTERM):

@@ -16,7 +16,7 @@ from ttywall.core import wxunits
 from ttywall.plugins import _weather as wx
 
 UNIT_KEYS = ("units", *wxunits.OPTION_KEYS)
-_OF_UNIT_FACT = {"temp_unit": "temp", "wind_unit": "wind", "pressure_unit": "press", "rain_unit": "rain", "dist_unit": "dist"}
+OF_UNIT_FACT = {"temp_unit": "temp", "wind_unit": "wind", "pressure_unit": "press", "rain_unit": "rain", "dist_unit": "dist"}
 _TITLES = {"temp": "Temperature unit", "wind": "Wind unit", "press": "Pressure unit", "rain": "Rain unit",
            "dist": "Distance unit"}
 
@@ -65,7 +65,8 @@ _ROWS = {
     "obs_history": {"temp": "temp_unit", "dew_point": "temp_unit", "wind": "wind_unit", "wind_gust": "wind_unit",
                     "pressure": "pressure_unit", "rain": "rain_unit"},
 }
-_KM_BANDS = (5, 10, 20, 40)      # the ring edges ``lightning_bands`` mean when a source does not name them (km)
+# the ring edges the lightning box uses when a source does not name them (wxwidgets ``_lightning``), by the source's unit
+_BANDS_KM, _BANDS_MI = (5, 10, 20, 40), (3, 6, 12, 25)
 
 
 def facts(source: Mapping[str, Any], units: wxunits.Units | None) -> Mapping[str, Any]:
@@ -73,7 +74,7 @@ def facts(source: Mapping[str, Any], units: wxunits.Units | None) -> Mapping[str
     source does not name, or names in a way that is not known, stays as it is."""
     if units is None:
         return source
-    conv = {u: c for u, q in _OF_UNIT_FACT.items() if (c := wxunits.source_conversion(q, source.get(u), units))}
+    conv = {u: c for u, q in OF_UNIT_FACT.items() if (c := wxunits.source_conversion(q, source.get(u), units))}
     if not conv:
         return source
     out = dict(source)
@@ -81,7 +82,7 @@ def facts(source: Mapping[str, Any], units: wxunits.Units | None) -> Mapping[str
     for name, value in source.items():
         if name in _ROWS and isinstance(value, list):
             keys = _ROWS[name]
-            out[name] = [{k: conv[keys[k]].v(v) if keys.get(k) in conv else v for k, v in row.items()}
+            out[name] = [{k: conv[keys[k]].point(v) if keys.get(k) in conv else v for k, v in row.items()}
                          if isinstance(row, Mapping) else row for row in value]
             continue
         unit = _DIFFS.get(name) or names.get(name)
@@ -95,11 +96,12 @@ def facts(source: Mapping[str, Any], units: wxunits.Units | None) -> Mapping[str
         elif name == "lightning_bands":                           # counts, not distances
             continue
         elif isinstance(value, list):
-            out[name] = [c.v(v) for v in value]
+            out[name] = [c.point(v) for v in value]
         else:
             out[name] = c.v(value)
     if "dist_unit" in conv and "lightning_bands" in source and "lightning_band_edges" not in source:
-        out["lightning_band_edges"] = [conv["dist_unit"].v(e) for e in _KM_BANDS]
+        miles = str(source["dist_unit"]).lower() in ("mi", "mile", "miles")
+        out["lightning_band_edges"] = [conv["dist_unit"].v(e) for e in (_BANDS_MI if miles else _BANDS_KM)]
     for unit, c in conv.items():
         out[unit] = c.label
     return out
@@ -128,7 +130,7 @@ def box(widget: str, source: Any, options: Mapping[str, Any], quantities: Sequen
     out = {k: v for k, v in options.items() if k not in UNIT_KEYS}
     unit_fact, limits = _LIMITS.get(widget, ("", ()))
     if unit_fact:
-        c = wxunits.source_conversion(_OF_UNIT_FACT[unit_fact], source.facts.get(unit_fact), units)
+        c = wxunits.source_conversion(OF_UNIT_FACT[unit_fact], source.facts.get(unit_fact), units)
         if c is not None:
             out.update({k: c.v(out[k]) for k in limits if out.get(k) is not None})
     return view(source, units), out
