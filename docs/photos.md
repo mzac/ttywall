@@ -100,7 +100,7 @@ Two ways, which add up:
 
 - **Between two times**, this page only: `night_from` and `night_to` above (dimmed and warmed).
 - **The display's brightness**, 10 to 100 % (default 100), which darkens every picture before it is sent, the photos
-  too: the display's setting, a [schedule](INTERFACES.md) (`set: {brightness: 30}`), the Home Assistant number
+  too: the display's setting, a schedule (`set: {brightness: 30}`), the Home Assistant number
   "Brightness" or the API command `brightness`. The latest command wins. See
   [night look and brightness](display-device.md#night-look-and-brightness).
 

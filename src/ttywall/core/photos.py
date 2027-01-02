@@ -266,12 +266,14 @@ class Sequence:
         self.skip: set[str] = set()           # ordered: taken early as a partner, not due again this round
         self._keys: list[tuple[float, str]] = []
 
-    def mark(self, ids: Any) -> None:
-        """These photos are on the screen now."""
-        for i in ids:
-            d = _digest(i)
-            self.shown.pop(d, None)
-            self.shown[d] = None
+    def mark(self, ids: Any, at: str = "") -> None:
+        """These photos came on the screen. In an order the show goes on after the last one of ``shown``: that is
+        ``at``, the photo whose turn it was; without one (only newly added ones came on) it stays where it was."""
+        keep = _digest(at) if at else next(reversed(self.shown), "") if self.order != "shuffle" else ""
+        for d in [_digest(i) for i in ids] + [keep]:
+            if d:
+                self.shown.pop(d, None)
+                self.shown[d] = None
         while len(self.shown) > SHOWN_MAX:
             del self.shown[next(iter(self.shown))]
 
@@ -607,9 +609,9 @@ class PhotoHub:
                 loop = asyncio.get_running_loop()
                 s.task = loop.create_task(self._run(key), name=f"photos:{source}")
         if now - s.last_want > ACTIVE and s.next is not None and now - s.since >= s.duration:
-            frame, position, _picks = s.next     # back after a pause (a page rotation): start with the photo that is
+            frame, position, picks = s.next      # back after a pause (a page rotation): start with the photo that is
             s.next = None                        # due, not with the old one for half a second
-            self._show(s, frame, position)
+            self._show(s, frame, position, picks)
         s.last_want = now
         if self.autorun and (self._reaper is None or self._reaper.done()):
             self._reaper = asyncio.get_running_loop().create_task(self._reap_loop(), name="photo-reaper")
@@ -1120,7 +1122,8 @@ class PhotoHub:
         s.state.error, s.backoff = "", BACKOFF_START
         return self._wall_frame(s, img, photo, tuple(queue), new), position, tuple(picks)
 
-    def _show(self, s: _Show, frame: PhotoFrame, position: int) -> None:
+    def _show(self, s: _Show, frame: PhotoFrame, position: int, picks: tuple[_Pick, ...]) -> None:
+        """``picks``: what was taken for it; none for a picture shown again while the source cannot deliver."""
         old = s.state.frame
         if s.wall:
             s.shown = frame
@@ -1128,9 +1131,12 @@ class PhotoHub:
             s.held.append((old, s.state.position))
         s.state.frame, s.state.position = frame, position
         s.since = self.clock()
-        # the small ones of a filmstrip have not had their turn: they come large later
-        s.seq.mark(p.id for p in ((frame.photo,) if frame.wall == "filmstrip" else frame.photos))
-        if self.saved is not None:
+        if frame.wall == "filmstrip":        # the small ones have not had their turn: they come large later
+            s.seq.mark([frame.photo.id], "" if frame.new else frame.photo.id)
+        elif picks:
+            s.seq.mark([i for p in picks for i in (p.id, p.partner[0] if p.partner else "") if i],
+                       next((p.id for p in reversed(picks) if not p.new), ""))
+        if self.saved is not None and self.provider(s.source) is not None:      # not for one just deleted
             self.saved.set_photo_shown(s.source, self._variant(s.key), s.seq.shown_text())
         self._changed()
 
@@ -1152,15 +1158,15 @@ class PhotoHub:
             ready = s.next or (await self._prepare(s) if self.clock() >= s.retry_at else None)
             s.next = None
             if ready is not None:
-                self._show(s, ready[0], ready[1])
+                self._show(s, *ready)
         due = s.state.frame is not None and self.clock() - s.since >= s.duration
         if due and s.next is not None:
-            frame, position, _picks = s.next
+            frame, position, picks = s.next
             s.next = None
-            self._show(s, frame, position)
+            self._show(s, frame, position, picks)
         elif due and s.state.error and s.held:           # the source cannot deliver: go round the ones we have
             frame, position = s.held.popleft()
-            self._show(s, replace(frame, new=False), position)
+            self._show(s, replace(frame, new=False), position, ())
         if s.state.frame is not None and s.next is None and self.clock() >= s.retry_at:
             s.next = await self._prepare(s)
 

@@ -8,7 +8,7 @@ import pytest
 
 from tests.plugins.fakes import immich as fake
 from tests.plugins.fakes.base import self_signed
-from tests.plugins.harness import Harness, check_golden, view_of
+from tests.plugins.harness import LINUX, Harness, check_golden, render, view_of
 from ttywall.core.photos import PhotoHub, decode
 from ttywall.core.scheduler import PhotoSource
 from ttywall.plugin_api import AuthError, Severity, Snapshot
@@ -413,3 +413,9 @@ async def test_a_missing_permission_is_named(server, make, show, have, missing):
 def test_favourites_and_memories_keep_the_allow_list_closed(method, path, params, body):
     with pytest.raises(RuntimeError):
         _check_request(method, path, params, body)
+
+
+def test_the_library_box_has_no_album_row_without_albums():
+    snap = Snapshot(facts={"photos": 12, "new": 0, "server_version": "4.0.1"})
+    text = render(LibraryWidget(), view_of(snap), 40, 8, LINUX)
+    assert "Photos" in text and "Albums" not in text

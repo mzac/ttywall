@@ -1201,13 +1201,13 @@ class Store:
         self._dirty_save()
 
     PHOTO_SHOWS_MAX = 8        # slideshows remembered per source
-    PHOTO_SAVE_EVERY = 60.0    # a photo changes every few seconds: not a write each time
+    PHOTO_SAVE_EVERY = 300.0   # a photo changes every few seconds: not a write each time (SD cards)
 
     def photo_shown(self, source_id: str, show: str) -> str:
         return self.photos_state.get(source_id, {}).get(show, "")
 
     def set_photo_shown(self, source_id: str, show: str, shown: str) -> None:
-        """Kept with the next save of the runtime state (at the latest a minute from now, and at shutdown)."""
+        """Kept with the next save of the runtime state (at the latest five minutes from now, and at shutdown)."""
         shows = self.photos_state.setdefault(source_id, {})
         if shows.get(show) == shown:
             return

@@ -152,7 +152,8 @@ class LibraryWidget:
             notice(canvas, view, "no photos listed yet")
             return
         rows = [[label, str(facts.get(key, "-"))]
-                for label, key in (("Photos", "photos"), ("Albums", "albums"), ("New", "new"))]
+                for label, key in (("Photos", "photos"), ("Albums", "albums"), ("New", "new"))
+                if key != "albums" or key in facts]                # favourites and memories have none
         draw_table(canvas, (Column("", 6, 10), Column("", 3, 9, "r")), rows, header=False)
 
 

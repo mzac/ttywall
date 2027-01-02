@@ -2415,10 +2415,9 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
 **Shown photos across a restart.** `PhotoHub(..., state=store)`: on every change of a slideshow the hub hands
 `Store.set_photo_shown(source, "order|duration[|shape[|layout]]", text)` the 12-hex-digit SHA-256 prefixes of the ids
 shown (shuffle: in the running round; at most `SHOWN_MAX` = 5000, 8 slideshows per source), kept in the runtime state
-under `photos`, written at most once a minute and at shutdown, dropped and renamed with the source. A new `Sequence`
+under `photos`, by themselves written at most every five minutes and at shutdown, dropped and renamed with the source. A new `Sequence`
 reads it with `photo_shown` and resumes at the first listing. A plugin with `marks_new = False` (immich memories, whose
 set changes with the day) gets no "NEW" mark for ids that appear.
-
 
 ## 37. Web forms: Save, unsaved changes, Add, empty states (#760)
 

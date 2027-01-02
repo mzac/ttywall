@@ -361,7 +361,7 @@ def test_the_store_keeps_them_across_a_restart_and_follows_the_source(tmp_path):
     store = Store(path=path, clock=lambda: now[0])
     store.set_photo_shown("album1", "shuffle|30.0", "aa bb")
     assert Store(path=path).photo_shown("album1", "shuffle|30.0") == ""       # not a write for every photo
-    now[0] += 61
+    now[0] += 301
     store.tick()
     assert Store(path=path).photo_shown("album1", "shuffle|30.0") == "aa bb"
     for n in range(20):
@@ -372,3 +372,63 @@ def test_the_store_keeps_them_across_a_restart_and_follows_the_source(tmp_path):
     store.remove_source("family")
     store.save()
     assert Store(path=path).photos_state == {}
+
+
+@pytest.mark.asyncio
+async def test_a_new_photo_does_not_move_the_place_an_order_goes_on_from():
+    saved, plugin = Saved(), FakePhotos(range(6))
+    key = ("album1", "chronological", 30.0)
+    hub, clock = make(plugin, state=saved)
+    await shown(hub, clock, key, 2)                            # 0 1
+    plugin.listing = plugin.listing + [photo(9)]               # the latest of all, shown at once
+    clock.t += 1
+    hub.want(*key)
+    await hub.tick(key)
+    clock.t += 29
+    assert (await step(hub, clock, key)).frame.photo.id == photo(9).id
+    await hub.close()
+    hub, clock = make(plugin, state=saved)
+    assert await shown(hub, clock, key, 2) == [photo(2).id, photo(3).id]
+
+
+def test_the_early_partner_of_a_pair_does_not_skip_the_photos_between():
+    photos = {photo(n).id: photo(n) for n in range(6)}
+    seq = P.Sequence("chronological", random.Random(1))
+    seq.update(photos)
+    seq.mark([photo(1).id, photo(4).id], photo(1).id)          # 4 shared the screen of 1
+    again = P.Sequence("chronological", random.Random(1), seq.shown_text())
+    again.update(photos)
+    assert again.take(6).id == photo(2).id
+
+
+@pytest.mark.asyncio
+async def test_a_collage_goes_on_after_the_newest_tile_not_the_last_place():
+    saved, plugin = Saved(), FakePhotos(range(12))
+    key = P.PhotoHub.key("album1", "chronological", 30.0, 1.78, "polaroids")
+    args = ("album1", "chronological", 30.0, 1.78, "polaroids")
+    hub, clock = make(plugin, state=saved)
+    for _ in range(3):
+        st = hub.want(*args)
+        await hub.tick(key)
+        clock.t += 1
+        hub.want(*args)
+        clock.t += 29
+    hub.want(*args)
+    await hub.tick(key)
+    newest = max(st.frame.tiles, key=lambda t: t.serial).photo.id
+    await hub.close()
+    seq = P.Sequence("chronological", random.Random(1), saved.data["album1", hub._variant(key)])
+    seq.update({p.id: p for p in plugin.listing})
+    order = [p.id for p in plugin.listing]
+    assert seq.take(12).id == order[order.index(newest) + 1]
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_source_leaves_nothing_behind():
+    saved, plugin = Saved(), FakePhotos(range(4))
+    hub, clock = make(plugin, state=saved)
+    await shown(hub, clock, KEY, 1)
+    saved.data.clear()                                         # Store.remove_source
+    hub.provider = lambda sid: None
+    await shown(hub, clock, KEY, 2)                            # the page still turns to the prepared one
+    assert saved.data == {}
