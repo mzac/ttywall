@@ -1,7 +1,7 @@
 """rivers plugin: level and flow of your river gauges (docs/plugins/rivers.md, #810).
 
-Read-only, ``GET`` only. Three providers behind one row model (``plugins/_rivers.py``): the Environment Agency
-(England), PEGELONLINE (German federal waterways) and the Water Survey of Canada. Information from public gauges,
+Read-only, ``GET`` only. Four providers behind one row model (``plugins/_rivers.py``): the Environment Agency
+(England), PEGELONLINE (German federal waterways), the Water Survey of Canada and the U.S. Geological Survey. Information from public gauges,
 shown with their age: not a flood warning. Official warnings are not read.
 """
 
@@ -22,7 +22,7 @@ from ttywall.plugin_api import (Canvas, Context, Item, Plugin, Series, Severity,
 from ttywall.plugins._common import (C_BLUE, C_CYAN, C_DIM, C_GREY, C_WHITE, PoliteFetch, ProblemsWidget, draw_big,
                                      fmt_age, notice, zone as zoneinfo)
 
-PROVIDERS = ("ea", "pegelonline", "wsc")
+PROVIDERS = ("ea", "pegelonline", "wsc", "usgs")
 UNITS = {"m": (1.0, 2), "cm": (100.0, 0), "ft": (3.280839895, 2)}
 MAX_STATIONS = 12
 DAYS = 7                       # of history kept
@@ -35,10 +35,13 @@ CREDITS = {
            "OGL-UK-3.0", True),
     "pegelonline": ("PEGELONLINE, WSV", "DL-DE Zero 2.0", False),
     "wsc": ("Data Source: Environment and Climate Change Canada", "ECCC End-use Licence", True),
+    "usgs": ("U.S. Geological Survey (provisional data, subject to revision)", "public domain", True),
 }
 ID_HELP = {"ea": "the station reference, such as 1234TH", "pegelonline": "the station's name or number",
-           "wsc": "the station number, such as 00AA001"}
-ID_RE = {"ea": r"[A-Za-z0-9_.-]{1,30}", "pegelonline": r"[^/\\?#]{1,64}", "wsc": r"[0-9]{2}[A-Za-z]{2}[0-9]{3}"}
+           "wsc": "the station number, such as 00AA001",
+           "usgs": "the monitoring location number, 8 to 15 digits, such as 00000000"}
+ID_RE = {"ea": r"[A-Za-z0-9_.-]{1,30}", "pegelonline": r"[^/\\?#]{1,64}", "wsc": r"[0-9]{2}[A-Za-z]{2}[0-9]{3}",
+          "usgs": R.USGS_ID}
 ERRORS = (ValueError, OSError, TimeoutError, aiohttp.ClientError, KeyError, TypeError, IndexError, AttributeError)
 
 
@@ -100,9 +103,11 @@ class RiversPlugin(Plugin):
     name = "rivers"
     title = "Rivers"
     category = "weather"
-    summary = "How high your river is, rising or falling: public gauges in England, Germany and Canada."
+    summary = "How high your river is, rising or falling: public gauges in England, Germany, Canada and the USA."
     keywords = ("river", "water level", "flow", "gauge", "flood", "paddling", "fishing", "environment agency",
-                "pegel", "hydrometric")
+                "pegel", "hydrometric", "usgs")
+    secrets = {"api_key": "Only for provider usgs, optional: an API key for a higher hourly limit "
+                          "(api.waterdata.usgs.gov/signup)"}
     default_interval = 900.0
     page_scenes = ("rivers",)
     config_schema = {
@@ -111,7 +116,8 @@ class RiversPlugin(Plugin):
         "properties": {
             "provider": {"type": "string", "enum": list(PROVIDERS), "default": "ea", "title": "Provider",
                          "description": "ea: Environment Agency (England). pegelonline: German federal waterways. "
-                                        "wsc: Water Survey of Canada", "x-ttywall": {"order": 1}},
+                                        "wsc: Water Survey of Canada. usgs: U.S. Geological Survey (USA)",
+                         "x-ttywall": {"order": 1}},
             "stations": {
                 "type": "array", "maxItems": MAX_STATIONS, "title": "Gauges",
                 "description": "One row each, in river order. Every column but the station is optional; levels are "
@@ -130,7 +136,8 @@ class RiversPlugin(Plugin):
                                     "title": "Warn when older (minutes)"}}},
                 "x-ttywall": {"order": 2}},
             "search": {"type": "string", "maxLength": 40, "title": "Find a station",
-                       "description": "A river or town name: Test lists the matching stations and their numbers",
+                       "description": "A river or town name (usgs: or a station number): Test lists the matching "
+                                      "stations and their numbers",
                        "x-ttywall": {"order": 3}},
             "unit": {"type": "string", "enum": list(UNITS), "default": "m", "title": "Level unit",
                      "x-ttywall": {"order": 4}},
@@ -160,6 +167,8 @@ class RiversPlugin(Plugin):
         for i, row in enumerate(options.get("stations") or []):
             sid = str(row.get("id") or "").strip()
             sid = sid.upper() if provider == "wsc" else sid        # asked for in capitals
+            if provider == "usgs" and re.fullmatch(ID_RE[provider], sid):
+                sid = R.usgs_number(sid)
             if provider in ID_RE and (not re.fullmatch(ID_RE[provider], sid) or not sid.strip(".")):
                 return ["stations", i, "id"], f"a {provider} station is {ID_HELP[provider]}"
             if sid in seen:
@@ -190,7 +199,8 @@ class RiversPlugin(Plugin):
         have = self._meta.get(sid)
         if have and now - have[0] < META_EVERY:
             return have[1]
-        fetch = {"ea": R.ea_station, "pegelonline": R.peg_station, "wsc": R.wsc_station}[provider]
+        fetch = {"ea": R.ea_station, "pegelonline": R.peg_station, "wsc": R.wsc_station,
+                 "usgs": R.usgs_station}[provider]
         try:
             st = await fetch(ctx, self._polite, self._base(ctx, provider), sid)
         except ERRORS:
@@ -225,7 +235,10 @@ class RiversPlugin(Plugin):
                 except ERRORS:
                     pass
         else:
-            got, q = await R.wsc_readings(ctx, self._polite, base, sid, since)
+            if provider == "usgs":
+                got, q = await R.usgs_readings(ctx, self._polite, base, sid, st, since)
+            else:
+                got, q = await R.wsc_readings(ctx, self._polite, base, sid, since)
             levels.update(got)
             flows.update(q)
         if not levels and st.latest:       # nothing in the window: the last one the station names, shown as old
@@ -359,8 +372,12 @@ class RiversPlugin(Plugin):
         provider = self._provider(ctx)
         words = " ".join(str(ctx.config.get("search") or "").split())
         if words:
-            search = {"ea": R.ea_search, "pegelonline": R.peg_search, "wsc": R.wsc_search}[provider]
-            found = await search(ctx, self._polite, self._base(ctx, provider), words)
+            base = self._base(ctx, provider)
+            if provider == "usgs":
+                found = await R.usgs_search(ctx, self._polite, base, words, self._now())
+            else:
+                search = {"ea": R.ea_search, "pegelonline": R.peg_search, "wsc": R.wsc_search}[provider]
+                found = await search(ctx, self._polite, base, words)
             if not found:
                 return f"no station found for '{words}'"
             return "stations: " + "; ".join(

@@ -48,24 +48,50 @@ flow; so is everything while the source is stale or failed. Text displays get th
 | `ea` (default) | England | station reference | [Open Government Licence v3](http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) | this uses Environment Agency flood and river level data from the real-time data API (Beta) |
 | `pegelonline` | German federal waterways | station name or number | [DL-DE Zero 2.0](https://www.govdata.de/dl-de/zero-2-0) | PEGELONLINE, WSV |
 | `wsc` | Canada | station number | [ECCC Data Services End-use Licence](https://eccc-msc.github.io/open-data/licence/readme_en/) | Data Source: Environment and Climate Change Canada |
+| `usgs` | USA | monitoring location number (8 to 15 digits; `USGS-` in front is accepted) | [U.S. Government data, public domain](https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits) | U.S. Geological Survey (provisional data, subject to revision) |
 
-No key and no account for any of them. The credit is printed on the page, on the boxes where the licence asks for it
-(`ea`, `wsc`) and in the details view; no option hides it. Terms:
+No key and no account is needed (`usgs` takes an optional key, see below). The credit is printed on the page, on the
+boxes where it is asked for (`ea`, `wsc`, `usgs`) and in the details view; no option hides it. Terms:
 [Environment Agency flood-monitoring API](https://environment.data.gov.uk/flood-monitoring/doc/reference) ("should not
 be relied upon for safety critical applications"), [PEGELONLINE](https://www.pegelonline.wsv.de/gast/nutzungsbedingungen)
-(raw data, no warranty). The ttywall host must reach `environment.data.gov.uk`, `www.pegelonline.wsv.de` or
-`api.weather.gc.ca`.
+(raw data, no warranty). The ttywall host must reach `environment.data.gov.uk`, `www.pegelonline.wsv.de`,
+`api.weather.gc.ca` or `api.waterdata.usgs.gov`.
 
-Not built: the USA (USGS).
+## The USA (`usgs`)
+
+Read from the [USGS Water Data API](https://api.waterdata.usgs.gov/docs/ogcapi/) (collections `monitoring-locations`,
+`latest-continuous` and `continuous`; the older `waterservices.usgs.gov` is not used): gage height (parameter `00065`,
+feet) and, where the station has it, discharge (`00060`, cubic feet per second). The height is shown in your `unit`
+(set `unit: ft` for feet); the flow is shown in m³/s like everywhere else. USGS marks recent readings as provisional:
+they can be corrected later, and the credit says so. A station without a gage height cannot be used.
+
+```yaml
+plugins:
+  - id: river
+    type: rivers
+    provider: usgs
+    unit: ft
+    stations:
+      - {id: "00000000", name: Below the weir}
+```
+
+Put the number in quotes: it starts with zeros.
 
 ## The account to create
 
-None: all three services are open and read without a key or a sign-in, and no permission is needed.
+None: all four services are open and read without a sign-in, and no permission is needed.
+
+For `usgs` only, a key is **optional**: it raises the number of requests allowed in an hour, which helps when other
+programs on your address use the same service. Get one at
+[api.waterdata.usgs.gov/signup](https://api.waterdata.usgs.gov/signup/) (it comes by e-mail) and enter it as the
+secret `api_key` (write-only in the web interface; `api_key_env` or `api_key_file` in the bootstrap file). It is sent
+only in the `X-Api-Key` header. A key that the service refuses makes the source `auth_failed`.
 
 ## Finding your station
 
 Fill **Find a station** (`search`) with a river or town name and press **Test**: it lists the matching stations with
-the word to put in the `Station` column. The providers' own sites have maps too.
+the word to put in the `Station` column. With `usgs` the search covers USGS streams and lakes that gave a gage height
+in the last 30 days, and a station number may be typed instead of a name. The providers' own sites have maps too.
 
 ## Configuration
 
@@ -94,22 +120,28 @@ Every gauge can have, all optional and all in the source's `unit`:
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `provider` | `ea` / `pegelonline` / `wsc` | `"ea"` | **Provider.** ea: Environment Agency (England). pegelonline: German federal waterways. wsc: Water Survey of Canada |
+| `provider` | `ea` / `pegelonline` / `wsc` / `usgs` | `"ea"` | **Provider.** ea: Environment Agency (England). pegelonline: German federal waterways. wsc: Water Survey of Canada. usgs: U.S. Geological Survey (USA) |
 | `stations` | list of rows |  | **Gauges.** One row each, in river order. Every column but the station is optional; levels are in the unit below. To find a station, fill 'Find a station' and press Test |
-| `search` | string |  | **Find a station.** A river or town name: Test lists the matching stations and their numbers |
+| `search` | string |  | **Find a station.** A river or town name (usgs: or a station number): Test lists the matching stations and their numbers |
 | `unit` | `m` / `cm` / `ft` | `"m"` | **Level unit.** |
 | `old_after` | integer | `180` | **Reading is old after.** An older reading is shown grey with its time, never as the level now (minutes) |
 | `timezone` | string |  | **Time zone.** For the times shown. Empty: the server's |
 | `url` | string (uri) |  | **Service URL.** Only for a mirror of your own or a test server *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
+
+Secrets (write-only in the web interface; in a bootstrap file give `<name>_file` or `<name>_env`):
+
+| Secret | Description | Bootstrap file |
+|---|---|---|
+| `api_key` | Only for provider usgs, optional: an API key for a higher hourly limit (api.waterdata.usgs.gov/signup) | `api_key_file: /path` or `api_key_env: VARIABLE` |
 <!-- END GENERATED:options -->
 
 ## What the numbers mean
 
 - **Level** is what the gauge reports, in `unit`. For `ea` and `pegelonline` it is normally the height above the
-  gauge's own zero, not the depth of the river; for `wsc` (and a few stations of the others) it is above a survey
-  datum, and the page says so.
+  gauge's own zero, not the depth of the river; for `wsc` (and a few stations of `ea` and `pegelonline`) it is above a
+  survey datum, and the page says so.
 - **Rising, falling, steady** compares the newest reading with the one about an hour before; less than 5 mm an hour is
   steady. No trend is shown when there is no reading to compare with, or when the reading is old.
 - **Typical range** is the Environment Agency's own for the gauge, or yours. The other providers give none.
@@ -124,8 +156,9 @@ Every gauge can have, all optional and all in the source's `unit`:
 Gauges read every 5 or 15 minutes, but some send their readings only once or twice a day. A reading older than
 `old_after` (180 minutes; per gauge `stale_after`) is shown as old. Every `interval` (default 15 minutes) ttywall asks
 for the new readings of each station (one request for level and one for flow; one for both from `wsc`), and once a day
-for the station's description. The first request brings seven days of history. After 403, 429 or a server error
-ttywall waits (`Retry-After` is honoured).
+for the station's description (`usgs`: one request for level and flow together, and two once a day). The first request
+brings seven days of history. After 403, 429 or a server error ttywall waits (`Retry-After` is honoured), longer each
+time, up to an hour. This includes the service's "too many requests" (429).
 
 ## What counts as a problem
 

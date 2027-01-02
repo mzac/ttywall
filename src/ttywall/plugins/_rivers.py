@@ -1,7 +1,8 @@
 """The data adapters of the ``rivers`` source (#810): each provider's answers as one ``Station`` and its readings.
 
 Read-only: ``GET`` only, through one ``PoliteFetch``. Levels are metres and flows cubic metres per second, whatever the
-provider sends. Nothing of an answer is trusted: only numbers, timestamps and cleaned names are taken.
+provider sends (USGS gauge height in feet and discharge in cubic feet per second are converted here, once). Nothing of an
+answer is trusted: only numbers, timestamps and cleaned names are taken.
 """
 
 from __future__ import annotations
@@ -12,15 +13,17 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Mapping
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from ttywall.plugin_api import Context
+from ttywall.plugin_api import AuthError, Context
 from ttywall.plugins._common import PoliteError, PoliteFetch, parse_iso, sanitize
 
 URLS = {"ea": "https://environment.data.gov.uk/flood-monitoring",
         "pegelonline": "https://www.pegelonline.wsv.de/webservices/rest-api/v2",
-        "wsc": "https://api.weather.gc.ca"}
-NAMES = {"ea": "Environment Agency", "pegelonline": "PEGELONLINE", "wsc": "Water Survey of Canada"}
+        "wsc": "https://api.weather.gc.ca",
+        "usgs": "https://api.waterdata.usgs.gov/ogcapi/v1"}
+NAMES = {"ea": "Environment Agency", "pegelonline": "PEGELONLINE", "wsc": "Water Survey of Canada",
+         "usgs": "U.S. Geological Survey"}
 MARK_NAMES = {"M_I": "WSV flood mark I", "M_II": "WSV flood mark II"}
 SEARCH_MAX = 8
 
@@ -289,3 +292,138 @@ async def wsc_search(ctx: Context, polite: PoliteFetch, base: str, words: str) -
                                       NAMES["wsc"]))
     return [(text(r.get("STATION_NUMBER"), 10), *_wsc_names(text(r.get("STATION_NAME"))))
             for r in rows if r.get("REAL_TIME") == 1][:SEARCH_MAX]
+
+
+# ---- U.S. Geological Survey (Water Data API, OGC) ------------------------------------------------------------------
+
+USGS_LEVEL, USGS_FLOW = "00065", "00060"             # gage height, discharge
+USGS_UNITS = {USGS_LEVEL: ("ft", 0.3048), USGS_FLOW: ("ft^3/s", 0.028316846592)}     # to metres and m3/s
+USGS_ID = r"(?:[Uu][Ss][Gg][Ss]-)?[0-9]{8,15}"
+USGS_FIELDS = "time,value,parameter_code,unit_of_measure,time_series_id"
+USGS_PAGE = 10_000
+USGS_PAGES = 5
+USGS_SEARCHED = 200                                  # names matched before those without a recent reading drop out
+
+
+def usgs_number(sid: str) -> str:
+    """``USGS-00000000`` and ``00000000`` are the same station."""
+    return sid[5:] if sid[:5].upper() == "USGS-" else sid
+
+
+async def _usgs(ctx: Context, polite: PoliteFetch, base: str, collection: str,
+                query: Mapping[str, Any]) -> tuple[list[tuple[str, Mapping[str, Any]]], str]:
+    """``([(feature id, properties)], cursor of the next page)``. The optional key goes in the ``X-Api-Key`` header,
+    never in the address, and no redirect is followed with it."""
+    what = NAMES["usgs"]
+    url = (f"{base}/collections/{collection}/items?"
+           f"{urlencode({'f': 'json', 'skipGeometry': 'true', **query}, quote_via=quote, safe=',:/')}")
+    key = ctx.secret("api_key")
+    headers = {"Accept": "application/geo+json", **({"X-Api-Key": key} if key else {})}
+    try:
+        body = await polite.get(ctx.http(), url, headers=headers, what=what, redirects=False)
+    except PoliteError as e:
+        if key and e.status in (401, 403):
+            raise AuthError(f"{what} refused the api_key") from None
+        raise
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        raise ValueError(f"{what} answered non-JSON") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("features"), list):
+        raise ValueError(f"unexpected answer from {what}")
+    rows = [(str(f.get("id")), f["properties"]) for f in doc["features"]
+            if isinstance(f, dict) and isinstance(f.get("properties"), dict)]
+    cursor = ""
+    for link in doc.get("links") or []:              # only the cursor is taken: the address stays ours
+        if isinstance(link, dict) and link.get("rel") == "next":
+            cursor = (parse_qs(urlsplit(str(link.get("href"))).query).get("cursor") or [""])[0]
+    return rows, cursor
+
+
+def _usgs_value(r: Mapping[str, Any]) -> float | None:
+    """Metres or m3/s; None for no value, the "no data" number -999999 or a unit that was not expected."""
+    unit = USGS_UNITS.get(str(r.get("parameter_code")))
+    v = number(r.get("value"))
+    if unit is None or v is None or v <= -999999 or r.get("unit_of_measure") != unit[0]:
+        return None
+    return v * unit[1]
+
+
+def _usgs_names(full: str) -> tuple[str, str]:
+    """``SALT RIVER NR TOWN, XX`` -> (name ``Town, XX``, river ``Salt River``)."""
+    nice = lambda s: re.sub(r", ([A-Z][a-z])\b", lambda m: f", {m.group(1).upper()}", title_case(s))  # noqa: E731
+    m = re.match(r"^(.*?)\s+(AT|NEAR|NR|ABOVE|ABV|AB|BELOW|BLW|BL|@)\.?\s+(.*)$", full, re.I)
+    if not m:
+        return nice(full), ""
+    word = m.group(2).upper()
+    before = "Above " if word in ("ABOVE", "ABV", "AB") else "Below " if word in ("BELOW", "BLW", "BL") else ""
+    return before + nice(m.group(3)), nice(m.group(1))
+
+
+async def usgs_station(ctx: Context, polite: PoliteFetch, base: str, sid: str) -> Station:
+    what = NAMES["usgs"]
+    loc = f"USGS-{usgs_number(sid)}"
+    rows, _ = await _usgs(ctx, polite, base, "monitoring-locations",
+                          {"id": loc, "properties": "monitoring_location_name"})
+    if not rows:
+        raise PoliteError(f"{what} knows no station with this number", 404)
+    name, river = _usgs_names(text(rows[0][1].get("monitoring_location_name")) or usgs_number(sid))
+    latest, _ = await _usgs(ctx, polite, base, "latest-continuous",
+                            {"monitoring_location_id": loc, "parameter_code": f"{USGS_FLOW},{USGS_LEVEL}",
+                             "properties": USGS_FIELDS})
+    series: dict[str, tuple[float, str, float | None]] = {}     # a station may have two sensors: the newest
+    for _, r in latest:
+        code, t, ts = str(r.get("parameter_code")), epoch(r.get("time")), str(r.get("time_series_id") or "")
+        if code in USGS_UNITS and t is not None and ts and (code not in series or t > series[code][0]):
+            series[code] = (t, ts, _usgs_value(r))
+    if USGS_LEVEL not in series:
+        raise ValueError("this station has no water level")
+    at, level_id, value = series[USGS_LEVEL]
+    return Station(name=name, river=river, level_id=level_id, flow_id=series.get(USGS_FLOW, (0, "", None))[1],
+                   latest={at: value} if value is not None else {})
+
+
+async def usgs_readings(ctx: Context, polite: PoliteFetch, base: str, sid: str, st: Station,
+                        since: float) -> tuple[dict[float, float], dict[float, float]]:
+    """Level and flow in one request (more pages only for a gauge that reads very often)."""
+    codes = f"{USGS_FLOW},{USGS_LEVEL}" if st.flow_id else USGS_LEVEL
+    query = {"monitoring_location_id": f"USGS-{usgs_number(sid)}", "parameter_code": codes,
+             "datetime": f"{iso_z(since)}/..", "limit": USGS_PAGE, "properties": USGS_FIELDS}
+    level: dict[float, float] = {}
+    flow: dict[float, float] = {}
+    tables = {st.level_id: level, st.flow_id: flow}
+    cursor = ""
+    for _ in range(USGS_PAGES):
+        rows, cursor = await _usgs(ctx, polite, base, "continuous", {**query, **({"cursor": cursor} if cursor else {})})
+        for _, r in rows:
+            table = tables.get(str(r.get("time_series_id") or "-"))
+            t, v = epoch(r.get("time")), _usgs_value(r)
+            if table is not None and t is not None and v is not None:
+                table[t] = v
+        if not cursor:
+            break
+    return level, flow
+
+
+async def usgs_search(ctx: Context, polite: PoliteFetch, base: str, words: str,
+                      now: float) -> list[tuple[str, str, str]]:
+    """Streams and lakes by name (or one station by number) that gave a gage height in the last 30 days."""
+    if re.fullmatch(USGS_ID, words):
+        query: dict[str, Any] = {"id": f"USGS-{usgs_number(words)}"}
+    else:
+        like = re.sub(r"[%_\\]", "", words).replace("'", "%")      # the service refuses a quote, even doubled
+        query = {"filter-lang": "cql-text",
+                 "filter": f"CASEI(monitoring_location_name) LIKE CASEI('%{like}%') AND agency_code='USGS' "
+                           "AND site_type_code IN ('ST','ST-TS','LK')"}
+    rows, _ = await _usgs(ctx, polite, base, "monitoring-locations",
+                          {**query, "limit": USGS_SEARCHED, "properties": "monitoring_location_name"})
+    ids = [i for i, _ in rows if re.fullmatch(r"USGS-[0-9]{8,15}", i)]
+    if not ids:
+        return []
+    latest, _ = await _usgs(ctx, polite, base, "latest-continuous",
+                            {"monitoring_location_id": ",".join(ids), "parameter_code": USGS_LEVEL,
+                             "limit": 1000, "properties": "monitoring_location_id,time"})
+    live = {str(r.get("monitoring_location_id")) for _, r in latest
+            if (t := epoch(r.get("time"))) is not None and now - t < 30 * 86400}
+    return [(usgs_number(i), *_usgs_names(text(r.get("monitoring_location_name"))))
+            for i, r in rows if i in live][:SEARCH_MAX]
