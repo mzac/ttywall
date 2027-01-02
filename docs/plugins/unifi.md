@@ -47,6 +47,7 @@ admin keeps it read-only.
 | `severity.hot` | `ok` / `info` / `warn` / `crit` | `"warn"` | **hot.** |
 | `severity.memory` | `ok` / `info` / `warn` / `crit` | `"warn"` | **memory.** |
 | `severity.wan_quality` | `ok` / `info` / `warn` / `crit` | `"warn"` | **wan quality.** |
+| `talkers` | `off` / `hidden` / `short` / `full` | `"off"` | **Top talkers.** The clients using the most traffic now, for the talkers widget (classic API). Client names are personal: full names, short (initials), hidden (client 1, client 2), or off |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -88,8 +89,38 @@ mean the facts and checks that need them are skipped.
 | `summary` | WAN state, address, latency and loss; devices online; clients (wired/wifi); gateway cpu, memory, temperature. | none |
 | `wan` | One row per WAN uplink (WAN, WAN 2): state, latency, packet loss and address. Needs the classic API (the integration API reports no WAN health). Traffic per uplink is not published. | none |
 | `devices` | Adopted devices, offline first: state, kind, firmware. | `max` |
+| `talkers` | Busiest clients now: name, download and upload rate, bar ([Top talkers](#top-talkers)). | `max` (10, up to 20), `names` |
 | `problems` | This source's problem list. | `max` |
 | `graph` | The 24 h WAN traffic and latency graph (classic API; [docs/graph.md](../graph.md)). | see the page |
+
+## Top talkers
+
+The `talkers` widget lists the clients using the most traffic now. It needs the source option `talkers` (off by
+default, because the names of devices are personal) and the classic API; it makes **no extra request**, the rates are
+in the `stat/sta` answer already read for the client counts. They are as fresh as `client_interval` (60 s; lower it for
+a livelier list).
+
+```yaml
+sources:
+  - {id: unifi, type: unifi, url: "https://gateway.example.com", api_key_env: UNIFI_KEY, talkers: short}
+pages:
+  net:
+    boxes:
+      - {widget: unifi.talkers, at: [0, 0, 12, 4], options: {max: 5}}
+```
+
+| `talkers` | What is kept of a client's name |
+|---|---|
+| `off` (default) | Nothing; the list is not built |
+| `hidden` | No name: `client 1`, `client 2` (by rank, so a number does not follow one device) |
+| `short` | Initials: `alex-phone` is `A.P.` |
+| `full` | The alias set in UniFi, else the hostname, else `unnamed` |
+
+The setting applies before anything leaves the plugin: the state, the API and every display only ever get what it
+allows. The box option `names` (`full`, `short`, `hidden`) can hide more in one box, never less. Addresses and MAC
+addresses are never kept. Rates are bit/s; `DOWN` is what the client receives. The bar compares download plus upload
+with the busiest client. Up to 20 clients with traffic are kept. **VERIFY** the rate fields (`tx_bytes-r`,
+`rx_bytes-r`, `wired-tx_bytes-r`, `wired-rx_bytes-r`) on your firmware.
 
 ## Request rate
 

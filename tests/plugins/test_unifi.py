@@ -417,3 +417,77 @@ def test_strip_fact_text():
     assert _strip({"wan/status": "ok", "wan/latency": 14.2, "devices": 3, "devices_online": 3}) == "ok 14 ms"
     assert _strip({"wan/status": "error", "devices": 3, "devices_online": 1}) == "down 2 off"
     assert _strip({"devices": 0, "devices_online": 0}) == ""
+
+
+# ---- top talkers (#543) ------------------------------------------------------------------------------------------
+
+
+def _traffic(gw) -> None:
+    """Synthetic rates in bytes/s on the five clients: one wired, one with only a hostname, one nameless, one idle."""
+    sta = gw.data["sta"]
+    sta[0].update({"name": "nas-box", "wired-tx_bytes-r": 5_000_000, "wired-rx_bytes-r": 250_000,
+                   "tx_bytes-r": 9e9})  # the radio field of a wired client is not read
+    sta[2].update({"hostname": "alex-phone", "tx_bytes-r": 1_000_000, "rx_bytes-r": 125_000, "ip": "192.0.2.77"})
+    sta[3].update({"tx_bytes-r": 2_000, "rx_bytes-r": 1_000})
+    sta[4].update({"name": "quiet", "tx_bytes-r": 0, "rx_bytes-r": 0})
+
+
+def _talk(facts) -> list[tuple[str, int, int]]:
+    return [(facts[f"talk/{n}/name"], facts[f"talk/{n}/down"], facts[f"talk/{n}/up"])
+            for n in range(1, 21) if f"talk/{n}/name" in facts]
+
+
+async def test_talkers_off_by_default_keeps_no_name(gw):
+    _traffic(gw)
+    async with Run(gw) as r:
+        assert not any(k.startswith("talk/") for k in r.h.last.facts)
+        assert "nas-box" not in str(dict(r.h.last.facts))
+
+
+@pytest.mark.parametrize("mode,names", [("full", ["nas-box", "alex-phone", "unnamed"]),
+                                        ("short", ["N.B.", "A.P.", "U."]), ("hidden", ["", "", ""])])
+async def test_talkers_busiest_first_under_the_name_option(gw, mode, names):
+    _traffic(gw)
+    async with Run(gw, talkers=mode) as r:
+        f = r.h.last.facts
+        assert f["talk/on"] is True
+        assert _talk(f) == [(names[0], 40_000_000, 2_000_000), (names[1], 8_000_000, 1_000_000),
+                            (names[2], 16_000, 8_000)]
+        blob = str(dict(f))
+        assert "02:00:00:00:10" not in blob and "192.0.2.77" not in blob
+        if mode != "full":
+            assert "alex" not in blob and "nas-box" not in blob
+    assert gw.violations == [] and gw.hits["stat/sta"] == 1  # the read for the client counts, nothing more
+
+
+async def test_talkers_need_the_classic_api(gw):
+    async with Run(gw, api="integration", talkers="full") as r:
+        assert r.h.last.facts["talk/on"] is False
+        assert "need the classic API" in _draw(r.h.last, {})
+
+
+def _draw(snap, options, w=60, h=8, **kw):
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX_BLOCKS
+
+    return render(UnifiPlugin.widgets["talkers"](options), view_of(snap, **kw), w, h, LINUX_BLOCKS)
+
+
+async def test_talkers_widget(gw):
+    _traffic(gw)
+    async with Run(gw, talkers="full") as r:
+        snap = r.h.last
+    out = _draw(snap, {})
+    assert "nas-box" in out and "40.0M" in out and "2.0M" in out and "█" in out
+    assert "alex-phone" not in _draw(snap, {"max": 1})
+    assert "A.P." in _draw(snap, {"names": "short"}) and "alex" not in _draw(snap, {"names": "short"})
+    hidden = _draw(snap, {"names": "hidden"})
+    assert "client 1" in hidden and "client 3" in hidden and "nas" not in hidden
+    for size in ((40, 8), (1, 1), (0, 0), (240, 67)):
+        _draw(snap, {}, *size)
+    assert "nas-box" in _draw(snap, {}, 40, 8)
+    async with Run(gw) as r:
+        assert "top talkers are off" in _draw(r.h.last, {})
+    async with Run(gw, talkers="short") as r:
+        assert "A.P." in _draw(r.h.last, {"names": "short"})  # initials are not cut again
+    assert "no traffic" in _draw(snap.__class__(facts={"devices": 1, "talk/on": True}), {})
