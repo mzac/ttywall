@@ -18,6 +18,13 @@ POLAROID_MIN_SIDE = 280             # the square picture of a print is about 425
 #: the long side a tile's decoded picture is reduced to (memory); the large photo of a filmstrip stays whole
 TILE_SIDE = {"collage": 1280, "polaroids": 1280, "filmstrip": 640}
 
+# the photo boxes of ordinary pages (``<source>.photo``, ``<source>.strip``): ``row<n>``, n photos side by side in a
+# box of a page. Like the polaroids, the oldest is replaced, one at a time; every photo may have a place.
+ROW_MAX = 6
+for _n in range(1, ROW_MAX + 1):
+    PLACES[f"row{_n}"] = _n
+    TILE_SIDE[f"row{_n}"] = 1280 if _n == 1 else 960
+
 Box = tuple[float, float, float, float]          # x, y, width, height as fractions of the screen
 
 H, V = "H", "V"                                  # H = side by side, V = one above the other
@@ -44,7 +51,7 @@ def is_panorama(iw: int, ih: int) -> bool:
 def eligible(wall: str, iw: int, ih: int) -> bool:
     """May a photo of this size have a tile (collage, polaroids), be the large one (filmstrip) or a small one of its
     strip (``strip``: any)."""
-    if wall == "strip":
+    if wall == "strip" or wall.startswith("row"):
         return True
     if is_panorama(iw, ih):
         return False

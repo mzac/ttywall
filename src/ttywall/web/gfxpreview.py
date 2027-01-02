@@ -81,7 +81,10 @@ class _PlaceholderPhotos:
         frame = PhotoFrame(img, Photo("placeholder", taken=taken), 1, wall=wall, tiles=tuple(tiles))
         return PhotoState(frame, 12, 3)
 
-    peek = want
+    peek = drawn = want
+
+    def end_view(self, display: str) -> None:
+        """A preview has no keys, so no view of its own."""
 
     def picture_set(self, source: str, *, fetch: bool = True) -> Any:
         photo = Photo("placeholder", taken=1718000000.0)

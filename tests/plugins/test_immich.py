@@ -419,3 +419,9 @@ def test_the_library_box_has_no_album_row_without_albums():
     snap = Snapshot(facts={"photos": 12, "new": 0, "server_version": "4.0.1"})
     text = render(LibraryWidget(), view_of(snap), 40, 8, LINUX)
     assert "Photos" in text and "Albums" not in text
+
+
+def test_photo_box_goldens():
+    """The text version: no hub, no picture, no name. With a hub: tests/plugins/test_photo_boxes.py."""
+    for name in ("photo", "strip"):
+        check_golden(f"immich_{name}", ImmichPlugin.widgets[name]({}), view_of(Snapshot()))

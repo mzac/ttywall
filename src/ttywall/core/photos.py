@@ -13,6 +13,12 @@ Walls (``collage``, ``polaroids``, ``filmstrip``): the slideshow of such a displ
 the collage, or the large photo of the filmstrip with its strip moving up. Tile pictures are reduced before they are
 kept.
 
+Boxes of ordinary pages (``row<n>``, #905 step 4): their own slideshows, beside those of a photo page of the same source.
+
+A display's own view (keys on a photo page, #905 step 4): ``browse`` copies the running slideshow into one of its own
+for that display, which ``step`` moves back and forth and which may be paused; ``end_view`` drops it. It records
+nothing about what was shown.
+
 Privacy: pictures and the list live in MEMORY ONLY and only while a display shows them; 30 s after the last one they
 are forgotten. What stays is which photos were shown, so that a page in a rotation, and a restarted server, go on where
 they were: in memory the ids (random strings), in the runtime state (the database, so also a backup) only short hashes
@@ -51,7 +57,8 @@ MAX_SIDE = (1920, 1920)              # decoded pictures are shrunk to fit this (
 FORMATS = ("JPEG", "PNG", "WEBP")
 MAX_PHOTOS = 100_000                 # entries of one list
 MAX_ID = 128
-MAX_SHOWS = 6                        # slideshows at once
+MAX_SHOWS = 6                        # slideshows of photo pages at once (a display's own view counts)
+MAX_BOX_SHOWS = 6                    # and of photo boxes, counted apart so that boxes cannot starve the pages
 MAX_MEMORY = 192 * 1024 * 1024       # decoded pictures; current + next of MAX_SHOWS fit, held ones give way
 HELD = 3                             # earlier pictures kept per show, shown again while the source cannot deliver
 ACTIVE = 5.0                         # a show nobody asked for this long stands still (nothing is fetched)
@@ -159,7 +166,7 @@ class PhotoFrame:
 
     @property
     def photos(self) -> tuple[Photo, ...]:
-        if self.wall in ("collage", "polaroids") and self.tiles:
+        if self.wall and self.wall != "filmstrip" and self.tiles:
             return tuple(t.photo for t in self.tiles)
         first = (self.photo,) if self.partner_photo is None else (self.photo, self.partner_photo)
         return first + tuple(t.photo for t in self.tiles)
@@ -265,6 +272,14 @@ class Sequence:
         self.last = ""
         self.skip: set[str] = set()           # ordered: taken early as a partner, not due again this round
         self._keys: list[tuple[float, str]] = []
+
+    def copy(self) -> "Sequence":
+        """The same place in the same slideshow, to be moved on its own."""
+        c = Sequence(self.order, self._rnd)
+        c.shown, c.seen = dict(self.shown), None if self.seen is None else set(self.seen)
+        c.remaining, c.fresh, c.skip = list(self.remaining), list(self.fresh), set(self.skip)
+        c.cursor, c.last, c._keys = self.cursor, self.last, self._keys
+        return c
 
     def mark(self, ids: Any, at: str = "") -> None:
         """These photos came on the screen. In an order the show goes on after the last one of ``shown``: that is
@@ -419,6 +434,11 @@ class _Show:
     retry_at: float = 0.0
     backoff: float = BACKOFF_START
     task: asyncio.Task | None = None
+    past: "deque[tuple[PhotoFrame, int]]" = field(default_factory=lambda: deque(maxlen=HELD))    # shown before this one
+    future: "list[tuple[PhotoFrame, int]]" = field(default_factory=list)  # a view that stepped back: what comes again
+    private: bool = False                 # one display's own view
+    paused: bool = False
+    asked: bool = False                   # a step forward is wanted as soon as the next picture is there
 
 
 def _kind(e: BaseException) -> str:
@@ -599,7 +619,7 @@ class PhotoHub:
         now = self.clock()
         s = self._shows.get(key)
         if s is None:
-            if len(self._shows) >= MAX_SHOWS:
+            if self._full(wall):
                 return PhotoState(error="too many slideshows")
             token, seq = self._memory.pop(key, (None, None))
             s = self._shows[key] = _Show(source, order, float(duration), seq or self._sequence(key), token=token,
@@ -613,16 +633,113 @@ class PhotoHub:
             s.next = None                        # due, not with the old one for half a second
             self._show(s, frame, position, picks)
         s.last_want = now
+        self._start_reaper()
+        return s.state
+
+    def _start_reaper(self) -> None:
         if self.autorun and (self._reaper is None or self._reaper.done()):
             self._reaper = asyncio.get_running_loop().create_task(self._reap_loop(), name="photo-reaper")
+
+    def _full(self, wall: str) -> bool:
+        box = wall.startswith("row")
+        return sum(s.wall.startswith("row") == box for s in self._shows.values()) >= (MAX_BOX_SHOWS if box else MAX_SHOWS)
+
+    # ---- one display's own view (keys on a photo page) ---------------------------------------------------
+
+    def _view_key(self, display: str) -> tuple | None:
+        return next((k for k, s in self._shows.items() if s.private and k[-1] == display), None)
+
+    def browse(self, display: str, source: str, order: str, duration: float, pair: float = 0.0,
+               wall: str = "") -> str:
+        """Give ``display`` a view of its own of this slideshow, starting at the picture it shows now. "" = there is
+        one, else why not: ``none`` (nothing shown yet) or ``full`` (too many slideshows)."""
+        base = self.key(source, order, duration, pair, wall)
+        key = (*base, "view", display)
+        now = self.clock()
+        if key in self._shows:
+            self._shows[key].last_want = now
+            return ""
+        self.end_view(display)
+        shared = self._shows.get(base)
+        if shared is None or shared.state.frame is None:
+            return "none"
+        if self._full(wall):
+            return "full"
+        seq = shared.seq.copy()
+        st = shared.state
+        s = _Show(source, order, float(duration), seq, PhotoState(st.frame, st.count, st.position), shared.token,
+                  shared.listing, shared.photos, pair=shared.pair, wall=wall, key=key, private=True,
+                  shown=shared.shown, serial=shared.serial, since=now, last_want=now,
+                  next=shared.next)                          # prepared for the others: it is next here too
+        s.past.extend(shared.past)
+        self._shows[key] = s
+        if self.autorun:
+            s.task = asyncio.get_running_loop().create_task(self._run(key), name=f"photos:{source}")
+        self._start_reaper()
+        return ""
+
+    def view_state(self, display: str, source: str, order: str, duration: float, pair: float = 0.0,
+                   wall: str = "", *, paused: bool = False) -> PhotoState | None:
+        """The demand for a display's own view (as ``want``), or None when it has none for these settings."""
+        s = self._shows.get((*self.key(source, order, duration, pair, wall), "view", display))
+        if s is None:
+            return None
+        now = self.clock()
+        if s.paused and not paused:
+            s.since = now                                    # the picture gets its full time again
+        s.paused, s.last_want = paused, now
         return s.state
+
+    def step(self, display: str, direction: int) -> bool:
+        """The view of ``display`` one picture on (+1) or back (-1). False when there is none to go back to."""
+        key = self._view_key(display)
+        if key is None:
+            return False
+        s = self._shows[key]
+        s.last_want = self.clock()
+        if direction < 0:
+            s.asked = False                                  # a step forward still waiting for its picture is off
+            if not s.past:
+                return False
+            if s.state.frame is not None:
+                s.future.append((s.state.frame, s.state.position))
+            self._put(s, *s.past.pop())
+        elif s.future:
+            if s.state.frame is not None:
+                s.past.append((s.state.frame, s.state.position))
+            self._put(s, *s.future.pop())
+        elif s.next is not None:
+            frame, position, picks = s.next
+            s.next = None
+            self._show(s, frame, position, picks)
+        else:
+            s.asked = True                                   # the tick shows it when it is there
+        return True
+
+    def end_view(self, display: str) -> None:
+        key = self._view_key(display)
+        if key is not None:
+            self._stop(key)
+            self._changed()
+
+    def _put(self, s: _Show, frame: PhotoFrame, position: int) -> None:
+        s.state.frame, s.state.position = frame, position
+        s.since = self.clock()
+        self._changed()
+
+    def drawn(self, source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> PhotoState:
+        """The state of exactly this slideshow, for drawing what ``want`` asked for. Called from the graphics worker
+        thread: one lookup, no loop over the slideshows and no call into the source."""
+        s = self._shows.get(self.key(source, order, duration, pair, wall))
+        return s.state if s is not None else PhotoState(error="too many slideshows")      # else ``want`` had made it
 
     def peek(self, source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> PhotoState:
         """What is known without fetching anything: the running show (of this shape, else any with these settings),
         else only how many photos the source lists."""
         key = self.key(source, order, duration, pair, wall)
         shows = [self._shows.get(key)] if key in self._shows else []
-        shows += [s for k, s in self._shows.items() if k[:3] == key[:3]]
+        shows += [s for k, s in self._shows.items()
+                  if k[:3] == key[:3] and not s.private and s.wall.startswith("row") == wall.startswith("row")]
         for s in shows:
             if s is not None and s.state.count is not None:
                 return s.state
@@ -651,7 +768,7 @@ class PhotoHub:
             out.append(s.next[0])
         if s.shown is not None and s.shown is not s.state.frame:
             out.append(s.shown)
-        return out + [f for f, _pos in s.held]
+        return out + [f for f, _pos in (*s.held, *s.past, *s.future)]
 
     # ---- the list ----------------------------------------------------------------------------------------
 
@@ -669,6 +786,9 @@ class PhotoHub:
         if src is None:
             return
         if s.token is not None and src.token != s.token:     # the source was reconfigured: forget its pictures
+            if s.private:
+                self._stop(s.key)
+                return
             self._clear(s)
             s.seq = self._sequence(s.key)
         s.token = src.token
@@ -692,9 +812,10 @@ class PhotoHub:
         if s.next is not None and any(p.id not in photos for p in s.next[0].photos):
             self._untake(s)                                  # the one of a pair that stays gets its turn back
         s.ahead = {i: a for i, a in s.ahead.items() if i in photos}
-        kept = [(f, pos) for f, pos in s.held if all(p.id in photos for p in f.photos)]
-        s.held.clear()
-        s.held.extend(kept)
+        for old in (s.held, s.past, s.future):
+            kept = [(f, pos) for f, pos in old if all(p.id in photos for p in f.photos)]
+            old.clear()
+            old.extend(kept)
         s.state.count = len(photos)
         if s.state.frame is not None and any(p.id not in photos for p in s.state.frame.photos):
             s.state.frame, s.state.position = None, 0        # removed photos disappear at once
@@ -716,7 +837,7 @@ class PhotoHub:
         for s in self._shows.values():
             if s.source == source:
                 for f in self._frames(s):
-                    if f.wall in ("collage", "polaroids"):
+                    if f.wall and f.wall != "filmstrip":
                         continue                          # reduced pictures
                     if f.photo == photo:
                         return f.image
@@ -737,9 +858,12 @@ class PhotoHub:
 
     def _make_room(self, need: int) -> None:
         while self.held_bytes() + need > MAX_MEMORY:
-            victim = max((s for s in self._shows.values() if s.held), key=lambda s: len(s.held), default=None)
+            victim = max((s for s in self._shows.values() if s.held or s.past),
+                         key=lambda s: len(s.held) + len(s.past), default=None)
             if victim is not None:
-                victim.held.popleft()
+                for old in (victim.held, victim.past):
+                    if old:
+                        old.popleft()
                 continue
             looked = next((s for s in self._shows.values() if s.ahead), None)
             if looked is None:
@@ -950,6 +1074,7 @@ class PhotoHub:
         if s.wall == "filmstrip":
             return await self._prepare_strip(s)
         old = s.shown
+        slots = s.wall != "collage"                           # polaroids and rows: places that keep their number
         tiles = [replace(t, photo=s.photos[t.photo.id], new=False) for t in (old.tiles if old else ())
                  if t.photo.id in s.photos]
         # the same screen again, without the "new" mark, or without the photos that were removed
@@ -966,7 +1091,7 @@ class PhotoHub:
         position = s.state.position
         picks: list[_Pick] = []
         # a collage that had to leave a place empty does not move every tile at each step to fill it again
-        fill = want > 0 and (s.wall == "polaroids" or old is None or len(tiles) < len(old.tiles) or not old.tiles
+        fill = want > 0 and (slots or old is None or len(tiles) < len(old.tiles) or not old.tiles
                              or len(s.photos) <= W.PLACES["collage"])
         if got:
             if fill:                                          # places to fill
@@ -988,7 +1113,7 @@ class PhotoHub:
                 picks = [pick]
                 oldest = min(tiles, key=lambda t: t.serial)
                 tile = self._tile(s, pick, photo, img)
-                if s.wall == "polaroids":
+                if slots:
                     tiles[tiles.index(oldest)] = replace(tile, slot=oldest.slot)
                 else:
                     fits = [t for t in tiles if t.box is not None
@@ -1021,7 +1146,7 @@ class PhotoHub:
             s.state.error, s.backoff = "", BACKOFF_START
         if s.wall == "collage" and not picks and len(tiles) != len(old.tiles if old else ()):
             tiles = self._arranged(s, tiles)                  # one was removed
-        elif s.wall == "polaroids":                           # the places are counted from the number of prints
+        elif slots:                                           # the places are counted from the number of prints
             tiles = [replace(t, slot=i) for i, t in enumerate(sorted(tiles, key=lambda t: t.slot))]
         newest = max(tiles, key=lambda t: t.serial)
         return self._wall_frame(s, newest.image, newest.photo, tuple(tiles)), position, tuple(picks)
@@ -1129,6 +1254,9 @@ class PhotoHub:
             s.shown = frame
         elif old is not None and old.image is not frame.image:
             s.held.append((old, s.state.position))
+        if old is not None and picks and not s.wall.startswith("row"):     # for stepping back
+            s.past.append((old, s.state.position))
+        s.asked = False
         s.state.frame, s.state.position = frame, position
         s.since = self.clock()
         if frame.wall == "filmstrip":        # the small ones have not had their turn: they come large later
@@ -1136,6 +1264,9 @@ class PhotoHub:
         elif picks:
             s.seq.mark([i for p in picks for i in (p.id, p.partner[0] if p.partner else "") if i],
                        next((p.id for p in reversed(picks) if not p.new), ""))
+        if s.private:
+            self._changed()
+            return                                            # a display's own view records nothing
         if self.saved is not None and self.provider(s.source) is not None:      # not for one just deleted
             self.saved.set_photo_shown(s.source, self._variant(s.key), s.seq.shown_text())
         self._changed()
@@ -1152,6 +1283,8 @@ class PhotoHub:
         if s is None or self.clock() - s.last_want > ACTIVE:
             return
         self._sync(s)
+        if s.private and (base := self._shows.get(key[:-2])) is not None:
+            self._sync(base)                                 # it waits for this display: removed photos go there too
         if not s.photos:
             return
         if s.state.frame is None:
@@ -1159,12 +1292,17 @@ class PhotoHub:
             s.next = None
             if ready is not None:
                 self._show(s, *ready)
-        due = s.state.frame is not None and self.clock() - s.since >= s.duration
-        if due and s.next is not None:
+        due = s.state.frame is not None and (s.asked or not s.paused and self.clock() - s.since >= s.duration)
+        if due and s.future:                                 # a view that stepped back goes forward again
+            if s.state.frame is not None:
+                s.past.append((s.state.frame, s.state.position))
+            s.asked = False
+            self._put(s, *s.future.pop())
+        elif due and s.next is not None:
             frame, position, picks = s.next
             s.next = None
             self._show(s, frame, position, picks)
-        elif due and s.state.error and s.held:           # the source cannot deliver: go round the ones we have
+        elif due and not s.private and s.state.error and s.held:           # the source cannot deliver: go round the ones we have
             frame, position = s.held.popleft()
             self._show(s, replace(frame, new=False), position, ())
         if s.state.frame is not None and s.next is None and self.clock() >= s.retry_at:
@@ -1187,6 +1325,8 @@ class PhotoHub:
         s.state.frame, s.state.position, s.state.count, s.state.error = None, 0, None, ""
         s.next, s.listing, s.photos, s.shown = None, None, {}, None
         s.held.clear()
+        s.past.clear()
+        s.future.clear()
         s.ahead.clear()
 
     def _stop(self, key: tuple) -> None:
@@ -1195,6 +1335,9 @@ class PhotoHub:
             return
         if s.task is not None:
             s.task.cancel()
+        if s.private:                                        # nothing of a view is remembered
+            self._clear(s)
+            return
         self._untake(s)
         if s.wall == "filmstrip" and s.shown is not None:
             for tile in reversed(s.shown.tiles):             # the strip was never large: it comes again
@@ -1208,7 +1351,9 @@ class PhotoHub:
     def reap(self) -> list[tuple]:
         """Forget what nobody wanted for ``linger`` seconds: the pictures and the list go."""
         now = self.clock()
-        gone = [k for k, s in self._shows.items() if now - s.last_want > self.linger]
+        # the slideshow a display left for a view of its own stays as long as that view, so it can be gone back to
+        left = {k[:-2] for k, s in self._shows.items() if s.private and now - s.last_want <= self.linger}
+        gone = [k for k, s in self._shows.items() if now - s.last_want > self.linger and k not in left]
         for k in gone:
             self._stop(k)
         for key in [k for k, f in self._stills.items() if now - f.last_want > self.linger]:

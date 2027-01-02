@@ -110,6 +110,7 @@ class Viewer:
     gfx_stop: Callable[..., None] | None = None
     gfx_pump: Any = None
     gfx_key: tuple | None = None  # (scene options, fps, bandwidth) the running pump was built for
+    layer_photos: bool = False  # its pixel boxes show photos: nothing of them is kept while the screen is off
     gfx_fed: tuple | None = None  # (source state, last_ok) of the facts the scene has
     mirror_grid: Grid | None = None  # the text version of a graphics page, kept for the text mirror (never sent)
     mirror_at: float = 0.0
@@ -2495,17 +2496,17 @@ class ViewerRegistry:
             mine = {**opts, "source": src}
             record = self.store.daylog.record(daypictureopts.log_key(mine), mine["tz"] or mine["server_tz"],
                                               self.store.timeline, self.store.clock())
-        photos = None
+        photos, own = None, None
         if scene_name == "photos" and view is not None:   # asked only while the screen is on: that is the demand
-            ask = self.photos.want if v.screen_on else self.photos.peek
-            wall = opts["layout"] if opts["layout"] in photowall.WALLS else ""
-            pair = 0.0
-            if v.gfx and (wall or opts["layout"] in photoopts.PAIRING):
-                pw, ph = v.gfx["w"], v.gfx["h"]
-                if int(v.gfx.get("rotate", 0)) % 2:           # a console turned by a quarter: the upright picture
-                    pw, ph = ph, pw
-                pair = pw / ph
-            photos = ask(src, opts["order"], opts["duration"], pair, wall)
+            args = self._photo_args(v, src, opts)
+            own = self.keyboard.photo_view(v, now) if v.keys is not None else None
+            if own is not None and own.browse and v.screen_on:     # this display's own view (keys)
+                photos = self.photos.view_state(v.display_id, *args, paused=own.paused and v.keys.paused(now))
+            if photos is None:
+                self.photos.end_view(v.display_id)
+                if own is not None:
+                    own.browse = own.paused = False
+                photos = (self.photos.want if v.screen_on else self.photos.peek)(*args)
 
         pictures = None
         if scene_name in ("picture", "museum") and view is not None:   # as for photos: only a lit screen is a demand
@@ -2527,6 +2528,7 @@ class ViewerRegistry:
                 scene.set_operable(v.keys is not None and v.keys.cfg.mode == "operate")
             if scene_name == "photos":
                 scene.set_photos(photos)
+                scene.set_view(bool(own and own.details), own.fit if own else "")
             if companions:
                 named = {k: opts[k] for k in companions if opts[k]}
                 named.update({f"source:{s}": s for s in getattr(scene, "extra_sources", ())})
@@ -2539,9 +2541,37 @@ class ViewerRegistry:
         self._gfx_export(v)
         return True
 
+    @staticmethod
+    def _photo_args(v: Viewer, src: str, opts: dict) -> tuple:
+        """(source, order, duration, screen shape, wall) of the slideshow a photo page shows on ``v``."""
+        wall = opts["layout"] if opts["layout"] in photowall.WALLS else ""
+        pair = 0.0
+        if v.gfx and (wall or opts["layout"] in photoopts.PAIRING):
+            pw, ph = v.gfx["w"], v.gfx["h"]
+            if int(v.gfx.get("rotate", 0)) % 2:           # a console turned by a quarter: the upright picture
+                pw, ph = ph, pw
+            pair = pw / ph
+        return src, opts["order"], opts["duration"], pair, wall
+
+    def photo_args(self, v: Viewer) -> tuple | None:
+        """``_photo_args`` of the photo page ``v`` shows as pixels (for the keys), else None."""
+        if self.photos is None:
+            return None
+        wall = self.wall_for(v.display_id)
+        shown = self._wall_views.get(wall.id) if wall is not None else v
+        spec = self.page_spec(shown) if shown is not None else None
+        if spec is None or spec[0] != "photos":
+            return None
+        return self._photo_args(shown, spec[1]["source"], spec[1])
+
     def _photos_dark(self, v: Viewer) -> None:
-        """The screen is off: a photo page's pump goes, and with it the composed picture in its scene and encoder (#905:
-        photos are kept only while a display shows them). A wall's pumps go when all its screens are off."""
+        """The screen is off: the pump of a photo page or of a page with photo boxes goes, and with it the composed
+        picture in its scene and encoder (#905: photos are kept only while a display shows them). A wall's pumps go
+        when all its screens are off."""
+        if self._is_layer(v) and v.layer_photos:
+            self._gfx_stop(v)
+            v.last_grid = None
+            return
         if v.gfx_pump is None or not v.gfx_key or v.gfx_key[:2] != ("page", "photos"):
             return
         wall = self.wall_for(v.display_id)
@@ -2668,7 +2698,7 @@ class ViewerRegistry:
                 return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
             state = (("state_crit", rgb(9)), ("state_warn", rgb(11)), ("state_ok", rgb(2)), ("state_unknown", rgb(7)))
             kw = {"fg": rgb(15), "bg": rgb(0), "accent": rgb(6), "colours": theme.pixel_colours() + state}
-        return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, **kw)
+        return PixelEnv(cameras=self.cameras, timezone=self.config.timezone, photos=self.photos, fmt=g["fmt"], **kw)
 
     @staticmethod
     def _blank(grid: Grid, m: Any) -> bool:
@@ -2732,6 +2762,7 @@ class ViewerRegistry:
             v.gfx_key, v.gfx_fed, v.gfx_seen = key, None, {}
             v.last_grid = None  # S2: a full text paint follows the G
             self._m_gfx_on.set(1, display=v.display_id)
+        v.layer_photos = any(getattr(i[0], "pixel_photos", False) for i in items)
         motion = dash.effective_motion(self.config, self.store.display_state(v.display_id), v.display_id)
         self._feed_scene(v, lambda sc, _i=items, _m=motion: (sc.set(_i), sc.set_motion(_m)))
         self._gfx_export(v)

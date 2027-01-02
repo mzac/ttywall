@@ -139,31 +139,32 @@ A graphics display draws these widgets as pictures inside an ordinary page; a te
 
 <table>
 <tr>
+<td align="center" valign="top"><a href="images/photos-box.webp"><img src="images/photos-box.webp" width="300" alt="Photo and photo strip"></a><br><sub><a href="photos.md#boxes-on-an-ordinary-page">Photo and photo strip</a></sub></td>
 <td align="center" valign="top"><a href="images/transit-box.webp"><img src="images/transit-box.webp" width="300" alt="Departures"></a><br><sub><a href="plugins/transit.md">Departures</a></sub></td>
 <td align="center" valign="top"><a href="images/energy-box.webp"><img src="images/energy-box.webp" width="300" alt="Power flow"></a><br><sub><a href="plugins/energy.md">Power flow</a></sub></td>
-<td align="center" valign="top"><a href="images/starlink-box.webp"><img src="images/starlink-box.webp" width="300" alt="Starlink status"></a><br><sub><a href="plugins/starlink.md">Starlink status</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/starlink-box.webp"><img src="images/starlink-box.webp" width="300" alt="Starlink status"></a><br><sub><a href="plugins/starlink.md">Starlink status</a></sub></td>
 <td align="center" valign="top"><a href="images/satellites-box.webp"><img src="images/satellites-box.webp" width="300" alt="Sky plot"></a><br><sub><a href="plugins/satellites.md">Sky plot</a></sub></td>
 <td align="center" valign="top"><a href="images/hfprop-box.webp"><img src="images/hfprop-box.webp" width="300" alt="HF bands"></a><br><sub><a href="plugins/hfprop.md">HF bands</a></sub></td>
-<td align="center" valign="top"><a href="images/tonight-box.webp"><img src="images/tonight-box.webp" width="300" alt="Tonight"></a><br><sub><a href="plugins/sky.md">Tonight</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/tonight-box.webp"><img src="images/tonight-box.webp" width="300" alt="Tonight"></a><br><sub><a href="plugins/sky.md">Tonight</a></sub></td>
 <td align="center" valign="top"><a href="images/altitude-box.webp"><img src="images/altitude-box.webp" width="300" alt="Target altitude"></a><br><sub><a href="plugins/sky.md">Target altitude</a></sub></td>
 <td align="center" valign="top"><a href="images/space-box.webp"><img src="images/space-box.webp" width="300" alt="Space weather"></a><br><sub><a href="plugins/hazards.md">Space weather</a></sub></td>
-<td align="center" valign="top"><a href="images/passes-box.webp"><img src="images/passes-box.webp" width="300" alt="Satellite passes"></a><br><sub><a href="plugins/satellites.md">Satellite passes</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/passes-box.webp"><img src="images/passes-box.webp" width="300" alt="Satellite passes"></a><br><sub><a href="plugins/satellites.md">Satellite passes</a></sub></td>
 <td align="center" valign="top"><a href="images/planets-box.webp"><img src="images/planets-box.webp" width="300" alt="Planets"></a><br><sub><a href="plugins/sky.md">Planets</a></sub></td>
 <td align="center" valign="top"><a href="images/skycast-hours-box.webp"><img src="images/skycast-hours-box.webp" width="300" alt="Sky forecast, hours"></a><br><sub><a href="plugins/skycast.md">Sky forecast, hours</a></sub></td>
-<td align="center" valign="top"><a href="images/skycast-outlook-box.webp"><img src="images/skycast-outlook-box.webp" width="300" alt="Sky forecast, nights"></a><br><sub><a href="plugins/skycast.md">Sky forecast, nights</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/skycast-outlook-box.webp"><img src="images/skycast-outlook-box.webp" width="300" alt="Sky forecast, nights"></a><br><sub><a href="plugins/skycast.md">Sky forecast, nights</a></sub></td>
 <td align="center" valign="top"><a href="images/skycast-now-box.webp"><img src="images/skycast-now-box.webp" width="300" alt="Sky forecast, now"></a><br><sub><a href="plugins/skycast.md">Sky forecast, now</a></sub></td>
 <td align="center" valign="top"><a href="images/ships-box.webp"><img src="images/ships-box.webp" width="300" alt="Ships chart"></a><br><sub><a href="plugins/ais.md">Ships chart</a></sub></td>
-<td align="center" valign="top"><a href="images/guiding-box.webp"><img src="images/guiding-box.webp" width="300" alt="Guiding"></a><br><sub><a href="plugins/observatory.md">Guiding</a></sub></td>
 </tr>
 <tr>
+<td align="center" valign="top"><a href="images/guiding-box.webp"><img src="images/guiding-box.webp" width="300" alt="Guiding"></a><br><sub><a href="plugins/observatory.md">Guiding</a></sub></td>
 <td align="center" valign="top"><a href="images/pointing-box.webp"><img src="images/pointing-box.webp" width="300" alt="Telescope pointing"></a><br><sub><a href="plugins/observatory.md">Telescope pointing</a></sub></td>
 </tr>
 </table>
