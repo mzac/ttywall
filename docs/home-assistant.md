@@ -23,7 +23,7 @@ Home Assistant calls add-ons "apps". The app is an entry in the app repository [
 | MQTT | Asked from the Supervisor at start (`GET /services/mqtt` with the Supervisor token) when the broker app registers itself and you have not entered a broker under Settings > MQTT. The password is kept in memory only: not stored, not logged, not exported. Brokers that do not register with the Supervisor are entered by hand |
 | `homeassistant` source | A long-lived token of a dedicated user, stored encrypted, is the default (least privilege). Option `homeassistant_via_supervisor` (off) lets a source tick **Use the Supervisor's proxy** and connect through `ws://supervisor/core/websocket` with no token of its own; that access is broad, the plugin stays read-only |
 | Data | `/data` only (included in Home Assistant backups; the app is `backup: cold`, stopped while the copy is taken). The master key is generated in `/data/secret.key`, so a Home Assistant backup restores the stored secrets too |
-| Local files | `addon_config` is mapped read-only at `/config`: an optional bootstrap file `/config/ttywall.yaml` and local plugins in `/config/plugins` |
+| Local files | `addon_config` is mapped read-only at `/config`: an optional bootstrap file `/config/ttywall.yaml`, local plugins in `/config/plugins` and font files for the [word wall](plugins/wordwall.md#a-font-file-for-chinese-japanese-and-korean) in `/config/fonts` |
 
 ## Sources that listen for broadcasts
 

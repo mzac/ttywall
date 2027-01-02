@@ -2505,7 +2505,12 @@ but it defines one board `<source>/words` (`kind: wordwall`) with the list `card
 Translation, Note`), so the import with its preview, undo, API and audit are the boards' own. `FieldDef.verbatim` keeps
 every printable letter of a list (also wide ones such as CJK, which `clean` would turn into `?`); whoever draws decides
 what it can show: `wordwallmodel.console_shows(text, profile)` for text (on `linux*` the glyphs of the bundled Uni2
-Terminus), `render/gfx/wordwall.shows` for the page (the bundled DejaVu Sans, no right-to-left). `BoardEngine.memory` /
+Terminus), `render/gfx/wordwall.shows` for the page (the bundled DejaVu Sans, then the user's font files; no
+right-to-left, no script that needs shaping). Font files (#984, `render/gfx/userfonts.py`): fixed folders set at start
+(`configure`: `<data dir>/fonts`, in app mode also `/config/fonts`), at most 4 TTF/OTF/TTC of 64 MiB, each opened in a
+child process first, read in a thread (`refresh` never blocks; its `generation` is part of the scene's model); the page's
+canvas (`FontC`, `PartsScene.canvas_class`) draws mixed strings run by run. No API, setting or option names a path.
+`BoardEngine.memory` /
 `remember` is a board's own state beside the values (saved with them, no undo step, not in `row()`): here
 `{day, last, new, back, seen}` of card keys. `parse_lines` also takes a first line with the first columns' names (two
 or more) as the header. Scene `wordwall` (`core/wordwallopts.py`; options `source`, `title`, `tz`, `hour_format`,

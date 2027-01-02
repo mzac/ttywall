@@ -235,3 +235,21 @@ def test_golden():
     check_golden("wordwall_card", CardWidget(), D.view())
     check_golden("wordwall_latin", CardWidget(), D.view(rows=[["harbour", "", "a safe place for ships",
                  "The boats are in the harbour.", "", "noun"]], card="harbour"))
+
+
+async def test_the_test_names_the_font_files(tmp_path):
+    pytest.importorskip("PIL")
+    from tests.render.gfx import tinyfont
+    from ttywall.render.gfx import userfonts
+    from ttywall.plugins._wordwall_fonts import picture_page
+
+    try:
+        userfonts.configure([tmp_path])
+        assert "1 of the words" in picture_page(["海", "sea"]) and "fonts folder" in picture_page(["海"])
+        (tmp_path / "broken.ttf").write_bytes(b"nothing")
+        assert "broken.ttf is not used" in picture_page(["海"])
+        (tmp_path / "tiny.ttf").write_bytes(tinyfont.build("海"))
+        said = picture_page(["海"])
+        assert "in use: tiny.ttf" in said and "words show in their reading" not in said
+    finally:
+        userfonts.configure(())

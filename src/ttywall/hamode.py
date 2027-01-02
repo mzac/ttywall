@@ -25,6 +25,7 @@ INGRESS_PEER = "172.30.32.2"
 DEFAULT_OPTIONS_FILE = "/data/options.json"
 DEFAULT_SUPERVISOR = "http://supervisor"
 HA_PLUGIN_DIR = "/config/plugins"
+HA_FONT_DIR = "/config/fonts"      # the app's /data cannot be reached by the user (#984)
 
 
 @dataclass(frozen=True)

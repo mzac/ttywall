@@ -47,7 +47,7 @@ PAGE_MODULES = ("daypicture", "seismo", "makerspace", "wordwall", "nowplaying", 
 # the kit, the plumbing, and what has a look of its own or is a box: a new module goes in one of the two lists
 OTHER_MODULES = {"__init__", "cameras", "camview", "clockface", "differ", "encoder", "games", "geo", "graphpic",
                  "historypic", "layer", "looks", "map", "osmmap", "pagekit", "palette", "photos", "qrpic", "radar",
-                 "scene", "status", "studioclock", "truecolour", "wx", "wxcanvas"}
+                 "scene", "status", "studioclock", "truecolour", "userfonts", "wx", "wxcanvas"}
 # module -> the colours written out in it that the kit does not have
 OWN_COLOURS = {
     # the approved day picture mockup (#827): the light of the sky, cloud, snow and stars (none is a state colour)

@@ -14,6 +14,7 @@ from typing import Any, Callable, Mapping
 import ttywall.core.boards as B
 from ttywall.plugin_api import Canvas, Context, Plugin, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._common import C_GREY, C_WHITE, notice, zone
+from ttywall.plugins._wordwall_fonts import picture_page
 from ttywall.render import wordwallmodel as M
 
 KIND = "wordwall"
@@ -78,7 +79,7 @@ class WordWallPlugin(Plugin):
         tz = zone(d.tz)
         today = datetime.fromtimestamp(now, tz).date()
         cards = M.cards_of(eng.value(d, d.field_def("cards")))
-        facts: dict[str, Any] = {"tz": d.tz, "total": len(cards), "language": B.clean(config.get("language") or "", 30),
+        facts: dict[str, Any] = {"tz": d.tz, "total": len(cards), "language": B.letters(config.get("language") or "", 30),
                                  "card": None}
         credit = B.clean(config.get("credit") or "", 100)
         if credit:
@@ -150,7 +151,9 @@ class WordWallPlugin(Plugin):
             return "no words yet: paste or upload the list on the Boards page"
         bad = sum(1 for c in cards if not M.console_shows(c.word, "linux"))
         said = f"{len(cards)} card(s) in the list"
-        return said + (f"; {bad} of the words show in their reading on a Linux console" if bad else "")
+        if bad:
+            said += f"; {bad} of the words show in their reading on a Linux console"
+        return said + await asyncio.to_thread(picture_page, [c.word for c in cards])
 
 
 def _midnight(d: date, tz: Any) -> float:

@@ -1019,6 +1019,8 @@ class PageScene:
 class PartsScene(PageScene):
     """A page made of parts that are drawn again only when their own values change."""
 
+    canvas_class: type[wx.C] = wx.C                 # a page with its own way of drawing text (the word wall, #984)
+
     def __init__(self, w: int, h: int, **kw: Any) -> None:
         super().__init__(w, h, **kw)
         self.drawn: dict[str, int] = {}             # how often each part was drawn
@@ -1069,7 +1071,7 @@ class PartsScene(PageScene):
                     m = 6 if getattr(draw, "overlap", False) else 0
                     origin, size = (((x0 - m) / s, (y0 - m) / s), ((pw + 2 * m) / s, (ph + 2 * m) / s)) if m else \
                         ((x, y), (rw, rh))
-                    c = wx.C(scale=s * ss / wx.SS, origin=origin, size=size, bg=wx.BG)
+                    c = self.canvas_class(scale=s * ss / wx.SS, origin=origin, size=size, bg=wx.BG)
                     c.credit = self._credit
                     draw(c)
                     img = c.done(pw + 2 * m, ph + 2 * m)

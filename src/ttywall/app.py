@@ -305,6 +305,11 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     plugin_registry = load_registry(config.plugin_dirs)
     from ttywall.plugins import _aircraftdb
     _aircraftdb.set_cache_root(os.path.join(config.data_dir, "cache") if config.data_dir else None)  # not in backups
+    from ttywall import hamode
+    from ttywall.render.gfx import userfonts
+    # the user's font files for the word wall (#984): fixed folders only; read in a thread, not here
+    font_dirs = [os.path.join(config.data_dir, "fonts")] if config.data_dir else []
+    userfonts.configure([*font_dirs, hamode.HA_FONT_DIR] if hamode.load().enabled else font_dirs)
     if settings is not None:
         settings.use_plugin_registry(plugin_registry)
     http_sessions = HttpSessions(metrics)

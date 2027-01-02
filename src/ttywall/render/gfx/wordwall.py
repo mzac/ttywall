@@ -1,7 +1,8 @@
 """The word wall page (#828): ``graphics: {scene: wordwall, source}``. One word across the screen in the largest type
 that fits, its reading and meaning below, at the bottom a sentence with the word marked and the cards that come round
 again. A word the bundled fonts cannot show (or one that needs shaping) stands there in its reading. It reads the
-source's facts. Pillow only, no I/O."""
+source's facts. Letters the bundled fonts lack come from the user's own font files (``userfonts``, #984), run by run.
+Pillow only."""
 from __future__ import annotations
 
 import math
@@ -13,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from ttywall.render import wordwallmodel as M
 from ttywall.render.gfx import pagekit as P
+from ttywall.render.gfx import userfonts as U
 from ttywall.render.gfx import wxcanvas as wx
 
 ACCENT = wx.HUMID                               # the identity teal, not a state
@@ -37,16 +39,85 @@ def _has(ch: str) -> bool:
 def shows(text: str) -> bool:
     """Can a page draw ``text`` as it is written? No box for a missing letter, no unordered right-to-left script."""
     text = unicodedata.normalize("NFC", text)
-    return not M.needs_layout(text) and all(_has(ch) for ch in text)
+    return not M.needs_layout(text) and all(_has(ch) or U.font_for(ch) is not None for ch in text)
+
+
+class FontC(wx.C):
+    """The canvas of the page: a string with letters DejaVu lacks is drawn run by run, DejaVu first and the user's
+    font for the rest. A string DejaVu can draw goes the ordinary way."""
+
+    def _runs(self, s: str, size: float, bold: bool) -> list[tuple[str, Any]] | None:
+        """``(text, font)`` runs, or None where DejaVu draws the whole string."""
+        if all(ch.isascii() or _has(ch) for ch in s):
+            return None
+        px = max(1, round(size * self.K))
+        runs: list[list[str | None]] = []
+        for ch in s:
+            path = None if _has(ch) else U.font_for(ch, bold)
+            if runs and runs[-1][1] == path:
+                runs[-1][0] += ch                                       # type: ignore[operator]
+            else:
+                runs.append([ch, path])
+        if all(path is None for _, path in runs):
+            return None
+        return [(str(t), self.F(size, bold) if path is None else U.face(path, px)) for t, path in runs]
+
+    def tw(self, s, size, bold=False):
+        runs = self._runs(s, size, bold)
+        if runs is None:
+            return super().tw(s, size, bold)
+        return sum(font.getlength(t) for t, font in runs) / self.K
+
+    def text(self, x, y, s, size, fill, anchor="ls", bold=False):
+        runs = self._runs(s, size, bold)
+        if runs is None:
+            return super().text(x, y, s, size, fill, anchor=anchor, bold=bold)
+        wide = sum(font.getlength(t) for t, font in runs)
+        px, py = self.pt(x, y)
+        px -= {"l": 0, "m": wide / 2, "r": wide}[anchor[0]]
+        if anchor[1] == "m":
+            up, down = self.F(size, bold).getmetrics()
+            py += (up - down) / 2
+        for t, font in runs:
+            self.d.text((px, py), t, font=font, fill=fill, anchor="ls")
+            px += font.getlength(t)
+        return wide / self.K
+
+    def bbox(self, s: str, size: float, bold: bool = False) -> tuple[float, float]:
+        """The top and the foot of the ink of ``s``, from the baseline, in pixels of the canvas."""
+        runs = self._runs(s, size, bold) or [(s, self.F(size, bold))]
+        boxes = [font.getbbox(t, anchor="ls") for t, font in runs]
+        return min(b[1] for b in boxes), max(b[3] for b in boxes)
+
+
+def _breaks_anywhere(ch: str) -> bool:
+    """Chinese and Japanese are written without spaces: a line may end before any of their letters."""
+    return "\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" \
+        or "\U00020000" <= ch <= "\U0003ffff"
+
+
+def _pieces(s: str) -> list[tuple[str, str]]:
+    """``(the space before, piece)``: words, and single Chinese or Japanese letters with the punctuation after them."""
+    out: list[tuple[str, str]] = []
+    for word in s.split():
+        gap, cur = " " if out else "", ""
+        for ch in word:
+            if cur and (_breaks_anywhere(ch) or _breaks_anywhere(cur[0])) \
+                    and not unicodedata.category(ch).startswith("P"):
+                out.append((gap, cur))
+                gap, cur = "", ""
+            cur += ch
+        out.append((gap, cur))
+    return out
 
 
 def _wrap(c: wx.C, s: str, size: float, room: float, bold: bool = False) -> list[str]:
     lines, cur = [], ""
-    for word in s.split():
-        t = f"{cur} {word}".strip()
+    for gap, piece in _pieces(s):
+        t = f"{cur}{gap}{piece}" if cur else piece
         if cur and c.tw(t, size, bold) > room:
             lines.append(cur)
-            cur = word
+            cur = piece
         else:
             cur = t
     return [*lines, cur] if cur else lines
@@ -73,11 +144,13 @@ def _lines(c: wx.C, s: str, sizes: tuple[float, float], least: float, room: floa
         size -= 2
     got = _wrap(c, s, size, room, bold)
     if len(got) > 2:
-        got = [got[0], " ".join(got[1:])]
+        got = [got[0], " ".join(s.split())[len(got[0]):].strip()]
     return [P.fit(c, line, size, room, bold) for line in got], size
 
 
 class WordWallScene(P.PartsScene):
+    canvas_class = FontC
+
     def __init__(self, w: int, h: int, *, source: str = "", title: str = "", tz: str = "UTC",
                  hour_format: str = "24h", **kw: Any) -> None:
         super().__init__(w, h, **kw)
@@ -100,31 +173,34 @@ class WordWallScene(P.PartsScene):
                   str(f.get("recent_title") or ""),
                   tuple((r["word"], r["reading"], r["meaning"]) for r in f.get("recent") or ()),
                   f.get("new_today"), f.get("back_count"))
-        return freeze, left, used, int(t // 60) * 60, self.alert
+        # the user's font files: never waits; a change is read in the background and drawn with a later picture
+        return freeze, left, used, int(t // 60) * 60, self.alert, U.refresh().generation
 
     # ---- parts
     def parts(self, model: Any) -> list:
-        data, left, used, minute, alert = model
+        data, left, used, minute, alert, fonts = model
         (reason, state, total, language, items, show, revealed, recent_title, recent, new_today, back) = data
         card, shown = dict(items or ()), dict(show)
-        head = (reason, state, total, language, card.get("index"), new_today, back, left, minute, alert, recent_title)
+        language = language if shows(language) else ""
+        head = (reason, state, total, language, card.get("index"), new_today, back, left, minute, alert, recent_title,
+                fonts)
         out = [("head", (0, 0, 1920, 116), head,
                 lambda c: self._head(c, reason, state, total, language, card, new_today, back, left, minute, recent_title)),
-               ("foot", (0, 1048, 1920, 32), 0, self._foot)]
+               ("foot", (0, 1048, 1920, 32), fonts, self._foot)]
         if not card:
             out.append(("empty", (32, 124, 1856, 916), (reason, total), lambda c: self._empty(c, reason)))
             return out
         level = "unknown" if state else "ok"
-        word_key = (items, show, revealed, level, language, total)
+        word_key = (items, show, revealed, level, language, total, fonts)
         out.append(("card", (32, 124, 1856, 652), word_key,
                     lambda c: self._card(c, card, shown, revealed, level, language, total)))
         out.append(("bar", (56, 748, 1808, 14), used, lambda c: self._bar(c, used)))
         sentence = shown.get("example") and card["example"] and shows(card["example"])
         if sentence:
-            out.append(("sentence", (32, 792, 1040, 248), (items, show, revealed),
+            out.append(("sentence", (32, 792, 1040, 248), (items, show, revealed, fonts),
                         lambda c: self._sentence(c, card, shown, revealed)))
         x, w = (1088, 800) if sentence else (32, 1856)
-        out.append(("recent", (x, 792, w, 248), (x, recent_title, recent),
+        out.append(("recent", (x, 792, w, 248), (x, recent_title, recent, fonts),
                     lambda c: self._recent(c, x, w, recent_title, recent, shown)))
         return out
 
@@ -154,8 +230,10 @@ class WordWallScene(P.PartsScene):
                  info=info, strip="    ".join(strip), alarms=alarms, quiet="")
 
     def _foot(self, c: wx.C) -> None:
-        P.footer(c, "Words from your own list  ·  nothing is fetched  ·  bundled DejaVu fonts: Latin, Greek, Cyrillic, "
-                    "Armenian, Georgian")
+        fonts = "bundled DejaVu fonts: Latin, Greek, Cyrillic, Armenian, Georgian"
+        if U.refresh().files:
+            fonts = "bundled DejaVu fonts and your own font file"
+        P.footer(c, f"Words from your own list  ·  nothing is fetched  ·  {fonts}")
 
     def _empty(self, c: wx.C, reason: str) -> None:
         P.card(c, 32, 124, 1856, 916, "Word wall", level="unknown" if reason else "ok")
@@ -205,16 +283,15 @@ class WordWallScene(P.PartsScene):
         """As large as the width and the band allow; a long phrase goes on two lines before it gets small."""
         lines = [word]
         size = _fit(c, word, WORD_MAX, WORD_MIN, WORD_WIDE, True)
-        if size < 170 and " " in word:
+        if size < 170 and len(_pieces(word)) > 1:
             two, got = _lines(c, word, (170, 170), WORD_MIN, WORD_WIDE, True)
             if len(two) == 2:
                 lines, size = two, min(got, 150.0)
         lines = [P.fit(c, s, size, WORD_WIDE, True) for s in lines]
         lead = size * 1.12
         while True:                                   # accents and tails stay inside the band
-            boxes = [c.F(size, True).getbbox(s, anchor="ls") for s in lines]
-            over = boxes[0][1] / c.K
-            under = (len(lines) - 1) * lead + boxes[-1][3] / c.K
+            over = c.bbox(lines[0], size, True)[0] / c.K
+            under = (len(lines) - 1) * lead + c.bbox(lines[-1], size, True)[1] / c.K
             if under - over <= INK_FOOT - top or size <= WORD_MIN:
                 break
             size *= 0.96
