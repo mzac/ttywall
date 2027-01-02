@@ -1062,6 +1062,7 @@ def _draw_body(store: Any, grid: Grid, area: Canvas, page_name: str, profile: Te
     from ttywall.plugins.base import PixelEnv
 
     env = pixels if pixels is not None else PixelEnv(cameras=getattr(store, "cameras", None),
+                                                     photos=getattr(store, "photos", None),
                                                      timezone=header_info.timezone)
     rects = box_rects(page, area.w, area.h)
     fit = [r for r in rects if r[3] >= MIN_BOX_W and r[4] >= (1 if r[0].widget == "strip" else MIN_BOX_H)]

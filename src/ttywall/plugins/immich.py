@@ -24,6 +24,7 @@ from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Photo,
                                 SourceView, TermProfile)
 from ttywall.plugins._camera import check_url, read_limited
 from ttywall.plugins._common import draw_table, notice
+from ttywall.plugins._photobox import PhotoWidget, StripWidget
 
 MIN_VERSION = (3, 2)              # the search with `filter` and `cursor`
 TESTED_MAJOR = 4
@@ -166,7 +167,7 @@ class ImmichPlugin(Plugin):
     summary = "Immich: photos of albums, favourites or memories on a full-screen photo page."
     keywords = ("photos", "pictures", "album", "slideshow", "picture frame")
     default_interval = 300.0
-    widgets = {"library": LibraryWidget}
+    widgets = {"library": LibraryWidget, "photo": PhotoWidget, "strip": StripWidget}
     secrets = {"api_key": "Immich API key. Albums: album.read, asset.read and asset.view. Favourites: asset.read and "
                           "asset.view. Memories: memory.read and asset.view. Nothing more"}
     config_schema = {

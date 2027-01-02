@@ -94,6 +94,65 @@ A photo is never cut by more than 18 % to fill a place; if more would be lost, i
   where one photo is shown whole. A removed photo goes at once.
 - Displays of the same shape with the same source, order, duration and layout show the same.
 
+## Keys on a photo page
+
+On a display with a [keyboard](display-device.md) (mode `navigate` or more), while a photo page is shown:
+
+| Key | Does |
+|---|---|
+| Down / Up | the next photo / the one before (up to three back) |
+| Space | pause and resume: the photo holds, and so does the rotation |
+| Enter | details on / off: which photo of how many |
+| `-` / `+` (`=`) | the whole photo / fill the screen (a photo is still never cut by more than 18 %); not with `collage`, `polaroids` or `filmstrip` |
+| Esc | back to the automatic show (after a message banner, which Esc puts away first) |
+
+Left, Right, the digits and all other keys do what they do on every page; [custom keys](display-device.md) keep their
+meaning. What a key changes is for **that display only**: other displays with the same page go on as they were. It
+ends with Esc, with a page change, and by itself after the keyboard's idle time (a pause lasts until resumed, at most
+an hour). Details show the position only: no album, file or place name, and the date only when the page has
+`caption: date`.
+
+After Up, Down or Space the display runs its own copy of the slideshow, which counts as one more of the six that can
+run at once; with no room the display says "too many slideshows". On `collage`, `polaroids` and `filmstrip` there is
+no earlier picture until Down has been pressed or a change has happened.
+
+## Boxes on an ordinary page
+
+![A page with a photo box and a strip of four](images/photos-box.webp)
+
+A source with photos (`immich`) has two widgets for the boxes of an ordinary page: `<source>.photo`, one photo, and
+`<source>.strip`, a few side by side (one above the other in a tall box).
+
+```yaml
+pages:
+  home:
+    boxes:
+      - {widget: album.photo, at: [0, 0, 6, 12]}
+      - {widget: album.strip, at: [6, 0, 6, 6], options: {count: 4, caption: date}}
+```
+
+| Option | Values | Default |
+|---|---|---|
+| `order` | `shuffle`, `newest`, `oldest`, `chronological` | `shuffle` |
+| `duration` | seconds per photo (strip: seconds between changes), 10 to 3600 | `30` |
+| `caption` | `none`, or `date` (month and year) | `none` |
+| `background` | around a photo shown whole: `blur`, `black` | `blur` |
+| `count` | `strip` only: 2 to 6 photos | `3` |
+
+- On a display in graphics mode the box is pixels. A photo fills its place when at most 18 % is cut away, else it is
+  whole. The strip replaces its oldest photo, one at a time.
+- Text displays, the web mirror and `/view` show one line, `[photos] 12 of 348`, never a picture or a name (the date
+  with `caption: date`, and only while a graphics display shows the same box).
+- The boxes run their own slideshows (equal options share one), so they do not disturb a photo page of the same
+  source. At most six different box slideshows run at once, apart from the six of photo pages.
+- Pictures are fetched only while a lit display shows the box and are forgotten as those of the page; decoded ones are
+  reduced to 1280 (`photo`) or 960 pixels (`strip`) and count towards the same 192 MB. With a screen off the box holds
+  no picture.
+
+Measured at 1920x1080, 16-bit framebuffer, with two `photo` boxes of a quarter screen and strips of 4 and 6 across the
+full width, all changing at the same moment: 1.3 MB for the first picture, 0.4 to 1.1 MB per change, about 40 MB of
+decoded pictures, and 30 to 90 ms of server time per change (desktop-class x86).
+
 ## Dimming
 
 Two ways, which add up:

@@ -138,13 +138,14 @@ def _whole(img: Image.Image, w: int, h: int, background: str) -> tuple[Image.Ima
     return out, (x, y, p.width, p.height)
 
 
-def _pair(a: Image.Image, b: Image.Image, w: int, h: int, background: str) -> tuple[Image.Image, list[Rect]]:
+def _pair(a: Image.Image, b: Image.Image, w: int, h: int, background: str,
+          whole: bool = False) -> tuple[Image.Image, list[Rect]]:
     """Two photos side by side, stacked on an upright screen. Each fills its half when neither loses more than
     ``CROP_MAX``; else both are whole, side by side in the same height (stacked: the same width)."""
     u, up = _unit(w, h), h > w
     g = max(1, round(8 * u))
     sw, sh = (w, (h - g) // 2) if up else ((w - g) // 2, h)
-    if fills(a, sw, sh) and fills(b, sw, sh):
+    if not whole and fills(a, sw, sh) and fills(b, sw, sh):
         out = Image.new("RGB", (w, h), (0, 0, 0))
         second = (0, h - sh) if up else (w - sw, 0)
         out.paste(_cover(a, sw, sh), (0, 0))
@@ -190,7 +191,7 @@ def compose(img: Image.Image, w: int, h: int, layout: str = "auto", background: 
     """The picture of w x h for one photo (or a pair). ``rects`` receives where the photos are (the rest is
     background)."""
     if partner is not None:
-        out, found = _pair(img, partner, w, h, background)
+        out, found = _pair(img, partner, w, h, background, layout == "fit")
     elif layout in ("auto", "fill") and fills(img, w, h):
         out, found = _cover(img, w, h), [(0, 0, w, h)]
     else:
@@ -211,7 +212,7 @@ def frame_areas(w: int, h: int) -> tuple[Rect, Rect]:
 
 
 def compose_frame(img: Image.Image, w: int, h: int, background: str = "blur",
-                  rects: list[Rect] | None = None) -> Image.Image:
+                  rects: list[Rect] | None = None, whole: bool = False) -> Image.Image:
     """The photo and, beside or below it, a panel cut from the photo's own blur (without its text)."""
     u = _unit(w, h)
     (ax, ay, aw, ah), panel = frame_areas(w, h)
@@ -219,7 +220,7 @@ def compose_frame(img: Image.Image, w: int, h: int, background: str = "blur",
     if background != "blur":
         ImageDraw.Draw(out).rectangle([ax, ay, ax + aw - 1, ay + ah - 1],
                                       fill=MATS[background][0] if background in MATS else (0, 0, 0))
-    p = _cover(img, aw, ah) if fills(img, aw, ah) else _inside(img, aw, ah)
+    p = _cover(img, aw, ah) if not whole and fills(img, aw, ah) else _inside(img, aw, ah)
     x, y = ax + (aw - p.width) // 2, ay + (ah - p.height) // 2
     if background == "blur" and p.size != (aw, ah):
         under = out.crop(panel[0:2] + (panel[0] + panel[2], panel[1] + panel[3]))
@@ -562,11 +563,16 @@ class PhotosScene(PageScene):
         self._frame: Any = None
         self._layer: tuple[Hashable, Image.Image] | None = None
         self._prints: dict = {}                 # polaroids: the prints on the table, ready to be put down again
+        self.details, self.fit = False, ""      # this display's keys: the details label; "fit" or "fill" instead of the page's
 
     def set_photos(self, state: Any) -> None:
         """The hub's ``PhotoState`` of this page (None: there is no such source)."""
         self.state = state
         self._model_key = None
+
+    def set_view(self, details: bool, fit: str) -> None:
+        if (details, fit) != (self.details, self.fit):
+            self.details, self.fit, self._model_key = details, fit, None
 
     def set_companions(self, views: Mapping[str, Any]) -> None:
         self._weather = views.get("weather")
@@ -619,17 +625,20 @@ class PhotosScene(PageScene):
                 note = "The photos cannot be shown"
             else:
                 note = "Waiting for photos"
-            return (None, note, chip, "", False, night, clock)
+            return (None, note, chip, "", False, night, clock, "", "")
         caption = ""
         if self.caption == "date":
             shown = (frame.photo,) if frame.wall == "filmstrip" else frame.photos
             caption = " \u00b7 ".join(dict.fromkeys(filter(None, (self._month(p.taken) for p in shown))))
-        return (frame.seq, "", chip, caption, frame.new, night, clock)
+        info = ""
+        if self.details and state.position and state.count:      # a number only: no name, album or place
+            info = f"{state.position} of {state.count}"
+        return (frame.seq, "", chip, caption, frame.new, night, clock, info, self.fit)
 
     def _photo_layer(self, model: Any, w: int, h: int) -> Image.Image:
         """Everything but the clock: composed once per photo, so that a new minute changes only the panel's text."""
-        _seq, note, chip, caption, new, night, clock = model
-        key = (model[:6], clock is not None, w, h)
+        _seq, note, chip, caption, new, night, clock, info, fit = model
+        key = (model[:6], model[7:], clock is not None, w, h)
         if self._layer is not None and self._layer[0] == key:
             return self._layer[1]
         frame, rects = self._frame, []
@@ -670,9 +679,9 @@ class PhotosScene(PageScene):
             ImageDraw.Draw(out).text((area_w // 2, area_h // 2), note, font=font(size * 2, True), fill=wx.SOFT,
                                      anchor="mm")
         elif framed:
-            out = compose_frame(frame.image, w, h, background, rects)
+            out = compose_frame(frame.image, w, h, background, rects, fit == "fit")
         else:
-            out = compose(frame.image, w, h, self.layout, background, frame.partner, rects)
+            out = compose(frame.image, w, h, fit or self.layout, background, frame.partner, rects)
         area = out.crop((0, 0, area_w, area_h))
         for text, corner, box in marks:
             if text == "NEW":
@@ -685,6 +694,8 @@ class PhotosScene(PageScene):
             _pill(area, chip, "bl", size, ink=wx.AMBER, box=area_box)
         if caption:
             _pill(area, caption, "br", size, box=area_box)
+        if info:
+            _pill(area, info, "tr", size, box=area_box)
         out.paste(area, (0, 0))
         if night:
             out = dim(out)

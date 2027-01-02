@@ -1285,6 +1285,20 @@ a page name (shorthand for `{page: name}`), `{page|dashboard: name}`, `{screen|r
   10 minutes) serve spans beyond `history_hours`; `history_hours` of the result is what is shown, `_span_short` says it is less
   than asked (titles read `(all kept)`). Tests: `tests/transport/test_weather_span_keys.py`, `tests/render/gfx/test_weather_scene.py`.
 
+### 16.p Photo pages: keys (issue #905)
+
+- Context `PHOTO` in `core/keyboard.py` (`resolve(..., photo="auto"|"manual")`, tried before `PAGE`): `up` `photo_prev`,
+  `down` `photo_next`, `enter` `photo_details`, `-` `photo_fit`, `+`/`=` `photo_fill`, and in `manual` only `esc`
+  `photo_back`. All are `navigate` actions and no new key name is sent. `space` stays `pause`; on a photo page
+  `_do_pause` also holds the picture. Custom keys cannot collide (none of these names is bindable).
+- View state `PhotoView(details, fit, browse, paused)` per display in `KeyState.photo`, cleared on page change, by Esc and
+  after the idle time (not while paused). The viewer passes `details`/`fit` to `PhotosScene.set_view`; `fit` replaces the
+  layout for composing only, so the slideshow and its pairs are unchanged.
+- `PhotoHub.browse(display, source, order, duration, pair, wall)` (`""`, `"none"` or `"full"`) copies the running
+  slideshow into a private one (`Sequence.copy`); `view_state(..., paused=)` is its demand, `step(display, +1|-1)` moves
+  it (`past`, at most `HELD`, and `future`), `end_view(display)` drops it. A private slideshow records nothing (no shown
+  hashes, no memory after it stops) and a reconfigured source ends it. A wall of displays has one view, its lead's.
+
 ### 16.x Grouped rows in the problems list (issue #160)
 
 Every box takes `collapse: off|auto` (default `off`, #161). With `auto`, a box with nothing to show (a problems box without
@@ -2421,6 +2435,13 @@ a `SliceScene`. The wire protocol and the client are unchanged. Rules for users:
   `hour_format`, `alerts`. The viewer calls `picture_set` (fetching only while the screen is on) and passes it with
   `set_pictures`. A `PartsScene` whose pictures are scaled once per size and pasted at the display's pixels after the
   parts. The text version is the widget `info`.
+
+**Photo boxes** (`plugins/_photobox.py`: `PhotoWidget`, `StripWidget`; registered by a source with photos, so far
+`immich` as `<source>.photo` and `<source>.strip`): pixel boxes that call `env.photos.want(source, order, duration, 1.0,
+"row<n>")`. `row<n>` (`photowall.ROW_MAX` = 6) is a wall of `n` numbered places, replaced like the polaroids; pictures
+are reduced to `TILE_SIDE` (1280 for one, 960 for more). At most `MAX_BOX_SHOWS` = 6 such slideshows, counted apart from
+`MAX_SHOWS`. `PixelEnv.photos` (plugin API 1.20) is the hub, `DarkPhotos` while the screen is off, None without one;
+`render` only peeks. A box is composed with `render.gfx.photos.compose` (same `CROP_MAX`).
 
 **Shown photos across a restart.** `PhotoHub(..., state=store)`: on every change of a slideshow the hub hands
 `Store.set_photo_shown(source, "order|duration[|shape[|layout]]", text)` the 12-hex-digit SHA-256 prefixes of the ids

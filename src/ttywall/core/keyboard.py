@@ -31,6 +31,7 @@ BOARD = "board"  # the opened box of a board (#812): Up/Down pick a field or row
 GFX = "gfx"  # the page is a graphics radar picture, in radar control (Enter): select, pan, follow; see GFX_OUT
 GOTO = "goto"  # the go-to page list (#232): Up/Down/PgUp/PgDn/Home/End move, Enter jumps, digits jump by number, Esc closes
 CAM = "cam"  # a camera page: Up/Down pick a tile, Enter shows it full screen, Esc goes back; see resolve()
+PHOTO = "photo"  # a photo page (graphics scene): Up/Down the photo before/after, Enter details, -/+ whole/filled
 WX = "wx"  # a weather page (graphics scene): - and + step the span of the graphs (6, 12, 24, 48 h; #623)
 GFX_LIST = "gfx_list"  # radar control with the focus on the flight list (Tab): Up/Down select, PgUp/PgDn page
 GFX_OUT = "gfx_out"  # a radar picture outside radar control: the arrows change the page as on every page
@@ -70,6 +71,9 @@ _TABLE: dict[str, dict[str, str]] = {
               "esc": "gfx_centre"},  # Esc: back to the page's view (the zoom and pan are remembered, #339)
     CAM: {"up": "cam_up", "down": "cam_down", "enter": "cam_enter", "esc": "cam_back"},
     WX: {"-": "wx_shorter", "+": "wx_longer", "=": "wx_longer"},
+    # tried before PAGE on a photo page; Space stays "pause" (it holds the photo too). Esc: back to the automatic show
+    PHOTO: {"up": "photo_prev", "down": "photo_next", "enter": "photo_details", "-": "photo_fit", "+": "photo_fill",
+            "=": "photo_fill", "esc": "photo_back"},
     HELP: {**_CLOSE, **_HELP, **SCROLL_KEYS, **_REPAINT},
     PROBLEM: {**_CLOSE, **SCROLL_KEYS, "left": "step_prev", "right": "step_next", "a": "ack", **_REPAINT,
               "?": "help", "f1": "help"},
@@ -272,7 +276,7 @@ def allowed(mode: str, action: str) -> bool:
 
 
 def resolve(key: str, context: str, *, graphics: bool = False, control: bool = False,
-            cam: str | None = None, banner: bool = False, focus: str = "map", weather: bool = False, selected: bool = False) -> str | None:
+            cam: str | None = None, banner: bool = False, focus: str = "map", weather: bool = False, selected: bool = False, photo: str | None = None) -> str | None:
     """The action a key has in a context, or None. The mode is checked separately (``allowed``). ``graphics``: the
     page is a radar picture, whose own keys win over the page's: zoom, sweep and recentre always, select / pan /
     follow only in radar ``control`` (Enter), so the arrows change the page until then. ``focus`` ("map" | "list"): in
@@ -281,10 +285,13 @@ def resolve(key: str, context: str, *, graphics: bool = False, control: bool = F
     "override" (a camera command is showing one camera): Up/Down/Enter pick and open a camera, Esc steps back (only when there is
     something to step back from; an override ends with Esc alone). ``banner``: a message banner is shown, so Esc
     dismisses it first (``x`` always does; docs/messages.md). ``weather``: the page is the weather scene, ``-`` / ``+``
-    step the span of its graphs. ``selected``: a flight is selected or followed on the radar; outside radar control
+    step the span of its graphs. ``photo``: the page is a photo page, "auto" (the automatic show) or "manual" (this
+    display has a view of its own, so Esc returns to the show). ``selected``: a flight is selected or followed on the radar; outside radar control
     Esc then releases it (and leaves the remembered view alone)."""
     if banner and context == PAGE and key == "esc":
         return "msg_dismiss"
+    if photo and context == PAGE and key in _TABLE[PHOTO] and (key != "esc" or photo == "manual"):
+        return _TABLE[PHOTO][key]
     if weather and context == PAGE and key in _TABLE[WX]:
         return _TABLE[WX][key]
     if cam and context == PAGE and key in _TABLE[CAM]:
@@ -337,6 +344,8 @@ ACTION_LABELS = {
     "goto": "page list (go to)", "goto_up": "page list", "goto_down": "page list",
     "goto_pgup": "page list", "goto_pgdn": "page list", "goto_home": "page list", "goto_end": "page list",
     "goto_go": "page list", **{f"goto_digit_{c}": "page list" for c in "0123456789"},
+    "photo_prev": "previous photo", "photo_next": "next photo", "photo_details": "photo details", "photo_fit": "whole photo",
+    "photo_fill": "fill the screen", "photo_back": "automatic show",
     "msg_dismiss": "dismiss message", "night": "night look", "identify": "identify", **{f"cam_pick_{i}": "pick camera" for i in range(1, 10)}, **{f"radar_pick_{i}": "radar follow" for i in range(1, 10)}, "timer_start": "start timer", "timer_pause": "pause / resume timer",
     "timer_cancel": "cancel timer", "timer_add": "add a minute to a timer",
     "board_up": "previous field", "board_down": "next field", "board_inc": "board: more / next",
@@ -612,12 +621,31 @@ def hints_for(context: str, mode: str, *, chooser: bool = False, can_step: bool 
 _WAKE_ROW = ("b", "screen off (any key turns it back on)")
 
 
+def photo_hints(mode: str, *, manual: bool = False, pages: int = 0, goto_key: str | None = None) -> list[Hint]:
+    """Keys on a photo page. ``manual``: this display left the automatic show (Esc returns)."""
+    out: list[Hint] = [("^v", "photo", 1), ("Enter", "details", 3), ("- +", "whole/fill", 5), ("Space", "pause", 2),
+                       ("< >", "page", 4)]
+    if manual:
+        out.insert(0, ("Esc", "auto", 1))
+    if pages > 9:
+        out.append((key_text(goto_key or GOTO_DEFAULT), "pages", 8))
+    if _RANK.get(mode, 0) >= _RANK[OPERATE]:
+        out.append(("m", "mute", 6))
+    return out + [("?", "help", 0)]
+
+
 def gfx_key_help(mode: str, custom: Sequence[tuple[str, str]] = (), *, radar: bool = True,
-                 clock: bool = False, goto_key: str | None = None, weather: bool = False) -> list[tuple[str, str]]:
+                 clock: bool = False, goto_key: str | None = None, weather: bool = False,
+                 photos: bool = False) -> list[tuple[str, str]]:
     """(keys, what it does) for the help drawn in a picture: a radar, or (``radar=False``) a camera page, or the clock."""
     g = goto_text(goto_key)
     if clock:
         rows = [("-  +  =", "graphs: shorter / longer span (6, 12, 24, 48 h)")] if weather else []
+        if photos:
+            rows = [("Up Down", "the photo before / the next one (this display only)"),
+                    ("Enter", "details on / off: which photo of how many"),
+                    ("-  +  =", "show the photo whole / fill the screen"),
+                    ("Esc", "back to the automatic show (Space holds the photo)")]
         rows += [("Left Right  < >  p n", "previous / next page"), ("1-9", "jump to page 1-9"), (g, "list of all pages (type a number to jump)"),
                 ("Space", "pause / resume rotation"), _WAKE_ROW, ("F5", "repaint this display"), ("F12  N", "identify (flash its name) · night look"),
                 ("x", "dismiss the message banner"), ("?  F1  Esc", "this help / close")]

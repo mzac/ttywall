@@ -112,6 +112,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._openmeteo",
     "ttywall.plugins._orbit",
     "ttywall.plugins._phd2",
+    "ttywall.plugins._photobox",
     "ttywall.plugins._picture",
     "ttywall.plugins._polar",
     "ttywall.plugins._prayer",

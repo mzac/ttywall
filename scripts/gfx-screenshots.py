@@ -518,6 +518,30 @@ def photo_walls(out: Path) -> None:
         save(sc.render(T), out / f"photos-{layout}.webp", quality=72)
 
 
+def photo_boxes(out: Path) -> None:
+    """photos-box.webp: the boxes ``immich.photo`` and ``immich.strip`` of an ordinary page, from the CC0 pictures."""
+    from types import SimpleNamespace
+
+    from ttywall.core.photos import PhotoFrame, PhotoState, Tile
+    from ttywall.core.state import SourceState, SourceStatus, SourceView
+    from ttywall.plugins._photobox import PhotoWidget, StripWidget
+    from ttywall.plugins.base import Photo, PixelEnv
+
+    def tile(name: str, slot: int = 0) -> Tile:
+        return Tile(Image.open(ROOT / "docs" / "images" / "src" / f"{name}.jpg").convert("RGB"), Photo(name), slot, slot=slot)
+
+    view = SourceView("album", (), {}, SourceStatus(state=SourceState.FRESH, last_ok=T), T)
+    sheet = Image.new("RGB", (1280, 720), (0, 0, 0))
+    for widget, names, at, size in (
+            (PhotoWidget(), ("photo-matterhorn",), (0, 0), (1280, 450)),
+            (StripWidget({"count": 4}), ("photo-nyhavn", "photo-cat", "photo-lotus", "photo-tower"), (0, 458), (1280, 262))):
+        tiles = tuple(tile(n, i) for i, n in enumerate(names))
+        state = PhotoState(PhotoFrame(tiles[0].image, tiles[0].photo, 1, wall="row", tiles=tiles), 12, 3)
+        env = PixelEnv(source="album", photos=SimpleNamespace(peek=lambda *_a, _s=state: _s))
+        sheet.paste(widget.render_pixels(view, env, *size, T), at)
+    save(sheet, out / "photos-box.webp", quality=75)
+
+
 def previews(out: Path) -> None:
     """preview-<scene>.webp: the small pictures of "Add a source" (core/pagescenes.py SCENE_INFO), bundled with the
     web interface. 480x270, at most about 30 kB."""
@@ -560,6 +584,7 @@ def main() -> None:
     photo_page(out)
     photo_layouts(out)
     photo_walls(out)
+    photo_boxes(out)
     graph(out)
     night_look(out)
     style_sample(out)

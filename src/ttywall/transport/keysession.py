@@ -152,6 +152,21 @@ class NewsView:
     at: float = 0.0
 
 
+@dataclass
+class PhotoView:
+    """What one display did to a photo page (#905): the details label, whole or filled, a view of its own of the
+    slideshow (``browse``) and whether that is paused. Never saved, gone on page change and after the idle time."""
+
+    details: bool = False
+    fit: str = ""  # "fit" | "fill" instead of the page's layout
+    browse: bool = False
+    paused: bool = False  # the view holds its picture while the rotation is paused
+    at: float = 0.0
+
+    def is_default(self) -> bool:
+        return not (self.details or self.fit or self.browse)
+
+
 GAME_IDLE = 120.0  # a game ends after this long without a key (#604)
 
 
@@ -196,6 +211,7 @@ class KeyState:
     cam: CamView = field(default_factory=CamView)
     wx: WxView = field(default_factory=WxView)
     news: NewsView = field(default_factory=NewsView)
+    photo: PhotoView = field(default_factory=PhotoView)
     game: GameSession | None = None
     home_swap_until: float = 0.0  # a household: "w" was pressed, a number follows (#825)
     score_reset_until: float = 0.0  # a scoreboard: the second "r" resets (#813)
@@ -467,6 +483,7 @@ class Keyboard:
                 ks.cam = CamView()
                 ks.wx = WxView()
                 ks.news = NewsView()
+                ks.photo = PhotoView()
                 ks.game = None
             ks.page_seen, ks.dashboard_seen = v.page, did
             self._restore_view(v, ks)
@@ -528,6 +545,74 @@ class Keyboard:
         key = getattr(v, "gfx_key", None)
         return getattr(v, "gfx_pump", None) is not None and isinstance(key, tuple) and bool(key) and key[0] == "weather"
 
+    @staticmethod
+    def is_photos(v: "Viewer") -> bool:
+        """The display shows a photo page as pixels."""
+        key = getattr(v, "gfx_key", None)
+        return (getattr(v, "gfx_pump", None) is not None and isinstance(key, tuple)
+                and key[:2] == ("page", "photos"))
+
+    # -- photo pages (#905): this display's own view
+    def photo_view(self, v: "Viewer", now: float) -> PhotoView:
+        ks = v.keys
+        if ks is None:
+            return PhotoView()
+        pv = ks.photo
+        if not pv.is_default() and now - pv.at >= ks.cfg.idle and not (pv.paused and ks.paused(now)):
+            ks.photo = PhotoView()
+        return ks.photo
+
+    def _photo_touch(self, v, ks, now) -> PhotoView:
+        self.photo_view(v, now)
+        ks.photo.at = now
+        return ks.photo
+
+    def _photo_browse(self, v, ks, now) -> bool:
+        """Give this display its own view of the slideshow; says why when it cannot."""
+        pv = self._photo_touch(v, ks, now)
+        args = self.reg.photo_args(v)
+        why = "none" if args is None else self.reg.photos.browse(self.reg.lead_of(v.display_id), *args)
+        if why:
+            self._say(ks, "no photo yet" if why == "none" else "too many slideshows", now)
+            return False
+        pv.browse = True
+        return True
+
+    def _photo_step(self, v, ks, now, d: int) -> None:
+        if self._photo_browse(v, ks, now) and not self.reg.photos.step(self.reg.lead_of(v.display_id), d):
+            self._say(ks, "no earlier photo", now)
+
+    def _do_photo_prev(self, v, ks, now, a) -> None:
+        self._photo_step(v, ks, now, -1)
+
+    def _do_photo_next(self, v, ks, now, a) -> None:
+        self._photo_step(v, ks, now, 1)
+
+    def _do_photo_details(self, v, ks, now, a) -> None:
+        pv = self._photo_touch(v, ks, now)
+        pv.details = not pv.details
+
+    def _photo_fit(self, v, ks, now, fit: str) -> None:
+        args = self.reg.photo_args(v)
+        if args is not None and args[4]:
+            self._say(ks, "not with several photos", now)
+            return
+        self._photo_touch(v, ks, now).fit = fit
+
+    def _do_photo_fit(self, v, ks, now, a) -> None:
+        self._photo_fit(v, ks, now, "fit")
+
+    def _do_photo_fill(self, v, ks, now, a) -> None:
+        self._photo_fit(v, ks, now, "fill")
+
+    def _do_photo_back(self, v, ks, now, a) -> None:
+        if ks.photo.paused and ks.paused(now):
+            self._do_pause(v, ks, now, "pause")
+        ks.photo = PhotoView()
+        if self.reg.photos is not None:
+            self.reg.photos.end_view(self.reg.lead_of(v.display_id))
+        self._say(ks, "automatic show", now)
+
     def dispatch(self, v: "Viewer", ks: KeyState, name: str, now: float) -> None:
         mode = ks.cfg.mode
         pic = self.picture(v)
@@ -585,7 +670,9 @@ class Keyboard:
         else:
             action = K.resolve(name, ctx, graphics=radar, control=ctl, cam=cam, banner=bool(v.msg_banner),
                                focus=ks.gfx.focus if ctl else "map", weather=self.is_weather(v),
-                               selected=radar and bool(ks.gfx.sel))
+                               selected=radar and bool(ks.gfx.sel),
+                               photo=None if not self.is_photos(v) else
+                               "auto" if self.photo_view(v, now).is_default() else "manual")
         if action is None or not K.allowed(mode, action) and action not in ("no",):
             return
         if not radar and action in K.GFX_ACTIONS:
@@ -1799,6 +1886,11 @@ class Keyboard:
         else:
             ks.paused_until = now + PAUSE_MAX
             self._say(ks, "rotation paused", now)
+        if self.is_photos(v):                                  # the photo holds with the page, and goes on with it
+            if not ks.paused(now):
+                ks.photo.paused, ks.photo.at = False, now
+            elif self._photo_browse(v, ks, now):
+                ks.photo.paused = True
 
     def _do_repaint(self, v, ks, now, a) -> None:
         if now - ks.last_repaint >= REPAINT_GAP:
@@ -1969,6 +2061,8 @@ class Keyboard:
             hints = tuple(K.household_hints())
         elif counter is not None:  # the same for a counter (#818)
             hints = tuple(K.counter_hints())
+        elif show and graphics and self.is_photos(v):
+            hints = tuple(K.with_custom(K.photo_hints(ks.cfg.mode, manual=not self.photo_view(v, now).is_default(), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and graphics and pic == "clock":
             hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk, span=self.wx_shown(v, now) if self.is_weather(v) else None), K.custom_hints(self.bindings(v, ks.cfg))))
             if self.news_target(v) is not None:  # Up/Down and Enter read the stories (#903)
@@ -2014,7 +2108,7 @@ class Keyboard:
         if ks is None or ks.overlay is None or ks.overlay.kind != K.HELP:
             return None
         rows = K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock",
-                              goto_key=self.goto_key(v, ks.cfg), weather=self.is_weather(v))
+                              goto_key=self.goto_key(v, ks.cfg), weather=self.is_weather(v), photos=self.is_photos(v))
         if self.news_target(v) is not None:
             rows = K.news_help() + rows
         if ks.cfg.mode == K.OPERATE and (sd := self.score_target(v)) is not None:

@@ -292,11 +292,11 @@ Everything a plugin may import comes from one module, `ttywall.plugin_api`. Anyt
 internal and changes without notice.
 
 <!-- BEGIN GENERATED:public-names -->
-`API_VERSION = (1, 19)`. The public surface is exactly `ttywall.plugin_api.__all__`:
+`API_VERSION = (1, 20)`. The public surface is exactly `ttywall.plugin_api.__all__`:
 
 | Name | Kind | What it is |
 |---|---|---|
-| `API_VERSION` | constant | `(1, 19)`: (major, minor) of the contract |
+| `API_VERSION` | constant | `(1, 20)`: (major, minor) of the contract |
 | `AuthError` | class | Raise from a plugin when credentials are rejected. |
 | `CATEGORIES` | constant | `{'monitoring': 'Monitoring and metrics', 'servers': 'Servers and virtual machines', 'storage': 'Storage and backup', 'containers': 'Containers and Kubernetes', 'network': 'Network', 'dns': 'DNS and domains', 'security': 'Security and updates', 'cloud': 'Cloud and status pages', 'ticketing': 'Tickets and on-call', 'code': 'Code and builds', 'chat': 'Chat', 'time': 'Calendar and time', 'home': 'Smart home and sensors', 'energy': 'Energy and power', 'cameras': 'Cameras', 'media': 'Media', 'weather': 'Weather and nature', 'transport': 'Transport', 'space': 'Space and radio', 'generic': 'Generic and scripts', 'builtin': 'Built in'}`: the source type groups: key to label |
 | `Canvas` | class | A clipped rectangular window onto a Grid. |
@@ -985,6 +985,9 @@ A source with photos is shown by the [photo page](photos.md) (`page_scenes = ("p
 service's random id, never a file name); `taken` and `added` are epoch seconds; `place` and `people` are caption parts
 a source fills only when the user switched on its own option for them (the page shows the date only, so far). The list,
 the ids and the captions live in memory: never put them into items, facts, saved state or a log (facts: counts only).
+
+Since API 1.20 `PixelEnv.photos` is the server's photo hub, for the built-in photo boxes (`immich.photo`,
+`immich.strip`). Its methods are not part of the versioned API.
 
 ### Required programs (API 1.6)
 

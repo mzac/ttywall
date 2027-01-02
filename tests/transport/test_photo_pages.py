@@ -30,10 +30,11 @@ class Pump:
 
 
 class Rig:
-    def __init__(self, clock, enc=("idx8z", "rgb565z")):
+    def __init__(self, clock, enc=("idx8z", "rgb565z"), keys=None):
         cfg = build_config({"plugins": [{"id": "album1", "type": "adsb", "url": "http://192.0.2.10/x"}],
-                            "pages": {"family": {"boxes": [], "graphics": PAGE}},
-                            "displays": {"d1": {"pages": ["family"], "mode": "graphics"}}})
+                            "pages": {"family": {"boxes": [], "graphics": PAGE}, "other": {"boxes": []}},
+                            "displays": {"d1": {"pages": ["family", "other"], "mode": "graphics",
+                                                **({"keyboard": keys} if keys else {})}}})
         self.store = Store(clock=clock)
         self.store.register_source("album1", 300.0)
         self.store.publish("album1", Snapshot())
@@ -47,6 +48,8 @@ class Rig:
         self.v.gfx = {"w": 256, "h": 160, "bpp": 16, "fmt": "rgb565", "scale": [1], "fps": 20, "enc": list(enc)}
         self.v.gfx_start = lambda make, **kw: self.pumps.append(Pump(make(640, 360, "rgb565"))) or self.pumps[-1]
         self.v.gfx_stop = lambda: None
+        if keys:
+            self.v.caps, self.v.send_control = {"keys"}, lambda o: None
         self.reg.add(self.v)
 
 
@@ -112,3 +115,86 @@ async def test_the_brightness_of_the_display_dims_the_photo_page(clock):
     rig.store.set_display_state("d1", brightness=30, by="mqtt")
     rig.reg.render_pass()
     assert looks[-1].brightness == 30 and len(rig.pumps) == 1       # the same stream, no new photo
+
+
+def number(state):
+    return int(state.frame.photo.id.split("-")[1])
+
+
+async def keyed(clock):
+    """A photo page with keys, the first photo on screen, the second one due next."""
+    rig = Rig(clock, keys={"mode": "navigate", "hints": "always"})
+    rig.plugin.listing = rig.plugin.listing[:]
+    rig.reg.render_pass()
+    rig.key = ("album1", "shuffle", 60.0)
+    await rig.hub.tick(rig.key)
+    rig.reg.render_pass()
+    rig.scene = rig.pumps[0].scene
+    rig.first = rig.scene.state.frame
+
+    def press(name):
+        assert rig.reg.keyboard.on_key(rig.v, name) == "accepted"
+        rig.reg.render_pass()
+
+    rig.press = press
+    return rig
+
+
+@pytest.mark.asyncio
+async def test_next_back_and_esc_are_this_displays_own(clock):
+    rig = await keyed(clock)
+    shared = rig.scene.state
+    rig.press("down")
+    assert rig.scene.state is not shared and rig.scene.state.frame is not rig.first
+    assert shared.frame is rig.first
+    rig.press("up")
+    assert rig.scene.state.frame is rig.first
+    rig.press("esc")
+    assert rig.scene.state is shared and not any(s.private for s in rig.hub._shows.values())
+
+
+@pytest.mark.asyncio
+async def test_details_show_the_position_only_and_fit_fill(clock):
+    rig = await keyed(clock)
+    assert rig.scene.model(rig.store.view("album1"), clock())[7:] == ("", "")
+    rig.press("enter")
+    rig.press("-")
+    info, fit = rig.scene.model(rig.store.view("album1"), clock())[7:]
+    assert info == f"{rig.scene.state.position} of 3" and fit == "fit"
+    assert rig.scene.render(clock()).size == (640, 360)
+    rig.press("+")
+    assert rig.scene.fit == "fill" and rig.scene.details
+    rig.press("esc")
+    assert (rig.scene.fit, rig.scene.details) == ("", False)
+
+
+@pytest.mark.asyncio
+async def test_space_holds_the_photo_and_the_rotation(clock):
+    rig = await keyed(clock)
+    rig.press("space")
+    own = next(k for k, s in rig.hub._shows.items() if s.private)
+    for _ in range(3):
+        clock.advance(70)
+        rig.reg.render_pass()
+        await rig.hub.tick(own)
+    assert rig.v.page == "family" and rig.scene.state.frame is rig.first
+    rig.press("space")
+    assert not rig.hub._shows[own].paused
+    clock.advance(61)
+    rig.hub._shows[own].last_want = clock()
+    await rig.hub.tick(own)
+    assert rig.scene.state.frame is not rig.first
+
+
+@pytest.mark.asyncio
+async def test_the_view_ends_by_itself_and_with_a_page_change(clock):
+    rig = await keyed(clock)
+    shared = rig.scene.state
+    rig.press("down")
+    clock.advance(rig.v.keys.cfg.idle + 1)
+    rig.reg.render_pass()
+    assert rig.v.keys.photo.is_default() and not any(s.private for s in rig.hub._shows.values())
+    rig.press("down")
+    rig.press("right")
+    assert rig.v.page == "other" and rig.v.keys.photo.is_default()
+    assert shared.frame is not None

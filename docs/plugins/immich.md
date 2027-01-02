@@ -148,8 +148,10 @@ changed, seconds since 1970) and `server_version`.
 
 ## Widgets
 
-`<source>.library`: how many photos and albums the source has, and how many are new. The photos themselves are shown
-by the [photo page](../photos.md).
+`<source>.library`: how many photos and albums the source has, and how many are new. `<source>.photo` (one photo) and
+`<source>.strip` (a few side by side) put photos into boxes of an ordinary page
+([options](../photos.md#boxes-on-an-ordinary-page)). Full screen they are shown by the [photo page](../photos.md),
+which also has [keys](../photos.md#keys-on-a-photo-page).
 
 ## Requests and pictures
 
