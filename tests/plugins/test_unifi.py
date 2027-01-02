@@ -491,3 +491,15 @@ async def test_talkers_widget(gw):
     async with Run(gw, talkers="short") as r:
         assert "A.P." in _draw(r.h.last, {"names": "short"})  # initials are not cut again
     assert "no traffic" in _draw(snap.__class__(facts={"devices": 1, "talk/on": True}), {})
+
+
+def test_talkers_ignore_rates_that_are_no_traffic():
+    """A rate that rounds to nothing (the controller averages down to fractions of a byte) was a division by zero."""
+    from ttywall.plugins.unifi import top_talkers
+
+    rows = [{"name": n, "tx_bytes-r": v} for n, v in
+            (("tiny", 0.04), ("neg", -5), ("nan", "nan"), ("inf", "inf"), ("text", "x"), ("none", None))]
+    assert top_talkers(rows, "full") == []
+    assert top_talkers([*rows, {"name": "one", "rx_bytes-r": 1}], "full") == [("one", 0, 8)]
+    many = [{"name": f"c{i}", "tx_bytes-r": i} for i in range(1, 50)]
+    assert [t[0] for t in top_talkers(many, "full")] == [f"c{i}" for i in range(49, 29, -1)]

@@ -411,7 +411,7 @@ def top_talkers(rows: list[Mapping[str, Any]], mode: str) -> list[tuple[str, flo
     for c in rows:
         pre = "wired-" if c.get("is_wired") else ""
         down, up = (8 * max(0.0, _num(c.get(f"{pre}{d}_bytes-r")) or 0.0) for d in ("tx", "rx"))
-        if 0 < down + up < float("inf"):
+        if down + up < float("inf") and round(down) + round(up) > 0:  # under half a bit/s is no traffic
             name = sanitize(str(c.get("name") or c.get("hostname") or "unnamed"))[:40]
             out.append((_shown_name(name, mode), round(down), round(up)))
     out.sort(key=lambda t: (-(t[1] + t[2]), t[0]))
@@ -589,7 +589,7 @@ class TalkersWidget:
             notice(canvas, view, "no data")
             return
         if "talk/on" not in f:
-            notice(canvas, view, "top talkers are off (source option talkers)")
+            notice(canvas, view, "top talkers are off: option talkers")
             return
         if not f["talk/on"]:
             notice(canvas, view, "top talkers need the classic API")
@@ -613,8 +613,8 @@ class TalkersWidget:
             rows.append((Cell(name, C_GREY if stale else C_WHITE), Cell(_bps(down), C_GREY if stale else C_GREEN),
                          Cell(_bps(up), C_GREY), MeterCell("", C_GREY if stale else C_GREEN, False,
                                                            (down + up) / top, 12)))
-        draw_table(canvas, (Column("CLIENT STALE" if stale else "CLIENT", 12, 10, max_width=28), Column("DOWN", 7, 9, "r"), Column("UP", 7, 8, "r"),
-                            Column("", 6, 3)), rows, hide_empty=False)
+        draw_table(canvas, (Column("CLIENT STALE" if stale else "CLIENT", 12, 10, max_width=28),
+                            Column("DOWN", 7, 9, "r"), Column("UP", 7, 8, "r"), Column("", 6, 3)), rows, hide_empty=False)
 
 
 UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "problems": ProblemsWidget, "graph": GraphWidget,

@@ -1,6 +1,5 @@
 # Example: network page (docs/architecture.md 7.3): UniFi summary, WAN uplinks, devices and top talkers,
-# Tailscale devices,
-# DNS resolver times, time servers, a router's BGP sessions, LibreNMS alerts and the problem list.
+# Tailscale devices, DNS resolver times, time servers, a router's BGP sessions, LibreNMS alerts and the problem list.
 # Sources: unifi, ts, dns, ntp, rt (mikrotik), librenms.
 pages:
   example-network:
