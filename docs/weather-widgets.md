@@ -35,6 +35,30 @@ from each day's low to its high on one scale (the lowest low to the highest high
 rows draws them upright; a lower one draws one row per day, low at the left and high at the right. The `forecast` widget
 names the scale in its bottom line (`bars 2..14`) when there is room.
 
+## Display units
+
+A weather box on any page can show its values in other units than its source gives: `units: metric` or
+`units: imperial`, or one quantity at a time (which wins over `units`) with `temperature_unit` (`c`, `f`), `wind_unit`
+(`kmh`, `mph`, `kn`, `ms`), `pressure_unit` (`hpa`, `inhg`, `mmhg`), `rain_unit` (`mm`, `in`) and `distance_unit`
+(`km`, `mi`). These are the names and values of the [weather pages](weather.md). The page editor offers the ones a box
+can use. It works on the core widgets (`wind`, `trend`, `forecast`, `history`), the pixel widgets below, the
+[professional panels](weather-pro.md), the `current`, `hourly` and `daily` widgets of the weather sources, the
+`weatherflow` widgets and the Home Assistant `weather` widget, in text and in pixels. Without the option nothing changes.
+
+```yaml
+- {widget: thermometer, options: {source: outdoor, temperature_unit: f}}
+- {widget: outdoor.current, options: {units: imperial}}
+```
+
+Only the display changes. The source, its problems and its thresholds keep their own units, and so do the limits in a
+box's options (`thresholds`, `min`, `max`, `cross_limit`, `tail_limit`): they are converted together with the values. A
+value in a unit the box does not know stays as it is. On `history` the option applies to every row whose unit is a
+weather unit (the row's `unit` or `unit_fact`, else the unit of the contract fact it reads).
+Texts that often mean something else (`ms`, `MB`, `m`, `K`) count as a weather unit only on a row that reads a contract
+fact or a weather `unit_fact`, so a latency row in `ms` stays as it is. Boxes that show no such
+quantity (`uv_meter`, `suntimes`, `sun_arc`, `light_gauge`, `air_quality`) have no unit option, and neither have the
+`value` and `template` widgets. There is no page or server default: set it per box.
+
 ## The rules they follow
 
 - Every number carries its unit and statistic (`avg 14.2 km/h`, `gust 19.1 km/h`, `Δ3h +2.1 hPa/3h`).
@@ -85,7 +109,7 @@ The box border follows the problems of the sources read, like a `value` box.
 Nineteen widgets (eight, plus five of set 2, four of set 3 and two of set 4 below) that are pictures on a graphics display whose client shows pixel boxes (like the `clock` and `qr` boxes)
 and text on text displays, the web mirror and `/view`. They read the [weather data contract](weather-contract.md), so
 any weather source works (`weatherflow`, `weather`, a Home Assistant weather entity); the box says which with
-`source`. Values stay in the source's units: wind labels use its `wind_unit`, the windsock's "fully out at 15 kt" and
+`source`. Values are in the source's units unless the box asks for [others](#display-units): wind labels use its `wind_unit`, the windsock's "fully out at 15 kt" and
 the Beaufort force are converted from it. Past `stale` seconds (default 600) the values show `---`.
 
 | Widget | Picture | Text version (down to 40x8 it keeps the number and the word) | Pixel size (best) |

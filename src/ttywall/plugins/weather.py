@@ -24,6 +24,7 @@ import ttywall.plugins._openmeteo as om
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_alerts as wa
 import ttywall.plugins._weather_pro as wpro
+from ttywall.render import boxunits
 from ttywall.plugin_api import AuthError, Canvas, Context, Item, Plugin, Severity, SizeHints, Snapshot, SourceView, TermProfile
 from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK,
@@ -623,6 +624,8 @@ def _rain_today(f: Mapping[str, Any]) -> list[tuple[str, int, bool]]:
 class CurrentWidget:
     """Place, temperature and condition, feels-like, humidity, wind, rain, today's high/low, alerts."""
 
+    unit_quantities = ("temp", "wind", "rain")
+    options_schema = {"type": "object", "properties": {**boxunits.unit_options(*unit_quantities)}}
     size_hints = SizeHints((30, 6), (44, 8), (100, 20), "both")
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
@@ -724,6 +727,10 @@ class HourlyWidget:
     """Next hours as columns: hour, temperature, condition tag, rain chance, temperature sparkline.
     Options: ``step`` (hours between columns, default 3)."""
 
+    unit_quantities = ("temp",)
+    options_schema = {"type": "object", "properties": {
+        "step": {"type": "integer", "minimum": 1, "maximum": 24, "default": 3, "title": "Hours between columns"},
+        **boxunits.unit_options(*unit_quantities)}}
     size_hints = SizeHints((30, 5), (60, 8), None, "both")
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
@@ -745,6 +752,8 @@ class HourlyWidget:
 class DailyWidget:
     """Next days as columns: weekday, high, low, condition tag, rain chance, sparkline of the highs."""
 
+    unit_quantities = ("temp", "rain")
+    options_schema = {"type": "object", "properties": {**boxunits.unit_options(*unit_quantities)}}
     size_hints = SizeHints((32, 5), (60, 8), None, "both")
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:

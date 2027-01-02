@@ -32,7 +32,9 @@ from zoneinfo import ZoneInfo
 from ttywall.core.astro import sun_crossings
 from ttywall.core.wxkinds import WX_KINDS
 from ttywall.core.state import SourceState, SourceView, Store
+from ttywall.core import wxunits
 from ttywall.plugins import _weather as wx
+from ttywall.render import boxunits
 from ttywall.render import widgets as W
 from ttywall.render.cells import Canvas, sanitize
 from ttywall.render.raster import PixelCanvas
@@ -77,12 +79,13 @@ _GRAPH_ROW = {
 HISTORY_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False, "required": ["rows"],
     "properties": {**_COMMON, "hours": _HOURS,
+                   **boxunits.unit_options(*wxunits.QUANTITIES),
                    "rows": {"type": "array", "minItems": 1, "maxItems": MAX_ROWS,
                             "items": {"type": "object", "additionalProperties": False, "properties": _GRAPH_ROW}}},
 }
 WIND_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
-    "properties": {**_COMMON,
+    "properties": {**_COMMON, **boxunits.unit_options("wind"),
                    "dir": {**_STR, "default": "wind_dir"}, "speed": {**_STR, "default": "wind"},
                    "gust": {**_STR, "default": "wind_gust"}, "lull": {**_STR, "default": "wind_lull"},
                    "spread": {**_STR, "default": "wind_dir_hist",
@@ -94,6 +97,7 @@ WIND_SCHEMA: dict[str, Any] = {
 TREND_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
     "properties": {**_COMMON, "kind": {"enum": ["pressure", "rain"], "default": "pressure"},
+                   **boxunits.unit_options("press", "rain"),
                    "label": {"type": "string", "maxLength": 40},
                    "value": {**_STR, "description": "fact with the current value (default pressure / rain_today)"},
                    "fact": {**_STR, "description": "list fact for the graph (default pressure_history / rain_history)"},
@@ -112,7 +116,7 @@ SUN_SCHEMA: dict[str, Any] = {
 }
 FORECAST_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
-    "properties": {**_COMMON, "stale": {**_STALE, "default": int(STALE_FORECAST)},
+    "properties": {**_COMMON, "stale": {**_STALE, "default": int(STALE_FORECAST)}, **boxunits.unit_options("temp", "wind", "rain"),
                    "mode": {"enum": ["daily", "hourly", "chart"], "default": "daily",
                             "description": "chart: graphs of the hourly forecast (temperature, feels like, rain, wind)"},
                    "count": {"type": "integer", "minimum": 1, "maximum": 48,
@@ -131,6 +135,13 @@ def _wx_schema(**extra: Any) -> dict[str, Any]:
 
 _SCALE_MIN = {"type": "number", "title": "Scale start", "description": "fixed scale start (default: the usual range, shifted when a value leaves it)"}
 _SCALE_MAX = {"type": "number", "title": "Scale end"}
+# what a pixel weather box can show in another unit (render/boxunits.py); a box not listed has no such quantity
+WX_QUANTITIES: dict[str, tuple[str, ...]] = {
+    "wind_compass": ("wind",), "wind_sock": ("wind",), "anemometer": ("wind",), "wind_trace": ("wind",),
+    "thermometer": ("temp",), "humidity": ("temp",), "comfort": ("temp",), "barometer": ("press",),
+    "rain_gauge": ("rain",), "precip": ("rain",), "lightning": ("dist",), "sky_strip": ("dist",),
+    "today": ("temp", "rain"), "forecast_strip": ("temp",),
+}
 WX_SCHEMAS: dict[str, dict[str, Any]] = {
     "wind_compass": _wx_schema(max={"type": "number", "exclusiveMinimum": 0, "title": "Speed ring end",
                                     "description": "in the source's wind unit (default 40 kt)"}),
@@ -157,6 +168,8 @@ WX_SCHEMAS: dict[str, dict[str, Any]] = {
                                  mode={"enum": ["daily", "hourly"], "default": "daily"},
                                  count={"type": "integer", "minimum": 1, "maximum": 14, "description": "columns (default: as many as fit)"}),
 }
+for _kind, _quantities in WX_QUANTITIES.items():
+    WX_SCHEMAS[_kind]["properties"].update(boxunits.unit_options(*_quantities))
 SCHEMAS = {"wind": WIND_SCHEMA, "trend": TREND_SCHEMA, "suntimes": SUN_SCHEMA, "forecast": FORECAST_SCHEMA, "history": HISTORY_SCHEMA,
            **WX_SCHEMAS}
 TITLES = {"wind": "WIND", "trend": "TREND", "suntimes": "SUN", "forecast": "FORECAST", "history": "HISTORY",
@@ -281,6 +294,11 @@ def draw_wind_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, Any]
         return num(f.get(str(o[key]))) if o.get(key) else num(wx.get(f, default))   # the contract name, else older ones
 
     speed, gust, lull, bearing = fact("speed", "wind"), fact("gust", "wind_gust"), fact("lull", "wind_lull"), fact("dir", "wind_dir")
+    units = boxunits.chosen(o, ("wind",))
+    conv = wxunits.source_conversion("wind", unit, units) if units is not None else None
+    if conv is not None:
+        speed, gust, lull, unit = conv.v(speed), conv.v(gust), conv.v(lull), conv.label
+        o = {**o, "thresholds": converted_limits(o.get("thresholds"), conv)}
     k = TO_MS.get(unit.lower())
     ms = speed * k if speed is not None and k else None
     calm = ms is not None and ms < CALM_MS
@@ -382,6 +400,45 @@ def row_points(view: SourceView, row: Mapping[str, Any], hours: float, now_t: fl
         end = view.status.last_ok if view.status.last_ok is not None else now_t
         pts = [(end - (len(raw) - 1 - i) * step, v) for i, v in enumerate(raw) if v is not None]
     return [(t, v) for t, v in pts if now_t - hours * 3600 <= t <= now_t + 60]
+
+
+def converted_limits(th: Any, conv: wxunits.Conversion) -> Any:
+    """``thresholds`` (entered in the source's unit) in the unit shown."""
+    if not isinstance(th, Mapping):
+        return th
+    return {k: conv.v(v) if k in ("warn", "crit") else v for k, v in th.items()}
+
+
+def row_data(view: SourceView | None, row: Mapping[str, Any], hours: float, now_t: float,
+             units: wxunits.Units | None) -> tuple[list[tuple[float, float]], float | None, str, Mapping[str, Any]]:
+    """(points, current value, unit, row) of one graph row, in the box's display units when it names some: the row's
+    ``min``/``max``/``thresholds`` come back converted with the values. The unit is the row's, else (only to convert)
+    the one of the weather contract field the row reads. What is measured comes from that field or the ``unit_fact``
+    (``quantity``: given by the trend box), else from the unit text."""
+    if view is None:
+        return [], None, "", row
+    pts = row_points(view, row, hours, now_t)
+    unit = sanitize(str(row.get("unit") or (view.facts.get(str(row["unit_fact"])) if row.get("unit_fact") else "") or ""))[:16]
+    cur = num(view.facts.get(str(row["value"]))) if row.get("value") else (pts[-1][1] if pts else None)
+    if units is None:
+        return pts, cur, unit, row
+    source, unit_fact = unit, str(row.get("unit_fact") or "")
+    if not unit_fact:
+        for key in ("value", "fact", "series"):
+            field = wx.FIELDS.get(str(row.get(key) or "").removesuffix("_long").removesuffix("_history"))
+            if field and field[0]:
+                unit_fact = field[0]
+                source = source or str(view.facts.get(unit_fact) or "")
+                break
+    quantity = row.get("quantity") or boxunits.OF_UNIT_FACT.get(unit_fact) or wxunits.quantity_of(source)
+    conv = wxunits.source_conversion(quantity, source, units) if quantity else None
+    if conv is None:
+        return pts, cur, unit, row
+    out = {k: conv.v(v) if k in ("min", "max") else v for k, v in row.items()}
+    if row.get("thresholds"):
+        out["thresholds"] = converted_limits(row["thresholds"], conv)
+    label = conv.label + ("/h" if source.endswith("/h") and source not in ("km/h", "mi/h") else "")
+    return [(t, conv.point(v)) for t, v in pts], conv.v(cur), label, out
 
 
 def extremes(pts: Sequence[tuple[float, float]]) -> tuple[tuple[float, float], tuple[float, float]] | None:
@@ -488,15 +545,12 @@ def draw_history_rows(canvas: Canvas, store: Store, rows: Sequence[Mapping[str, 
     hours = default_hours(views, rows, o)
     now_t = now                                            # the right edge of the time axis is now; old data moves left
     tz = next((v.tz for v in views if v is not None), "UTC")
+    units = boxunits.chosen(o)
     for i, (r, view) in enumerate(zip(rows, views)):
         live = is_live(view, stale)
         y = y0 + i * block
-        pts = row_points(view, r, hours, now_t) if view is not None else []
-        unit = ""
-        if view is not None:
-            unit = sanitize(str(r.get("unit") or (view.facts.get(str(r["unit_fact"])) if r.get("unit_fact") else "") or ""))[:16]
+        pts, cur, unit, r = row_data(view, r, hours, now_t, units)
         digits = r.get("digits") if isinstance(r.get("digits"), int) else None
-        cur = (num(view.facts.get(str(r["value"]))) if r.get("value") else (pts[-1][1] if pts else None)) if view is not None else None
         shown = cur if live else None
         label = sanitize(str(r.get("label") or r.get("series") or r.get("fact") or ""))[:40]
         now_txt = NO_VALUE if shown is None else f"{fmt_num(shown, digits)} {unit}".rstrip()
@@ -541,7 +595,7 @@ def draw_history(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float)
 
 def tendency(delta: float, unit: str) -> str:
     """The word for a 3 hour pressure change: under 1 hPa steady, over 3.5 hPa rapidly (WMO-style bands)."""
-    d = delta * HPA_PER_INHG if unit.lower() == "inhg" else delta
+    d = delta * {"inhg": HPA_PER_INHG, "mmhg": wxunits.TO_HPA["mmhg"]}.get(unit.lower(), 1.0)
     if abs(d) < 1.0:
         return "steady"
     return ("rising" if d > 0 else "falling") + (" rapidly" if abs(d) > 3.5 else "")
@@ -554,11 +608,16 @@ def draw_trend(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -
     f = view.facts if view is not None else {}
     unit_fact = str(o.get("unit_fact") or ("pressure_unit" if pressure else "rain_unit"))
     unit = sanitize(str(o.get("unit") or f.get(unit_fact) or ""))[:16]
+    units = boxunits.chosen(o, ("press", "rain"))
+    quantity = "press" if pressure else "rain"
+    conv = wxunits.source_conversion(quantity, unit, units) if units is not None else None
+    if conv is not None:
+        unit = conv.label
     fine = unit.lower() in ("inhg", "in")                  # inches need two decimals
     row: dict[str, Any] = {"label": str(o.get("label") or ("Pressure" if pressure else "Rain today")),
                            "value": str(o.get("value") or ("pressure" if pressure else "rain_today")),
                            "fact": str(o.get("fact") or ("pressure_history" if pressure else "rain_history")),
-                           "unit_fact": unit_fact,
+                           "unit_fact": unit_fact, "quantity": quantity,
                            "style": "line" if pressure else "area"}
     row.update({k: o[k] for k in ("series", "unit", "min", "max", "digits") if o.get(k) is not None})
     row.setdefault("digits", 2 if fine else 1)
@@ -567,10 +626,13 @@ def draw_trend(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -
     extra: list[list[Part]] = []
     if pressure and view is not None:
         d = num(f.get(str(o.get("delta") or "pressure_trend"))) if live else None
+        if conv is not None:
+            d = conv.diff(d)
         extra.append([("Δ3h ", W.C_DIM, False)] + ([(f"{'+' if d > 0 else ''}{fmt_num(d, 2 if fine else 1)} {unit}/3h", W.C_WHITE, False),
                                                     (f"  {tendency(d, unit)}", W.C_WHITE, True)]
                                                    if d is not None else [(NO_VALUE, W.C_DIM, False)]))
-    draw_history_rows(canvas, store, [row], {"source": o.get("source"), "hours": o.get("hours"), "stale": o.get("stale")}, now,
+    draw_history_rows(canvas, store, [row], {"source": o.get("source"), "hours": o.get("hours"), "stale": o.get("stale"),
+                                             **{k: o[k] for k in boxunits.UNIT_KEYS if o.get(k)}}, now,
                       extra, snap=5.0 if pressure and unit.lower() == "hpa" else None)
 
 
@@ -675,7 +737,8 @@ def _zoned(text: str, tz: str) -> str:
 
 
 def draw_forecast(canvas: Canvas, store: Store, o: Mapping[str, Any], now: float) -> None:
-    draw_forecast_view(canvas, get_view(store, str(o.get("source") or "")), o, now)
+    view = boxunits.view(get_view(store, str(o.get("source") or "")), boxunits.chosen(o, ("temp", "wind", "rain")))
+    draw_forecast_view(canvas, view, o, now)
 
 
 def draw_forecast_view(canvas: Canvas, view: SourceView | None, o: Mapping[str, Any], now: float) -> None:

@@ -11,7 +11,7 @@ Rules:
   `weather_fields` to grey out the cards a source cannot feed ([weather.md](weather.md#the-form-in-the-page-editor)).
 - Every field is optional. A widget shows what exists and `---` for the rest; it never guesses.
 - Values are in the source's own units with the unit in a companion fact: `temp_unit`, `wind_unit`, `pressure_unit`,
-  `rain_unit`, `dist_unit`. Converting for display happens in the widgets (a page or display option), never in a source.
+  `rain_unit`, `dist_unit`. Converting for display happens in the widgets (a page option or a [box option](weather-widgets.md#display-units)), never in a source.
 - Names used before the contract stay published (aliases, below). `ttywall.plugins._weather.get(facts, name)` reads
   the contract name and falls back to the older ones, so a source that only has the old names still works.
 - `condition_code` is one of: `clear`, `partly_cloudy`, `cloudy`, `fog`, `drizzle`, `rain`, `heavy_rain`, `snow`,

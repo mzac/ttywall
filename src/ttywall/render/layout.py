@@ -10,6 +10,7 @@ from ttywall.core import pagescenes
 from ttywall.core.wxkinds import WX_KINDS
 from ttywall.core.state import Problem, Store
 from ttywall.render import widgets as W
+from ttywall.render import boxunits
 from ttywall.render.appearance import Appearance, draw_frame, fill_box, merge_defaults, parse_appearance
 from ttywall.render.cells import BoxMark, Canvas, Grid, PixelMark
 from ttywall.render.creditline import credits_of, draw_credit
@@ -544,8 +545,9 @@ def _draw_wx_box(store: Store, canvas: Canvas, box: Box, phase: int, index: int,
     inner = _frame(canvas, box, bs, title, label)
     _mark(marks, canvas, inner, box, index, title, names[0] if len(names) == 1 else "", scroll)
     try:
-        widget = WX.WxBox(box.widget, box.options)
-        view = WW.get_view(store, widget.source)
+        view = WW.get_view(store, str(box.options.get("source") or ""))
+        view, options = boxunits.box(box.widget, view, box.options, WW.WX_QUANTITIES.get(box.widget, ()))
+        widget = WX.WxBox(box.widget, options)
         if view is None:
             _draw_notice(inner, ["no source" if not widget.source else f'source "{widget.source}" does not exist'], W.C_GREY)
             return
@@ -816,6 +818,11 @@ def _draw_widget_box(
     try:
         if err is not None:
             raise err
+        quantities = getattr(factory, "unit_quantities", ())
+        if quantities and not group:       # the box's display units (#587): converted once, before the widget reads
+            shown, options = boxunits.box(wname, view, _widget_options(box), quantities)
+            if shown is not view:
+                view, widget = shown, factory(options)
         if not group and hasattr(widget, "pixel_state") and env is not None:  # a pixel box (#149): PixelBox
             benv = replace(env, source=plugin_id)
             bind = getattr(widget, "bind", None)

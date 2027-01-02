@@ -12,16 +12,12 @@ from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from ttywall.core import wxunits
+from ttywall.core.wxunits import TO_HPA, TO_KM, TO_KMH, TO_MM
 from ttywall.core.astro import SUNRISE_ALT, moon_phase, sun_altitude, sun_minutes, sun_point
 from ttywall.plugins import _weather as wx
 from ttywall.render.gfx.pagekit import clock_label
 
 STALE_S = 600.0                       # an observation older than this is "stale"
-TO_KMH = {"km/h": 1.0, "kmh": 1.0, "kph": 1.0, "m/s": 3.6, "ms": 3.6, "mph": 1.609344, "kn": 1.852, "kt": 1.852,
-          "kts": 1.852, "knots": 1.852}
-TO_HPA = {"hpa": 1.0, "mbar": 1.0, "mb": 1.0, "kpa": 10.0, "inhg": 33.8639, "mmhg": 1.33322, "pa": 0.01}
-TO_KM = {"km": 1.0, "": 1.0, "mi": 1.609344, "m": 0.001, "nmi": 1.852}
-TO_MM = {"mm": 1.0, "": 1.0, "in": 25.4, "cm": 10.0}
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 ICONS = {"clear": "sun", "partly_cloudy": "partly", "cloudy": "cloudy", "fog": "cloudy", "drizzle": "rain", "rain": "rain",
          "heavy_rain": "rain", "snow": "rain", "sleet": "rain", "hail": "rain", "thunderstorm": "thunder", "windy": "wind"}

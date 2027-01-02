@@ -29,6 +29,7 @@ import ttywall.plugins._tempest as tp
 import ttywall.plugins._tempest_api as tapi
 import ttywall.plugins._weather as wx
 import ttywall.plugins._weather_pro as wpro
+from ttywall.render import boxunits
 from ttywall.plugins._adsb import remember_home
 from ttywall.plugins._common import (C_CYAN, C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, V_SPARK, draw_big, fmt_age,
                                      notice, spark, zone, temp_colour)
@@ -1354,6 +1355,8 @@ def _stale_line(view: SourceView, f: Mapping[str, Any]) -> list[tuple[str, int, 
 class NowWidget:
     """Big temperature, feels like, humidity, pressure and trend, wind, rain today, UV, lightning."""
 
+    unit_quantities = ("temp", "wind", "press", "rain", "dist")
+    options_schema = {"type": "object", "properties": {**boxunits.unit_options(*unit_quantities)}}
     size_hints = SizeHints((40, 7), (70, 10), (120, 22), "both")
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
@@ -1391,7 +1394,7 @@ class NowWidget:
         if f.get("wind_gust") is not None:
             wind.append((f"  gust {_n(f['wind_gust'], 1)}", C_DIM, False))
         lines.append(wind)
-        rain = [("rain today ", C_DIM, False), (_n(f.get("rain_today"), 1, " " + f.get("rain_unit", "")), C_WHITE, False)]
+        rain = [("rain today ", C_DIM, False), (_n(f.get("rain_today"), 2 if f.get("rain_unit") == "in" else 1, " " + f.get("rain_unit", "")), C_WHITE, False)]
         if f.get("raining"):
             rain.append(("  raining", C_CYAN, True))
         if f.get("uv") is not None:
@@ -1435,6 +1438,8 @@ def draw_compass(canvas: Canvas, x: int, y: int, deg: float | None) -> None:
 class WindWidget:
     """Live wind: compass, speed, gust and lull, 10-minute gust sparkline and direction histogram."""
 
+    unit_quantities = ("wind",)
+    options_schema = {"type": "object", "properties": {**boxunits.unit_options(*unit_quantities)}}
     size_hints = SizeHints((36, 5), (50, 7), None, "both")
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
@@ -1482,6 +1487,8 @@ class WindWidget:
 class HistoryWidget:
     """Sparklines of temperature, pressure, wind and rain over the last hours (kept in memory)."""
 
+    unit_quantities = ("temp", "press", "wind", "rain")
+    options_schema = {"type": "object", "properties": {**boxunits.unit_options(*unit_quantities)}}
     size_hints = SizeHints((40, 4), (70, 6), None, "both")
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
@@ -1504,7 +1511,7 @@ class HistoryWidget:
                 break
             lw = 9
             canvas.text_ellipsis(0, y, label, lw, C_DIM)
-            val = _n(now_v, 2 if unit == "inHg" else d, unit if unit in ("C", "F", "%") else "")
+            val = _n(now_v, 2 if unit in ("inHg", "in") else d, unit if unit in ("C", "F", "%") else "")
             canvas.text_ellipsis(lw, y, val, 8, C_WHITE, bold=True)
             sx = lw + 9
             if label == "rain":

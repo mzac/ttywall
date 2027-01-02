@@ -1849,7 +1849,12 @@ scene never sees a source, only facts, through `render/gfx/weatherdata.py` (`das
 the design, missing = None, implausible readings = None). Display units (#587): the data stays in the design units (thresholds,
 colours, bands); `core/wxunits.py` (`Units`, made from the normalised option tuple `units`: temperature, wind, pressure, rain,
 distance, `""` = not set; in the data as `d["u"]`) converts each value once where the cards and `render/weathertext.py` write
-it or place it on a fixed scale, and holds the scales per unit. The default returns values untouched. Drawing: `wxcanvas.py` (canvas, palette, icons, windsock), `wxdash.py`,
+it or place it on a fixed scale, and holds the scales per unit. The default returns values untouched. Boxes on ordinary
+pages (#587) use the same option names (`render/boxunits.py`): a widget class declares `unit_quantities` and puts
+`unit_options(...)` in its `options_schema`; `render/layout.py` then hands it a `SourceView` whose facts and unit facts are
+already converted (`boxunits.box`, limits in the options converted too, unit options removed). The core text widgets
+(`wind`, `trend`, `history`) and the Home Assistant `weather` widget convert the values they read with the same
+`wxunits.source_conversion`. Thresholds, problems and published facts are never converted. Drawing: `wxcanvas.py` (canvas, palette, icons, windsock), `wxdash.py`,
 `wxpro.py` (`make_data`, `draw_static`, `sock_spec`; a card that raises is replaced by `---`). The viewers key of the pump is
 `("weather", options, fps, bandwidth)`; `Keyboard.picture` answers `"clock"` (page keys only). The text version is the page's boxes,
 or `render/weathertext.py` for a page without boxes.

@@ -17,6 +17,11 @@ example page `example-weather-pro` ("Weather (pro)") in `examples/dashboards/wea
 
 All six take the option `pixels: auto|off` (`off`: always text).
 
+They also take the [display units](weather-widgets.md#display-units) that apply to them. The coded values keep their
+codes: `station_plot` converts only the temperatures (pressure stays coded in hPa, the barb in knots), and `metar_line`
+keeps deg C, knots and `Q` in hPa, except that `wind_unit: ms` gives the `MPS` group and `pressure_unit: inhg` the `A`
+group, as on the weather page. `wind_components` limits stay in the source's wind unit.
+
 For a whole screen drawn like the mockup instead of separate boxes use the weather scene, style `pro` (`docs/weather.md`).
 
 ## Which source offers which panel
