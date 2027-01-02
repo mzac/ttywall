@@ -152,9 +152,9 @@ def spots_of(reports: list[dict[str, str]], call: str, here: tuple[float, float]
     return sorted(best.values(), key=lambda s: (-s["at"], s["call"], s["band"], s["direction"]))
 
 
-def snapshot_of(spots: list[dict[str, Any]], window_minutes: int) -> Snapshot:
+def snapshot_of(spots: list[dict[str, Any]], window_minutes: int, credit: str | None = None) -> Snapshot:
     facts: dict[str, Any] = {"window_minutes": window_minutes, "reports": len(spots),
-                             "credit": CREDIT, "credit_required": True}     # #805
+                             "credit": credit or CREDIT, "credit_required": True}     # #805
     for d in (BY, RX):
         facts[d] = len({s["call"] for s in spots if s["direction"] == d})
     bands: dict[str, list[dict[str, Any]]] = {}
@@ -197,7 +197,8 @@ class Gate:
     """When a server may be asked again, and the last answer per callsign (memory only). One per process, so the
     Test button, a second source and a restarted source all count against the same limits."""
 
-    def __init__(self) -> None:
+    def __init__(self, min_query: float = MIN_QUERY, min_gap: float = MIN_GAP) -> None:
+        self.min_query, self.min_gap = min_query, min_gap
         self.server: dict[str, float] = {}
         self.query: dict[tuple[str, str], float] = {}
         self.cache: dict[tuple[str, str], tuple[float, list[dict[str, str]]]] = {}
@@ -206,12 +207,12 @@ class Gate:
         return max(0.0, self.server.get(url, 0.0) - now, self.query.get((url, call), 0.0) - now)
 
     def asked(self, url: str, call: str, now: float) -> None:
-        self.server[url] = max(self.server.get(url, 0.0), now + MIN_GAP)
-        self.query[url, call] = now + MIN_QUERY
+        self.server[url] = max(self.server.get(url, 0.0), now + self.min_gap)
+        self.query[url, call] = now + self.min_query
 
     def answer(self, url: str, call: str, now: float) -> list[dict[str, str]] | None:
         got = self.cache.get((url, call))
-        return got[1] if got and 0 <= now - got[0] < MIN_QUERY else None
+        return got[1] if got and 0 <= now - got[0] < self.min_query else None
 
 
 class PskReporterPlugin(Plugin):
@@ -239,6 +240,10 @@ class PskReporterPlugin(Plugin):
     }
 
     GATE = Gate()
+    # what a subclass for another reporting service replaces (plugins/wspr.py), with ``_request`` and ``_parse``
+    SERVICE = "PSK Reporter"
+    DEFAULT_URL = "https://retrieve.pskreporter.info"
+    PATH = "/query"
 
     def __init__(self, now: Callable[[], float] = time.time, gate: Gate | None = None) -> None:
         self._now = now
@@ -255,7 +260,7 @@ class PskReporterPlugin(Plugin):
         call = parse_callsign(ctx.secret("callsign", required=True) or "")
         locator = (ctx.secret("locator") or "").strip()
         here = parse_own_location(locator) if locator else None
-        url = str(ctx.config.get("url") or "https://retrieve.pskreporter.info").rstrip("/") + "/query"
+        url = str(ctx.config.get("url") or self.DEFAULT_URL).rstrip("/") + self.PATH
         return url, call, here, int(ctx.config.get("window") or 60)
 
     def _restore(self, ctx: Context, url: str, call: str) -> None:
@@ -273,26 +278,32 @@ class PskReporterPlugin(Plugin):
         if wait > 1.0:  # a second of slack for the timer of a 15 minute interval
             cached = self._gate.answer(url, call, now)
             if cached is None:
-                raise ConnectionError(f"waiting {math.ceil(wait / 60)} min before PSK Reporter may be asked again")
+                raise ConnectionError(f"waiting {math.ceil(wait / 60)} min before {self.SERVICE} may be asked again")
             return cached
         self._gate.asked(url, call, now)
-        ctx.save_state({"next": now + MIN_QUERY})
-        params = {"callsign": call, "flowStartSeconds": str(-60 * int(ctx.config.get("window") or 60)),
-                  "rronly": "1", "rptlimit": str(ASK_REPORTS), "appcontact": CONTACT}
+        ctx.save_state({"next": now + self._gate.min_query})
+        params, accept = self._request(call, int(ctx.config.get("window") or 60), now)
         try:
             async with ctx.http().get(url, params=params, allow_redirects=False,
-                                      headers={"Accept": "application/xml", "User-Agent": USER_AGENT}) as r:
+                                      headers={"Accept": accept, "User-Agent": USER_AGENT}) as r:
                 if r.status in (429, 503):
                     self._gate.server[url] = now + BLOCKED_FOR
                     ctx.save_state({"next": now + BLOCKED_FOR})
                 if r.status != 200:
-                    raise ConnectionError(f"PSK Reporter answered HTTP {r.status}")
-                raw = await read_capped(r, MAX_BYTES, "the PSK Reporter answer")
+                    raise ConnectionError(f"{self.SERVICE} answered HTTP {r.status}")
+                raw = await read_capped(r, MAX_BYTES, f"the {self.SERVICE} answer")
         except (aiohttp.ClientError, TimeoutError) as e:  # its text can quote the URL, and so the callsign
-            raise ConnectionError(f"PSK Reporter request failed ({type(e).__name__})") from None
-        reports = await asyncio.to_thread(parse_reports, raw)  # megabytes for a busy station
+            raise ConnectionError(f"{self.SERVICE} request failed ({type(e).__name__})") from None
+        reports = await asyncio.to_thread(self._parse, raw)  # megabytes for a busy station
         self._gate.cache[url, call] = (now, reports)
         return reports
+
+    def _request(self, call: str, window: int, now: float) -> tuple[dict[str, str], str]:
+        """The query parameters and the ``Accept`` type of the one ``GET``."""
+        return {"callsign": call, "flowStartSeconds": str(-60 * window), "rronly": "1", "rptlimit": str(ASK_REPORTS),
+                "appcontact": CONTACT}, "application/xml"
+
+    _parse = staticmethod(parse_reports)
 
     async def poll(self, ctx: Context) -> Snapshot:
         url, call, here, window = self._settings(ctx)
@@ -317,7 +328,7 @@ class PskReporterPlugin(Plugin):
         self._restore(ctx, url, call)
         wait = self._gate.wait(url, call, now)
         if wait > 1.0 and self._gate.answer(url, call, now) is None:
-            return (f"not asked: PSK Reporter may be asked again in {math.ceil(wait / 60)} min; "
+            return (f"not asked: {self.SERVICE} may be asked again in {math.ceil(wait / 60)} min; "
                     "the settings are readable")
         snap = await self.poll(ctx)
         where = "" if here else "; no locator, so no distances"
@@ -336,13 +347,13 @@ def _distance(km: str, units: str) -> str:
     return f"{round(int(km) * MILES)} mi" if units == "mi" else f"{km} km"
 
 
-def _table(canvas: Canvas, columns: tuple[Column, ...], rows: list[Any]) -> None:
+def _table(canvas: Canvas, columns: tuple[Column, ...], rows: list[Any], credit: str) -> None:
     """The table with the credit on the last row, which a full table does not push out (from 6 rows on)."""
     if canvas.h < 6:
         draw_table(canvas, columns, rows)
         return
     draw_table(canvas.sub(0, 0, canvas.w, canvas.h - 1), columns, rows)
-    canvas.text_ellipsis(0, canvas.h - 1, CREDIT, canvas.w, C_DIM)
+    canvas.text_ellipsis(0, canvas.h - 1, credit, canvas.w, C_DIM)
 
 
 UNITS_OPTION = {"enum": ["km", "mi"], "default": "km", "title": "Distance unit"}
@@ -386,7 +397,7 @@ class SpotsWidget:
                          Cell(d.get("band", ""), C_YELLOW), d.get("mode") or "-", d.get("snr") or "-",
                          _distance(d.get("km", ""), self.units), d.get("deg") or "-",
                          Cell(fmt_age(view.now - int(d.get("at", "0"))), C_GREY)))
-        _table(canvas, SPOT_COLUMNS, rows)
+        _table(canvas, SPOT_COLUMNS, rows, str(view.facts.get("credit") or CREDIT))
 
 
 BAND_COLUMNS = (Column("BAND", 5, 9), Column("HEAR YOU", 8, 8, "r"), Column("YOU HEAR", 8, 7, "r"),
@@ -410,7 +421,7 @@ class BandsWidget:
         bands.sort(key=lambda i: BAND_ORDER.get(i.title, len(BANDS)))
         rows = [(Cell(i.title, C_YELLOW), Cell(i.labels.get(BY, "0"), C_GREEN, True), Cell(i.labels.get(RX, "0"), C_CYAN),
                  _distance(i.labels.get("km", ""), self.units)) for i in bands]
-        _table(canvas, BAND_COLUMNS, rows)
+        _table(canvas, BAND_COLUMNS, rows, str(view.facts.get("credit") or CREDIT))
 
 
 PskReporterPlugin.widgets = {"spots": SpotsWidget, "bands": BandsWidget}

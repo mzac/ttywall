@@ -172,6 +172,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "weatherflow": "ttywall.plugins.weatherflow:WeatherFlowPlugin",
     "weatherlink": "ttywall.plugins.weatherlink:WeatherLinkPlugin",
     "wordwall": "ttywall.plugins.wordwall:WordWallPlugin",
+    "wspr": "ttywall.plugins.wspr:WsprPlugin",
     "youtrack": "ttywall.plugins.youtrack:YouTrackPlugin",
     "zabbix": "ttywall.plugins.zabbix:ZabbixPlugin",
     "zammad": "ttywall.plugins.zammad:ZammadPlugin",

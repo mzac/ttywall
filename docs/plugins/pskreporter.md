@@ -93,4 +93,5 @@ is refused: use a shorter `window` then.
 
 ## Not built yet
 
-WSPR, the Reverse Beacon Network, DX clusters, the PSK Reporter MQTT feed, WSJT-X and a map of the spots.
+The Reverse Beacon Network, DX clusters, the PSK Reporter MQTT feed, WSJT-X and a map of the spots. WSPR spots are their own
+source ([`wspr`](wspr.md)).

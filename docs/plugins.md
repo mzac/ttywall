@@ -263,6 +263,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `satellites` | [Satellites (TLE tracking)](plugins/satellites.md) | ISS and other satellites from TLEs: next passes, sky plot, position now (CelesTrak, SGP4). |
 | `sky` | [Night sky (observing)](plugins/sky.md) | When it is dark tonight, where the Moon and planets are, which targets are well placed. No network. |
 | `skycast` | [Sky forecast (astronomy)](plugins/skycast.md) | Cloud layers, wind, dew margin, optional seeing and transparency for the coming nights. |
+| `wspr` | [WSPR spots (wspr.live)](plugins/wspr.md) | Where your WSPR signal is heard and whom your station hears, through wspr.live (WSPRnet data). |
 
 ### Build your own
 

@@ -42,6 +42,12 @@ class Model:
     electrons: float | None = None
     geomag: str = ""
     noise: str = ""
+    f107: float | None = None                   # the NOAA SWPC figures (option ``swpc``), None without it
+    f107_mean90: float | None = None
+    f107_forecast: tuple[float, ...] = ()       # the next three days
+    goes_xray: str = ""
+    goes_peak: str = ""
+    drap_mhz: float | None = None
     updated: str = ""                           # the feed's own text
     old_hours: int | None = None                # set when the feed itself stopped changing
     k_level: str = "ok"
@@ -133,6 +139,10 @@ def model(view: Any, now: float) -> Model:
         bz=num(f.get("bz"), -200, 200), muf=num(f.get("muf"), 0, 100), fof2=num(f.get("fof2"), 0, 100),
         protons=num(f.get("protons"), 0), electrons=num(f.get("electrons"), 0), geomag=text(f.get("geomag"), 20),
         noise=text(f.get("noise"), 12), updated=updated,
+        f107=num(f.get("f107"), 0, 1000), f107_mean90=num(f.get("f107_mean90"), 0, 1000),
+        f107_forecast=tuple(v for k in (1, 2, 3) if (v := num(f.get(f"f107_forecast_{k}"), 0, 1000)) is not None),
+        goes_xray=text(f.get("goes_xray"), 8), goes_peak=text(f.get("goes_xray_peak"), 8),
+        drap_mhz=num(f.get("drap_mhz"), 0, 100),
         old_hours=age if age is not None and age >= OLD_FEED_H else None,
         k_level=level("solar/k"), x_level=level("solar/xray"), warn_kp=num(f.get("warn_kp"), 0, 9),
         crit_kp=num(f.get("crit_kp"), 0, 9), warn_xray=text(f.get("warn_xray"), 4),

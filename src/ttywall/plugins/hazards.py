@@ -28,6 +28,9 @@ from ttywall.plugins._common import (C_DIM, C_GREY, C_WHITE, SEV_FG, Cell, Locat
                                      draw_table, fmt_age, meter_row, notice, parse_location, read_capped)
 from ttywall.plugins._hazards_region import RegionWidget
 from ttywall.plugins._space_box import PixelSpace
+from ttywall.plugins._swpc import get_bytes, load_json
+from ttywall.plugins._swpc import num as _num
+from ttywall.plugins._swpc import utc as _utc
 
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
 FEEDS = ["significant", "4.5", "2.5", "1.0", "all"]
@@ -54,27 +57,6 @@ def clean(v: Any, n: int) -> str:
 
 def distance_km(lat0: float, lon0: float, lat: float, lon: float) -> float:
     return distance_bearing(lat0, lon0, lat, lon)[0]
-
-
-def _num(v: Any, lo: float, hi: float) -> float | None:
-    if isinstance(v, bool):
-        return None
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return f if math.isfinite(f) and lo <= f <= hi else None
-
-
-def _utc(text: Any) -> float | None:
-    """SWPC time stamps ('2026-12-19 09:00:00.000' or ISO, UTC) -> epoch seconds."""
-    if not isinstance(text, str):
-        return None
-    try:
-        d = datetime.fromisoformat(text.strip().replace(" ", "T").rstrip("Z"))
-    except ValueError:
-        return None
-    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
 
 
 def _threshold(value: float, warn: float | None, crit: float | None) -> Severity:
@@ -186,14 +168,7 @@ class HazardsPlugin(Plugin):
     # ---- fetching ---------------------------------------------------------------------------------------------
 
     async def _get(self, ctx: Context, url: str, what: str) -> Any:
-        async with ctx.http().get(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}) as r:
-            if r.status != 200:
-                raise ConnectionError(f"{what} answered HTTP {r.status}")
-            raw = await read_capped(r, MAX_BYTES, what)
-        try:
-            return json.loads(raw)
-        except ValueError:
-            raise ValueError(f"unexpected answer from {what}") from None
+        return load_json(await get_bytes(ctx, url, what, MAX_BYTES), what)
 
     @staticmethod
     def _base(ctx: Context, key: str, default: str) -> str:
