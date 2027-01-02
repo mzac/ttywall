@@ -637,8 +637,8 @@ the room. Options (checked like every widget option; `render/valuewidget.py` `OP
 | `trend` | `true`: an arrow (up, down) against the value about ten minutes ago: from the source's own history when it keeps one (a fact `<prefix>/spark` beside `<prefix>/value`, e.g. Home Assistant `entity/<id>/value`), else from what ttywall saw itself (the state store keeps no history; then it shows after about a minute on screen and starts again after a restart). |
 | `values` | A list (at most 24) of `{source, fact\|item, label, unit, digits, format, thresholds, trend}`: tiles in a grid that share one digit size. |
 
-Missing data (unknown source, item or fact) shows a big `--` in dim; a value of a stale or failed source keeps its big
-digits in dim (no threshold colour). A box too small for digits (under 3 rows, or too narrow) shows `label  value unit`
+Missing data (unknown source, item or fact) shows a big `--` in dim; a value of a stale or failed source, or of an
+item in state `unknown`, keeps its big digits in dim (no threshold colour). A box too small for digits (under 3 rows, or too narrow) shows `label  value unit`
 in bold. A wrong option inside `values` names the tile (`values.2.digits: ...`); when a stored page is loaded only that
 option is dropped. The box border follows the problems of the
 items shown. Example in `examples/config.example.yaml`.

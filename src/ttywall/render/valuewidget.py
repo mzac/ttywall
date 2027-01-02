@@ -225,9 +225,9 @@ def read(store: Store, spec: Mapping[str, Any], default_source: str, now: float,
     digits = spec.get("digits")
     body, suffix = format_number(num, digits if isinstance(digits, int) else None, str(spec.get("format") or "plain"))
     rd.number, rd.text, rd.unit = body, body, suffix + unit
-    rd.dim = not live
+    rd.dim = not live or sev is Severity.UNKNOWN  # the number in an unknown item is the last one, not a current one
     th = spec.get("thresholds")
-    if isinstance(th, Mapping) and (th.get("warn") is not None or th.get("crit") is not None):
+    if not rd.dim and isinstance(th, Mapping) and (th.get("warn") is not None or th.get("crit") is not None):
         sev = _severity(num, th)
     rd.sev = sev
     rd.fg = W.SEV_COLOR.get(sev, W.C_WHITE) if sev is not None and not rd.dim else (W.C_DIM if rd.dim else W.C_WHITE)
