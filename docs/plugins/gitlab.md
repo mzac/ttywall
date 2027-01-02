@@ -122,7 +122,9 @@ be built, and everything from the configuration travels as variables. Fields, fr
   `draft`, `environmentName`, `sourceBranches`, `targetBranches`, `createdAfter` ... `updatedBefore`. A queue with a
   filter that has no exact equivalent (`severity`, `labels=None`, ...) gets no GraphQL count rather than a wrong one.
 
-Neither has been tried against a real GitLab instance.
+The queries were run without a token against public groups and projects on gitlab.com: GitLab accepts both, and the
+counts equal REST's `X-Total` for the same filters. No incident with an SLA time was visible there, so the SLA states are
+tested with synthetic data only. Not tried on a self-managed instance.
 
 ## Pipelines
 

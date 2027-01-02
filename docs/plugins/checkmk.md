@@ -49,8 +49,8 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 `host_labels` and `folders` limit the wall to some hosts (and their services); `service_labels` limits the services
 only. Labels are `key:value` as Checkmk shows them (`env:prod`, `cmk/os_family:linux`); an object must carry all the
 labels listed. A folder is the path in Setup (`servers/linux`) and takes its subfolders in; `/` is every folder.
-Several folders are OR-ed. `host_groups` takes in the hosts that are in at least one of
-the listed host groups (the group's name, not its alias), and their services. Filters of different kinds must all hold.
+Several folders are OR-ed. `host_groups` takes in the hosts that are in at least one of the listed host groups (the
+group's name, not its alias), and their services. Filters of different kinds must all hold.
 Host counts (`hosts_up`, ...) count only the hosts that pass the filters.
 
 ```yaml
