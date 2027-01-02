@@ -8,7 +8,7 @@ import pytest
 
 from tests.plugins.fakes import immich as fake
 from tests.plugins.fakes.base import self_signed
-from tests.plugins.harness import Harness, check_golden, view_of
+from tests.plugins.harness import LINUX, Harness, check_golden, render, view_of
 from ttywall.core.photos import PhotoHub, decode
 from ttywall.core.scheduler import PhotoSource
 from ttywall.plugin_api import AuthError, Severity, Snapshot
@@ -338,3 +338,84 @@ def test_accepted_options():
 def test_library_golden():
     snap = Snapshot(facts={"photos": 348, "albums": 2, "new": 3, "server_version": "4.0.1"})
     check_golden("immich_library", LibraryWidget(), view_of(snap))
+
+
+async def test_favourites_need_no_album_and_leave_partners_out(server, make):
+    server.permissions = ["asset.read", "asset.view"]
+    server.library = [fake.asset(20, isFavorite=True), fake.asset(21, isFavorite=True, visibility="archive"),
+                      fake.asset(22), fake.asset(23, isFavorite=False)]
+    server.partners = {fake.uid(23, 1)}                 # the search finds it; the answer says: not a favourite
+    plugin, h = make(show="favourites", albums=[])
+    snap = await plugin.poll(h.ctx)
+    assert [p.id for p in plugin.photos(h.ctx)] == [fake.uid(20, 1)]
+    assert snap.facts["photos"] == 1 and "albums" not in snap.facts and snap.items == ()
+    assert server.searches[0]["filter"] == {"type": {"eq": "IMAGE"}, "visibility": {"eq": "timeline"},
+                                            "isOffline": {"eq": False}, "isFavorite": {"eq": True}}
+    assert "1 favourite photos" in await plugin.test(h.ctx)
+    server.library.append(fake.asset(24, isFavorite=True))       # no album to watch: asked at every check
+    assert (await plugin.poll(h.ctx)).facts["new"] == 1 and plugin.marks_new
+    assert (await plugin.picture(h.ctx, fake.uid(20, 1)))[:2] == b"\xff\xd8"
+
+
+def memory(*assets, kind="on_this_day"):
+    return {"id": fake.uid(1, 8), "type": kind, "data": {"year": 2020, "personName": "SECRET-PERSON"},
+            "assets": list(assets)}
+
+
+async def test_memories_of_today_in_the_chosen_time_zone(server, make):
+    server.permissions = ["memory.read", "asset.view"]
+    server.memories = {
+        "2027-01-01": [memory(fake.asset(30), fake.asset(31, isTrashed=True)),
+                       memory(fake.asset(32), kind="birthday")],
+        "2027-01-02": [memory(fake.asset(33), fake.asset(34, isFavorite=True))]}
+    now = [1_798_858_800.0]                                  # 2027-01-02 03:00 UTC, still the 1st in New York
+    plugin, h = make(show="memories", albums=[], timezone="America/New_York")
+    plugin._wall = lambda: now[0]
+    snap = await plugin.poll(h.ctx)
+    assert server.memory_queries[-1] == {"for": "2027-01-01", "type": "on_this_day"}
+    assert [p.id for p in plugin.photos(h.ctx)] == [fake.uid(30, 1)]
+    assert not plugin.marks_new and snap.facts["new"] == 0
+    assert "SECRET-PERSON" not in everything(snap, plugin.photos(h.ctx))
+    now[0] += 86400.0
+    assert (await plugin.poll(h.ctx)).facts["new"] == 0      # another day's photos are not "new"
+    assert [p.id for p in plugin.photos(h.ctx)] == [fake.uid(33, 1), fake.uid(34, 1)]
+    assert server.searches == []                             # memories never search
+    only, h2 = make(show="memories", albums=[], timezone="America/New_York", favourites_only=True)
+    only._wall = lambda: now[0]
+    await only.poll(h2.ctx)
+    assert [p.id for p in only.photos(h2.ctx)] == [fake.uid(34, 1)]
+    now[0] += 86400.0
+    assert "no memories today" in await only.test(h2.ctx)
+    assert (await only.poll(h2.ctx)).facts["photos"] == 0    # a day without memories is not a failure
+
+
+@pytest.mark.parametrize("show,have,missing", [
+    ("memories", ["asset.view", "album.read", "asset.read"], "memory.read"),
+    ("memories", ["memory.read"], "asset.view"),
+    ("favourites", ["asset.view"], "asset.read")])
+async def test_a_missing_permission_is_named(server, make, show, have, missing):
+    server.permissions = have
+    plugin, h = make(show=show, albums=[])
+    for call in (plugin.poll, plugin.test):
+        with pytest.raises(AuthError, match=f"lacks the permission {missing}, needed to show {show}"):
+            await call(h.ctx)
+
+
+@pytest.mark.parametrize("method,path,params,body", [
+    ("GET", "/memories", None, None),
+    ("GET", "/memories", {"for": "2027-01-01"}, None),
+    ("GET", "/memories", {"for": "2027-01-01", "type": "birthday"}, None),
+    ("POST", "/memories", {"for": "2027-01-01", "type": "on_this_day"}, None),
+    ("POST", "/search/metadata", None, {"filter": {"visibility": {"eq": "timeline"}}}),
+    ("POST", "/search/metadata", None, {"filter": {"visibility": {"eq": "timeline"}, "isFavorite": {"eq": False}}}),
+    ("POST", "/search/metadata", None, {"filter": {"visibility": {"eq": "timeline"}, "isFavorite": {"eq": True},
+                                                   "or": [{}]}})])
+def test_favourites_and_memories_keep_the_allow_list_closed(method, path, params, body):
+    with pytest.raises(RuntimeError):
+        _check_request(method, path, params, body)
+
+
+def test_the_library_box_has_no_album_row_without_albums():
+    snap = Snapshot(facts={"photos": 12, "new": 0, "server_version": "4.0.1"})
+    text = render(LibraryWidget(), view_of(snap), 40, 8, LINUX)
+    assert "Photos" in text and "Albums" not in text

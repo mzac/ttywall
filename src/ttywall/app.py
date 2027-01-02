@@ -320,7 +320,8 @@ async def run(config: Config, config_path: str | None = None, settings: Any = No
     registry.cameras = cameras
     from ttywall.core.photos import PhotoHub
 
-    photos = PhotoHub(scheduler.photo_source, on_frame=registry.poke)   # photos of a source, on demand (#905)
+    # photos of a source, on demand (#905); which were shown stays in the runtime state
+    photos = PhotoHub(scheduler.photo_source, on_frame=registry.poke, state=store)
     registry.photos = store.photos = photos   # the text version asks it too (never causes a fetch)
     from ttywall.plugins._ffmpeg import find_ffmpeg
 

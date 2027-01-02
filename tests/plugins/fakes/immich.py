@@ -1,7 +1,8 @@
 """Fake Immich server (synthetic ids, names and generated pictures only) answering as v3.4 or v4.0, as far as the
 plugin may ask. Anything outside the read-only requests is a ``violation`` and answered 500; a search without an
-album or without ``visibility = timeline`` is one too (a real server would then answer with archived and hidden
-photos, or the whole library)."""
+album (and not asking for favourites only) or without ``visibility = timeline`` is one too (a real server would then
+answer with archived and hidden photos, or the whole library). ``library`` holds assets that are in no album, a
+partner's favourites among them (``isFavorite`` false in the answer, as the real server maps them)."""
 
 from __future__ import annotations
 
@@ -50,6 +51,10 @@ class FakeImmich(FakeBase):
         self.pictures: dict[str, tuple[bytes, str]] = {}
         self.status: dict[str, int] = {}      # path -> forced status
         self.raw: str | None = None
+        self.library: list[dict[str, Any]] = []             # assets outside any album
+        self.partners: set[str] = set()                     # ids found by a favourites search, but another user's
+        self.memories: dict[str, list[dict[str, Any]]] = {}  # date -> memories
+        self.memory_queries: list[dict[str, str]] = []
 
     def add_album(self, n: int, assets: list[dict[str, Any]], name: str = ALBUM_NAME) -> str:
         aid = uid(n, 2)
@@ -64,7 +69,7 @@ class FakeImmich(FakeBase):
         if method == "POST":
             return path == "/api/search/metadata"
         return method == "GET" and re.fullmatch(
-            rf"/api/(server/version|api-keys/me|albums|albums/{UUID}|assets/{UUID}/thumbnail)", path) is not None
+            rf"/api/(server/version|api-keys/me|albums|memories|albums/{UUID}|assets/{UUID}/thumbnail)", path) is not None
 
     def _album(self, aid: str) -> dict[str, Any]:
         a = self.albums[aid]
@@ -93,9 +98,17 @@ class FakeImmich(FakeBase):
             return web.json_response({"message": "Invalid API key"}, status=401)
         if path == "/api/api-keys/me":
             return web.json_response({"id": uid(1, 7), "name": "wall", "permissions": self.permissions})
-        need = "asset.view" if "/assets/" in path else "asset.read" if "/search/" in path else "album.read"
+        need = ("asset.view" if "/assets/" in path else "asset.read" if "/search/" in path
+                else "memory.read" if path == "/api/memories" else "album.read")
         if need not in self.permissions and "all" not in self.permissions:
             return web.json_response({"message": f"Missing required permission: {need}"}, status=403)
+        if path == "/api/memories":
+            query = dict(request.query)
+            self.memory_queries.append(query)
+            if set(query) != {"for", "type"} or query["type"] != "on_this_day":
+                self.violations.append((request.method, request.path_qs))
+                return web.json_response({}, status=500)
+            return web.json_response(self.memories.get(query["for"], []))
         if path == "/api/albums":
             return web.json_response([self._album(a) for a in self.albums])
         if path.startswith("/api/albums/"):
@@ -112,24 +125,32 @@ class FakeImmich(FakeBase):
         if aid in self.pictures:
             data, ctype = self.pictures[aid]
         else:
-            if not any(x["id"] == aid for a in self.albums.values() for x in a["assets"]):
+            if not any(x["id"] == aid for x in self._everything()):
                 return web.json_response({"message": "Not found"}, status=400)
             data, ctype = picture(int(aid[-12:], 16)), "image/jpeg"
         return web.Response(body=data, content_type=ctype)
+
+    def _everything(self) -> list[dict[str, Any]]:
+        out = list(self.library) + [x for a in self.albums.values() for x in a["assets"]]
+        return out + [x for day in self.memories.values() for m in day for x in m["assets"]]
 
     async def _search(self, request: web.Request) -> web.StreamResponse:
         body = await request.json()
         self.searches.append(body)
         flt = body.get("filter") or {}
         ids = (flt.get("albumIds") or {}).get("any") or []
-        if set(body) - {"filter", "orderBy", "size", "cursor"} or not ids or flt.get("visibility") != {"eq": "timeline"}:
+        confined = bool(ids) or flt.get("isFavorite") == {"eq": True}
+        if set(body) - {"filter", "orderBy", "size", "cursor"} or not confined \
+                or flt.get("visibility") != {"eq": "timeline"}:
             self.violations.append(("POST", "search without album or timeline filter"))
             return web.json_response({}, status=500)
         if any(i not in self.albums for i in ids):
             return web.json_response({"message": "Not found or no album.read access"}, status=400)
-        found = {a["id"]: a for i in ids for a in self.albums[i]["assets"]}
+        pool = [a for i in ids for a in self.albums[i]["assets"]] if ids else \
+            [a for a in self._everything() if a["isFavorite"] or a["id"] in self.partners]
+        found = {a["id"]: a for a in pool}
         rows = sorted(found.values(), key=lambda a: a["fileCreatedAt"], reverse=True)
-        if "isFavorite" in flt:
+        if "isFavorite" in flt and ids:
             rows = [a for a in rows if a["isFavorite"] is flt["isFavorite"]["eq"]]
         # deliberately not filtered by type, visibility, trash or offline: the plugin must do that itself too
         start = int(body.get("cursor") or 0)

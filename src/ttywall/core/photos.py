@@ -14,9 +14,10 @@ the collage, or the large photo of the filmstrip with its strip moving up. Tile 
 kept.
 
 Privacy: pictures and the list live in MEMORY ONLY and only while a display shows them; 30 s after the last one they
-are forgotten. What stays is which ids were shown (random strings, so that a page in a rotation goes on where it was),
-also in memory only. Nothing here reaches the database, the state, MQTT, an export or a backup, and no log line holds
-an id, a caption or a message of the source: only the source's id and the kind of failure.
+are forgotten. What stays is which photos were shown, so that a page in a rotation, and a restarted server, go on where
+they were: in memory the ids (random strings), in the runtime state (the database, so also a backup) only short hashes
+of them, at most ``SHOWN_MAX`` per slideshow. Nothing else here reaches the database, MQTT or an export, and no log
+line holds an id, a caption or a message of the source: only the source's id and the kind of failure.
 
 Still pictures (scene ``picture``, #815): ``picture_set`` gives a page one source's current picture, small copies of
 its other ones (or of the ones shown earlier) and keeps the last good one while a new one cannot be had. Same decode,
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import hashlib
 import io
 import logging
 import random
@@ -64,6 +66,7 @@ THUMB = "#small"                     # added to an id for a plugin with ``small_
 HISTORY = 8                          # of a source with one picture at a time: earlier ones, kept small
 HISTORY_STEP, HISTORY_SPAN = 3 * 3600 - 300, 86400.0
 MEMORIES = 32                        # shows whose position is remembered after their pictures are gone
+SHOWN_MAX = 5000                     # shown photos of one slideshow kept across a restart
 ORDERS = ("shuffle", "newest", "oldest", "chronological")
 
 MIN_LONG = 200                       # a photo smaller than this on its long side is left out
@@ -244,11 +247,17 @@ def _sort_key(order: str, p: Photo) -> tuple[float, str]:
     return (p.taken or p.added), p.id
 
 
-class Sequence:
-    """Which photo comes when. Holds ids and sort keys only."""
+def _digest(photo_id: str) -> str:
+    return hashlib.sha256(photo_id.encode("utf-8", "replace")).hexdigest()[:12]
 
-    def __init__(self, order: str, rnd: random.Random) -> None:
+
+class Sequence:
+    """Which photo comes when. Holds ids and sort keys only. ``shown``: what ``shown_text`` gave before a restart."""
+
+    def __init__(self, order: str, rnd: random.Random, shown: str = "") -> None:
         self.order, self._rnd = order, rnd
+        #: digests of the photos that were on the screen (shuffle: in this round), the latest last
+        self.shown: dict[str, None] = dict.fromkeys(shown.split()[-SHOWN_MAX:])
         self.seen: set[str] | None = None     # None: nothing listed yet, so nothing is "new"
         self.remaining: list[str] = []        # shuffle: still to come in this round
         self.fresh: list[str] = []            # added since the first listing, shown next
@@ -257,17 +266,53 @@ class Sequence:
         self.skip: set[str] = set()           # ordered: taken early as a partner, not due again this round
         self._keys: list[tuple[float, str]] = []
 
-    def update(self, photos: dict[str, Photo]) -> None:
+    def mark(self, ids: Any, at: str = "") -> None:
+        """These photos came on the screen. In an order the show goes on after the last one of ``shown``: that is
+        ``at``, the photo whose turn it was; without one (only newly added ones came on) it stays where it was."""
+        keep = _digest(at) if at else next(reversed(self.shown), "") if self.order != "shuffle" else ""
+        for d in [_digest(i) for i in ids] + [keep]:
+            if d:
+                self.shown.pop(d, None)
+                self.shown[d] = None
+        while len(self.shown) > SHOWN_MAX:
+            del self.shown[next(iter(self.shown))]
+
+    def shown_text(self) -> str:
+        return " ".join(self.shown)
+
+    def _resume(self, photos: dict[str, Photo]) -> None:
+        """The first listing after a restart: go on where the show was instead of beginning again."""
+        if not self.shown:
+            return
+        by_digest = {_digest(i): i for i in photos}
+        done = [by_digest[d] for d in self.shown if d in by_digest]
+        if not done:                                        # another library, or all of them are gone
+            self.shown.clear()
+            return
+        self.last = done[-1]
+        if self.order == "shuffle":
+            self.remaining = sorted(set(photos) - set(done))  # empty: the round was complete, a new one begins
+            self._rnd.shuffle(self.remaining)
+        else:
+            self.cursor = _sort_key(self.order, photos[done[-1]])
+
+    def update(self, photos: dict[str, Photo], mark_new: bool = True) -> None:
+        """``mark_new`` False: an id that appears is not a newly added photo (another day's memories)."""
         if self.order != "shuffle":
             self._keys = sorted(_sort_key(self.order, p) for p in photos.values())
         ids = set(photos)
         if self.seen is None:
             self.seen = ids
+            self._resume(photos)
             return
         new = ids - self.seen
         self.fresh = [i for i in self.fresh if i in ids]
-        self.fresh += sorted(new, key=lambda i: (photos[i].added or photos[i].taken, i))
         self.remaining = [i for i in self.remaining if i in ids]
+        if mark_new:
+            self.fresh += sorted(new, key=lambda i: (photos[i].added or photos[i].taken, i))
+        elif self.order == "shuffle" and self.remaining:     # they join the running round
+            for i in sorted(new):
+                self.remaining.insert(self._rnd.randrange(len(self.remaining) + 1), i)
         self.skip &= ids
         self.seen = ids
 
@@ -281,6 +326,8 @@ class Sequence:
             new, before = False, self.cursor
             if self.order == "shuffle":
                 if not self.remaining:
+                    if self.last:                       # a round is over: the next one starts from nothing shown
+                        self.shown.clear()
                     self.remaining = sorted(self.seen)
                     self._rnd.shuffle(self.remaining)
                     if len(self.remaining) > 1 and self.remaining[0] == self.last:
@@ -367,6 +414,7 @@ class _Show:
     since: float = 0.0
     last_want: float = 0.0
     pair: float = 0.0                     # the screen's shape when two photos may share a frame, else 0
+    key: tuple = ()
     ahead: "dict[str, tuple[Photo, Any]]" = field(default_factory=dict)   # looked at for a pair, not yet shown
     retry_at: float = 0.0
     backoff: float = BACKOFF_START
@@ -397,8 +445,11 @@ class PhotoHub:
 
     def __init__(self, provider: Callable[[str], Any], *, clock: Callable[[], float] = time.monotonic,
                  linger: float = 30.0, on_frame: Callable[[], None] | None = None, autorun: bool = True,
-                 rnd: random.Random | None = None) -> None:
+                 rnd: random.Random | None = None, state: Any = None) -> None:
+        """``state``: where the shown photos are kept across a restart (the ``Store``: ``photo_shown`` and
+        ``set_photo_shown``), None = in memory only."""
         self.provider, self.clock, self.linger, self.on_frame = provider, clock, linger, on_frame
+        self.saved = state
         self.autorun = autorun
         self._rnd = rnd or random.Random()
         self._shows: dict[tuple, _Show] = {}
@@ -526,6 +577,14 @@ class PhotoHub:
     # ---- demand ------------------------------------------------------------------------------------------
 
     @staticmethod
+    def _variant(key: tuple) -> str:
+        return "|".join(str(k) for k in key[1:])          # order, duration, and the shape or layout
+
+    def _sequence(self, key: tuple) -> Sequence:
+        shown = self.saved.photo_shown(key[0], self._variant(key)) if self.saved is not None else ""
+        return Sequence(key[1], self._rnd, shown)
+
+    @staticmethod
     def key(source: str, order: str, duration: float, pair: float = 0.0, wall: str = "") -> tuple:
         base = (source, order, float(duration))
         if wall:
@@ -543,16 +602,16 @@ class PhotoHub:
             if len(self._shows) >= MAX_SHOWS:
                 return PhotoState(error="too many slideshows")
             token, seq = self._memory.pop(key, (None, None))
-            s = self._shows[key] = _Show(source, order, float(duration), seq or Sequence(order, self._rnd), token=token,
-                                         pair=key[3] if len(key) > 3 else 0.0, wall=wall)
+            s = self._shows[key] = _Show(source, order, float(duration), seq or self._sequence(key), token=token,
+                                         pair=key[3] if len(key) > 3 else 0.0, wall=wall, key=key)
             s.since = s.last_want = now
             if self.autorun:
                 loop = asyncio.get_running_loop()
                 s.task = loop.create_task(self._run(key), name=f"photos:{source}")
         if now - s.last_want > ACTIVE and s.next is not None and now - s.since >= s.duration:
-            frame, position, _picks = s.next     # back after a pause (a page rotation): start with the photo that is
+            frame, position, picks = s.next      # back after a pause (a page rotation): start with the photo that is
             s.next = None                        # due, not with the old one for half a second
-            self._show(s, frame, position)
+            self._show(s, frame, position, picks)
         s.last_want = now
         if self.autorun and (self._reaper is None or self._reaper.done()):
             self._reaper = asyncio.get_running_loop().create_task(self._reap_loop(), name="photo-reaper")
@@ -611,7 +670,7 @@ class PhotoHub:
             return
         if s.token is not None and src.token != s.token:     # the source was reconfigured: forget its pictures
             self._clear(s)
-            s.seq = Sequence(s.order, self._rnd)
+            s.seq = self._sequence(s.key)
         s.token = src.token
         lst = self._listing(src)
         if lst is None or lst is s.listing:                  # not listed yet (or again): keep what there is
@@ -629,7 +688,7 @@ class PhotoHub:
         s.photos = photos
         if not photos:
             s.shown = None
-        s.seq.update(photos)
+        s.seq.update(photos, getattr(src.plugin, "marks_new", True))
         if s.next is not None and any(p.id not in photos for p in s.next[0].photos):
             self._untake(s)                                  # the one of a pair that stays gets its turn back
         s.ahead = {i: a for i, a in s.ahead.items() if i in photos}
@@ -1063,7 +1122,8 @@ class PhotoHub:
         s.state.error, s.backoff = "", BACKOFF_START
         return self._wall_frame(s, img, photo, tuple(queue), new), position, tuple(picks)
 
-    def _show(self, s: _Show, frame: PhotoFrame, position: int) -> None:
+    def _show(self, s: _Show, frame: PhotoFrame, position: int, picks: tuple[_Pick, ...]) -> None:
+        """``picks``: what was taken for it; none for a picture shown again while the source cannot deliver."""
         old = s.state.frame
         if s.wall:
             s.shown = frame
@@ -1071,6 +1131,13 @@ class PhotoHub:
             s.held.append((old, s.state.position))
         s.state.frame, s.state.position = frame, position
         s.since = self.clock()
+        if frame.wall == "filmstrip":        # the small ones have not had their turn: they come large later
+            s.seq.mark([frame.photo.id], "" if frame.new else frame.photo.id)
+        elif picks:
+            s.seq.mark([i for p in picks for i in (p.id, p.partner[0] if p.partner else "") if i],
+                       next((p.id for p in reversed(picks) if not p.new), ""))
+        if self.saved is not None and self.provider(s.source) is not None:      # not for one just deleted
+            self.saved.set_photo_shown(s.source, self._variant(s.key), s.seq.shown_text())
         self._changed()
 
     def _changed(self) -> None:
@@ -1091,15 +1158,15 @@ class PhotoHub:
             ready = s.next or (await self._prepare(s) if self.clock() >= s.retry_at else None)
             s.next = None
             if ready is not None:
-                self._show(s, ready[0], ready[1])
+                self._show(s, *ready)
         due = s.state.frame is not None and self.clock() - s.since >= s.duration
         if due and s.next is not None:
-            frame, position, _picks = s.next
+            frame, position, picks = s.next
             s.next = None
-            self._show(s, frame, position)
+            self._show(s, frame, position, picks)
         elif due and s.state.error and s.held:           # the source cannot deliver: go round the ones we have
             frame, position = s.held.popleft()
-            self._show(s, replace(frame, new=False), position)
+            self._show(s, replace(frame, new=False), position, ())
         if s.state.frame is not None and s.next is None and self.clock() >= s.retry_at:
             s.next = await self._prepare(s)
 
