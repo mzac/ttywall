@@ -59,7 +59,7 @@ the 31st again after it; 29 February is 28 February in the years without one. Da
 
 The board `<source>/dates` on the Boards page has a list "Dates" with the columns `Name`, `Date`, `Repeat`, `Warn` and
 `Critical`. Paste or upload lines or CSV there (also over MQTT or the API); they are shown with the rows of the source.
-At most 200 rows in all, 100 of them in the source.
+At most 200 rows there, and 100 in the source.
 
 ```text
 Name,Date,Repeat,Warn,Critical
@@ -75,7 +75,7 @@ goes to the end of the list; "done" again takes that back. Every "done" can be u
 
 | Where | How |
 |---|---|
-| Keyboard (`operate` mode) | open the `list` or `next` box (`Tab` to it, `Enter`), `Up`/`Down` pick a row, `d`; `u` undoes. `next` always means the row that is due first |
+| Keyboard (`operate` mode) | open the `list` or `next` box (`Tab` to it, `Enter`), `Up`/`Down` pick a row, `d`; `u` undoes. `next` always means the row that is due first. A second `d` within a second is ignored |
 | Web (Boards page, administrators) | the button "Done" at the row, "Undo" |
 | MQTT (device per board) | the text "Mark done" (the row's name), the button "Undo" |
 | API (scope `control`) | `POST /api/v1/boards/<source>/dates/done` with `{"value": "<name>"}`, `.../undo` |

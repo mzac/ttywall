@@ -136,12 +136,6 @@ def _old(canvas: Canvas, state: str) -> Canvas:
     return canvas.sub(0, 0, canvas.w, canvas.h - 1)
 
 
-def _left(days: int, narrow: bool) -> str:
-    if narrow and (days > 1 or days < 0):
-        return f"in {days}d" if days > 0 else f"{-days}d late"
-    return M.days_text(days)
-
-
 class ListWidget(DuePicture):
     """Every date, the nearest first. Keyboard: open the box, Up/Down pick a row, d = done."""
 
@@ -164,7 +158,7 @@ class ListWidget(DuePicture):
             colour = C_DIM if r.done else _COLOUR[r.level]
             word = "done" if r.done else M.WORD.get(r.level, "")
             rows.append([Cell(word, colour, True), Cell(r.name, colour), Cell(M.date_text(r.due, m.today), C_GREY),
-                         Cell("" if r.done else _left(r.days, narrow), colour, r.level != "ok")])
+                         Cell("" if r.done else (M.short_days if narrow else M.days_text)(r.days), colour, r.level != "ok")])
         table(canvas, [Column("", 4, 8), Column("name", 10, 10), Column("date", 6, 5, "r"), Column("left", 7, 9, "r")],
               rows, header=False, keys=[r.id for r in m.rows])
 

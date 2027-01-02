@@ -48,6 +48,28 @@ def test_due_keys(clock):
     assert not done_marks(r)
 
 
+def test_a_repeating_key_marks_one_date(clock):
+    """A held or doubled ``d`` is one "done", and the mark stays on its row (not on the next one due)."""
+    r = rig(clock)
+    first, second = [x["id"] for x in r.eng.due_rows(r.eng.defs("due")[0])][:2]
+    r.key("tab")
+    r.key("enter")
+    r.key("d")
+    after = dict(done_marks(r))
+    assert list(after) == [first]
+    for _ in range(4):
+        clock.advance(0.3)
+        r.key("d")
+    assert done_marks(r) == after
+    clock.advance(1.5)
+    r.key("d")                          # meant: still the same row, a week further
+    assert list(done_marks(r)) == [first] and done_marks(r) != after
+    r.key("down")
+    r.key("up")
+    r.key("u")
+    assert done_marks(r) == after and second not in done_marks(r)
+
+
 def test_navigate_mode_cannot_mark(clock):
     r = rig(clock, "navigate")
     r.key("tab")

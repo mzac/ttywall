@@ -166,6 +166,13 @@ def test_the_pasted_list_and_reset():
         eng.command("due/dates", "set", "items", [["x", "2027-01-01"]] * (DD.MAX_ITEMS + 1))
 
 
+def test_a_full_list_hides_no_row():
+    typed = [{"name": f"t{i}", "date": "2027-04-01"} for i in range(DD.MAX_TYPED)]
+    eng, _ = D.engine({"items": typed})
+    eng.import_rows("due/dates", "items", "\n".join(f"p{i},2027-04-02" for i in range(DD.MAX_ITEMS)), dry_run=False)
+    assert len(rows(eng)) == DD.MAX_TYPED + DD.MAX_ITEMS
+
+
 async def test_the_source_publishes_and_done_resolves():
     h = Harness(DueDatesPlugin(lambda: D.NOW), D.OPTIONS, interval=60)
     B.install(B.BoardEngine(lambda: D.NOW))

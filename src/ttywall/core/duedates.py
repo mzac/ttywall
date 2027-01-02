@@ -20,7 +20,7 @@ KIND = "due_dates"
 BOARD_ID = "dates"
 COLUMNS = ("Name", "Date", "Repeat", "Warn", "Critical")
 MAX_TYPED = 100             # rows in the source's options
-MAX_ITEMS = 200             # rows in all
+MAX_ITEMS = 200             # rows of the imported list
 MAX_NAME = 60
 WARN_DAYS, CRIT_DAYS = 30, 7
 MAX_DAYS = 3650
@@ -170,8 +170,6 @@ def rows_of(options: Mapping[str, Any], listed: Iterable[Sequence[str]] = ()) ->
         except (ValueError, TypeError):
             continue
         out.setdefault(row.id, row)
-        if len(out) >= MAX_ITEMS:
-            break
     return list(out.values())
 
 

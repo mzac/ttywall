@@ -83,6 +83,13 @@ def days_text(days: int) -> str:
     return f"{-days} day{'s' if days != -1 else ''} overdue"
 
 
+def short_days(days: int) -> str:
+    """``days_text`` for a narrow box."""
+    if -1 < days < 2:
+        return days_text(days)
+    return f"in {days}d" if days > 0 else f"{-days}d late"
+
+
 def date_text(d: date, today: date) -> str:
     """"12 Mar", with the year when it is another one."""
     return f"{d.day} {d.strftime('%b')}" + ("" if d.year == today.year else f" {d.year}")

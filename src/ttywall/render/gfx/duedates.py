@@ -23,7 +23,12 @@ def _note(m: M.Model) -> str:
     return " · ".join(parts) or "nothing near"
 
 
-def _row(c: wx.C, y: float, w: float, r: M.Row, m: M.Model, dated: bool) -> None:
+def _left(r: M.Row, narrow: bool) -> str:
+    return "done" if r.done else (M.short_days if narrow else M.days_text)(r.days)
+
+
+def _row(c: wx.C, y: float, w: float, r: M.Row, m: M.Model, cols: tuple[float, float], narrow: bool) -> None:
+    """``cols``: the width of the days and of the date column (0: no dates)."""
     alarm = not r.done and r.level in ("warn", "crit")
     col = P.level_colour(r.level) if alarm else wx.DIM if r.done else wx.TXT
     cy = y + ROW / 2
@@ -32,19 +37,18 @@ def _row(c: wx.C, y: float, w: float, r: M.Row, m: M.Model, dated: bool) -> None
         P.sev_glyph(c, 36, cy, 24, r.level)
     else:
         c.circle(36, cy, 5, fill=wx.DIM if r.done else wx.LABEL)
-    left = "done" if r.done else M.days_text(r.days)
     right = w - 22
-    c.text(right, cy + 9, left, 24, col, anchor="rs", bold=alarm)
-    right -= max(c.tw("88 days overdue", 24, True), c.tw(left, 24, True)) + 18
-    if dated:
+    c.text(right, cy + 9, _left(r, narrow), 24, col, anchor="rs", bold=alarm)
+    right -= cols[0] + 18
+    if cols[1]:
         c.text(right, cy + 8, M.date_text(r.due, m.today), 20, wx.DIM if r.done else wx.LABEL, anchor="rs")
-        right -= c.tw("28 Sep 2028", 20) + 18
+        right -= cols[1] + 18
     c.text(62, cy + 9, P.fit(c, r.name, 25, right - 62), 25, wx.DIM if r.done else wx.TXT)
 
 
 def box_picture(m: M.Model, w: int, h: int) -> Image.Image:
-    """The picture of a ``due_dates.list`` box of ``w`` x ``h`` pixels. A narrow box has no date column; a box with few
-    rows is drawn larger."""
+    """The picture of a ``due_dates.list`` box of ``w`` x ``h`` pixels. A narrow box has no date column and short days
+    ("2d late"); a box with few rows is drawn larger."""
     w, h = max(1, w), max(1, h)
     # wide enough for name and days at least, and for six lines; few rows are not blown up further than that
     scale = max(1e-3, min(w / 440, h / (HEAD + 12 + 6 * ROW)))
@@ -64,8 +68,12 @@ def box_picture(m: M.Model, w: int, h: int) -> Image.Image:
     c.caps(22, 36, title, 17)
     fits = max(1, int((rh - HEAD - 10) // ROW))
     shown = m.rows if len(m.rows) <= fits else m.rows[:max(1, fits - 1)]
+    narrow = rw < 760
+    # as wide as what is shown needs: the rest is for the names
+    cols = (max(c.tw(_left(r, narrow), 24, True) for r in shown),
+            max(c.tw(M.date_text(r.due, m.today), 20) for r in shown) if rw >= 560 else 0)
     for i, r in enumerate(shown):
-        _row(c, HEAD + i * ROW, rw, r, m, rw >= 620)
+        _row(c, HEAD + i * ROW, rw, r, m, cols, narrow)
     if len(shown) < len(m.rows) and fits > len(shown):
         c.text(62, HEAD + len(shown) * ROW + 30, f"+{len(m.rows) - len(shown)} more", 20, wx.LABEL)
     return c.done(w, h)
