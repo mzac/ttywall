@@ -3,6 +3,7 @@
 Importable YAML files in `examples/dashboards/` show how pages and dashboards fit together. They follow the
 mock-ups and page ideas of `docs/architecture.md` section 7 and use only widgets that exist today. All names,
 addresses and hosts are placeholders (`example.com`, `192.0.2.1`, `node1`); no file holds a secret.
+Recipes for one kind of place, as snippets to copy: [ttywall in a laboratory](laboratory.md).
 
 ## Built-in templates (Pages > New page > From a template)
 

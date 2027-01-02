@@ -17,6 +17,7 @@
 - [ttywall display device](https://github.com/mzac/ttywall/blob/main/docs/display-device.md): A display is any Linux machine with a screen: a Raspberry Pi 4 or Zero 2 W on Raspberry Pi OS Lite 64-bit, a thin client, a mini PC on Debian or Ubuntu Server.
 - [Security for operators](https://github.com/mzac/ttywall/blob/main/docs/security.md): What to set up, and what to leave alone, when you run ttywall.
 - [Example dashboards](https://github.com/mzac/ttywall/blob/main/docs/examples.md): Importable YAML files in examples/dashboards/ show how pages and dashboards fit together.
+- [ttywall in a laboratory](https://github.com/mzac/ttywall/blob/main/docs/laboratory.md): Recipes for a screen by the lab door, in the freezer room or the instrument room: whether cold storage is all right, which shared instrument is free, what is due, how long the timer has to run, who ...
 - [Graphs (the graph widget)](https://github.com/mzac/ttywall/blob/main/docs/graph.md): A source can publish time series (plugin API 1.8, docs/plugins.md); the core graph widget draws them.
 - [Message board](https://github.com/mzac/ttywall/blob/main/docs/messages.md): Short notes on the wall: "Dinner's ready", "Change window 22:00 to 23:00", "Washing machine done".
 - [Designing pages and dashboards with an AI agent](https://github.com/mzac/ttywall/blob/main/docs/ai-agents.md): The page editor in the web interface is enough to build a wall.
