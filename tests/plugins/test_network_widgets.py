@@ -1,4 +1,4 @@
-"""Issue #543: unifi.wan, dns.times and mikrotik.bgp at 40x8, 80x24, 160x45 and 240x67."""
+"""Issue #543: unifi.wan, unifi.talkers, dns.times and mikrotik.bgp at 40x8, 80x24, 160x45 and 240x67."""
 
 from __future__ import annotations
 
@@ -36,7 +36,12 @@ BGP = Snapshot(
            Item("ospf/198.51.100.2", "198.51.100.2", Severity.OK, "Full")),
     facts={"has_bgp": True, "bgp_up": 1, "bgp_down": 1})
 
-CASES = ((UnifiPlugin.widgets["wan"], WAN, "unifi_wan"), (DnsPlugin.widgets["times"], DNS, "dns_times"),
+TALK = Snapshot(facts={"devices": 4, "talk/on": True, **{
+    f"talk/{n}/{k}": v for n, row in enumerate((("nas-box", 412_000_000, 3_100_000), ("media-player", 88_000_000, 900_000),
+                                                ("laptop1", 21_500_000, 18_000_000), ("printer", 12_000, 4_000)), 1)
+    for k, v in zip(("name", "down", "up"), row)}})
+
+CASES = ((UnifiPlugin.widgets["talkers"], TALK, "unifi_talkers"), (UnifiPlugin.widgets["wan"], WAN, "unifi_wan"), (DnsPlugin.widgets["times"], DNS, "dns_times"),
          (MikrotikPlugin.widgets["bgp"], BGP, "mikrotik_bgp"))
 
 

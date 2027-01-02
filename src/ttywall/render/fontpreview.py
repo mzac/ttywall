@@ -139,9 +139,48 @@ def _client_shape(cp: int, w: int, h: int) -> Callable[[int, int], bool] | None:
     }.get(cp)
 
 
-# the heavy and dashed box lines the client makes from the light ones (patch_font, #543)
+# the box lines the client makes from the light ones (patch_font, #543); the junctions of the double lines, which not
+# every font has room for, are not drawn here
 _CLIENT_HEAVY = {0x2501: 0x2500, 0x2503: 0x2502, 0x250F: 0x250C, 0x2513: 0x2510, 0x2517: 0x2514, 0x251B: 0x2518}
 _CLIENT_DASHED = {0x254C: 0x2500, 0x254E: 0x2502}
+_CLIENT_ARMS = {0x2550: (0x2500, "lr"), 0x2551: (0x2502, "ud"), 0x2554: (0x250C, "dr"), 0x2557: (0x2510, "dl"),
+                0x255A: (0x2514, "ur"), 0x255D: (0x2518, "ul"), 0x256D: (0x250C, "dr"), 0x256E: (0x2510, "dl"),
+                0x2570: (0x2514, "ur"), 0x256F: (0x2518, "ul")}
+
+
+def _client_arms(font: PsfFont, cp: int) -> Callable[[int, int], bool] | None:
+    """The client's ``_arm_shape``: a rounded or double box character around the light ``│`` and ``─``."""
+    light, arms = _CLIENT_ARMS.get(cp, (0, ""))
+    own, across, down = font.bitmap(cp), font.bitmap(0x2500), font.bitmap(0x2502)
+    if not arms or across is None or down is None or own not in (None, font.bitmap(light)):
+        return None
+    rows = [y for y in range(font.h) if font.pixel(across, 0, y)]
+    cols = [x for x in range(font.w) if font.pixel(down, x, 0)]
+    if not rows or not cols:
+        return None
+    w, h, x0, y0, tx, ty = font.w, font.h, cols[0], rows[0], len(cols), len(rows)
+    if cp >= 0x256D:
+        cx, cy = x0 + tx / 2, y0 + ty / 2
+        r = max(1.0, min(cx, w - cx, cy, h - cy) - 0.5)
+        sx, sy = 1 if "r" in arms else -1, 1 if "d" in arms else -1
+
+        def curve(x: int, y: int) -> bool:
+            dx, dy = (x + 0.5 - cx) * sx, (y + 0.5 - cy) * sy
+            if dx < r and dy < r:
+                return abs(((r - dx) ** 2 + (r - dy) ** 2) ** 0.5 - r) * 2 <= max(tx, ty)
+            return x in cols if dy >= r else y in rows
+
+        return curve
+    ox = max(1, min(tx, x0, w - x0 - tx))
+    oy = max(1, min(ty, y0, h - y0 - ty))
+
+    def inside(x: int, y: int, xa: int, xb: int, ya: int, yb: int) -> bool:
+        if xa <= x < xb:
+            return ya <= y < yb or ("u" in arms and y < ya) or ("d" in arms and y >= yb)
+        return ya <= y < yb and (("l" in arms and x < xa) or ("r" in arms and x >= xb))
+
+    return lambda x, y: inside(x, y, x0 - ox, x0 + tx + ox, y0 - oy, y0 + ty + oy) and \
+        not inside(x, y, x0 - ox + tx, x0 + ox, y0 - oy + ty, y0 + oy)
 
 
 def _client_border(font: PsfFont, cp: int) -> Callable[[int, int], bool] | None:
@@ -164,7 +203,7 @@ def glyph_pixels(font: PsfFont, ch: str) -> Callable[[int, int], bool]:
     shape = _client_shape(cp, font.w, font.h)
     if shape and (cp in _CLIENT_ALWAYS or (cp in _CLIENT_BLOCKS and cp not in font.cmap)):
         return shape
-    border = _client_border(font, cp)
+    border = _client_border(font, cp) or _client_arms(font, cp)
     if border:
         return border
     g = font.bitmap(cp) or font.bitmap(0xFFFD) or font.bitmap(ord("?"))

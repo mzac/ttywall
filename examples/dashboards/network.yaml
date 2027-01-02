@@ -1,5 +1,5 @@
-# Example: network page (docs/architecture.md 7.3): UniFi summary, WAN uplinks and devices, Tailscale devices,
-# DNS resolver times, time servers, a router's BGP sessions, LibreNMS alerts and the problem list.
+# Example: network page (docs/architecture.md 7.3): UniFi summary, WAN uplinks, devices and top talkers,
+# Tailscale devices, DNS resolver times, time servers, a router's BGP sessions, LibreNMS alerts and the problem list.
 # Sources: unifi, ts, dns, ntp, rt (mikrotik), librenms.
 pages:
   example-network:
@@ -7,7 +7,8 @@ pages:
     boxes:
       - {widget: unifi.summary, at: [0, 0, 8, 4]}
       - {widget: unifi.wan, at: [0, 4, 8, 2]}
-      - {widget: unifi.devices, at: [0, 6, 8, 6]}
+      - {widget: unifi.devices, at: [0, 6, 8, 3]}
+      - {widget: unifi.talkers, at: [0, 9, 8, 3]}  # needs the unifi option talkers: short (or full, hidden)
       - {widget: ts.summary, at: [8, 0, 8, 3]}
       - {widget: ts.devices, at: [8, 3, 8, 6]}
       - {widget: dns.times, at: [8, 9, 8, 3]}

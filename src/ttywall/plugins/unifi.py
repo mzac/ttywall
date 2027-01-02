@@ -9,6 +9,7 @@ the official Integration API ``/proxy/network/integration/v1/...``. Read-only: o
 from __future__ import annotations
 
 import asyncio
+import re
 import ssl
 import time
 from typing import Any, Callable, Mapping
@@ -18,8 +19,8 @@ import aiohttp
 
 from ttywall.plugin_api import AuthError, Canvas, Column, Context, Item, GraphWidget, Plugin, Series, Severity, Snapshot, SourceView, TermProfile
 from ttywall.plugin_api import SizeHints
-from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, ProblemsWidget,
-                                     draw_table, notice)
+from ttywall.plugins._common import (C_DIM, C_GREEN, C_GREY, C_RED, C_WHITE, C_YELLOW, Cell, MeterCell,
+                                     ProblemsWidget, draw_table, notice, sanitize)
 
 MAX_IN_FLIGHT = 2
 HISTORY_EVERY = 300.0  # seconds between reads of the WAN history (its points are 5-minute averages)
@@ -27,6 +28,9 @@ HISTORY_SECONDS = 86400
 SEVERITY_DEFAULTS = {"wan_down": "crit", "device_offline": "crit", "ap_offline": "warn", "upgrading": "info",
                      "hot": "warn", "memory": "warn", "wan_quality": "warn"}
 SEV_CHOICES = ["ok", "info", "warn", "crit"]
+TALKERS = ("off", "hidden", "short", "full")  # the option `talkers`; the last three are how much of a name is kept
+NAME_MODES = ("full", "short", "hidden")  # each hides more than the one before
+MAX_TALKERS = 20
 CLASSIC_OFFLINE = {0, 6, 11}  # disconnected, heartbeat missed, isolated
 CLASSIC_BUSY = {4, 5, 7}  # upgrading, provisioning, adopting
 CLASSIC_KINDS = {"uap": "ap", "usw": "switch", "ugw": "gateway", "udm": "gateway", "uxg": "gateway",
@@ -92,6 +96,11 @@ class UnifiPlugin(Plugin):
             "wan_history": {"type": "boolean", "default": True, "title": "WAN traffic history",
                             "description": "Read the 24 h WAN traffic and latency history every 5 minutes (classic API) for the graph widget",
                             "x-ttywall": {"order": 12, "group": "Rates", "advanced": True}},
+            "talkers": {"enum": list(TALKERS), "default": "off", "title": "Top talkers",
+                        "description": "The clients using the most traffic now, for the talkers widget (classic API). "
+                                       "Client names are personal: full names, short (initials), hidden (client 1, "
+                                       "client 2), or off",
+                        "x-ttywall": {"order": 14, "group": "Top talkers"}},
             "severity": {"type": "object", "additionalProperties": False, "title": "Severity mapping",
                          "description": "What each condition means here",
                          "properties": {k: {"enum": SEV_CHOICES, "default": d, "title": k.replace("_", " ")}
@@ -108,6 +117,7 @@ class UnifiPlugin(Plugin):
         self.health: list[Mapping[str, Any]] | None = None
         self.devices: list[Mapping[str, Any]] | None = None
         self.clients: Mapping[str, int] | None = None
+        self.talk: list[tuple[str, float, float]] | None = None  # (name as the option allows, down, up) in bit/s
         self.breach: dict[str, int] = {}
         self.series: tuple[Series, ...] = ()
         self._sid: str | None = None
@@ -272,6 +282,8 @@ class UnifiPlugin(Plugin):
                 if not isinstance(res, list):
                     raise _Bad("list")
                 wired = sum(1 for c in res if c.get("is_wired"))
+                mode = ctx.config.get("talkers", "off")
+                self.talk = top_talkers(res, mode) if mode in NAME_MODES else None
                 self.clients = {"total": len(res), "wired": wired, "wireless": len(res) - wired}
 
     def _quality(self, ctx: Context, sub: str, w: Mapping[str, Any]) -> None:
@@ -360,6 +372,10 @@ class UnifiPlugin(Plugin):
             facts["clients"] = self.clients["total"]
             if self.clients["wired"] >= 0:
                 facts["clients_wired"], facts["clients_wireless"] = self.clients["wired"], self.clients["wireless"]
+        if cfg.get("talkers", "off") in NAME_MODES:
+            facts["talk/on"] = self.talk is not None  # False: this API family reports no rates
+            for n, (name, down, up) in enumerate(self.talk or [], 1):
+                facts.update({f"talk/{n}/name": name, f"talk/{n}/down": down, f"talk/{n}/up": up})
         return items, facts
 
     @staticmethod
@@ -376,6 +392,37 @@ class UnifiPlugin(Plugin):
             return kind, "ignore"
         st = int(d.get("state", 1))
         return kind, "offline" if st in CLASSIC_OFFLINE else "busy" if st in CLASSIC_BUSY else "online"
+
+
+def _short_name(name: str) -> str:
+    """Initials, at most three: ``alex-phone`` is ``A.P.``."""
+    return "".join(w[0].upper() + "." for w in re.split(r"[\W_]+", name)[:3] if w)
+
+
+def _shown_name(name: str, mode: str) -> str:
+    return "" if mode == "hidden" else _short_name(name) if mode == "short" else name
+
+
+def top_talkers(rows: list[Mapping[str, Any]], mode: str) -> list[tuple[str, float, float]]:
+    """The busiest clients of a classic ``stat/sta`` answer: ``(name, download, upload)`` in bit/s, busiest first.
+    The controller's byte rates are seen from its own port or radio, so what it sends is the client's download.
+    No address or MAC is kept, and of the name only what ``mode`` allows. VERIFY the rate fields on your firmware."""
+    out = []
+    for c in rows:
+        pre = "wired-" if c.get("is_wired") else ""
+        down, up = (8 * max(0.0, _num(c.get(f"{pre}{d}_bytes-r")) or 0.0) for d in ("tx", "rx"))
+        if down + up < float("inf") and round(down) + round(up) > 0:  # under half a bit/s is no traffic
+            name = sanitize(str(c.get("name") or c.get("hostname") or "unnamed"))[:40]
+            out.append((_shown_name(name, mode), round(down), round(up)))
+    out.sort(key=lambda t: (-(t[1] + t[2]), t[0]))
+    return out[:MAX_TALKERS]
+
+
+def _bps(v: float) -> str:
+    for div, suf in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
+        if v >= div:
+            return f"{v / div:.1f}{suf}"
+    return f"{v:.0f}"
 
 
 def parse_wan_history(body: Any) -> tuple[Series, ...]:
@@ -522,14 +569,63 @@ class DevicesWidget:
                             Column("FIRMWARE", 8, 2)), rows)
 
 
+class TalkersWidget:
+    """The clients using the most traffic now: name, download and upload rate (bit/s), a bar of the two together.
+    Options: ``max``, ``names``."""
+
+    options_schema: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
+        "max": {"type": "integer", "minimum": 1, "maximum": MAX_TALKERS, "default": 10, "title": "Most rows shown"},
+        "names": {"enum": list(NAME_MODES), "title": "Names in this box",
+                  "description": "Show less of a name than the source keeps; it can never show more"}}}
+
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        o = options or {}
+        self.max = int(o.get("max") or 10)
+        self.names = str(o.get("names") or "full")
+
+    def render(self, view: SourceView, canvas: Canvas, caps: TermProfile) -> None:
+        f = view.facts
+        if "devices" not in f:
+            notice(canvas, view, "no data")
+            return
+        if "talk/on" not in f:
+            notice(canvas, view, "top talkers are off: option talkers")
+            return
+        if not f["talk/on"]:
+            notice(canvas, view, "top talkers need the classic API")
+            return
+        found = []
+        for n in range(1, self.max + 1):
+            if f"talk/{n}/name" not in f:
+                break
+            found.append((n, str(f[f"talk/{n}/name"]), float(f[f"talk/{n}/down"]), float(f[f"talk/{n}/up"])))
+        if not found:
+            notice(canvas, view, "no traffic")
+            return
+        stale = view.status.state.value != "fresh"
+        top = max(down + up for _, _, down, up in found)
+        rows = []
+        for n, name, down, up in found:
+            if self.names == "hidden" or not name:
+                name = f"client {n}"
+            elif self.names == "short" and not re.fullmatch(r"(\w\.)+", name):  # initials already: keep them
+                name = _short_name(name)
+            rows.append((Cell(name, C_GREY if stale else C_WHITE), Cell(_bps(down), C_GREY if stale else C_GREEN),
+                         Cell(_bps(up), C_GREY), MeterCell("", C_GREY if stale else C_GREEN, False,
+                                                           (down + up) / top, 12)))
+        draw_table(canvas, (Column("CLIENT STALE" if stale else "CLIENT", 12, 10, max_width=28),
+                            Column("DOWN", 7, 9, "r"), Column("UP", 7, 8, "r"), Column("", 6, 3)), rows, hide_empty=False)
+
+
 UnifiPlugin.widgets = {"summary": SummaryWidget, "devices": DevicesWidget, "problems": ProblemsWidget, "graph": GraphWidget,
-                        "wan": WanWidget}
+                        "wan": WanWidget, "talkers": TalkersWidget}
 
 
 # page editor sizes in characters (docs/plugins.md, size_hints)
 SummaryWidget.size_hints = SizeHints((28, 6), (50, 10), (100, 20), "both")
 WanWidget.size_hints = SizeHints((32, 3), (60, 4), (100, 6), "both")
 DevicesWidget.size_hints = SizeHints((32, 8), (80, 16), None, "both")
+TalkersWidget.size_hints = SizeHints((40, 8), (60, 12), (80, 22), "both")
 
 
 def _strip(facts: dict[str, Any]) -> str:
