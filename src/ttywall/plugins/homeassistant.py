@@ -32,6 +32,8 @@ from urllib.parse import urlsplit, urlunsplit
 import aiohttp
 
 import ttywall.plugins._weather as wx
+from ttywall.core import wxunits
+from ttywall.render import boxunits
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
                                 SourceView, TermProfile)
@@ -1611,10 +1613,11 @@ def _when(iso: str, kind: str, tz: str) -> str:
 
 class WeatherWidget:
     """Now, the next hours and days of one ``weather.*`` entity (set ``weather_entity`` in the plugin); times are in
-    the time zone of the displays (``general.timezone``). Options: ``entity``."""
+    the time zone of the displays (``general.timezone``). Options: ``entity``, ``units``, ``temperature_unit``,
+    ``wind_unit``."""
 
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
-        "entity": {"type": "string", "x-ttywall": {"choices": "weather"}}}}
+        "entity": {"type": "string", "x-ttywall": {"choices": "weather"}}, **boxunits.unit_options("temp", "wind")}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.o = dict(options or {})
@@ -1632,17 +1635,28 @@ class WeatherWidget:
         e = es[0]
         cond = _COND.get(e.get("state"), e.get("state"))
         tu = e.get("temp_unit")
-        now = f"{cond}" if not e.avail else f"{cond}  {float(e.get('temp', 0)):.0f}{tu}" if e.get("temp", None) is not None else cond
+        wu = e.get("wind_unit")
+        units = boxunits.chosen(self.o, ("temp", "wind"))
+        ct = wxunits.source_conversion("temp", tu, units) if units is not None else None
+        cw = wxunits.source_conversion("wind", wu, units) if units is not None else None
+        tu = f"°{ct.label}" if ct is not None else tu
+        wu = cw.label if cw is not None else wu
+
+        def temp(v: Any) -> float:        # in the box's unit (the entity's without the option)
+            return float(v) if ct is None else ct.v(float(v))
+
+        now = f"{cond}" if not e.avail else f"{cond}  {temp(e.get('temp', 0)):.0f}{tu}" if e.get("temp", None) is not None else cond
         head = e.get("name") + ": " + now
         canvas.text_ellipsis(0, 0, head, canvas.w, C_WHITE, bold=True)
         if e.avail and e.get("temp", None) is not None:
-            warm = f"{float(e.get('temp', 0)):.0f}{tu}"
+            warm = f"{temp(e.get('temp', 0)):.0f}{tu}"
             cells = len(sanitize(head))  # a decomposed letter in the name takes one cell
             if cells <= canvas.w:
-                canvas.text(cells - len(warm), 0, warm, temp_colour(float(e.get("temp", 0)), tu), bold=True)
+                canvas.text(cells - len(warm), 0, warm, temp_colour(temp(e.get("temp", 0)), tu), bold=True)
         y = 1
         if canvas.h > y and e.get("humidity", None) is not None:
-            wind = f"  wind {float(e.get('wind', 0)):.0f} {e.get('wind_unit')}" if e.get("wind", None) is not None else ""
+            speed = float(e.get("wind", 0) or 0)
+            wind = f"  wind {speed if cw is None else cw.v(speed):.0f} {wu}" if e.get("wind", None) is not None else ""
             canvas.text_ellipsis(0, y, f"humidity {float(e.get('humidity')):.0f}%{wind}", canvas.w, C_GREY)
             y += 1
         for kind, label, n in (("hourly", "next hours", 6), ("daily", "next days", 5)):
@@ -1656,8 +1670,8 @@ class WeatherWidget:
                 hi = view.facts.get(p + "hi")
                 lo = view.facts.get(p + "lo")
                 rows.append((when, _COND.get(str(view.facts.get(p + "cond", "")), str(view.facts.get(p + "cond", ""))),
-                             *(Cell("" if v is None else f"{float(v):.0f}{tu}",
-                                    temp_colour(None if v is None else float(v), tu, C_GREY)) for v in (hi, lo))))
+                             *(Cell("" if v is None else f"{temp(v):.0f}{tu}",
+                                    temp_colour(None if v is None else temp(v), tu, C_GREY)) for v in (hi, lo))))
             if not rows or y >= canvas.h - 1:
                 continue
             y += 1 if y < canvas.h - 2 else 0

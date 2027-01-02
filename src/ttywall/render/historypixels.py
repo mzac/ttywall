@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from ttywall.core.state import SourceView, Store
+from ttywall.render import boxunits
 from ttywall.render import weatherwidgets as WW
 from ttywall.render import widgets as W
 from ttywall.render.cells import sanitize
@@ -83,14 +84,11 @@ def history_model(store: Store, rows: Sequence[Mapping[str, Any]], o: Mapping[st
     tz = next((v.tz for v in views if v is not None), "UTC")
     t0, span = now_t - hours * 3600, hours * 3600
     out: list[RowModel] = []
+    units = boxunits.chosen(o)
     for r, view in zip(rows, views):
         live = WW.is_live(view, stale)
-        pts = WW.row_points(view, r, hours, now_t) if view is not None else []
-        unit = ""
-        if view is not None:
-            unit = sanitize(str(r.get("unit") or (view.facts.get(str(r["unit_fact"])) if r.get("unit_fact") else "") or ""))[:16]
+        pts, cur, unit, r = WW.row_data(view, r, hours, now_t, units)
         digits = r.get("digits") if isinstance(r.get("digits"), int) else None
-        cur = (WW.num(view.facts.get(str(r["value"]))) if r.get("value") else (pts[-1][1] if pts else None)) if view is not None else None
         shown = cur if live else None
         label = sanitize(str(r.get("label") or r.get("series") or r.get("fact") or ""))[:40]
         now_txt = WW.NO_VALUE if shown is None else f"{WW.fmt_num(shown, digits)} {unit}".rstrip()

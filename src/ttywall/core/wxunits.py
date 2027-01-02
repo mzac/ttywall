@@ -19,6 +19,17 @@ CHOICES: dict[str, dict[str, tuple[str, float, float, int]]] = {
     "distance_unit": {"km": ("km", 1.0, 0.0, 0), "mi": ("mi", 1 / 1.609344, 0.0, 0)},
 }
 OPTION_KEYS = tuple(CHOICES)          # in the order of a preset
+QUANTITIES = ("temp", "wind", "press", "rain", "dist")      # the fields of ``Units``, in the order of ``OPTION_KEYS``
+
+# a source's unit text (lower case) -> factor to the design unit (temperature has its own rule, ``from_source``)
+TO_KMH = {"km/h": 1.0, "kmh": 1.0, "kph": 1.0, "m/s": 3.6, "ms": 3.6, "mph": 1.609344, "kn": 1.852, "kt": 1.852,
+          "kts": 1.852, "knots": 1.852}
+TO_HPA = {"hpa": 1.0, "mbar": 1.0, "mb": 1.0, "kpa": 10.0, "inhg": 33.8639, "mmhg": 1.33322, "pa": 0.01}
+TO_KM = {"km": 1.0, "": 1.0, "mi": 1.609344, "m": 0.001, "nmi": 1.852}
+TO_MM = {"mm": 1.0, "": 1.0, "in": 25.4, "cm": 10.0}
+# other spellings of a unit that a choice already names
+_SAME = {"km/h": "kmh", "kph": "kmh", "m/s": "ms", "kt": "kn", "kts": "kn", "knots": "kn", "mbar": "hpa", "mb": "hpa",
+         "inch": "in", "miles": "mi", "mile": "mi"}
 
 
 @dataclass(frozen=True)
@@ -128,3 +139,68 @@ RAIN_STEPS = {"mm": (5, 10, 25, 50, 100, 200, 500), "in": (0.25, 0.5, 1, 2, 4, 8
 RAIN_TOPS = {"mm": (10, 25, 50), "in": (0.5, 1, 2)}
 # lightning distance rings (dashboard)
 DIST_RINGS = {"km": (10, 20, 30, 40), "mi": (5, 10, 15, 20, 25)}
+
+
+# ---- from a source's unit (the boxes of ordinary pages, render/boxunits.py) ------------------------------------------
+
+
+@dataclass(frozen=True)
+class Conversion:
+    """From a source's unit to a chosen unit, through the design unit. ``label`` is written as the sources write units
+    (``F``, ``km/h``, ``inHg``). Results are rounded to the unit's decimals (at least one; one more for differences)."""
+    factor: float
+    offset: float
+    to: Unit
+
+    @property
+    def label(self) -> str:
+        return self.to.label.replace("°", "")
+
+    def v(self, x: Any) -> Any:
+        """A reading or a limit; anything that is not a number comes back as it is."""
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            return x
+        return round(self.to.v(x * self.factor + self.offset), max(1, self.to.digits))
+
+    def diff(self, x: Any) -> Any:
+        """A difference or a rate of change: no offset."""
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            return x
+        return round(self.to.diff(x * self.factor), max(1, self.to.digits) + 1)
+
+
+def source_conversion(quantity: str, text: Any, units: Units) -> Conversion | None:
+    """The conversion of a value of ``quantity`` that a source gives in ``text``; ``None`` (leave the value and its
+    label alone) when the quantity is not chosen, the unit is not known, or it is the chosen one already."""
+    to: Unit = getattr(units, quantity)
+    if not to.chosen:
+        return None
+    u = str(text or "").replace("°", "").replace(" ", "").lower()
+    if u.endswith("/h") and u not in ("km/h", "mi/h"):
+        u = u[:-2]
+    if not u or _SAME.get(u, u) == to.key:
+        return None
+    if quantity == "temp":
+        pair = {"c": (1.0, 0.0), "f": (1 / 1.8, -32 / 1.8), "k": (1.0, -273.15)}.get(u)
+    else:
+        table = {"wind": TO_KMH, "press": TO_HPA, "rain": TO_MM, "dist": TO_KM}[quantity]
+        k = table.get(_SAME.get(u, u), table.get(u))
+        pair = None if k is None else (k, 0.0)
+    return None if pair is None else Conversion(pair[0], pair[1], to)
+
+
+def quantity_of(text: Any) -> str | None:
+    """The quantity a unit text measures (for a graph row that only has its unit), None when it is not a weather unit."""
+    u = str(text or "").replace("°", "").replace(" ", "").lower()
+    if u in ("c", "f", "k"):
+        return "temp"
+    if u.endswith("/h") and u not in ("km/h", "mi/h"):
+        u = u[:-2]
+    u = _SAME.get(u, u)
+    if u in ("kmh", "ms", "mph", "kn"):
+        return "wind"
+    if u in ("hpa", "kpa", "inhg", "mmhg"):
+        return "press"
+    if u in ("mm", "cm", "in"):
+        return "rain"
+    return "dist" if u in ("km", "mi", "m", "nmi") else None

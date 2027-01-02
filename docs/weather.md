@@ -85,6 +85,9 @@ time span of the history graphs is the `hours` option and the display's keys (be
 
 ## Display units
 
+Weather boxes on ordinary pages take the same names as box options, see
+[weather-widgets.md](weather-widgets.md#display-units). A page's options do not apply to its boxes.
+
 The picture and the text version are metric (°C, km/h, hPa, mm, km) unless the page says otherwise, whatever units the
 source sends. `units: imperial` gives °F, mph, inHg, inches and miles; a single option changes one quantity, for example
 a metric page with the wind in knots:

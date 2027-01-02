@@ -19,6 +19,7 @@ from typing import Any, Mapping, Sequence
 
 from ttywall.plugin_api import Canvas, SizeHints, SourceView, TermProfile
 import ttywall.plugins._weather as wx
+from ttywall.render import boxunits
 from ttywall.plugins._common import C_CYAN, C_DIM, C_GREY, C_RED, C_WHITE, C_YELLOW, fmt_age, spark, zone
 
 KN_PER_UNIT = {"km/h": 1 / 1.852, "m/s": 1.9438445, "mph": 0.8689762, "kn": 1.0, "kt": 1.0}
@@ -77,7 +78,7 @@ def age_text(view: SourceView, tzname: str) -> str:
 def _hpa(f: Mapping[str, Any], v: float | None) -> float | None:
     if v is None:
         return None
-    return v * 33.8639 if str(f.get("pressure_unit")) == "inHg" else v
+    return v * {"inHg": 33.8639, "mmHg": 1.33322}.get(str(f.get("pressure_unit")), 1.0)
 
 
 def _celsius(f: Mapping[str, Any], v: float | None) -> float | None:
@@ -121,9 +122,7 @@ def tendency_info(f: Mapping[str, Any]) -> tuple[int | None, float | None]:
     code = wx.get(f, "pressure_tendency")
     code = int(code) if isinstance(code, (int, float)) and 0 <= code <= 8 else None
     ch = num(f, "pressure_trend")
-    if ch is not None and str(f.get("pressure_unit")) == "inHg":
-        ch *= 33.8639
-    return code, ch
+    return code, _hpa(f, ch)
 
 
 def meteo_data(view: SourceView, tzname: str) -> dict[str, Any]:
@@ -358,6 +357,11 @@ def _pal(env: Any) -> Any:
     return Pal(env.fg, env.bg, env.accent)
 
 
+def _schema(*quantities: str) -> dict[str, Any]:
+    return {"type": "object", "additionalProperties": False,
+            "properties": {"pixels": _PIXELS_OPTION, **boxunits.unit_options(*quantities)}}
+
+
 class ProWidget:
     """Base: a pixel box whose picture is a function of ``data`` (a plain dict) and the colours."""
 
@@ -400,6 +404,8 @@ class MeteogramWidget(ProWidget):
     the source's ``history_hours`` (set it to 24)."""
 
     name = "meteogram"
+    unit_quantities = ("temp", "press", "wind", "rain")
+    options_schema = _schema(*unit_quantities)
     size_hints = SizeHints((40, 8), (100, 24), None, "both")
 
     def data(self, view: SourceView, tzname: str) -> dict[str, Any]:
@@ -462,6 +468,8 @@ class StationPlotWidget(ProWidget):
     a wind barb (2-min mean, knots) and the automatic-station triangle in place of the cloud cover."""
 
     name = "station_plot"
+    unit_quantities = ("temp",)
+    options_schema = _schema(*unit_quantities)
     size_hints = SizeHints((24, 9), (34, 11), (60, 24), "both")
 
     def data(self, view: SourceView, tzname: str) -> dict[str, Any]:
@@ -510,10 +518,19 @@ class MetarLineWidget(ProWidget):
     remark): not a real METAR."""
 
     name = "metar_line"
+    # a METAR keeps its codes (deg C, KT, Q in hPa), so nothing is converted: as on the weather page, m/s gives the MPS
+    # group and inHg the A group
+    options_schema = _schema("wind", "press")
     size_hints = SizeHints((40, 1), (80, 2), (200, 4), "width")
 
+    def __init__(self, options: Mapping[str, Any] | None = None) -> None:
+        super().__init__(options)
+        units = boxunits.chosen(self.o, ("wind", "press"))
+        self.codes = {"mps": units is not None and units.wind.chosen and units.wind.key == "ms",
+                      "inhg": units is not None and units.press.chosen and units.press.key == "inhg"}
+
     def data(self, view: SourceView, tzname: str) -> dict[str, Any]:
-        return {"text": metar_text(view, tzname), "live": is_live(view)}
+        return {"text": metar_text(view, tzname, **self.codes), "live": is_live(view)}
 
     def draw(self, w, h, d, pal, tz):  # noqa: ANN001
         from ttywall.render.gfx import weatherpro
@@ -523,7 +540,7 @@ class MetarLineWidget(ProWidget):
         if not view.facts:
             _waiting(canvas, view, "OBS ---")
             return
-        text = metar_text(view, view.tz)
+        text = metar_text(view, view.tz, **self.codes)
         live = is_live(view)
         words, line, y = text.split(" "), "", 0
         for wd in words:
@@ -542,8 +559,10 @@ class ObsTableWidget(ProWidget):
 
     name = "obs_table"
     size_hints = SizeHints((50, 5), (60, 14), (80, 30), "both")
+    unit_quantities = ("temp", "wind", "press", "rain")
     options_schema = {"type": "object", "additionalProperties": False, "properties": {
-        "rows": {"type": "integer", "minimum": 1, "maximum": 24, "default": 12, "title": "Rows"}, "pixels": _PIXELS_OPTION}}
+        "rows": {"type": "integer", "minimum": 1, "maximum": 24, "default": 12, "title": "Rows"}, "pixels": _PIXELS_OPTION,
+        **boxunits.unit_options(*unit_quantities)}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         super().__init__(options)
@@ -608,6 +627,8 @@ class WindLimitsWidget(ProWidget):
     flashes and can be acknowledged; this widget only shows it, with the time since the state started."""
 
     name = "wind_limits"
+    unit_quantities = ("wind",)
+    options_schema = _schema(*unit_quantities)
     size_hints = SizeHints((40, 4), (60, 5), (120, 8), "width")
 
     def missing(self, view: SourceView) -> str | None:
@@ -650,11 +671,13 @@ class WindComponentsWidget(ProWidget):
 
     name = "wind_components"
     size_hints = SizeHints((36, 6), (44, 8), (80, 20), "both")
+    unit_quantities = ("wind",)
     options_schema = {"type": "object", "additionalProperties": False, "required": ["axis"], "properties": {
         "axis": {"type": "number", "minimum": 0, "maximum": 360, "title": "Axis (degrees true)"},
         "label": {"type": "string", "maxLength": 12, "title": "Label", "description": "e.g. RWY 24"},
         "cross_limit": {"type": "number", "minimum": 0, "title": "Crosswind limit"},
-        "tail_limit": {"type": "number", "minimum": 0, "title": "Tailwind limit"}, "pixels": _PIXELS_OPTION}}
+        "tail_limit": {"type": "number", "minimum": 0, "title": "Tailwind limit"}, "pixels": _PIXELS_OPTION,
+        **boxunits.unit_options(*unit_quantities)}}
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         super().__init__(options)

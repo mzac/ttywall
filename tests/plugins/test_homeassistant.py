@@ -391,6 +391,7 @@ async def test_source_text_with_escape_sequences_is_shown_literally(ha):
     finally:
         await h.stop()
     from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
     from ttywall.render.term import LINUX, XTERM
     for name, factory in HomeAssistantPlugin.widgets.items():
         for prof in (LINUX, XTERM):
@@ -797,3 +798,15 @@ def test_timer_restarted_soon_after_its_end_rings_again():
         assert len(rung) == 2
     finally:
         mod.TIMER_BELL_HOOK = None
+
+
+def test_weather_widget_display_units(golden_view):
+    """#587: the box options convert the entity's values; without them nothing changes."""
+    from tests.plugins.harness import render
+    from ttywall.render.term import LINUX
+
+    factory = HomeAssistantPlugin.widgets["weather"]
+    plain = render(factory({}), golden_view, 60, 20, LINUX)
+    assert render(factory({"units": "metric", "wind_unit": "kmh"}), golden_view, 60, 20, LINUX) == plain
+    imperial = render(factory({"units": "imperial"}), golden_view, 60, 20, LINUX)
+    assert "°C" in plain and "°F" in imperial and "°C" not in imperial and "mph" in imperial
