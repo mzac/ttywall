@@ -3,13 +3,17 @@ fonts lack (Chinese, Japanese, Korean). Only the word wall page draws with them.
 
 The folders are fixed at start (``configure``); only the names found in them are read, never a path from a setting or a
 request. A file is first opened in a short-lived child process, so that a broken or hostile file that crashes, hangs or
-eats memory in FreeType does not take the server with it. ``refresh`` never blocks: a changed folder is read in a thread
+eats memory in FreeType does not take the server with it. FreeType maps a font file, and a mapped file that is cut short
+(a copy over the old file) kills the process: so the server draws from a copy of its own. ``refresh`` never blocks: a changed folder is read in a thread
 of its own. Pillow is imported only where a file is opened."""
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -45,26 +49,39 @@ except Exception as e:
 """
 
 
+class FontFile:
+    """A font in use: an open copy without a name on disk, which goes when nobody draws with it any more."""
+
+    def __init__(self, source: str, copy: Any) -> None:
+        self.name = Path(source).name
+        self.bold = "bold" in self.name.lower()
+        self._copy = copy
+        self.path = f"/proc/self/fd/{copy.fileno()}"
+
+
 @dataclass(frozen=True)
 class Loaded:
     generation: int = 0                                 # changes with the fonts: pictures are drawn again
-    files: tuple[str, ...] = ()                         # full paths of the fonts in use, by name
+    files: tuple[FontFile, ...] = ()                    # the fonts in use, by name
     problems: tuple[tuple[str, str], ...] = ()          # (file name, why it is not used)
 
 
 _lock = threading.Lock()
 _dirs: tuple[Path, ...] = ()
+_work: Path | None = None
 _state = Loaded()
 _signature: tuple = ()
 _checked = 0.0
 _thread: threading.Thread | None = None
 
 
-def configure(dirs: Iterable[str | Path]) -> None:
-    """The folders to look in (the server's start; ``()``: none). Reading starts in the background."""
-    global _dirs, _signature, _state, _checked
+def configure(dirs: Iterable[str | Path], work: str | Path | None = None) -> None:
+    """The folders to look in (the server's start; ``()``: none) and the folder for the copies (None: the system's
+    temporary folder). Reading starts in the background."""
+    global _dirs, _work, _signature, _state, _checked
     with _lock:
         _dirs = tuple(Path(d) for d in dirs)
+        _work = Path(work) if work else None
         _signature, _checked = (), 0.0
         _state = Loaded(_state.generation + 1)
     refresh()
@@ -85,11 +102,29 @@ def _scan() -> tuple[tuple[str, int, int], ...]:
     return tuple(sorted(found, key=lambda f: (Path(f[0]).name.lower(), f[0])))
 
 
-def probe(path: str) -> str:
-    """Why ``path`` cannot be used, or ``""``. Runs FreeType on it in a child process."""
+def _copy(path: str) -> FontFile:
+    if _work is not None:
+        _work.mkdir(parents=True, exist_ok=True)
+    out = tempfile.TemporaryFile(dir=_work)
     try:
-        done = subprocess.run([sys.executable, "-I", "-c", _PROBE, path], capture_output=True, text=True,
-                              errors="replace", timeout=PROBE_TIMEOUT, stdin=subprocess.DEVNULL, env={})
+        with open(path, "rb") as src:
+            shutil.copyfileobj(src, out, 1 << 20)
+        out.flush()
+        if os.fstat(out.fileno()).st_size > MAX_BYTES:
+            raise OSError(0, "it grew while it was read")
+    except BaseException:
+        out.close()
+        raise
+    return FontFile(path, out)
+
+
+def probe(font: FontFile) -> str:
+    """Why ``font`` cannot be used, or ``""``. Runs FreeType on it in a child process."""
+    fd = font._copy.fileno()
+    try:
+        done = subprocess.run([sys.executable, "-I", "-c", _PROBE, font.path], capture_output=True, text=True,
+                              errors="replace", timeout=PROBE_TIMEOUT, stdin=subprocess.DEVNULL, env={},
+                              pass_fds=(fd,))
     except subprocess.TimeoutExpired:
         return f"opening it took more than {PROBE_TIMEOUT:g} s"
     except OSError as e:
@@ -102,21 +137,26 @@ def probe(path: str) -> str:
 
 def _load(signature: tuple) -> None:
     global _state
-    files: list[str] = []
+    files: list[FontFile] = []
     problems: list[tuple[str, str]] = []
     for path, size, _mtime in signature:
         name = Path(path).name
+        font = None
         if size > MAX_BYTES:
             why = f"larger than {MAX_BYTES // (1024 * 1024)} MiB"
         elif len(files) >= MAX_FILES:
             why = f"only {MAX_FILES} font files are used"
         else:
-            why = probe(path)
-        if why:
+            try:
+                font = _copy(path)
+                why = probe(font)
+            except OSError as e:
+                why = f"cannot read or copy it: {e.strerror}"
+        if why or font is None:
             problems.append((name, why))
             log.warning("font file %s is not used: %s", name, why)
         else:
-            files.append(path)
+            files.append(font)
     with _lock:
         if signature != _signature:             # the folder changed while it was read: the next reading counts
             return
@@ -124,7 +164,7 @@ def _load(signature: tuple) -> None:
         _has.cache_clear()
         _face.cache_clear()
     if files:
-        log.info("font files for the word wall: %s", ", ".join(Path(f).name for f in files))
+        log.info("font files for the word wall: %s", ", ".join(f.name for f in files))
 
 
 def refresh(*, wait: bool = False) -> Loaded:
@@ -151,14 +191,14 @@ def refresh(*, wait: bool = False) -> Loaded:
 
 
 @lru_cache(maxsize=48)
-def _face(path: str, px: int) -> Any:
+def _face(font: FontFile, px: int) -> Any:
     from PIL import ImageFont
 
-    return ImageFont.truetype(path, px)       # by path: FreeType maps the file, it is not copied into memory
+    return ImageFont.truetype(font.path, px)  # by path: FreeType maps the copy, it is not read into memory per size
 
 
-def face(path: str, px: int) -> Any:
-    return _face(path, px)
+def face(font: FontFile, px: int) -> Any:
+    return _face(font, px)
 
 
 def _ink(font: Any, s: str) -> tuple:
@@ -167,19 +207,19 @@ def _ink(font: Any, s: str) -> tuple:
 
 
 @lru_cache(maxsize=8192)
-def _has(ch: str, files: tuple[str, ...]) -> tuple[str, ...]:
+def _has(ch: str, files: tuple[FontFile, ...]) -> tuple[FontFile, ...]:
     out = []
-    for path in files:
+    for file in files:
         try:
-            font = _face(path, 32)
+            font = _face(file, 32)
             if _ink(font, ch) != _ink(font, "\uffff"):
-                out.append(path)
+                out.append(file)
         except Exception:   # noqa: BLE001 a font that fails on a letter does not have it
             continue
     return tuple(out)
 
 
-def font_for(ch: str, bold: bool = False) -> str | None:
+def font_for(ch: str, bold: bool = False) -> FontFile | None:
     """The user's font file with a glyph for ``ch``, or None. A file with ``bold`` in its name is taken first for bold
     text and last for the rest; else the first by name."""
     if any(a <= ord(ch) <= b for a, b in SHAPED):
@@ -187,4 +227,4 @@ def font_for(ch: str, bold: bool = False) -> str | None:
     with_it = _has(ch, _state.files)
     if not with_it:
         return None
-    return min(with_it, key=lambda p: ("bold" in Path(p).name.lower()) != bold)
+    return min(with_it, key=lambda f: f.bold != bold)

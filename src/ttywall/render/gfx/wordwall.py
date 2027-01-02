@@ -51,16 +51,16 @@ class FontC(wx.C):
         if all(ch.isascii() or _has(ch) for ch in s):
             return None
         px = max(1, round(size * self.K))
-        runs: list[list[str | None]] = []
+        runs: list[list[Any]] = []
         for ch in s:
-            path = None if _has(ch) else U.font_for(ch, bold)
-            if runs and runs[-1][1] == path:
-                runs[-1][0] += ch                                       # type: ignore[operator]
+            own = None if _has(ch) else U.font_for(ch, bold)
+            if runs and runs[-1][1] is own:
+                runs[-1][0] += ch
             else:
-                runs.append([ch, path])
-        if all(path is None for _, path in runs):
+                runs.append([ch, own])
+        if all(own is None for _, own in runs):
             return None
-        return [(str(t), self.F(size, bold) if path is None else U.face(path, px)) for t, path in runs]
+        return [(t, self.F(size, bold) if own is None else U.face(own, px)) for t, own in runs]
 
     def tw(self, s, size, bold=False):
         runs = self._runs(s, size, bold)
@@ -96,14 +96,30 @@ def _breaks_anywhere(ch: str) -> bool:
         or "\U00020000" <= ch <= "\U0003ffff"
 
 
-def _pieces(s: str) -> list[tuple[str, str]]:
-    """``(the space before, piece)``: words, and single Chinese or Japanese letters with the punctuation after them."""
+# small kana, the long vowel mark and repeat marks: never first on a line
+_NOT_FIRST = frozenset("ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶーゝゞヽヾ々")
+
+
+def _may_break(before: str, ch: str) -> bool:
+    """May a line end between ``before`` and ``ch``? Closing marks stay with what they close, opening ones too."""
+    if not (_breaks_anywhere(ch) or _breaks_anywhere(before)
+            or unicodedata.category(before)[0] == "P" and ord(before) > 0x2FFF
+            or unicodedata.category(ch)[0] == "P" and ord(ch) > 0x2FFF):
+        return False
+    if ch in _NOT_FIRST or unicodedata.category(before) in ("Ps", "Pi"):
+        return False
+    return unicodedata.category(ch)[0] != "P" or unicodedata.category(ch) in ("Ps", "Pi")
+
+
+def _pieces(s: str, keep: str = "") -> list[tuple[str, str]]:
+    """``(the space before, piece)``: words, and single Chinese or Japanese letters with the marks that belong to them.
+    ``keep``: a text that is not broken (the word that is marked in its sentence)."""
     out: list[tuple[str, str]] = []
     for word in s.split():
         gap, cur = " " if out else "", ""
-        for ch in word:
-            if cur and (_breaks_anywhere(ch) or _breaks_anywhere(cur[0])) \
-                    and not unicodedata.category(ch).startswith("P"):
+        at = word.find(keep) if keep else -1
+        for i, ch in enumerate(word):
+            if cur and _may_break(cur[-1], ch) and not (at >= 0 and at < i < at + len(keep)):
                 out.append((gap, cur))
                 gap, cur = "", ""
             cur += ch
@@ -111,9 +127,9 @@ def _pieces(s: str) -> list[tuple[str, str]]:
     return out
 
 
-def _wrap(c: wx.C, s: str, size: float, room: float, bold: bool = False) -> list[str]:
+def _wrap(c: wx.C, s: str, size: float, room: float, bold: bool = False, keep: str = "") -> list[str]:
     lines, cur = [], ""
-    for gap, piece in _pieces(s):
+    for gap, piece in _pieces(s, keep):
         t = f"{cur}{gap}{piece}" if cur else piece
         if cur and c.tw(t, size, bold) > room:
             lines.append(cur)
@@ -132,7 +148,7 @@ def _fit(c: wx.C, s: str, size: float, least: float, room: float, bold: bool = F
 
 
 def _lines(c: wx.C, s: str, sizes: tuple[float, float], least: float, room: float, bold: bool = False,
-           ) -> tuple[list[str], float]:
+           keep: str = "") -> tuple[list[str], float]:
     """``s`` in one line if it fits at ``sizes[1]`` or more (at most ``sizes[0]``), else in two lines; cut only when
     two lines at ``least`` are too small."""
     big, small = sizes
@@ -140,9 +156,9 @@ def _lines(c: wx.C, s: str, sizes: tuple[float, float], least: float, room: floa
     if one >= small and c.tw(s, one, bold) <= room:
         return [s], one
     size = small
-    while size > least and len(_wrap(c, s, size, room, bold)) > 2:
+    while size > least and len(_wrap(c, s, size, room, bold, keep)) > 2:
         size -= 2
-    got = _wrap(c, s, size, room, bold)
+    got = _wrap(c, s, size, room, bold, keep)
     if len(got) > 2:
         got = [got[0], " ".join(s.split())[len(got[0]):].strip()]
     return [P.fit(c, line, size, room, bold) for line in got], size
@@ -245,7 +261,7 @@ class WordWallScene(P.PartsScene):
             c.text(960, 640, "Paste or upload your list on the Boards page.", 40, wx.SOFT, anchor="ms")
 
     # ---- the card
-    def _card(self, c: wx.C, card: dict, show: dict, revealed: bool, level: str, language: str, total: int) -> None:
+    def _card(self, c: FontC, card: dict, show: dict, revealed: bool, level: str, language: str, total: int) -> None:
         word, reading, sound = card["word"], card["reading"] if show.get("reading") else "", card["sound"]
         written = shows(word)
         label = "  ·  ".join(t for t in (language, card["note"] if shows(card["note"]) else "") if t)
@@ -256,11 +272,15 @@ class WordWallScene(P.PartsScene):
             word, reading = card["reading"], ""
             if not word or not shows(word):
                 word = "(no reading in the list)"
-        self._word(c, word, top=INK_TOP if written else 214, ink=wx.SOFT if level != "ok" else wx.TXT)
         reading = reading if shows(reading) else ""
         sound = sound if reading and shows(sound) else ""
+        size, foot = 0.0, INK_FOOT
         if reading:
             size = _fit(c, f"{reading}  {sound}", 60, 28, 1700)
+            if not all(_has(ch) for ch in reading):     # kana and the like stand higher than small Latin letters
+                foot = min(foot, 574 + c.bbox(reading, size)[0] / c.K - 16)
+        self._word(c, word, top=INK_TOP if written else 214, foot=foot, ink=wx.SOFT if level != "ok" else wx.TXT)
+        if reading:
             first, second = P.fit(c, reading, size, 1700), size * 2 / 3
             wide = c.tw(first, size) + (40 + c.tw(sound, second) if sound else 0)
             x = 960 - wide / 2
@@ -279,7 +299,7 @@ class WordWallScene(P.PartsScene):
         for i, line in enumerate(lines):
             c.text(960, y + i * size * 1.1, line, size, ACCENT, anchor="ms", bold=True)
 
-    def _word(self, c: wx.C, word: str, top: float, ink: tuple) -> None:
+    def _word(self, c: FontC, word: str, top: float, foot: float, ink: tuple) -> None:
         """As large as the width and the band allow; a long phrase goes on two lines before it gets small."""
         lines = [word]
         size = _fit(c, word, WORD_MAX, WORD_MIN, WORD_WIDE, True)
@@ -292,12 +312,12 @@ class WordWallScene(P.PartsScene):
         while True:                                   # accents and tails stay inside the band
             over = c.bbox(lines[0], size, True)[0] / c.K
             under = (len(lines) - 1) * lead + c.bbox(lines[-1], size, True)[1] / c.K
-            if under - over <= INK_FOOT - top or size <= WORD_MIN:
+            if under - over <= foot - top or size <= WORD_MIN:
                 break
             size *= 0.96
             lead = size * 1.12
         base = BASE - (len(lines) - 1) * lead
-        base = max(top - over, min(base, INK_FOOT - under))
+        base = max(top - over, min(base, foot - under))
         for i, s in enumerate(lines):
             c.text(960, base + i * lead, s, size, ink, anchor="ms", bold=True)
 
@@ -312,7 +332,7 @@ class WordWallScene(P.PartsScene):
         P.card(c, 32, 792, 1040, 248, "In a sentence")
         example, word = card["example"], card["word"]
         translation = card["translation"] if show.get("translation") and revealed and shows(card["translation"]) else ""
-        lines, size = _lines(c, example, (58, 44), 26, 984)
+        lines, size = _lines(c, example, (58, 44), 26, 984, keep=word if c.tw(word, 44) < 492 else "")
         marked = False
         ys = (912,) if len(lines) == 1 else (876, 876 + size * 1.25)
         for line, y in zip(lines, ys):

@@ -96,6 +96,8 @@ is the Japanese form of the shared Han letters: for Chinese take the Simplified 
   cannot draw. The server log says the same once.
 - Each file is first opened in a separate process, so a broken one is refused and does not stop the server. The letters
   are still drawn by FreeType inside the server: take fonts from a source you trust.
+- The server draws from a copy it makes in the `cache` folder of the data directory (an open file without a name), so a
+  font file can be replaced while it is in use. Keep room for a second copy on the volume.
 - The folder is not part of ttywall's backups. Keep the file, or copy it again after a restore to a new volume.
 
 **Memory.** With the Noto Sans CJK regular file on a 1920 x 1080 page the server used about 50 MB more, of which about
@@ -109,7 +111,7 @@ docker compose exec ttywall mkdir -p /data/fonts
 docker compose cp NotoSansCJK-Regular.ttc ttywall:/data/fonts/
 ```
 
-**Kubernetes** (the volume claim on `/data`; 100 MiB, the chart's default, holds one such file beside the database):
+**Kubernetes** (the volume claim on `/data`; 100 MiB, the chart's default, holds one such file and its copy beside the database):
 
 ```bash
 kubectl -n ttywall exec deploy/ttywall -- mkdir -p /data/fonts

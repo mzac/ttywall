@@ -2507,8 +2507,9 @@ every printable letter of a list (also wide ones such as CJK, which `clean` woul
 what it can show: `wordwallmodel.console_shows(text, profile)` for text (on `linux*` the glyphs of the bundled Uni2
 Terminus), `render/gfx/wordwall.shows` for the page (the bundled DejaVu Sans, then the user's font files; no
 right-to-left, no script that needs shaping). Font files (#984, `render/gfx/userfonts.py`): fixed folders set at start
-(`configure`: `<data dir>/fonts`, in app mode also `/config/fonts`), at most 4 TTF/OTF/TTC of 64 MiB, each opened in a
-child process first, read in a thread (`refresh` never blocks; its `generation` is part of the scene's model); the page's
+(`configure`: `<data dir>/fonts`, in app mode also `/config/fonts`), at most 4 TTF/OTF/TTC of 64 MiB, each copied
+to an unnamed file in `<data dir>/cache` (a mapped font cut short by its owner would be a SIGBUS), opened in a child
+process first, read in a thread (`refresh` never blocks; its `generation` is part of the scene's model); the page's
 canvas (`FontC`, `PartsScene.canvas_class`) draws mixed strings run by run. No API, setting or option names a path.
 `BoardEngine.memory` /
 `remember` is a board's own state beside the values (saved with them, no undo step, not in `row()`): here
