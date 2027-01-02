@@ -32,7 +32,6 @@ from urllib.parse import urlsplit, urlunsplit
 import aiohttp
 
 import ttywall.plugins._weather as wx
-from ttywall.core import wxunits
 from ttywall.render import boxunits
 import ttywall.plugins._weather_pro as wpro
 from ttywall.plugin_api import (AuthError, Canvas, Column, Context, Item, Plugin, Severity, Snapshot,
@@ -1636,9 +1635,7 @@ class WeatherWidget:
         cond = _COND.get(e.get("state"), e.get("state"))
         tu = e.get("temp_unit")
         wu = e.get("wind_unit")
-        units = boxunits.chosen(self.o, ("temp", "wind"))
-        ct = wxunits.source_conversion("temp", tu, units) if units is not None else None
-        cw = wxunits.source_conversion("wind", wu, units) if units is not None else None
+        ct, cw = boxunits.conversion(self.o, "temp", tu), boxunits.conversion(self.o, "wind", wu)
         tu = f"°{ct.label}" if ct is not None else tu
         wu = cw.label if cw is not None else wu
 

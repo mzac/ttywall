@@ -47,6 +47,12 @@ def chosen(options: Mapping[str, Any] | None, quantities: Sequence[str] = wxunit
     return wxunits.make(tup) if any(tup) else None
 
 
+def conversion(options: Mapping[str, Any] | None, quantity: str, text: Any) -> wxunits.Conversion | None:
+    """For a widget that reads single values: how to show one given in the unit ``text``; None = as it is."""
+    units = chosen(options, (quantity,))
+    return None if units is None else wxunits.source_conversion(quantity, text, units)
+
+
 # facts a source publishes that are not contract fields: name -> unit fact
 _MORE = {
     "apparent": "temp_unit", "high": "temp_unit", "low": "temp_unit",
