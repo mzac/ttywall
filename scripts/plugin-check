@@ -147,6 +147,7 @@ BUILTIN_ONLY_IMPORTS = {
     "ttywall.plugins._weather",
     "ttywall.plugins._weather_alerts",
     "ttywall.plugins._weather_pro",
+    "ttywall.plugins._wordwall_fonts",
     "ttywall.plugins.calendar_ics",
     "ttywall.plugins.kubernetes",
     "ttywall.plugins.promql",

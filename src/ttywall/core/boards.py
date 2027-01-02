@@ -250,7 +250,7 @@ def empty(f: FieldDef) -> Any:
     return [] if f.type == "list" else None if f.type in ("number", "choice") else ""
 
 
-def _letters(s: Any, limit: int) -> str:
+def letters(s: Any, limit: int) -> str:
     """As ``clean``, but every printable letter stays as typed: whoever draws it decides what it can show."""
     t = " ".join("".join(c if c.isprintable() else " " for c in str(s)).split())
     return t if len(t) <= limit else t[: max(0, limit - 1)] + "~"
@@ -264,7 +264,7 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
         raise BoardError("invalid", f"{f.id}: a row is a list of cells")
     if len(cells) > len(f.columns):
         raise BoardError("invalid", f"{f.id}: a row has at most {len(f.columns)} cell(s)")
-    keep = _letters if f.verbatim else clean
+    keep = letters if f.verbatim else clean
     out = [keep("" if c is None else c, MAX_CELL) for c in cells]
     out += [""] * (len(f.columns) - len(out))
     if f.numbers:
