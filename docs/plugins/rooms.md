@@ -5,6 +5,9 @@ where something is, and whether a room is free. One calendar feed per room, or a
 
 ![The Rooms page](../images/rooms.webp)
 
+The same rows serve shared instruments (a lab, a core facility, a makerspace): free, in use or out of order, until
+when, and the next booking (`kind: instruments`, below).
+
 Read-only: only `GET` requests to the addresses you give. Nothing can be booked from the wall.
 
 ## The account to create
@@ -52,6 +55,42 @@ A room with an address reads that feed; a room without one takes the sessions of
 When the schedule has no room of that name the row says "Not read", and Test names the row.
 Up to 24 rooms. The feeds are read four at a time, so one slow feed does not hold up the others.
 
+## Shared instruments
+
+Set `kind: instruments` ("What the rows are" in the web form). Each instrument or room is one entry of `rooms` with its
+own calendar feed, up to 24. Then:
+
+- The words say "instrument", the page is headed "Instruments", and an event that is on reads "Busy".
+- **Titles are not shown** unless `show_titles` is on (booking titles often name people). `busy_only`, per row or for
+  the source, hides them again.
+- A row is **out of order** by a calendar keyword or by hand.
+
+```yaml
+plugins:
+  - id: lab
+    type: rooms
+    kind: instruments
+    timezone: Europe/Berlin
+    rooms: [{name: Microscope}, {name: Mass spec}]
+    url1_env: LAB_MICROSCOPE_ICS
+    url2_env: LAB_MASSSPEC_ICS
+```
+
+**From the calendar:** while an event whose title contains one of `out_keywords` (default "out of order", any case) is
+running, timed or all day, the row is out of order until the event ends. The same event later in the day is listed as
+"Out of order" in the "next" column. With titles hidden, only those words are shown, never the title. Only today and
+tomorrow are read, so a longer outage reads "until" the end of the event as the feed gives it.
+
+**By hand:** the source has a board "Out of order" on the Boards page. Add a row with the instrument's name (as in the
+source; capitals do not matter) and a short note (up to 60 characters, shown on the wall), and remove the row when it
+works again. "Undo" takes the last change back, "Reset" removes every mark. The same board works through the API
+(`POST /api/v1/boards/lab/out/add` with `{"field": "out", "value": ["Microscope", "laser"]}`, `remove` with the name).
+The marks are kept in ttywall's runtime state; nothing is written to the calendar. If that state is lost, the row
+follows its calendar again, so hang a sign on an instrument that must not be used.
+
+A mark by hand has no end: it stays until the row is removed. A `machines` box or the makerspace page that reads a row
+with `room:` shows it out of order too. This is a notice, not a booking system or a lockout.
+
 ## Privacy
 
 A wall in a foyer is read by anybody. `busy_only` (per room, or for the whole source) replaces every title with "In
@@ -75,12 +114,15 @@ all can be read the source fails.
 <!-- BEGIN GENERATED:options -->
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `rooms` | list of rows |  | **Rooms.** One row each, in this order. A room with a calendar address reads that feed (the 1st row is the secret `url1`, the 2nd `url2`, and so on); a room without one takes its sessions from the schedule, by its name there. Empty with a schedule: all its rooms |
+| `kind` | `rooms` / `instruments` | `"rooms"` | **What the rows are.** instruments (shared instruments and rooms): no titles unless asked for ("Busy"), "out of order" in an event title counts, and a board marks one out of order |
 | `schedule_url` | string (uri) |  | **Schedule address.** A public frab schedule.json, as pretalx publishes it: https://<server>/<event>/schedule/export/schedule.json (optional) |
 | `tracks` | list of text |  | **Only these tracks.** Schedule: names of the tracks to show (all when empty) *Advanced.* |
 | `show_speakers` | boolean | `false` | **Show speakers.** Schedule: speaker names under a session. No pictures or biographies, ever *Advanced.* |
 | `timezone` | string | `"UTC"` | **Time zone.** Where the rooms are: times are shown in it, and feed events without a zone are read in it |
 | `busy_only` | boolean | `false` | **Show "In use" for every room.** No event title is shown: the wall is visible to anyone who passes |
+| `rooms` | list of rows |  | **Rooms.** One row each, in this order. A room with a calendar address reads that feed (the 1st row is the secret `url1`, the 2nd `url2`, and so on); a room without one takes its sessions from the schedule, by its name there. Empty with a schedule: all its rooms |
+| `show_titles` | boolean | `false` | **Show event titles of instruments.** Instruments only. Titles often name people; off: "Busy" |
+| `out_keywords` | list of text |  | **Out of order keywords.** An event whose title contains one of these marks the row out of order while it lasts. Empty: "out of order" for instruments, none for rooms *Advanced.* |
 | `allday` | `notice` / `booking` | `"notice"` | **All-day entries.** notice: listed as a note (closed today, room moved) and the room's state comes from the timed events; booking: the room is in use all day |
 | `free_text` | string | `"Free"` | **Word for a free room.** |
 | `soon_minutes` | integer | `0` | **Mark "soon".** A session starting within this many minutes becomes info, so that a rotation can hold the page (0: nothing is marked) (min) |
@@ -122,16 +164,17 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 
 ## What counts as a problem
 
-Nothing by default. With `soon_minutes` a session that starts within that time is `info`, so that a rotation can hold
+Nothing by default (an instrument out of order raises no problem either). With `soon_minutes` a session that starts within that time is `info`, so that a rotation can hold
 the page.
 
 ## Widgets
 
-Both render from 40x8 and have no options. Times are 24 h unless the source's `time_format` says `12h`.
+Both render from 40x8. On a graphics display the `rooms` box is drawn as a picture (a ring: free, a disc: in use, a
+triangle: out of order); the option `pixels: off` keeps the text. Times are 24 h unless the source's `time_format` says `12h`.
 
 | Widget | Shows |
 |---|---|
-| `rooms` | One row per room: name, state (the free word, "in use", "in N min"), what is on and until when, what comes next |
+| `rooms` | One row per room or instrument: name, state (the free word, "in use", "in N min", "out of order"), what is on (or the note) and until when, what comes next |
 | `now_next` | Two lines per room with the columns now and next, for narrow boxes |
 
 ## The page
@@ -139,9 +182,10 @@ Both render from 40x8 and have no options. Times are 24 h unless the source's `t
 `graphics: {scene: rooms, source: <id>}` (options `title`, `tz`, `hour_format`, `turn`, `alerts`), or "Rooms page"
 under New page. Each row has the room's name, what is on now (or "Free until ..."), and a bar from the last full hour
 before now over seven hours, with a "now" line through all rooms. Six rooms fill the screen, seven and eight get
-lower rows; more are shown in pages that change every `turn` seconds. Text displays show the `rooms` widget.
+lower rows; more are shown in pages that change every `turn` seconds. Text displays show the `rooms` widget. A row out
+of order is marked amber with its note.
 
 ## Facts
 
 For value widgets and rules: `rooms` (`id`, `name`, `read`, `stale`, `since`), `rooms_total`, `events`,
-`feeds_failing`, `tz`, `fetched`, and with a schedule `schedule` (its title).
+`feeds_failing`, `tz`, `fetched`, with instruments `kind` and `out` (the note) on a room marked by hand, and with a schedule `schedule` (its title).

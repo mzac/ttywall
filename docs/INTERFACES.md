@@ -2015,6 +2015,14 @@ page when more than 8 rooms), `alerts`. It reads the facts `rooms` (`[{id, name,
 shown), `tz`, `free_text`, `soon_minutes`, `hide_empty`, `allday` (`notice`|`booking`), `busy_only`, `fetched` and
 `time_format`, and the items with the labels `kind` = `event`, `room` (the id), `start`, `end`, `allday`, `speakers`.
 
+Shared instruments (#994): `kind: instruments` on the source adds the fact `kind`, hides titles ("Busy") unless
+`show_titles`, and configures the board `<source>/out` (kind `outoforder`, one list field `out` with columns `Name`,
+`Note`; a new row must name a configured resource, once, with a note of at most 60 characters). A marked row carries
+`out: <note>` in the `rooms` facts; an item of an event that matches `out_keywords` has the label `out: "1"` (title
+"Out of order" when titles are hidden). `render/resourcemodel.py` has the state `out` (`Row.note`), which wins over a
+booking and over "never read". A board change republishes the facts without a new poll. The `rooms` widget is a pixel
+box (`render/gfx/roomsbox.py`).
+
 Scene `museum` (#816: `core/museumopts.py`, `render/gfx/museum.py`): options `source`, `fit` (`fit|fill`),
 `tz`, `hour_format`, `alerts`. The picture comes from `PhotoHub.picture_set` (section 36). It reads the facts `work`
 (the photo id the words belong to), `title`, `artist`, `date`, `medium`, `museum`, `next_at` (epoch) and `credit` of a

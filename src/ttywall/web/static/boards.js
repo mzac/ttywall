@@ -272,11 +272,11 @@
       var undo = btn('Undo', function () { act(b, 'undo'); }, 'big', 'Undo the last change of ' + b.label);
       undo.dataset.act = 'undo'; undo.disabled = !b.undo;
       var reset = btn('Reset', function () {
-        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : b.due ? 'Take every done mark off "' + visible(b.label) + '"? Each row shows its own date again; the list stays. Undo brings the marks back.' : b.household ? 'Take the done and swapped marks off "' + visible(b.label) + '"? The dinners and the names setting stay. Undo brings them back.' : b.kind === 'schoolday' ? 'Take today\'s plan and notice away? The pasted timetable stays. Undo brings them back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
+        M.confirm({ title: 'Reset board', message: b.score ? 'Reset the score, the clock and the periods of "' + visible(b.label) + '"? Names and colours stay. Undo brings it back.' : b.counter ? 'Take all numbers off "' + visible(b.label) + '" and start counting again? Specials and hours stay. Undo brings it back.' : b.due ? 'Take every done mark off "' + visible(b.label) + '"? Each row shows its own date again; the list stays. Undo brings the marks back.' : b.household ? 'Take the done and swapped marks off "' + visible(b.label) + '"? The dinners and the names setting stay. Undo brings them back.' : b.kind === 'outoforder' ? 'Mark everything as in order again? Undo brings the marks back.' : b.kind === 'schoolday' ? 'Take today\'s plan and notice away? The pasted timetable stays. Undo brings them back.' : 'Empty every field of "' + visible(b.label) + '"? Undo brings it back.', confirmText: 'Reset', danger: true }).then(function (yes) { if (yes) act(b, 'reset'); });
       }, '', 'Reset ' + b.label);
       acts.push(undo, reset);
     }
-    if (data.can_admin && writable(b.source) && !b.household && !b.due) {
+    if (data.can_admin && writable(b.source) && !b.household && !b.due && b.kind !== 'outoforder') {
       acts.push(btn('Edit', function () { edit(b); }, 'cfg', 'Edit ' + b.label), btn('Delete', function () { remove(b); }, 'cfg danger', 'Delete ' + b.label));
     }
     head.push(el('span', { 'class': 'head-acts' }, acts));
