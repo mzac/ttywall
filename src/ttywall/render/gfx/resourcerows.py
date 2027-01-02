@@ -19,6 +19,7 @@ PAST_FILL = (22, 28, 38)
 BAR_BG = (14, 18, 26)
 HOUR_LINE = (24, 30, 41)
 FREE = wx.HUMID
+OUT_FILL = wx.mix(P.level_colour("warn"), wx.CARD, 0.65)     # out of order: amber, not the blue of a booking
 NAME_X, NOW_X, BAR_X, BAR_END = 56, 396, 850, 1872
 TOP, BOTTOM = 196, 1040
 
@@ -93,7 +94,7 @@ def row(c: wx.C, y: float, h: float, r: R.Row, board: M.Board, ax: Axis, hf: str
     old = bool(board.state or r.stale_since or r.state == R.UNKNOWN)
     small = h < 120
     P.card(c, 32, y, 1856, h, level="unknown" if old else "ok")
-    mark = wx.UNKNOWN if old else NOW_FILL if r.state == R.BUSY else P.CYAN if r.state == R.SOON else FREE
+    mark = P.level_colour("warn") if r.state == R.OUT else wx.UNKNOWN if old else NOW_FILL if r.state == R.BUSY else P.CYAN if r.state == R.SOON else FREE
     c.rect(32, y + 14, 6, h - 28, mark, r=3)
 
     name_size = 32 if small else 38
@@ -124,12 +125,12 @@ def row(c: wx.C, y: float, h: float, r: R.Row, board: M.Board, ax: Axis, hf: str
         if w < 4:
             continue
         past, on = s.end <= ax.now, s.start <= ax.now < s.end
-        fill = PAST_FILL if past else NOW_FILL if on else NEXT_FILL
+        fill = PAST_FILL if past else (OUT_FILL if s.out else NOW_FILL) if on else OUT_FILL if s.out else NEXT_FILL
         edge = None if on else wx.CARD_EDGE if past else wx.mix(P.CYAN, wx.CARD, 0.72)
         c.rect(x0, by, w, bh, fill, r=10, outline=edge, width=1.5)
         if on:                                      # its title is in the "on now" column; the bar says how long
             done = ax.x(ax.now) - x0
-            if done > 12:
+            if done > 12 and not s.out:
                 c.rect(x0, by, min(done, w), bh, NOW_DONE, r=10)
             label = "all day" if s.detail == "all day" else f"until {M.until(s.end, board, hf)}"
             if x0 + w - ax.x(ax.now) > max(170, c.tw(label, 24) + 36):
@@ -154,7 +155,21 @@ def _now_column(c: wx.C, y: float, h: float, r: R.Row, board: M.Board, hf: str, 
     small = h < 120
     if r.state == R.UNKNOWN:
         c.text(NOW_X, y + h * 0.5, "Not read", 30 if small else 36, wx.DIM, bold=True)
-        c.text(NOW_X, y + h * 0.5 + (28 if small else 36), "no data for this room", 20 if small else 24, wx.DIM)
+        c.text(NOW_X, y + h * 0.5 + (28 if small else 36), f"no data for this {board.noun}", 20 if small else 24, wx.DIM)
+        return
+    if r.state == R.OUT:
+        size = 30 if small else 36
+        P.sev_glyph(c, NOW_X + 15, y + h * 0.5 - size * 0.4, size * 0.85, "warn")
+        c.text(NOW_X + 40, y + h * 0.5 + 1, "Out of order", size, P.level_colour("warn"), bold=True)
+        parts = [r.note] if r.note else []
+        if r.until is not None:
+            parts.append(f"until {M.until(r.until, board, hf)}")
+        if not parts and r.next:
+            parts.append(f"next booking {M.when(r.next.start, board, hf)}")
+        line = "  ·  ".join(parts)
+        if line:
+            c.text(NOW_X, y + h * 0.5 + (32 if small else 41), P.fit(c, line, 22 if small else 28, room),
+                   22 if small else 28, wx.SOFT)
         return
     until = "" if r.until is None else f"until {M.until(r.until, board, hf)}"
     if r.now is None:

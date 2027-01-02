@@ -27,7 +27,10 @@ def base(tmp_path_factory):
     port = free_port()
     cfg = tmp / "cfg.yaml"
     cfg.write_text(yaml.safe_dump({"plugins": [{"id": "centre", "type": "rooms", "rooms": [{"name": "Main Hall"}],
-                                                "url1_env": "E2E_ROOMS_ICS"}], "displays": {"wall": {}}}))
+                                                "url1_env": "E2E_ROOMS_ICS"},
+                                              {"id": "lab", "type": "rooms", "kind": "instruments",
+                                               "rooms": [{"name": "Microscope"}], "url1_env": "E2E_ROOMS_ICS"}],
+                                  "displays": {"wall": {}}}))
     env = {k: v for k, v in os.environ.items() if not k.startswith("TTYWALL_")}
     env.update(TTYWALL_ADMIN_PASSWORD=PW, TTYWALL_HTTP_LISTEN=f"127.0.0.1:{port}", TTYWALL_HTTPS_LISTEN="",
                TTYWALL_NO_DROP="1", PYTHONPATH=str(ROOT / "src"), E2E_ROOMS_ICS="http://127.0.0.1:9/hall.ics")
@@ -88,6 +91,18 @@ def test_rooms_page(base, size, name):
             pg.goto(base + f"pages?page={name}#pages")
             pg.wait_for_selector("#pe-boardform [aria-label='heading']")
             assert pg.input_value("#page-kind") == "rooms"
+            pg.goto(base + "boards")        # shared instruments (#994): out of order by hand, and undo
+            box = pg.locator("#boards")
+            box.get_by_label("New row of Out of order: Name").fill("microscope")
+            box.get_by_label("New row of Out of order: Note").fill("lamp")
+            box.get_by_role("button", name="Add row").click()
+            box.get_by_role("cell", name="lamp").wait_for()
+            assert box.get_by_role("cell", name="Microscope").count() == 1
+            assert box.get_by_role("button", name="Delete").count() == 0     # the board belongs to the source
+            assert not pg.evaluate(UNLABELLED)
+            shot(pg, name + "-board")
+            box.get_by_role("button", name="Undo").click()
+            box.get_by_role("cell", name="lamp").wait_for(state="detached")
             pg.goto(base + "sources")
             add_source(pg, "rooms")             # the form generated from the options, with a secret per row
             pg.wait_for_selector("#f-schedule_url")

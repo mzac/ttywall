@@ -49,6 +49,7 @@ MAX_ROWS = 500            # of a list
 MAX_LIST_BYTES = 48 * 1024
 MAX_NUMBER = 1e12
 MAX_IMPORT = 128 * 1024   # characters of pasted or uploaded text
+MAX_OUT_NOTE = 60         # characters of an "out of order" note (#994)
 UNDO_STEPS = 20           # kept per board ...
 UNDO_MIN = 10             # ... and never fewer than this, even when long lists make them large
 UNDO_BYTES = 128 * 1024
@@ -81,6 +82,8 @@ class FieldDef:
     dinner: bool = False  # the dinner list of a household (#825): day, dish, cook, time (core/household.py)
     due: bool = False  # the list of a due_dates source (#993): name, date, repeat, warn, critical (core/duedates.py)
     verbatim: bool = False  # a list that keeps letters no text cell holds, such as CJK (the word wall, #828)
+    outages: bool = False  # the "out of order" list of a rooms source (#994): name, note
+    resources: tuple[str, ...] = ()  # ... the names its rows may have (empty: any, they come from a schedule)
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"id": self.id, "label": self.label, "type": self.type}
@@ -294,6 +297,30 @@ def _row(f: FieldDef, raw: Any) -> list[str]:
             return check_row(out)
         except ValueError as e:
             raise BoardError("invalid", f"{f.id}: {e}") from None
+    return out
+
+
+def _check_outages(f: FieldDef, rows: list[list[str]], old: list[list[str]]) -> list[list[str]]:
+    """New "out of order" rows (#994) name a resource of the source, in its spelling, each one once. Only on a change:
+    a stored row whose resource was renamed since does not empty the list."""
+    known = {n.casefold(): n for n in f.resources}
+    out: list[list[str]] = []
+    seen: set[str] = set()
+    for row in rows:
+        name, note = row[0], row[1]
+        if row not in old:
+            if known:
+                if name.casefold() not in known:
+                    raise BoardError("invalid", f"{f.id}: one of {', '.join(f.resources)}")
+                name = known[name.casefold()]
+            if not name:
+                raise BoardError("invalid", f"{f.id}: a name first")
+            if len(note) > MAX_OUT_NOTE:
+                raise BoardError("invalid", f"{f.id}: a note of at most {MAX_OUT_NOTE} characters")
+        if name.casefold() in seen:
+            raise BoardError("invalid", f"{f.id}: {name} is marked already (remove that row first)")
+        seen.add(name.casefold())
+        out.append([name, note])
     return out
 
 
@@ -655,12 +682,16 @@ class BoardEngine:
             cur = self.value(d, f)
             if action in ("set", "clear"):
                 new = coerce(f, value) if action == "set" else empty(f)
+                if f.outages:
+                    new = _check_outages(f, new, cur)
                 updates, entry = {f.id: new} if new != cur else {}, {"op": "set", "f": f.id, "old": cur}
             elif action in ("add", "remove"):
                 if f.type != "list":
                     raise BoardError("invalid", f"{f.id}: {action} works on a list")
                 if action == "add":
                     new = _check_list(f, [*cur, _row(f, value)])
+                    if f.outages:
+                        new = _check_outages(f, new, cur)
                     updates, entry = {f.id: new}, {"op": "unadd", "f": f.id, "i": len(cur)}
                 else:
                     if f.dinner and isinstance(value, list) and value not in cur:

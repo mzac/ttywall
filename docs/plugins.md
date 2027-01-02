@@ -175,7 +175,7 @@ The built-in source types by category (the groups of "Add a source" in the web i
 | `ntp` | [NTP](plugins/ntp.md) | Clock offset and lock against an NTP server. |
 | `onthisday` | [On this day](plugins/onthisday.md) | What happened on today's date: events from Wikipedia. |
 | `prayer` | [Prayer times](plugins/prayer.md) | Prayer times of the day with a countdown, calculated or from your timetable. |
-| `rooms` | [Rooms (now and next)](plugins/rooms.md) | Now and next by room, from one calendar feed per room or a conference schedule. |
+| `rooms` | [Rooms (now and next)](plugins/rooms.md) | Now and next by room or shared instrument, from calendar feeds or a conference schedule. |
 | `schoolday` | [School day (period now and the bell)](plugins/schoolday.md) | Which period it is and how long until the bell, from your own timetable. |
 | `timer` | [Timers and countdowns](plugins/timer.md) | Countdowns, timers and stopwatches. |
 | `wordwall` | [Word wall (vocabulary cards)](plugins/wordwall.md) | One word of your own list at a time, large, with its reading, meaning and an example. |

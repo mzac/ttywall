@@ -86,3 +86,15 @@ def test_drawn_again_only_when_something_changes():
     assert sc.builds == 1
     sc.render(start + 60)
     assert sc.builds == 2
+
+
+def test_instruments_and_out_of_order(monkeypatch):
+    seen = words(monkeypatch)
+    view = D.view(kind="instruments")
+    view.facts["rooms"][2]["out"] = "laser"
+    sc = gfx.make_scene("rooms", 1920, 1080, fmt="xrgb8888", source="rooms")
+    sc.set_data(view)
+    sc.render(D.NOW)
+    text = " | ".join(seen)
+    assert "Instruments" in seen and "Out of order" in seen and "laser" in text and "1 out of order" in text
+    assert "6 instruments" in text

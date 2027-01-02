@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from ttywall.render import resourcemodel as R
 
+OUT_TITLE = "Out of order"
 STATES = {"stale": "stale", "failed": "source failed", "auth_failed": "access refused", "starting": "waiting for data"}
 
 
@@ -24,6 +25,15 @@ class Board:
     busy_only: bool
     age: float | None                       # seconds since the calendars were read
     failing: int = 0                        # rooms whose data is old or was never read
+    kind: str = "rooms"                     # or "instruments" (#994): the words
+
+    @property
+    def noun(self) -> str:
+        return "instrument" if self.kind == "instruments" else "room"
+
+    @property
+    def heading(self) -> str:
+        return "Instruments" if self.kind == "instruments" else "Rooms"
 
 
 def zone(tz: str) -> Any:
@@ -85,7 +95,10 @@ def board(view: Any, *, tz: str = "", now: float | None = None) -> Board | None:
             start, end = float(lab["start"]), float(lab["end"])
         except (KeyError, ValueError):
             continue
-        if lab.get("allday"):
+        if lab.get("out"):
+            note = "" if it.title == OUT_TITLE else it.title
+            slots.setdefault(lab.get("room", ""), []).append(R.Slot(start, end, OUT_TITLE, note, out=True))
+        elif lab.get("allday"):
             if start < day_end and end > day0:
                 allday.append((lab.get("room", ""), start, end, it.title))
         else:
@@ -106,14 +119,17 @@ def board(view: Any, *, tz: str = "", now: float | None = None) -> Board | None:
             mine = mine + [R.Slot(s, e, t, "all day") for s, e, t in days]
         else:
             notices += [(name, t) for _, _, t in days]
-        if facts.get("hide_empty") and not days and not any(s.start < day_end and s.end > day0 for s in mine) \
+        marked = r.get("out")
+        marked = marked if isinstance(marked, str) else None
+        if facts.get("hide_empty") and marked is None and not days and not any(s.start < day_end and s.end > day0 for s in mine) \
                 and r.get("read", True) and not r.get("stale"):
             continue
         since = _num(r.get("since")) if r.get("stale") else None
         failing += 1 if r.get("stale") or not r.get("read", True) else 0
-        rows.append(R.row(R.Resource(name, tuple(mine), since, bool(r.get("read", True))), now, day_end=day_end,
+        rows.append(R.row(R.Resource(name, tuple(mine), since, bool(r.get("read", True)), marked), now, day_end=day_end,
                           soon_s=soon_s))
     fetched = _num(facts.get("fetched"))
     return Board("" if status == "fresh" else STATES.get(status, status.replace("_", " ")), tz, now, day_end,
                  tuple(rows), tuple(notices), str(facts.get("free_text") or "Free"), bool(facts.get("busy_only")),
-                 None if fetched is None else max(0.0, now - fetched), failing)
+                 None if fetched is None else max(0.0, now - fetched), failing,
+                 "instruments" if facts.get("kind") == "instruments" else "rooms")

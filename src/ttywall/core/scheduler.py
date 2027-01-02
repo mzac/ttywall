@@ -12,6 +12,7 @@ import jsonschema
 
 from ttywall.config import ConfigError, PluginConfig, get_secret, parse_duration
 from ttywall.control.metrics import Metrics
+from ttywall.core import boards
 from ttywall.core.rules import RuleSet
 from ttywall.core.state import Snapshot, SourceState, Store
 from ttywall.plugins.base import (AuthError, Context, Plugin, PluginRegistry, describe_invalid, inherit_server_mqtt,
@@ -173,6 +174,7 @@ class Scheduler:
         await asyncio.gather(*stopping, return_exceptions=True)
         for sid in removed:
             self.store.remove_source(sid)
+            boards.engine().forget_source(sid)  # a board a failing source left behind (#994)
             self.rules.forget(sid)
             self._durations.pop(sid, None)
             if self.metrics is not None:

@@ -51,6 +51,8 @@ def _booking(row: O.Row, view: Any, now: float, hf: str) -> tuple[str, str]:
     board = RM.board(view, now=now)
     want = row.room.casefold()
     found = next((r for r in board.rows if r.name.casefold() == want), None) if board else None
+    if found is not None and found.state == R.OUT:
+        return OUT, found.note or ("" if found.until is None else f"until {RM.until(found.until, board, hf)}")
     if found is None or found.state == R.UNKNOWN or found.stale_since is not None:
         return UNKNOWN, ""
     if found.state == R.BUSY and found.until is not None:

@@ -1,6 +1,7 @@
 """rooms plugin (#811) against fake ICS feeds and a fake frab schedule (synthetic rooms and events only)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -11,11 +12,13 @@ from tests.plugins.fakes.rooms import SCHEDULE, TOKEN, FakeRooms, ics
 from tests.plugins.harness import Harness, check_golden, render, view_of
 from tests.render.gfx import rooms_data
 from ttywall.core.state import SourceState
+from ttywall.core import boards as B
+from ttywall.core import makerspaceopts
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins._frab import NotSchedule
 from ttywall.plugins._frab import parse as parse_schedule
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.rooms import NowNextWidget, RoomsPlugin, RoomsWidget
+from ttywall.plugins.rooms import NowNextWidget, RoomsPlugin, RoomsWidget, board_def
 from ttywall.render import resourcemodel as R
 from ttywall.render import roomsmodel as M
 from ttywall.render.term import LINUX, LINUX_BLOCKS, XTERM
@@ -289,3 +292,170 @@ def test_widgets_say_when_data_is_old_or_missing():
     assert "waiting for data" in render(RoomsWidget(), view_of(type("S", (), {"items": (), "facts": {}})()), 40, 8, LINUX)
     part = render(RoomsWidget(), widget_view(unread=(0,)), 80, 12, LINUX)
     assert "not read" in part
+
+
+# ---- shared instruments (#994) -------------------------------------------------------------------------------------
+
+NAMES = ("Hall", "Studio")
+
+
+@pytest.fixture
+def engine():
+    eng = B.BoardEngine(lambda: NOW)
+    B.install(eng)
+    yield eng
+    B.install(B.BoardEngine())
+
+
+async def test_instruments_hide_titles_unless_asked(fake):
+    fake.feeds["hall"] = ics(("run", "20261112T140000Z", "20261112T150000Z", "Ada Example: samples"))
+    snap = await poll(fake, *NAMES, kind="instruments")
+    assert "Ada" not in repr(snap) and "Life drawing" not in repr(snap) and "In use" not in repr(snap)
+    b = board(snap)
+    assert b.kind == "instruments" and b.rows[0].now.title == "Busy" and b.rows[0].state == "busy"
+    shown = board(await poll(fake, *NAMES, kind="instruments", show_titles=True))
+    assert shown.rows[0].now.title == "Ada Example: samples"
+    still = await poll(fake, *NAMES, kind="instruments", show_titles=True, busy_only=True)
+    assert "Ada" not in repr(still)
+
+
+async def test_out_of_order_keyword(fake):
+    fake.feeds["hall"] = ics(("svc", "20261112", "20261113", "OUT OF ORDER: pump, Ada Example"),
+                             ("run", "20261112T140000Z", "20261112T150000Z", "Run"))
+    fake.feeds["studio"] = ics(("svc", "20261113T090000Z", "20261113T120000Z", "Out of order (service)"))
+    snap = await poll(fake, *NAMES, kind="instruments", soon_minutes=120)
+    assert "Ada" not in repr(snap) and "pump" not in repr(snap)
+    hall, studio = board(snap).rows
+    assert hall.state == "out" and hall.until == at("2026-11-13", "00:00") and hall.note == "" and hall.now is None
+    assert studio.state == "free" and studio.next.title == "Out of order" and studio.next.out
+    assert not board(snap).notices
+    titled = board(await poll(fake, *NAMES, kind="instruments", show_titles=True)).rows[0]
+    assert titled.note == "OUT OF ORDER: pump, Ada Example"
+    # rooms have no keyword of their own: an all-day entry stays a note, unless a keyword is given
+    assert board(await poll(fake, "Hall")).rows[0].state == "busy"
+    assert board(await poll(fake, "Hall", out_keywords=["pump"])).rows[0].state == "out"
+
+
+def test_the_out_of_order_board_and_undo(engine):
+    d = board_def("inst", {"kind": "instruments", "rooms": [{"name": n} for n in NAMES]})
+    engine.configure("inst", [d])
+
+    def rows():
+        return engine.value(engine.get("inst/out"), d.fields[0])
+
+    assert engine.command("inst/out", "add", "out", ["hall", "laser"])["changed"]
+    assert rows() == [["Hall", "laser"]]
+    for bad in (["Hall", "again"], ["Garage", ""], ["", "no name"], ["Studio", "x" * 61]):
+        with pytest.raises(B.BoardError):
+            engine.command("inst/out", "add", "out", bad)
+    with pytest.raises(B.BoardError):
+        engine.command("inst/out", "set", "out", [["Studio", ""], ["studio", ""]])
+    engine.command("inst/out", "add", "out", ["Studio", ""])
+    engine.command("inst/out", "undo")
+    assert rows() == [["Hall", "laser"]]
+    # a resource renamed in the source: the stored row stays and does not empty the list
+    engine.configure("inst", [board_def("inst", {"rooms": [{"name": "Studio"}]})])
+    assert rows() == [["Hall", "laser"]]
+    engine.command("inst/out", "add", "out", ["Studio", ""])
+    engine.command("inst/out", "remove", "out", "Hall")
+    assert rows() == [["Studio", ""]]
+
+
+def test_a_name_in_another_script_can_be_marked(engine):
+    engine.configure("inst", [board_def("inst", {"rooms": [{"name": "顕微鏡"}]})])
+    assert engine.command("inst/out", "add", "out", ["顕微鏡", "lamp"])["value"] == [["顕微鏡", "lamp"]]
+
+
+async def test_a_board_change_is_published_without_reading_the_feeds(fake, engine):
+    fake.feeds["hall"] = ics(("run", "20261112T140000Z", "20261112T150000Z", "Run"),
+                             ("two", "20261112T160000Z", "20261112T170000Z", "Run"))
+    h = harness(fake, *NAMES, kind="instruments")
+    h.ctx.interval = 300.0
+    try:
+        snaps = h.plugin.collect(h.ctx)
+        first = await anext(snaps)
+        assert board(first).rows[0].state == "busy" and len(engine.defs(h.ctx.id)) == 1
+        asyncio.get_running_loop().call_later(
+            0.05, engine.command, f"{h.ctx.id}/out", "add", "out", ["Hall", "laser"])
+        marked = await asyncio.wait_for(anext(snaps), 5)
+        hall = board(marked).rows[0]
+        assert (hall.state, hall.note, hall.until) == ("out", "laser", None) and hall.next.title == "Busy"
+        asyncio.get_running_loop().call_later(0.05, engine.command, f"{h.ctx.id}/out", "undo")
+        assert board(await asyncio.wait_for(anext(snaps), 5)).rows[0].state == "busy"
+        assert len(fake.requests) == 2
+        await snaps.aclose()
+        assert not engine.defs(h.ctx.id)
+    finally:
+        await h.sessions.close()
+
+
+def instruments_view():
+    return rooms_data.view(kind="instruments", rooms=[("Microscope", [("14:00", "15:00", "Busy")]),
+                                                      ("Mass spec", [("16:00", "17:00", "Busy")]),
+                                                      ("Cell sorter", [("18:00", "19:00", "Busy")])])
+
+
+def test_widgets_with_an_instrument_out_of_order():
+    view = instruments_view()
+    view.facts["rooms"][1]["out"] = "detector"
+    text = render(RoomsWidget(), view, 40, 8, LINUX)
+    assert "out of order" in text and "detector" in text and "Microscope" in text
+    wide = render(RoomsWidget(), view, 100, 8, LINUX)
+    assert "INSTRUMENT" in wide and "detector" in wide
+    assert "out of order" in render(NowNextWidget(), view, 60, 16, LINUX)
+
+
+def test_pixel_box():
+    pytest.importorskip("PIL")
+    view = instruments_view()
+    view.facts["rooms"][1]["out"] = "detector"
+    widget = RoomsWidget()
+    state = widget.pixel_state(view, None, rooms_data.NOW)
+    assert state == widget.pixel_state(view, None, rooms_data.NOW + 5)
+    for w, h in ((400, 128), (1600, 600)):
+        assert widget.render_pixels(view, None, w, h, rooms_data.NOW).size == (w, h)
+    assert RoomsWidget({"pixels": "off"}).pixel_state(view, None, rooms_data.NOW) is None
+
+
+def test_pixel_box_keeps_titles_notes_and_notices(monkeypatch):
+    pytest.importorskip("PIL")
+    from ttywall.render.gfx import wxcanvas
+    from ttywall.render.gfx.roomsbox import box_picture
+
+    seen: list[str] = []
+    text = wxcanvas.C.text
+    monkeypatch.setattr(wxcanvas.C, "text", lambda self, x, y, s, *a, **k: (seen.append(s), text(self, x, y, s, *a, **k))[1])
+    view = rooms_data.view(notices=((0, "Open day"),))
+    view.facts["rooms"][2]["out"] = "floor"
+    box_picture(M.board(view, now=rooms_data.NOW), 1280, 600)
+    assert {"Toddler music group", "floor", "All day: Open day (Main Hall)", "Garden Café"} <= set(seen)
+    seen.clear()
+    box_picture(M.board(view, now=rooms_data.NOW), 640, 480)        # no "next" column: the note follows the state
+    assert "floor" in seen
+    seen.clear()
+    many = rooms_data.view(rooms=[(f"Lab {n}", []) for n in range(1, 13)])
+    box_picture(M.board(many, now=rooms_data.NOW), 640, 480)
+    assert "Lab 12" in seen and not any("more" in s for s in seen)
+    seen.clear()
+    box_picture(M.board(many, now=rooms_data.NOW), 320, 128)
+    assert any(s.startswith("+") and s.endswith("more") for s in seen)
+
+
+def test_a_machine_of_the_makerspace_page_reads_out_of_order():
+    from ttywall.render import machinesmodel as MM
+
+    view = instruments_view()
+    view.facts["rooms"][0]["out"] = "detector"
+    row = makerspaceopts.Row(name="Scope", source="rooms", room="Microscope")
+    assert MM._booking(row, view, rooms_data.NOW, "24h") == ("out", "detector")
+
+
+async def test_the_board_stays_while_the_feeds_fail(fake, engine):
+    fake.status = {"hall": 500}
+    h = harness(fake, "Hall", kind="instruments")
+    try:
+        with pytest.raises(ConnectionError):
+            await anext(h.plugin.collect(h.ctx))
+        assert [d.key for d in engine.defs()] == [f"{h.ctx.id}/out"]
+    finally:
+        await h.sessions.close()
