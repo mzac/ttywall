@@ -1,8 +1,8 @@
 """A fake Checkmk REST API (2.2+): version, host and service collections with a livestatus query (synthetic data).
 
 Only GET on the documented paths is allowed; anything else lands in ``violations``. Authentication is
-``Authorization: Bearer <user> <secret>``. The query is evaluated as livestatus does it (dictionary, list and regular
-expression filters).
+``Authorization: Bearer <user> <secret>``. The query is evaluated as livestatus does it (dictionary, list and folder
+filters).
 """
 
 from __future__ import annotations
@@ -41,7 +41,11 @@ def _matches(q: dict[str, Any], row: dict[str, Any]) -> bool:
         assert op == ">=", op
         return right in have
     if op == "~":
-        return re.search(right, have) is not None
+        # the folder filter, read by its fixed shape: a pattern from a request is never run (test_folder_filter does)
+        head, tail = "^/*(wato/)?", "(/|$)"
+        assert right.startswith(head) and right.endswith(tail), right
+        folder = re.sub(r"\\(.)", r"\1", right[len(head):-len(tail)])
+        return (have.lstrip("/").removeprefix("wato/") + "/").startswith(folder + "/")
     assert op == "!=", op
     return str(have) != right
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import re
 
 import jsonschema
 import pytest
@@ -14,7 +15,7 @@ from tests.plugins.harness import Harness, check_golden, render, view_of
 from ttywall.core.state import Snapshot, SourceState
 from ttywall.plugin_api import AuthError, Severity
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.checkmk import CheckmkPlugin
+from ttywall.plugins.checkmk import CheckmkPlugin, _folder, _folder_filter, _in_folders
 
 SECRET = "synthetic-checkmk-secret-0001"
 CORE, NAS, WEB = "core1.example.com", "nas1.example.com", "web1.example.com"
@@ -163,6 +164,15 @@ async def test_filters_in_the_query_give_what_the_check_here_gives(cm, config):
     if config != {"folders": ["/"]}:
         assert asked[-1]["op"] == "and"  # not OK, and the filters
     assert cm.violations == []
+
+
+@pytest.mark.parametrize("folder", ["servers", "servers/linux", "serv.rs", "a+b (x)", "net[1]", "wat"])
+def test_folder_filter_matches_the_same_hosts_as_the_check_here(folder):
+    pattern = _folder_filter("filename", folder)["right"]
+    for where in ("servers", "servers/linux", "servers/linux/web", "servers2", "old/servers", "serv.rs", "a+b (x)",
+                  "a+b (x)/c", "aab x", "net[1]", "net1", "network", ""):
+        filename = f"/wato/{where}/hosts.mk" if where else "/wato/hosts.mk"
+        assert (re.search(pattern, filename) is not None) == _in_folders(_folder(filename), [folder]), filename
 
 
 async def test_checkmk_sends_only_what_the_filters_let_through(cm):
