@@ -2521,6 +2521,8 @@ class ViewerRegistry:
                 scene.set_pictures(pictures)
             if scene_name == "daypicture":
                 scene.set_record(record)
+            if scene_name == "news":
+                scene.set_view(*self.keyboard.news_view(v, now))
             if scene_name == "scoreboard":
                 scene.set_operable(v.keys is not None and v.keys.cfg.mode == "operate")
             if scene_name == "photos":

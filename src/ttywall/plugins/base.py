@@ -133,6 +133,7 @@ BUILTIN_PLUGINS: dict[str, str] = {
     "redmine": "ttywall.plugins.redmine:RedminePlugin",
     "rivers": "ttywall.plugins.rivers:RiversPlugin",
     "rooms": "ttywall.plugins.rooms:RoomsPlugin",
+    "rss": "ttywall.plugins.rss:RssPlugin",
     "rtl433": "ttywall.plugins.rtl433:Rtl433Plugin",
     "satellites": "ttywall.plugins.satellites:SatellitesPlugin",
     "schoolday": "ttywall.plugins.schoolday:SchoolDayPlugin",

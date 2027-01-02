@@ -142,6 +142,16 @@ class WxView:
         return self.hours is None
 
 
+@dataclass
+class NewsView:
+    """View state of a news page on one display (#903): the story picked with Up/Down and whether it is open. Never
+    saved, gone on page change and after the keyboard's idle time."""
+
+    sel: str | None = None  # the story's key; None: the lead changes by itself
+    open: bool = False
+    at: float = 0.0
+
+
 GAME_IDLE = 120.0  # a game ends after this long without a key (#604)
 
 
@@ -185,6 +195,7 @@ class KeyState:
     gfx: GfxView = field(default_factory=GfxView)
     cam: CamView = field(default_factory=CamView)
     wx: WxView = field(default_factory=WxView)
+    news: NewsView = field(default_factory=NewsView)
     game: GameSession | None = None
     home_swap_until: float = 0.0  # a household: "w" was pressed, a number follows (#825)
     score_reset_until: float = 0.0  # a scoreboard: the second "r" resets (#813)
@@ -455,6 +466,7 @@ class Keyboard:
                 ks.gfx = GfxView()
                 ks.cam = CamView()
                 ks.wx = WxView()
+                ks.news = NewsView()
                 ks.game = None
             ks.page_seen, ks.dashboard_seen = v.page, did
             self._restore_view(v, ks)
@@ -537,6 +549,9 @@ class Keyboard:
             if act is not None and not (name == "esc" and v.msg_banner):  # Esc first puts a message banner away
                 self._do_game(v, ks, now, act)
                 return
+        if ctx == K.PAGE and mode in (K.NAVIGATE, K.OPERATE) and name in K.NEWS_KEYS \
+                and (nw := self.news_target(v)) is not None and self._do_news(v, ks, now, nw, name):
+            return
         if ctx == K.PAGE and mode == K.OPERATE and name in K.SCORE_KEYS and (sb := self.score_target(v)) is not None:
             self._do_score(v, ks, now, sb, name)
             return
@@ -812,6 +827,48 @@ class Keyboard:
 
     def _do_wx_longer(self, v, ks, now, a) -> None:
         self._wx_step(v, ks, now, 1)
+
+    # -- the news page (#903)
+    def news_target(self, v: "Viewer") -> dict[str, Any] | None:
+        """The ``graphics`` of the news page shown as a picture, else None (its text version has boxes of its own)."""
+        if self.picture(v) != "clock":
+            return None
+        g = dash.page_graphics(self.reg.config, v.page)
+        return g if g is not None and g.get("scene") == "news" else None
+
+    def news_view(self, v: "Viewer", now: float) -> tuple[str | None, bool]:
+        """(picked story, opened) for the scene."""
+        ks = v.keys
+        if ks is None:
+            return None, False
+        if ks.news.sel is not None and now - ks.news.at >= ks.cfg.idle:
+            ks.news = NewsView()
+        return ks.news.sel, ks.news.open
+
+    def _do_news(self, v, ks, now, g: dict[str, Any], name: str) -> bool:
+        """Up/Down walk through the stories, Enter opens one, Esc steps back. False: the key is not the news page's."""
+        from ttywall.render import newsmodel as M
+
+        sel, opened = self.news_view(v, now)
+        if name == "esc":
+            if v.msg_banner or sel is None:  # Esc first puts a message banner away
+                return False
+            ks.news = NewsView(sel, False, now) if opened else NewsView()
+            return True
+        source = str(g.get("source") or "").strip()
+        m = M.news(self.reg.store.view(source)) if source in self.reg.store.source_ids() else None
+        if m is None or not m.stories:
+            self._say(ks, "no stories", now)
+            return True
+        i = M.index_of(m, sel)
+        if i is None:  # from the story the page shows by itself
+            i = M.turn(len(m.stories), self.reg.store.clock(), g.get("turn", 20))
+        if name == "up":
+            i = (i - 1) % len(m.stories)
+        elif name == "down":
+            i = (i + 1) % len(m.stories)
+        ks.news = NewsView(m.stories[i].key, opened or name == "enter", now)
+        return True
 
     # -- scoreboards (#813)
     def score_target(self, v: "Viewer") -> Any:
@@ -1914,6 +1971,8 @@ class Keyboard:
             hints = tuple(K.counter_hints())
         elif show and graphics and pic == "clock":
             hints = tuple(K.with_custom(K.clock_hints(ks.cfg.mode, pages=npages, goto_key=gk, span=self.wx_shown(v, now) if self.is_weather(v) else None), K.custom_hints(self.bindings(v, ks.cfg))))
+            if self.news_target(v) is not None:  # Up/Down and Enter read the stories (#903)
+                hints = (*K.news_hints(self.news_view(v, now)[1]), *hints)
         elif show and graphics and not radar:
             hints = tuple(K.with_custom(K.picture_hints(ks.cfg.mode, self.cam_state(v, now), pages=npages, goto_key=gk), K.custom_hints(self.bindings(v, ks.cfg))))
         elif show and not graphics and ks.overlay is None and (gst := self.game_state(v)) is not None:
@@ -1956,6 +2015,8 @@ class Keyboard:
             return None
         rows = K.gfx_key_help(ks.cfg.mode, K.custom_help(self.bindings(v, ks.cfg)), radar=self.picture(v) == "radar", clock=self.picture(v) == "clock",
                               goto_key=self.goto_key(v, ks.cfg), weather=self.is_weather(v))
+        if self.news_target(v) is not None:
+            rows = K.news_help() + rows
         if ks.cfg.mode == K.OPERATE and (sd := self.score_target(v)) is not None:
             rows = K.score_help(sd.score) + [row for row in rows if row[0] not in ("Space", "1-9")]
         if ks.cfg.mode == K.OPERATE and self.school_target(v) is not None:

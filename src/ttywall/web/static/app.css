@@ -623,6 +623,7 @@ button.chip[aria-pressed=true] { border-color:var(--amber); color:var(--amber); 
 #page-form[data-kind=tides] .pe-boxonly { display:none; }
 #page-form[data-kind=ships] .pe-boxonly { display:none; }
 #page-form[data-kind=rooms] .pe-boxonly { display:none; }
+#page-form[data-kind=news] .pe-boxonly { display:none; }
 #page-form[data-kind=gridmix] .pe-boxonly { display:none; }
 #page-form[data-kind=scoreboard] .pe-boxonly { display:none; }
 #page-form[data-kind=counter] .pe-boxonly { display:none; }
