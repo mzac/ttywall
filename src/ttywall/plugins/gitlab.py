@@ -1,14 +1,21 @@
 """gitlab plugin: issues, incidents, merge requests and pipelines (docs/plugins/gitlab.md). Read-only: a closed
-allow-list of ``GET`` requests under ``/api/v4``, checked before every request."""
+allow-list of ``GET`` requests under ``/api/v4``, checked before every request, and GraphQL *queries* to
+``/api/graphql`` (the incident SLA, and counts above 10,000). A query document is only ever built by
+``graphql_document`` from the fixed words here; no mutation can be built, and text from the configuration travels
+in the variables only."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 from urllib.parse import parse_qsl, quote, urljoin, urlsplit
+
+import aiohttp
 
 from ttywall.plugin_api import AuthError, Context, Item, Plugin, Severity, Snapshot
 import ttywall.plugins._tickets as T
@@ -21,6 +28,28 @@ GRACE_POLLS = 3
 EXPIRY_WARN = 14 * 86400
 EXPIRY_TTL = 3600.0  # seconds the token's expiry date is trusted
 DEFAULT_BRANCH_TTL = 3600.0
+SLA_PAGES = 5  # pages of 100 open incidents (oldest first) searched for the listed ones
+NO_SLA_TTL = 3600.0  # seconds an instance without the field is not asked again
+
+# GraphQL argument -> its type, per connection (docs.gitlab.com/api/graphql/reference). The only arguments a count
+# query can carry.
+_TIMES = {"createdAfter": "Time", "createdBefore": "Time", "updatedAfter": "Time", "updatedBefore": "Time"}
+_COMMON_ARGS = {"labelName": "[String]", "authorUsername": "String", "assigneeWildcardId": "AssigneeWildcardId",
+                "milestoneWildcardId": "MilestoneWildcardId", "search": "String", "in": "[IssuableSearchableField!]",
+                **_TIMES}
+COUNT_ARGS = {
+    "issues": {**_COMMON_ARGS, "milestoneTitle": "[String]", "assigneeUsernames": "[String!]", "assigneeId": "String",
+               "types": "[IssueType!]", "confidential": "Boolean", "not": "NegatedIssueFilterInput"},
+    "merge_requests": {**_COMMON_ARGS, "milestoneTitle": "String", "assigneeUsername": "String",
+                       "reviewerUsername": "String", "draft": "Boolean", "environmentName": "String",
+                       "targetBranches": "[String!]", "sourceBranches": "[String!]",
+                       "not": "MergeRequestsResolverNegatedParams"},
+}
+CONNECTIONS = {"issues": "issues", "merge_requests": "mergeRequests"}
+# the filters GET .../issues_statistics knows: with any other one its count would be of more issues than asked for
+STATISTICS_FILTERS = frozenset({
+    "labels", "milestone", "assignee_id", "assignee_username", "author_username", "search", "in", "created_after",
+    "created_before", "updated_after", "updated_before", "confidential"})
 
 ID = r"[\w.%-]+"
 # the closed allow-list: every request is a GET to one of these paths (relative to <url>/api/v4)
@@ -112,6 +141,84 @@ def due_state(value: Any, now: float) -> str:
     return "risk" if now >= day.timestamp() else ""
 
 
+def graphql_document(scope: str, what: str, args: Any = ()) -> str:
+    """The text of one query: ``what`` is ``sla`` or a key of ``COUNT_ARGS``. Anything else is refused, so nothing
+    but these queries can ever be sent."""
+    if scope not in SCOPES:
+        raise RuntimeError("query outside the read-only allow-list")
+    sub = ", includeSubgroups: true" if scope == "group" else ""
+    if what == "sla" and not args:
+        return ("query ttywallIncidentSla($path: ID!, $after: String) { "
+                f"{scope}(fullPath: $path) {{ issues(state: opened, types: [INCIDENT], sort: CREATED_ASC, "
+                f"first: 100, after: $after{sub}) {{ pageInfo {{ hasNextPage endCursor }} "
+                "nodes { reference(full: true) slaDueAt } } } }")
+    known = COUNT_ARGS.get(what)
+    if known is None or any(a not in known for a in args):
+        raise RuntimeError("query outside the read-only allow-list")
+    declare = "".join(f", ${a}: {known[a]}" for a in sorted(args))
+    use = "".join(f", {a}: ${a}" for a in sorted(args))
+    return (f"query ttywallCount($path: ID!{declare}) {{ {scope}(fullPath: $path) "
+            f"{{ {CONNECTIONS[what]}(state: opened{sub}{use}) {{ count }} }} }}")
+
+
+def graphql_filters(what: str, params: Mapping[str, str]) -> dict[str, Any] | None:
+    """The REST filters of a queue as GraphQL arguments -> variables, or None when one of them has no exact
+    equivalent (a count over something else would be wrong)."""
+    issues = what == "issues"
+    out: dict[str, Any] = {}
+    for key, value in params.items():
+        low = value.strip().lower()
+        if not low:
+            return None
+        values = [x.strip() for x in value.split(",") if x.strip()]
+        if key in ("labels", "not[labels]"):
+            if not values or low in ("none", "any"):
+                return None
+            if key == "labels":
+                out["labelName"] = values
+            else:
+                out["not"] = {"labelName": values}
+        elif key == "milestone":
+            if low in ("none", "any", "upcoming", "started"):
+                out["milestoneWildcardId"] = low.upper()
+            else:
+                out["milestoneTitle"] = [value] if issues else value
+        elif key == "assignee_id" and low in ("none", "any"):
+            out["assigneeWildcardId"] = low.upper()
+        elif key == "assignee_id" and issues and low.isdigit():
+            out["assigneeId"] = low
+        elif key == "assignee_username":
+            out["assigneeUsernames" if issues else "assigneeUsername"] = [value] if issues else value
+        elif key == "author_username":
+            out["authorUsername"] = value
+        elif key == "search":
+            out["search"] = value
+        elif key == "in" and all(x.upper() in ("TITLE", "DESCRIPTION") for x in values):
+            out["in"] = [x.upper() for x in values]
+        elif key in ("created_after", "created_before", "updated_after", "updated_before"):
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?", value):
+                return None
+            first, second = key.split("_")
+            out[first + second.title()] = value if "T" in value else f"{value}T00:00:00Z"
+        elif key == "issue_type" and issues and low in ("issue", "incident", "task", "test_case"):
+            out["types"] = [low.upper()]
+        elif key == "confidential" and issues and low in ("true", "false"):
+            out["confidential"] = low == "true"
+        elif key == "reviewer_username" and not issues:
+            out["reviewerUsername"] = value
+        elif key == "environment" and not issues:
+            out["environmentName"] = value
+        elif key in ("target_branch", "source_branch") and not issues:
+            out["targetBranches" if key == "target_branch" else "sourceBranches"] = [value]
+        elif key in ("wip", "draft") and not issues and low in ("yes", "no", "true", "false"):
+            draft = low in ("yes", "true")
+            if out.setdefault("draft", draft) != draft:
+                return None
+        else:
+            return None
+    return out
+
+
 class RateLimited(Exception):
     """GitLab answered 429 or has no requests left. Not an authentication failure."""
 
@@ -188,10 +295,13 @@ class GitLabPlugin(Plugin):
                              "token_expiry": {"enum": SEV_CHOICES, "default": "warn",
                                               "title": "token expires within 14 days"},
                              "sla_breached": {"enum": SEV_CHOICES, "default": "crit",
-                                              "title": "past the due date (due_date_as_sla)"},
+                                              "title": "past the due date or the incident SLA"},
                              "sla_risk": {"enum": SEV_CHOICES, "default": "warn",
-                                          "title": "due today (due_date_as_sla)"}},
+                                          "title": "due today, or the incident SLA soon"}},
                          "x-ttywall": {"order": 9, "advanced": True}},
+            **T.sla_properties(12, "Incident SLA",
+                               "Read the time to SLA of the listed incidents (GraphQL, read-only; GitLab Premium or "
+                               "Ultimate with the countdown timer on). Nothing changes where GitLab has no SLA"),
         },
     }
     widgets = T.widgets()
@@ -203,6 +313,9 @@ class GitLabPlugin(Plugin):
         self._expiry: tuple[str, float] | None = None  # (expires_at date or "", looked up at)
         self._history: dict[str, list[int]] = {}
         self._default_branch: dict[str, tuple[str, float]] = {}
+        self._sla: dict[str, float | None] = {}  # incident reference -> SLA time, as last read
+        self._sla_seen: set[str] = set()
+        self._no_sla_until = 0.0
 
     # ---- configuration --------------------------------------------------------------------------------------
 
@@ -222,6 +335,10 @@ class GitLabPlugin(Plugin):
                 T.parse_duration(ua)
             except ValueError as e:
                 return ["unassigned_after"], str(e)
+        try:
+            T.sla_within(options)
+        except ValueError as e:
+            return ["sla_warn_within"], str(e)
         return None
 
     @staticmethod
@@ -264,17 +381,7 @@ class GitLabPlugin(Plugin):
                         raise ConnectionError("GitLab redirected to another host (not followed)")
                     url, q = nxt, None
                     continue
-                rem, reset = r.headers.get("RateLimit-Remaining"), r.headers.get("RateLimit-Reset")
-                if r.status == 429 or (rem == "0" and r.status == 200):
-                    ra = r.headers.get("Retry-After")
-                    wait = 60.0
-                    if ra and ra.isdigit():
-                        wait = float(ra)
-                    elif reset and reset.isdigit():
-                        wait = float(reset) - now
-                    self._not_before = now + min(3600.0, max(5.0, wait))
-                    if r.status == 429:
-                        raise RateLimited(self._not_before)
+                self._throttle(r, now)
                 if r.status == 401:
                     raise AuthError("GitLab rejected the token (HTTP 401)")
                 if r.status in (400, 403, 404):  # a refused query or an unreadable project: the caller decides
@@ -288,6 +395,94 @@ class GitLabPlugin(Plugin):
             except ValueError:
                 raise ValueError("GitLab answered non-JSON") from None
         raise ConnectionError("GitLab redirected too often")
+
+    def _throttle(self, r: Any, now: float) -> None:
+        """429, or no requests left: nothing more is asked until GitLab's time is up (429 raises)."""
+        rem, reset = r.headers.get("RateLimit-Remaining"), r.headers.get("RateLimit-Reset")
+        if r.status != 429 and not (rem == "0" and r.status == 200):
+            return
+        ra = r.headers.get("Retry-After")
+        wait = 60.0
+        if ra and ra.isdigit():
+            wait = float(ra)
+        elif reset and reset.isdigit():
+            wait = float(reset) - now
+        self._not_before = now + min(3600.0, max(5.0, wait))
+        if r.status == 429:
+            raise RateLimited(self._not_before)
+
+    async def _graphql(self, ctx: Context, scope: str, what: str,
+                       variables: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
+        """One allow-listed query to ``<url>/api/graphql`` -> (data, "") or (None, why not). GraphQL only adds to
+        what REST already said, so a refusal is not an error of the source; only the rate limit raises. Redirects are
+        not followed."""
+        document = graphql_document(scope, what, [k for k in variables if k not in ("path", "after")])
+        now = self.now()
+        if self._not_before > now:
+            raise RateLimited(self._not_before)
+        headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "ttywall"}
+        token = ctx.secret("token")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        url = f"{str(ctx.config.get('url') or DEFAULT_URL).rstrip('/')}/api/graphql"
+        body = json.dumps({"query": document, "variables": dict(variables)})
+        try:
+            async with ctx.http().request("POST", url, data=body, headers=headers, allow_redirects=False) as r:
+                self._throttle(r, now)
+                if r.status != 200:
+                    return None, f"HTTP {r.status}"
+                raw = await read_capped(r, MAX_BODY, "the GitLab answer")
+            answer = json.loads(raw)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
+            return None, type(e).__name__
+        if not isinstance(answer, dict):
+            return None, "unexpected answer"
+        errors = answer.get("errors")
+        if errors:
+            texts = [str(e.get("message")) for e in errors if isinstance(e, dict)] if isinstance(errors, list) else []
+            return None, "; ".join(texts)[:500] or "query refused"
+        data = answer.get("data")
+        return (data, "") if isinstance(data, dict) else (None, "unexpected answer")
+
+    async def _count(self, ctx: Context, scope: str, path: str, what: str,
+                     params: Mapping[str, str]) -> int | None:
+        args = graphql_filters(what, params)
+        if args is None:
+            return None
+        data, _ = await self._graphql(ctx, scope, what, {"path": path, **args})
+        try:
+            count = data[scope][CONNECTIONS[what]]["count"]  # type: ignore[index]
+        except (KeyError, TypeError):
+            return None
+        return count if isinstance(count, int) else None
+
+    async def _read_sla(self, ctx: Context, scope: str, path: str, wanted: set[str]) -> str:
+        """Put the SLA times of the ``wanted`` incidents into ``self._sla`` -> "" or why GitLab would not say. What
+        was read before is kept over a failure, so a breach does not go away with one bad answer."""
+        if self.now() < self._no_sla_until:
+            return "not offered"
+        left, after = set(wanted), None
+        for _ in range(SLA_PAGES):
+            data, why = await self._graphql(ctx, scope, "sla", {"path": path, "after": after})
+            if data is None:
+                if "slaDueAt" in why:  # no such field: GitLab Community Edition or an old version
+                    self._no_sla_until = self.now() + NO_SLA_TTL
+                    self._sla.clear()
+                return why
+            try:
+                conn = data[scope]["issues"]
+                for node in conn["nodes"]:
+                    ref = node["reference"]
+                    if ref in left:
+                        due = parse_iso(node.get("slaDueAt"))
+                        self._sla[ref] = due.timestamp() if due else None
+                        left.discard(ref)
+                more, after = bool(conn["pageInfo"]["hasNextPage"]), conn["pageInfo"]["endCursor"]
+            except (KeyError, TypeError, AttributeError):
+                return "unexpected answer"
+            if not left or not more:
+                break
+        return ""
 
     # ---- queues ---------------------------------------------------------------------------------------------
 
@@ -342,21 +537,41 @@ class GitLabPlugin(Plugin):
         now = self.now()
         tickets = [] if q.count_only else [self._ticket(x, q.kind, show, o, pmap, progress, due_sla, now)
                                            for x in body[: q.max]]
+        if ctx.config.get("sla") and q.kind != "pr" and tickets:
+            await self._apply_sla(ctx, scope, path, body, tickets)
         if total_h.isdigit():
             total = int(total_h)
         elif len(body) < (1 if q.count_only else q.max):
             total = len(body)
-        else:  # X-Total is absent above 10,000 rows: the statistics endpoint still counts issues
+        else:  # X-Total is absent above 10,000 rows: a GraphQL count, else (issues) the statistics endpoint
             total = len(body)
-            if what == "issues":
-                sp = {k: v for k, v in params.items() if k not in ("per_page", "order_by", "sort", "state")}
-                st, sb, _ = await self._get(ctx, f"{prefix}/issues_statistics", sp)
+            filtered = {k: v for k, v in params.items() if k not in ("state", "scope", "order_by", "sort", "per_page")}
+            counted = await self._count(ctx, scope, path, what, filtered)
+            if counted is not None:
+                total = max(total, counted)
+            elif what == "issues" and set(filtered) <= STATISTICS_FILTERS:
+                st, sb, _ = await self._get(ctx, f"{prefix}/issues_statistics", {"scope": "all", **filtered})
                 try:
                     if st == 200:
                         total = max(total, int(sb["statistics"]["counts"]["opened"]))
                 except (KeyError, TypeError, ValueError):
                     pass
         return T.QueueResult(q, tickets, total)
+
+    async def _apply_sla(self, ctx: Context, scope: str, path: str, body: list[Any],
+                         tickets: list[T.Ticket]) -> None:
+        """Mark the incidents among ``tickets`` (built from ``body``, same order) with the state of their SLA."""
+        refs = {n: str(x["references"]["full"]) for n, x in enumerate(body[: len(tickets)])
+                if x.get("issue_type") == "incident"}
+        if not refs:
+            return
+        self._sla_seen.update(refs.values())
+        await self._read_sla(ctx, scope, path, set(refs.values()))
+        within, now = T.sla_within(ctx.config), self.now()
+        for n, ref in refs.items():
+            due = self._sla.get(ref)
+            if due is not None:
+                tickets[n] = replace(tickets[n], sla=T.worst_sla(tickets[n].sla, T.due_state(due, now, within)))
 
     # ---- pipelines ------------------------------------------------------------------------------------------
 
@@ -445,12 +660,16 @@ class GitLabPlugin(Plugin):
         facts: dict[str, Any] = {}
         results = []
         taken: set[str] = set()
+        self._sla_seen = set()
         for q in queues:
             res = await self._queue(ctx, q, o, pmap)
             results.append(res)
             qi, qf = T.queue_result(res, now, o, taken)
             items += qi
             facts.update(qf)
+        self._sla = {k: v for k, v in self._sla.items() if k in self._sla_seen}
+        if ctx.config.get("sla"):
+            T.sla_facts(items, facts)
         T.totals(results, facts)
         T.record_history(self._history, results, facts)
         runs: list[Item] = []
@@ -483,9 +702,16 @@ class GitLabPlugin(Plugin):
                     parts.append(f"expires {str(body['expires_at'])[:10]}")
         else:
             parts.append("no token: public data only")
+        queues = self._parse_queues(ctx.config.get("queues"))
+        first = next((q for q in queues if q.kind != "pr"), None)
+        if ctx.config.get("sla") and first is not None:
+            scope, path, _ = parse_scope(first.query)
+            self._no_sla_until = 0.0
+            why = await self._read_sla(ctx, scope, path, set())
+            parts.append("incident SLA not available here" if why else "incident SLA field readable")
         # every queue and pipelines project once, one row each: a project the token cannot read is named here
         bad: list[str] = []
-        for q in self._parse_queues(ctx.config.get("queues")):
+        for q in queues:
             scope, path, filters = parse_scope(q.query)
             params = {"state": "opened", "per_page": "1", **filters}
             what = "merge_requests" if q.kind == "pr" else "issues"

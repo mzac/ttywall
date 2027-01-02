@@ -13,7 +13,8 @@ from tests.plugins.harness import Harness, check_golden, view_of
 from ttywall.plugin_api import AuthError, Severity
 import ttywall.plugins._tickets as T
 from ttywall.plugins.base import validate_options
-from ttywall.plugins.gitlab import GitLabPlugin, parse_pipelines, parse_scope
+from ttywall.plugins.gitlab import (COUNT_ARGS, GitLabPlugin, graphql_document, graphql_filters, parse_pipelines,
+                                    parse_scope)
 
 NOW = 1_800_000_000.0
 
@@ -206,8 +207,14 @@ async def test_total_header_truncation_and_fallbacks(gl):
     gl.totals.clear()
     gl.no_total = True  # X-Total is absent above 10,000 rows: issues use the statistics endpoint
     gl.statistics_opened = 12345
+    gl.graphql = "off"
     snap = await poll(plugin(), gl, queues=["a | max=2 | group=example-group"])
     assert snap.facts["a_open"] == 12345 and any("issues_statistics" in p for _, p in gl.requests)
+    # the statistics endpoint does not know issue_type: its count would be of every issue
+    n = len(gl.requests)
+    snap = await poll(plugin(), gl, queues=["a | max=2 | group=example-group&issue_type=incident"])
+    assert snap.facts["a_open"] == 2 and not any("issues_statistics" in p for _, p in gl.requests[n:])
+    gl.graphql = "on"
     snap = await poll(plugin(), gl, queues=["a | max=50 | group=example-group"])  # fewer rows than asked: exact
     assert snap.facts["a_open"] == 4
 
@@ -234,6 +241,94 @@ async def test_refused_filter_value_fails_only_that_queue(gl):
     k = by_key(snap)
     assert k["queue/a"].severity is Severity.UNKNOWN and "HTTP 400" in k["queue/a"].detail
     assert "queue/incidents" in k and snap.facts["queues_failed"] == 1
+
+
+# ---- GraphQL: counts above 10,000 and the incident SLA ------------------------------------------------------------
+
+async def test_counts_above_10000_come_from_graphql(gl):
+    gl.no_total = True
+    gl.counts = {"issues": 23456, "mergeRequests": 11111}
+    snap = await poll(plugin(), gl, queues=[
+        "a | max=1 | group=example-group&issue_type=incident&labels=prod&not[labels]=wontfix,later&milestone=None",
+        "m | kind=pr max=1 | project=example-group/app&reviewer_username=someone&created_after=2027-01-01",
+        "c | count_only=yes | group=example-group"])
+    assert (snap.facts["a_open"], snap.facts["m_open"], snap.facts["c_open"]) == (23456, 11111, 23456)
+    assert not any("issues_statistics" in p for _, p in gl.requests)
+    (doc, var), (mdoc, mvar), _ = gl.queries
+    assert "group(fullPath: $path)" in doc and "includeSubgroups: true" in doc and "state: opened" in doc
+    assert var == {"path": "example-group", "types": ["INCIDENT"], "labelName": ["prod"],
+                   "not": {"labelName": ["wontfix", "later"]}, "milestoneWildcardId": "NONE"}
+    assert "project(fullPath: $path)" in mdoc and "includeSubgroups" not in mdoc and "$draft: Boolean" in mdoc
+    assert mvar == {"path": "example-group/app", "reviewerUsername": "someone", "draft": False,
+                    "createdAfter": "2027-01-01T00:00:00Z"}
+    assert "someone" not in mdoc and gl.violations == []
+
+
+async def test_filter_without_a_graphql_equivalent_gives_no_wrong_count(gl):
+    gl.no_total = True
+    gl.counts = {"issues": 23456}
+    snap = await poll(plugin(), gl, queues=["a | max=1 | group=example-group&severity=high"])
+    assert snap.facts["a_open"] == 1 and gl.queries == []
+    assert graphql_filters("issues", {"labels": "None"}) is None
+    assert graphql_filters("merge_requests", {"wip": "yes", "draft": "false"}) is None
+    assert graphql_filters("issues", {"target_branch": "main"}) is None
+
+
+def test_only_queries_can_be_built():
+    for scope in ("group", "project"):
+        for what, args in (("sla", []), *((w, list(a)) for w, a in COUNT_ARGS.items())):
+            doc = graphql_document(scope, what, args)
+            assert doc.startswith("query ttywall") and "mutation" not in doc
+    for bad in (("user", "sla", []), ("group", "createIssue", []), ("group", "issues", ["x) { id } mutation"]),
+                ("group", "sla", ["labelName"])):
+        with pytest.raises(RuntimeError):
+            graphql_document(*bad)
+
+
+def in_hours(hours: float) -> str:
+    return datetime.fromtimestamp(NOW + hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+async def test_incident_sla(gl):
+    gl.sla = {"example-group/app#42": in_hours(-1), "example-group/app#43": in_hours(0.5)}
+    off = await poll(plugin(), gl, queues=QUEUES)
+    assert gl.queries == [] and "sla" not in by_key(off)["ticket/example-group/app#42"].labels
+    gl.sla_page = 1  # paged until every listed incident is found
+    snap = await poll(plugin(), gl, queues=QUEUES, sla=True)
+    k = by_key(snap)
+    assert k["ticket/example-group/app#42"].labels["sla"] == "breached"
+    risk = k["ticket/example-group/app#43"]  # assigned, but a service level at stake still flashes
+    assert risk.labels["sla"] == "risk" and risk.severity is Severity.WARN and not risk.upstream_ack
+    assert "sla" not in k["ticket/example-group/lib#7"].labels
+    assert (snap.facts["sla_breached"], snap.facts["sla_risk"]) == (1, 1)
+    assert len(gl.queries) == 3 and gl.violations == []
+    later = await poll(plugin(), gl, queues=QUEUES, sla=True, sla_warn_within="5m")
+    assert "sla" not in by_key(later)["ticket/example-group/app#43"].labels
+
+
+async def test_incident_sla_is_kept_over_a_failed_query(gl):
+    gl.sla = {"example-group/app#42": in_hours(-1)}
+    p = plugin()
+    await poll(p, gl, queues=QUEUES, sla=True)
+    gl.graphql = "broken"
+    snap = await poll(p, gl, queues=QUEUES, sla=True)
+    assert by_key(snap)["ticket/example-group/app#42"].labels["sla"] == "breached"
+
+
+@pytest.mark.parametrize("how", ["off", "ce", "broken"])
+async def test_incident_sla_is_quietly_absent(gl, how):
+    gl.graphql = how
+    p = plugin()
+    for _ in range(2):
+        snap = await poll(p, gl, queues=QUEUES, sla=True)
+        assert by_key(snap)["ticket/example-group/app#42"].severity is Severity.CRIT
+        assert "sla" not in by_key(snap)["ticket/example-group/app#42"].labels and snap.facts["sla_breached"] == 0
+    assert len(gl.queries) == (1 if how == "ce" else 2)  # a missing field is not asked for again for an hour
+    h = Harness(p, {"url": gl.url, "queues": QUEUES, "sla": True}, {"token": TOKEN})
+    try:
+        assert "incident SLA not available here" in await p.test(h.ctx)
+    finally:
+        await h.sessions.close()
 
 
 # ---- pipelines --------------------------------------------------------------------------------------------------

@@ -33,6 +33,7 @@ A wrong user or secret (401) or a role without access (403) shows `auth failed`.
 | `severity.service_unknown` | `ok` / `info` / `warn` / `crit` | `"warn"` | **service unknown.** |
 | `severity.soft` | `ok` / `info` / `warn` / `crit` | `"info"` | **soft.** |
 | `hide_down_host_services` | boolean | `true` | **Hide services of down hosts.** No items for the services of a host that is down or unreachable (hard state): the host item says it |
+| `host_groups` | list of text | `[]` | **Host groups.** Only hosts in at least one of these host groups (the name, not the alias), and their services |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -48,7 +49,9 @@ Secrets (write-only in the web interface; in a bootstrap file give `<name>_file`
 `host_labels` and `folders` limit the wall to some hosts (and their services); `service_labels` limits the services
 only. Labels are `key:value` as Checkmk shows them (`env:prod`, `cmk/os_family:linux`); an object must carry all the
 labels listed. A folder is the path in Setup (`servers/linux`) and takes its subfolders in; `/` is every folder.
-Several folders are OR-ed. Host counts (`hosts_up`, ...) count only the hosts that pass the filters.
+Several folders are OR-ed. `host_groups` takes in the hosts that are in at least one of the listed host groups (the
+group's name, not its alias), and their services. Filters of different kinds must all hold.
+Host counts (`hosts_up`, ...) count only the hosts that pass the filters.
 
 ```yaml
 sources:
@@ -60,10 +63,27 @@ sources:
     automation_secret_file: /run/secrets/checkmk
     host_labels: ["env:prod"]
     folders: ["servers", "network/core"]
+    host_groups: ["linux"]
 ```
 
-The filters are applied by ttywall on the answers (the label and folder columns are only requested when a filter is
-set), so the data Checkmk sends does not shrink; a role that sees only the wanted hosts is the way to reduce it.
+The filters are part of the livestatus `query` of both requests, so Checkmk sends only what passes them. ttywall checks
+the answer again (the filter columns are only requested when a filter is set). If Checkmk does not take the query
+(HTTP 400 or 500) the plugin asks again without the filters, filters the full answer itself and tries the query again
+after an hour; the result is the same, only more is sent. The filters are not an access limit: a role that sees only the
+wanted hosts is.
+
+Fields used, from the [REST API](https://docs.checkmk.com/latest/en/rest_api.html) `query` parameter
+(`{"op": ..., "left": <column>, "right": <value>}`, combined with `and`/`or`) over the livestatus tables `hosts` and
+`services` ([operators](https://docs.checkmk.com/latest/en/livestatus.html)):
+
+| Filter | Host column | Service column | Query |
+|---|---|---|---|
+| `host_labels` | `labels` | `host_labels` | `=` `'key' 'value'` (dictionary column) |
+| `folders` | `filename` | `host_filename` | `~` a regular expression on the path |
+| `host_groups` | `groups` | `host_groups` | `>=` (the list contains the group) |
+| `service_labels` | | `labels` | `=` `'key' 'value'` |
+
+Not tried against a real Checkmk site.
 
 ## What counts as a problem
 
@@ -95,6 +115,6 @@ output (first line); the age counts from the last state change. Facts: `hosts_up
 
 Every `interval` (30 s) two `GET`s on `<url>/<site>/check_mk/api/1.0`: `/domain-types/host/collections/all` (all hosts,
 seven columns each (plus `labels`/`filename` when a filter needs them), to count up hosts) and `/domain-types/service/collections/all` with the livestatus query
-`{"op":"!=","left":"state","right":"0"}` (only services that are not OK). Services of a host that is down are listed
+`{"op":"!=","left":"state","right":"0"}` (only services that are not OK), plus the filters. Services of a host that is down are listed
 as well (Checkmk keeps their last state). **Test** calls `GET /version`. Answers larger
 than 32 MiB are refused.

@@ -3,7 +3,7 @@
 Shows what is open on GitLab next to the monitoring sources: issues, incidents and merge requests that match filters
 (one queue per line) and the latest pipeline result per project and ref. Works with gitlab.com and self-managed
 instances (`url: https://gitlab.example.com`). Read-only: only `GET` requests to a closed list of paths under
-`/api/v4`. Built on the shared ticketing base of the [`github`](github.md) plugin: the same widgets, privacy modes and
+`/api/v4`, plus two kinds of GraphQL query (see [GraphQL](#graphql)), never a mutation. Built on the shared ticketing base of the [`github`](github.md) plugin: the same widgets, privacy modes and
 severity mapping.
 
 ## The account to create
@@ -41,10 +41,12 @@ days before it ends. Where GitLab does not answer that request, no item is made.
 | `severity.ci_failed` | `ok` / `info` / `warn` / `crit` | `"warn"` | **pipeline failed.** |
 | `severity.ci_cancelled` | `ok` / `info` / `warn` / `crit` | `"info"` | **pipeline cancelled.** |
 | `severity.token_expiry` | `ok` / `info` / `warn` / `crit` | `"warn"` | **token expires within 14 days.** |
-| `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **past the due date (due_date_as_sla).** |
-| `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **due today (due_date_as_sla).** |
+| `severity.sla_breached` | `ok` / `info` / `warn` / `crit` | `"crit"` | **past the due date or the incident SLA.** |
+| `severity.sla_risk` | `ok` / `info` / `warn` / `crit` | `"warn"` | **due today, or the incident SLA soon.** |
 | `in_progress_labels` | list of text |  | **In-progress labels.** One label per line (case-insensitive), e.g. workflow::in progress: a ticket carrying one has the state in progress and counts as acknowledged like an assigned one *Advanced.* |
 | `due_date_as_sla` | boolean | `false` | **Due date as SLA.** An issue due today is SLA at risk, one past the end of its due day (server time zone) SLA breached *Advanced.* |
+| `sla` | boolean | `false` | **Incident SLA.** Read the time to SLA of the listed incidents (GraphQL, read-only; GitLab Premium or Ultimate with the countdown timer on). Nothing changes where GitLab has no SLA *Advanced.* |
+| `sla_warn_within` | string | `"1h"` | **Due soon within.** e.g. 30m, 4h or 2d *Advanced.* |
 
 `*` required. Common to every plugin (owned by the runtime): `id`, `interval`, `verify`, `ca_file`, `fingerprint`, `timeout`.
 
@@ -77,8 +79,10 @@ unless the query contains `wip` or `draft`. The other line options (`title`, `ma
 `ticket/<project>#<n>` / `pr/<project>!<n>` per listed ticket and `queue/<name>` per queue; the facts
 (`<queue>_open`, `_p1`, `_unassigned`, `_oldest_age`, `_more`, `_history` ...) are those of `github`.
 
-The open count is the `X-Total` header of the list answer. GitLab omits it above 10,000 rows: the plugin then uses
-`GET .../issues_statistics` for issues; for merge requests the count is then the rows read. A project or group that
+The open count is the `X-Total` header of the list answer. GitLab omits it above 10,000 rows: the plugin then asks for a
+[GraphQL count](#graphql). Where that is not possible, issues fall back to `GET .../issues_statistics` (only when it
+knows all the queue's filters: `labels`, `milestone`, `assignee_id`, `assignee_username`, `author_username`, `search`,
+`in`, `created_*`, `updated_*`, `confidential`), and otherwise the count is only the rows read. A project or group that
 cannot be read (404, or 403) makes that queue unknown, with the path in the message, and the other queues keep working.
 
 ## Priority
@@ -94,8 +98,33 @@ and counts as acknowledged like an assigned one. Use `oldest=` and `unassigned_a
 
 With `due_date_as_sla` on, an issue's `due_date` (a date without a time, read in the server's time zone) works as a
 service level: due today is `sla_risk` (warn), past the end of its due day is `sla_breached` (crit). A ticket with a
-service level at stake flashes even when assigned or in progress. Merge requests have no due date. Not built: the paid
-tiers' incident SLA timer (GraphQL only).
+service level at stake flashes even when assigned or in progress. Merge requests have no due date.
+
+With `sla` on, the listed incidents also get GitLab's incident SLA ("time to SLA", Premium and Ultimate, switched on per
+project under Settings > Monitor > Incidents): past `slaDueAt` is `sla_breached`, less than `sla_warn_within` (1h) before
+it is `sla_risk`; the facts `sla_breached` and `sla_risk` count them. Where GitLab has no SLA (Community Edition, a lower
+tier, the countdown off, GraphQL not reachable) nothing changes and no error is shown; Test says whether the field can be
+read. A time already read is kept while a later query fails.
+
+## GraphQL
+
+Two things the REST API does not give are read with `POST <url>/api/graphql` (the token as `Authorization: Bearer`,
+scope `read_api`; redirects are not followed). The query text is built from fixed words in the plugin, only queries can
+be built, and everything from the configuration travels as variables. Fields, from GitLab's
+[GraphQL reference](https://docs.gitlab.com/api/graphql/reference/):
+
+- Incident SLA (option `sla`): `Group.issues` / `Project.issues` with `state: opened`, `types: [INCIDENT]`,
+  `sort: CREATED_ASC` (and `includeSubgroups: true` for a group): `Issue.reference(full: true)` and `Issue.slaDueAt`,
+  100 a page, at most 5 pages (an incident beyond the 500 oldest open ones of the scope gets no SLA).
+- Counts above 10,000: `IssueConnection.count` / `MergeRequestConnection.count` of the same group or project, with the
+  queue's filters as `labelName`, `not.labelName`, `milestoneTitle` / `milestoneWildcardId`, `assigneeUsername(s)`,
+  `assigneeId`, `assigneeWildcardId`, `authorUsername`, `reviewerUsername`, `search`, `in`, `types`, `confidential`,
+  `draft`, `environmentName`, `sourceBranches`, `targetBranches`, `createdAfter` ... `updatedBefore`. A queue with a
+  filter that has no exact equivalent (`severity`, `labels=None`, ...) gets no GraphQL count rather than a wrong one.
+
+The queries were run without a token against public groups and projects on gitlab.com: GitLab accepts both, and the
+counts equal REST's `X-Total` for the same filters. No incident with an SLA time was visible there, so the SLA states are
+tested with synthetic data only. Not tried on a self-managed instance.
 
 ## Pipelines
 
@@ -135,7 +164,8 @@ shows the project in REPO and `pipeline` in WORKFLOW). All render from 40x8.
 
 ## Request rate
 
-Per poll (default every 60 seconds): one `GET` list request per queue (plus one `issues_statistics` when `X-Total` is
-missing) and one `GET /projects/{id}/pipelines` per `pipelines` line. Limits depend on the plan and, on self-managed
+Per poll (default every 60 seconds): one `GET` list request per queue (plus one GraphQL count, or
+`issues_statistics`, when `X-Total` is missing; with `sla` on, one GraphQL query per queue that lists incidents, up to
+5) and one `GET /projects/{id}/pipelines` per `pipelines` line. Limits depend on the plan and, on self-managed
 instances, on the administrator; there is no fixed budget in the plugin. `429` with `Retry-After`, and `RateLimit-Reset`
 when no requests are left, are honoured. Test uses `GET /personal_access_tokens/self` (scopes, expiry), then reads one row of every queue and pipelines line and names any project or query GitLab does not answer.
